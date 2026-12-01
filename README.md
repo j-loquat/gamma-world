@@ -1,6 +1,10 @@
-# Gamma World (1st Edition, 1978) Field Companion
+# Gamma World (1st Edition) Field Companion
 
-A local-first, modular companion web application and Antigravity MCP App faithful to the original 1978 TSR *Gamma World* 1st Edition rules. Runs 100% offline with zero external CDN dependencies and zero required API keys.
+<p align="center">
+  <img src="assets/images/ui/cover-art-readme.png" alt="Gamma World 1st Edition Field Companion" width="380">
+</p>
+
+A local-first, modular companion web application and Antigravity MCP App faithful to the original TSR *Gamma World* 1st Edition rules. Runs 100% offline with zero external CDN dependencies and zero required API keys.
 
 ## Modules Included
 

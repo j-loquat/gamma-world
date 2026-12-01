@@ -118,6 +118,7 @@ class EquippedWeapon(BaseModel):
     max_shots: int | None = Field(default=None, ge=0, le=99999)
     fatigue_key: str | None = Field(default=None, max_length=80)
     notes: str = Field(default="", max_length=500)
+    image_url: str | None = None
 
 
 class EquippedArmor(BaseModel):
@@ -126,6 +127,7 @@ class EquippedArmor(BaseModel):
     base_ac: int = Field(..., ge=1, le=10)
     is_powered: bool = False
     notes: str = Field(default="", max_length=500)
+    image_url: str | None = None
 
 
 class CharacterSheet(BaseModel):

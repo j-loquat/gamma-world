@@ -14,6 +14,17 @@ _DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 _CACHED_ARTIFACTS: dict[str, Any] | None = None
 _CACHED_CHARTS: dict[str, Any] | None = None
 
+MYSTERY_ITEM_IMAGE_URL = "/assets/images/items/mystery-relic.webp"
+
+
+def _with_item_image(item: dict[str, Any]) -> dict[str, Any]:
+    """Return a shallow copy of an artifact dict enriched with its WebP icon URL."""
+    enriched = dict(item)
+    item_id = enriched.get("id")
+    if item_id and not enriched.get("image_url"):
+        enriched["image_url"] = f"/assets/images/items/{item_id}.webp"
+    return enriched
+
 # Known direct catalog matches on the 1d100 salvage table (excluding lookalikes
 # such as roll 96, which is a time capsule that merely resembles a neutron bomb).
 _SALVAGE_ITEM_LINKS: dict[int, str] = {
@@ -214,6 +225,8 @@ def roll_salvage(
         raise ValueError(f"Salvage roll {roll_val} not found in salvage_table")
 
     matched_item = _find_matching_catalog_item(entry, items)
+    if matched_item is not None:
+        matched_item = _with_item_image(matched_item)
     condition = roll_artifact_condition(rng=generator, data=artifacts_data)
 
     return {
@@ -221,6 +234,7 @@ def roll_salvage(
         "description": entry["description"],
         "matched_item": matched_item,
         "condition": condition,
+        "mystery_image_url": MYSTERY_ITEM_IMAGE_URL,
     }
 
 
@@ -320,9 +334,9 @@ def roll_random_artifact(
         )
 
     if "item_id" in sub_entry and sub_entry["item_id"] in items_by_id:
-        item_dict = dict(items_by_id[sub_entry["item_id"]])
+        item_dict = _with_item_image(items_by_id[sub_entry["item_id"]])
     elif "robot_id" in sub_entry:
-        item_dict = _resolve_robotic_unit(sub_entry, data)
+        item_dict = _with_item_image(_resolve_robotic_unit(sub_entry, data))
     else:
         raise ValueError(f"Catalog item for entry '{sub_entry['name']}' not found")
 
@@ -336,6 +350,7 @@ def roll_random_artifact(
         "item_roll": item_roll.total,
         "item": item_dict,
         "condition": condition,
+        "mystery_image_url": MYSTERY_ITEM_IMAGE_URL,
     }
 
 
@@ -372,7 +387,7 @@ def list_artifacts(
             ).lower()
             if q_filter not in haystack:
                 continue
-        results.append(dict(item))
+        results.append(_with_item_image(item))
     return results
 
 
@@ -421,7 +436,7 @@ def get_artifact_by_name_or_id(
     artifacts_data = _extract_artifacts_dict(data)
     for item in artifacts_data["items"]:
         if str(item["id"]).lower() == target or str(item["name"]).lower() == target:
-            return dict(item)
+            return _with_item_image(item)
     return None
 
 
@@ -432,6 +447,7 @@ def get_charts_metadata(data: GameData | dict[str, Any] | None) -> dict[str, Any
         "source": charts_data.get("source", ""),
         "rules": dict(charts_data.get("rules", {})),
         "charts": charts_data["charts"],
+        "mystery_image_url": MYSTERY_ITEM_IMAGE_URL,
     }
 
 
@@ -468,6 +484,7 @@ def start_examination(
         "terminal": bool(start_node.get("terminal", False)),
         "outcome": None,
         "trail": [start_id],
+        "mystery_image_url": MYSTERY_ITEM_IMAGE_URL,
         "log": [
             f"Began examination on {chart['title']} at {start_node['label']} "
             f"(IN {in_score}, modifier {mods['total_modifier']:+d})."

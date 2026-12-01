@@ -304,6 +304,57 @@ const appContext = {
   consumePendingCombat,
 };
 
+const MODULE_HERO_ART = {
+  bestiary: {
+    src: "/assets/images/ui/web/bestiary-hero.webp",
+    alt: "Wasteland beast illustration",
+  },
+  characters: {
+    src: "/assets/images/ui/web/characters-hero.webp",
+    alt: "Wasteland explorer riding across the ruins",
+  },
+  "artifact-lab": {
+    src: "/assets/images/ui/web/artifacts-hero.webp",
+    alt: "Explorer examining an Ancient relic",
+  },
+  workshop: {
+    src: "/assets/images/ui/web/workshop-hero.webp",
+    alt: "Ancient robotic unit in the wastes",
+  },
+  referee: {
+    src: "/assets/images/ui/web/referee-hero.webp",
+    alt: "Ruined Ancient shuttles across the wasteland",
+  },
+  combat: {
+    src: "/assets/images/ui/web/combat-hero.webp",
+    alt: "Mutants clashing with Ancient robots",
+  },
+};
+
+function decorateModuleHero(routeId) {
+  const art = MODULE_HERO_ART[routeId];
+  if (!art) return;
+  const hero = moduleRoot.querySelector(".module-hero");
+  if (!hero || hero.classList.contains("module-hero-with-art")) return;
+  const copy = el("div", { className: "module-hero-copy" });
+  while (hero.firstChild) {
+    copy.append(hero.firstChild);
+  }
+  const img = el("img", {
+    className: "module-hero-art",
+    src: art.src,
+    alt: art.alt,
+    loading: "eager",
+    decoding: "async",
+  });
+  const wrap = el("div", { className: "module-hero-art-wrap" }, img);
+  img.addEventListener("error", () => {
+    wrap.hidden = true;
+  });
+  hero.classList.add("module-hero-with-art");
+  hero.append(copy, wrap);
+}
+
 async function renderRoute() {
   const nextRoute = parseRouteFromHash();
   if (activeModule && typeof activeModule.unmount === "function") {
@@ -323,6 +374,7 @@ async function renderRoute() {
   document.title = `Gamma World · ${activeModule.title}`;
   clearEl(moduleRoot);
   await activeModule.mount(moduleRoot, appContext);
+  decorateModuleHero(activeRoute);
 }
 
 window.addEventListener("hashchange", renderRoute);

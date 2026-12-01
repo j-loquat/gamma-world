@@ -1,0 +1,2817 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gamma World 1E Companion</title>
+<style>
+:root {
+  --bg: var(--color-background-primary, #101914);
+  --panel: var(--color-background-secondary, #19251d);
+  --panel-2: var(--color-background-tertiary, #213026);
+  --ink: var(--color-text-primary, #f1eadc);
+  --muted: var(--color-text-secondary, #b4bbaa);
+  --line: var(--color-border-primary, #354435);
+  --gold: #d7b478;
+  --gold-dim: #9d804f;
+  --danger: #d9756c;
+  --ok: #78c494;
+  --warn: #e0b35a;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 13.5px/1.5 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+.brand {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--gold);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.tabs, .subtabs, .row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.explorer-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.explorer-bar select {
+  max-width: 190px;
+  padding: 4px 8px;
+  font-size: 0.82rem;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+.btn {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.btn:hover:not(:disabled) { border-color: var(--gold); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-primary {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: #101914;
+  font-weight: 600;
+}
+.btn-danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.btn-ok {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.btn-sm { padding: 3px 8px; font-size: 0.8rem; }
+main {
+  padding: 12px 14px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+.panel {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 12px 14px;
+}
+.panel h2, .panel h3, .panel h4 {
+  margin: 0 0 8px;
+  font-family: Georgia, "Times New Roman", serif;
+  color: var(--gold);
+}
+.panel h2 { font-size: 1.1rem; }
+.panel h3 { font-size: 0.98rem; }
+.panel h4 { font-size: 0.9rem; }
+.muted { color: var(--muted); }
+.ok-text { color: var(--ok); }
+.danger-text { color: var(--danger); }
+.warn-text { color: var(--warn); }
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  gap: 10px;
+}
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 12px;
+}
+.card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.card:hover { border-color: var(--gold); }
+.card.selected { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
+.card.defeated { opacity: 0.55; }
+.card h3 { margin: 0; font-family: Georgia, serif; font-size: 0.98rem; color: var(--ink); }
+.card-static {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  padding: 10px 12px;
+}
+.badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  font-size: 0.72rem;
+  color: var(--gold);
+  background: var(--bg);
+}
+.badge-danger { color: var(--danger); border-color: var(--danger); }
+.badge-ok { color: var(--ok); border-color: var(--ok); }
+input[type="text"], input[type="search"], input[type="number"], select, textarea {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  padding: 5px 8px;
+}
+input:disabled, select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+textarea { width: 100%; resize: vertical; }
+label.field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+label.inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.82rem;
+  color: var(--ink);
+}
+.stats-row {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  margin: 8px 0;
+}
+.stat {
+  text-align: center;
+  padding: 6px 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.stat span { display: block; font-size: 0.68rem; color: var(--gold); }
+.stat strong { font-family: Georgia, serif; font-size: 1.08rem; }
+.stat small { display: block; font-size: 0.68rem; color: var(--muted); }
+.thumb {
+  width: 76px;
+  height: 76px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  flex-shrink: 0;
+}
+.thumb-lg {
+  width: 120px;
+  height: 120px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--gold-dim);
+  background: var(--bg);
+  flex-shrink: 0;
+}
+.thumb-sm {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  flex-shrink: 0;
+}
+.media-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.hp-bar-wrap {
+  width: 100%;
+  height: 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+  margin: 4px 0;
+}
+.hp-bar-fill {
+  height: 100%;
+  background: var(--ok);
+  transition: width 0.18s ease;
+}
+.hp-bar-fill.low { background: var(--danger); }
+.hp-bar-fill.mid { background: var(--warn); }
+.log-box {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow-y: auto;
+  font-size: 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.log-line {
+  border-bottom: 1px dashed rgba(180, 187, 170, 0.16);
+  padding-bottom: 3px;
+}
+.table-wrap { overflow-x: auto; }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+th, td {
+  text-align: left;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line);
+}
+th { color: var(--gold); font-weight: 600; }
+#status {
+  font-size: 0.8rem;
+  color: var(--ok);
+  min-height: 1.2em;
+}
+.prompt-box {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--gold-dim);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.stack { display: flex; flex-direction: column; gap: 10px; }
+.checkbox-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 5px;
+}
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">Gamma World · 1E</span>
+  <div id="main-tabs" class="tabs"></div>
+  <div class="explorer-bar">
+    <span>Explorer:</span>
+    <select id="explorer-select" aria-label="Active Explorer"></select>
+  </div>
+</header>
+<main>
+  <div id="status" role="status">Connecting to Antigravity host…</div>
+  <div id="view"></div>
+</main>
+<script>
+(() => {
+  const statusEl = document.getElementById("status");
+  const viewEl = document.getElementById("view");
+  const tabsHost = document.getElementById("main-tabs");
+  const explorerSel = document.getElementById("explorer-select");
+
+  const pending = new Map();
+  const thumbCache = new Map();
+  let nextId = 1;
+  let hostCaps = {};
+
+  const TABS = [
+    ["bestiary", "Bestiary"],
+    ["characters", "Characters"],
+    ["artifacts", "Artifact Lab"],
+    ["workshop", "Workshop"],
+    ["referee", "Referee"],
+    ["combat", "Combat"],
+  ];
+
+  const state = {
+    activeTab: "characters",
+    charSubTab: "roster",
+    artifactSubTab: "lab",
+    workshopSubTab: "mutant",
+    refereeSubTab: "encounters",
+    characters: [],
+    activeExplorerId: "",
+    selectedSheetId: "",
+    creatures: [],
+    selectedCreatureSlug: "",
+    bestiaryQuery: "",
+    bestiarySpecies: "",
+    bestiaryEncounter: null,
+    outfitterCatalog: null,
+    artifactData: null,
+    artifactSearch: "",
+    artifactCat: "",
+    exam: {
+      chartId: "A",
+      currentNode: "S",
+      trail: ["S"],
+      terminal: false,
+      outcome: null,
+      inScore: 12,
+      hasGenius: false,
+      cloaked: true,
+      revealed: false,
+      salvage: null,
+      item: null,
+      condition: null,
+      mysteryPrompt: "",
+      log: [],
+    },
+    workshopData: null,
+    mutantResult: null,
+    customRobotResult: null,
+    plantQuery: "",
+    robotQuery: "",
+    refData: null,
+    refEncounter: null,
+    refReaction: null,
+    refPhysResult: null,
+    refMentalResult: null,
+    refHazardResult: null,
+    refAllianceQuery: "",
+    combat: null,
+    selectedMonsterIdx: 1,
+    selectedWeaponId: "",
+    selectedMentalMutation: "",
+    combatAftermath: null,
+  };
+
+  function el(tag, attrs = {}, ...children) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "className") n.className = String(v);
+      else if (k === "value" && (tag === "input" || tag === "select" || tag === "textarea")) n.value = String(v);
+      else if (k === "checked" && tag === "input") n.checked = Boolean(v);
+      else if (k === "disabled") n.disabled = Boolean(v);
+      else if (k.startsWith("on") && typeof v === "function") n.addEventListener(k.slice(2).toLowerCase(), v);
+      else if (v === true) n.setAttribute(k, "");
+      else n.setAttribute(k, String(v));
+    }
+    for (const c of children.flat(Infinity)) {
+      if (c === null || c === undefined || c === false) continue;
+      n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return n;
+  }
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function setStatus(text, isError = false) {
+    statusEl.textContent = text;
+    statusEl.style.color = isError ? "var(--danger)" : "var(--ok)";
+  }
+
+  function rpcRequest(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+      setTimeout(() => {
+        if (pending.has(id)) {
+          pending.delete(id);
+          reject(new Error("Host RPC timeout: " + method));
+        }
+      }, 20000);
+    });
+  }
+
+  function rpcNotify(method, params = {}) {
+    window.parent.postMessage({ jsonrpc: "2.0", method, params }, "*");
+  }
+
+  const MAX_IN_FLIGHT_TOOLS = 3;
+  let inFlightTools = 0;
+  const toolQueue = [];
+
+  function runQueuedTool(fn) {
+    return new Promise((resolve, reject) => {
+      const exec = () => {
+        inFlightTools += 1;
+        Promise.resolve()
+          .then(fn)
+          .then(resolve, reject)
+          .finally(() => {
+            inFlightTools -= 1;
+            const next = toolQueue.shift();
+            if (next) next();
+          });
+      };
+      if (inFlightTools < MAX_IN_FLIGHT_TOOLS) exec();
+      else toolQueue.push(exec);
+    });
+  }
+
+  async function callTool(name, args = {}) {
+    const res = await runQueuedTool(() => rpcRequest("tools/call", { name, arguments: args }));
+    if (res && res.isError) {
+      const errText = Array.isArray(res.content) && res.content[0] ? res.content[0].text : "Tool error";
+      throw new Error(errText);
+    }
+    if (res && res.structuredContent) return res.structuredContent;
+    const textPart = res && Array.isArray(res.content) ? res.content.find((p) => p.type === "text") : null;
+    if (textPart) {
+      try { return JSON.parse(textPart.text); } catch { return { text: textPart.text }; }
+    }
+    return res || {};
+  }
+
+  const thumbInFlight = new Map();
+
+  function makeThumb(kind, slug, cls = "thumb") {
+    const img = el("img", { className: cls, alt: slug || kind, hidden: true });
+    if (!slug) return img;
+    const key = kind + ":" + slug;
+    if (thumbCache.has(key)) {
+      const cached = thumbCache.get(key);
+      if (cached) {
+        img.src = cached;
+        img.hidden = false;
+      }
+      return img;
+    }
+    let promise = thumbInFlight.get(key);
+    if (!promise) {
+      promise = callTool("app_get_image_thumb", { kind, slug })
+        .then((res) => {
+          const url = res && res.data_url ? res.data_url : null;
+          thumbCache.set(key, url);
+          return url;
+        })
+        .catch(() => null)
+        .finally(() => {
+          thumbInFlight.delete(key);
+        });
+      thumbInFlight.set(key, promise);
+    }
+    promise.then((url) => {
+      if (url) {
+        img.src = url;
+        img.hidden = false;
+      }
+    });
+    return img;
+  }
+
+  function renderPromptFallback(container, title, promptText) {
+    clear(container);
+    const ta = el("textarea", { rows: "5", readonly: true }, promptText);
+    const copyBtn = el("button", {
+      type: "button",
+      className: "btn btn-sm btn-primary",
+      onClick: async () => {
+        try {
+          await navigator.clipboard.writeText(promptText);
+          setStatus("Copied prompt to clipboard!");
+        } catch {
+          ta.select();
+          setStatus("Select and copy the prompt from the box below.");
+        }
+      },
+    }, "Copy Prompt");
+    container.append(
+      el("div", { className: "prompt-box stack" },
+        el("div", { className: "row", style: "justify-content:space-between" },
+          el("strong", {}, title),
+          copyBtn
+        ),
+        ta
+      )
+    );
+  }
+
+  async function askAntigravity(promptText, fallbackContainer, fallbackTitle) {
+    if (hostCaps.message) {
+      try {
+        await rpcRequest("ui/message", { role: "user", content: [{ type: "text", text: promptText }] });
+        setStatus("Sent request to your Antigravity conversation!");
+        return;
+      } catch (e) {
+        setStatus("Could not send to conversation: " + e.message, true);
+      }
+    }
+    if (fallbackContainer) {
+      renderPromptFallback(fallbackContainer, fallbackTitle || "Ready-to-Copy Prompt", promptText);
+      setStatus("Standalone surface: prompt ready to copy below.");
+    }
+  }
+
+  function getActiveExplorer() {
+    if (!state.activeExplorerId) return null;
+    const found = state.characters.find((c) => c.id === state.activeExplorerId) || null;
+    return found && found.attributes ? found : null;
+  }
+
+  async function ensureActiveExplorerLoaded() {
+    if (!state.activeExplorerId) return null;
+    const existing = state.characters.find((c) => c.id === state.activeExplorerId);
+    if (existing && existing.attributes) return existing;
+    try {
+      const res = await callTool("app_get_character", { char_id: state.activeExplorerId });
+      if (res && res.character) {
+        upsertLocalCharacter(res.character);
+        return res.character;
+      }
+    } catch {
+      // ignore if character sheet fetch fails
+    }
+    return null;
+  }
+
+  function hasGeniusMutation(ch) {
+    if (!ch) return false;
+    const all = [...(ch.mental_mutations || []), ...(ch.physical_mutations || [])];
+    return all.some((m) => String(m.name || "").toLowerCase().includes("genius capability"));
+  }
+
+  function normalizeReactionType(charType) {
+    if (!charType) return "PSH";
+    const s = String(charType).toLowerCase();
+    if (s.includes("pure")) return "PSH";
+    if (s.includes("animal")) return "Mutated Animal";
+    return "Humanoid";
+  }
+
+  function updateExplorerSelect() {
+    clear(explorerSel);
+    explorerSel.append(el("option", { value: "" }, "None (Manual)"));
+    for (const c of state.characters) {
+      explorerSel.append(
+        el("option", { value: c.id }, c.name + " (" + c.current_hp + "/" + c.max_hp + " HP)")
+      );
+    }
+    explorerSel.value = state.activeExplorerId;
+  }
+
+  async function refreshCharacters(keepSelection = true) {
+    try {
+      const res = await callTool("list_characters", {});
+      state.characters = res.characters || [];
+      if (!keepSelection || (state.activeExplorerId && !state.characters.some((c) => c.id === state.activeExplorerId))) {
+        state.activeExplorerId = state.characters.length ? state.characters[0].id : "";
+      } else if (!state.activeExplorerId && state.characters.length) {
+        state.activeExplorerId = state.characters[0].id;
+      }
+      updateExplorerSelect();
+      await ensureActiveExplorerLoaded();
+    } catch (e) {
+      setStatus("Failed to load characters: " + e.message, true);
+    }
+  }
+
+  function upsertLocalCharacter(ch) {
+    if (!ch || !ch.id) return;
+    const idx = state.characters.findIndex((x) => x.id === ch.id);
+    if (idx >= 0) state.characters[idx] = ch;
+    else state.characters.unshift(ch);
+    updateExplorerSelect();
+  }
+
+  function renderHeaderTabs() {
+    clear(tabsHost);
+    for (const [id, label] of TABS) {
+      tabsHost.append(
+        el("button", {
+          type: "button",
+          className: state.activeTab === id ? "btn btn-primary" : "btn",
+          onClick: () => setTab(id),
+        }, label)
+      );
+    }
+  }
+
+  function setTab(tab) {
+    const normalized = tab === "generator" ? "characters" : tab;
+    if (tab === "generator") state.charSubTab = "generator";
+    state.activeTab = TABS.some(([id]) => id === normalized) ? normalized : "characters";
+    renderHeaderTabs();
+    render();
+  }
+
+  async function launchCombatWithCreature(slug) {
+    setStatus("Starting combat encounter…");
+    try {
+      const res = await callTool("start_combat_encounter", {
+        creature_slug: slug,
+        char_id: state.activeExplorerId || null,
+        wild: false,
+      });
+      state.combat = res;
+      state.combatAftermath = null;
+      const firstAlive = (res.monsters || []).find((m) => m.alive);
+      state.selectedMonsterIdx = firstAlive ? firstAlive.index : 1;
+      const ch = getActiveExplorer();
+      state.selectedWeaponId = (ch && ch.equipped_weapons && ch.equipped_weapons.length)
+        ? ch.equipped_weapons[0].id
+        : "improvised-club";
+      state.selectedMentalMutation = (ch && ch.mental_mutations && ch.mental_mutations.length)
+        ? ch.mental_mutations[0].name
+        : "";
+      setTab("combat");
+      setStatus("Combat started against " + (res.creature ? res.creature.name : slug) + "!");
+    } catch (e) {
+      setStatus("Combat start failed: " + e.message, true);
+    }
+  }
+
+  function hpBar(cur, max) {
+    const pct = max > 0 ? Math.max(0, Math.min(100, Math.round((cur / max) * 100))) : 0;
+    const cls = pct <= 25 ? "hp-bar-fill low" : (pct <= 55 ? "hp-bar-fill mid" : "hp-bar-fill");
+    return el("div", { className: "hp-bar-wrap" }, el("div", { className: cls, style: "width:" + pct + "%" }));
+  }
+
+  // ==================== 1. BESTIARY TAB ====================
+  async function renderBestiary() {
+    clear(viewEl);
+    if (!state.creatures.length) {
+      setStatus("Loading Bestiary…");
+      try {
+        const res = await callTool("list_creatures", {});
+        state.creatures = res.creatures || [];
+        setStatus("Loaded " + state.creatures.length + " creatures.");
+      } catch (e) {
+        viewEl.append(el("p", { className: "danger-text" }, e.message));
+        return;
+      }
+    }
+
+    const speciesList = Array.from(new Set(state.creatures.map((c) => c.base_species).filter(Boolean))).sort();
+    const qIn = el("input", {
+      type: "search",
+      placeholder: "Search 48 creatures…",
+      value: state.bestiaryQuery,
+      style: "flex:1;min-width:180px",
+    });
+    const spSel = el("select", {},
+      el("option", { value: "" }, "All Species"),
+      ...speciesList.map((sp) => el("option", { value: sp }, sp))
+    );
+    spSel.value = state.bestiarySpecies;
+
+    const detailHost = el("div");
+    const gridHost = el("div", { className: "grid" });
+
+    function renderDetail() {
+      clear(detailHost);
+      const c = state.creatures.find((x) => x.slug === state.selectedCreatureSlug);
+      if (!c) return;
+      const wildChk = el("input", { type: "checkbox" });
+      const encOut = el("div");
+      if (state.bestiaryEncounter && state.bestiaryEncounter.slug === c.slug) {
+        const r = state.bestiaryEncounter.data;
+        encOut.append(
+          el("div", { className: "card-static", style: "margin-top:8px" },
+            el("strong", {}, r.name + ": " + r.count + " appearing · Total HP " + r.total_hp),
+            el("div", { className: "muted", style: "font-size:0.8rem" },
+              "Individual HP: " + (r.individuals || []).map((i) => "#" + i.index + "=" + i.hp).join(", ")
+            )
+          )
+        );
+      }
+
+      const st = c.stats || {};
+      const abilities = (c.special_abilities || []).map((ab) =>
+        el("div", { style: "margin-top:4px" },
+          el("strong", {}, ab.name + ": "),
+          el("span", { className: "muted" }, ab.description)
+        )
+      );
+
+      detailHost.append(
+        el("section", { className: "panel stack" },
+          el("div", { className: "media-row" },
+            makeThumb("creature", c.slug, "thumb-lg"),
+            el("div", { className: "stack", style: "flex:1" },
+              el("div", { className: "row", style: "justify-content:space-between" },
+                el("h2", { style: "margin:0" }, c.name),
+                el("button", {
+                  type: "button",
+                  className: "btn btn-sm",
+                  onClick: () => { state.selectedCreatureSlug = ""; renderDetail(); },
+                }, "Close")
+              ),
+              el("div", { className: "row" },
+                el("span", { className: "badge" }, "Species: " + (c.base_species || "Unknown")),
+                el("span", { className: "badge" }, "AC " + (st.armor_class ?? "?")),
+                el("span", { className: "badge" }, "HD " + (st.hit_dice ?? "?")),
+                el("span", { className: "badge" }, "MV " + (st.movement ?? "?")),
+                el("span", { className: "badge" }, "No. App: " + (st.number_appearing ?? "?"))
+              ),
+              el("p", { style: "margin:0" }, c.description || ""),
+              abilities.length ? el("div", {}, ...abilities) : null,
+              el("div", { className: "row" },
+                el("label", { className: "inline" }, wildChk, "Wild"),
+                el("button", {
+                  type: "button",
+                  className: "btn btn-primary",
+                  onClick: async () => {
+                    try {
+                      const rolled = await callTool("roll_encounter", { slug: c.slug, wild: wildChk.checked });
+                      state.bestiaryEncounter = { slug: c.slug, data: rolled };
+                      renderDetail();
+                      setStatus("Rolled " + rolled.count + "x " + rolled.name + ".");
+                    } catch (e) {
+                      setStatus(e.message, true);
+                    }
+                  },
+                }, "Roll Encounter HP"),
+                el("button", {
+                  type: "button",
+                  className: "btn btn-danger",
+                  onClick: () => launchCombatWithCreature(c.slug),
+                }, "Fight in Combat Arena")
+              ),
+              encOut
+            )
+          )
+        )
+      );
+    }
+
+    function drawGrid() {
+      clear(gridHost);
+      const q = state.bestiaryQuery.trim().toLowerCase();
+      const sp = state.bestiarySpecies;
+      const filtered = state.creatures.filter((c) => {
+        if (sp && c.base_species !== sp) return false;
+        if (!q) return true;
+        return (c.name || "").toLowerCase().includes(q)
+          || (c.base_species || "").toLowerCase().includes(q)
+          || (c.description || "").toLowerCase().includes(q);
+      });
+      for (const c of filtered) {
+        const st = c.stats || {};
+        gridHost.append(
+          el("button", {
+            type: "button",
+            className: state.selectedCreatureSlug === c.slug ? "card selected" : "card",
+            onClick: () => {
+              state.selectedCreatureSlug = c.slug;
+              renderDetail();
+              drawGrid();
+            },
+          },
+            el("h3", {}, c.name),
+            el("div", { className: "muted", style: "font-size:0.78rem" }, c.base_species || ""),
+            el("div", { className: "row" },
+              el("span", { className: "badge" }, "AC " + (st.armor_class ?? "?")),
+              el("span", { className: "badge" }, "HD " + (st.hit_dice ?? "?"))
+            )
+          )
+        );
+      }
+      if (!filtered.length) {
+        gridHost.append(el("p", { className: "muted" }, "No creatures match your filter."));
+      }
+    }
+
+    qIn.addEventListener("input", () => { state.bestiaryQuery = qIn.value; drawGrid(); });
+    spSel.addEventListener("change", () => { state.bestiarySpecies = spSel.value; drawGrid(); });
+
+    renderDetail();
+    drawGrid();
+    viewEl.append(
+      el("div", { className: "row" }, qIn, spSel, el("span", { className: "muted" }, state.creatures.length + " creatures")),
+      detailHost,
+      gridHost
+    );
+  }
+
+  // ==================== 2. CHARACTERS TAB ====================
+  async function renderCharacters() {
+    clear(viewEl);
+    const subBar = el("div", { className: "subtabs" },
+      el("button", {
+        type: "button",
+        className: state.charSubTab === "roster" ? "btn btn-primary btn-sm" : "btn btn-sm",
+        onClick: () => { state.charSubTab = "roster"; state.selectedSheetId = ""; renderCharacters(); },
+      }, "Roster & Play Sheets (" + state.characters.length + ")"),
+      el("button", {
+        type: "button",
+        className: state.charSubTab === "generator" ? "btn btn-primary btn-sm" : "btn btn-sm",
+        onClick: () => { state.charSubTab = "generator"; renderCharacters(); },
+      }, "Generator")
+    );
+    const bodyHost = el("div", { className: "stack" });
+    viewEl.append(subBar, bodyHost);
+
+    if (state.charSubTab === "generator") {
+      renderCharacterGenerator(bodyHost);
+      return;
+    }
+
+    if (state.selectedSheetId) {
+      await renderCharacterSheet(bodyHost, state.selectedSheetId);
+      return;
+    }
+
+    if (!state.characters.length) {
+      await refreshCharacters();
+    }
+    const grid = el("div", { className: "grid" });
+    for (const c of state.characters) {
+      grid.append(
+        el("button", {
+          type: "button",
+          className: "card",
+          onClick: () => { state.selectedSheetId = c.id; renderCharacters(); },
+        },
+          el("div", { className: "media-row" },
+            makeThumb("character", c.id, "thumb-sm"),
+            el("div", { style: "flex:1" },
+              el("h3", {}, c.name),
+              el("div", { className: "muted", style: "font-size:0.78rem" },
+                c.character_type + (c.base_animal_species ? " · " + c.base_animal_species : "")
+              ),
+              el("div", { className: "row", style: "margin-top:4px" },
+                el("span", { className: "badge" }, "HP " + c.current_hp + "/" + c.max_hp),
+                el("span", { className: "badge" }, "AC " + c.armor_class),
+                el("span", { className: "badge" }, "XP " + c.xp)
+              )
+            )
+          )
+        )
+      );
+    }
+    if (!state.characters.length) {
+      bodyHost.append(el("p", { className: "muted" }, "No saved characters yet. Switch to Generator to roll one!"));
+    } else {
+      bodyHost.append(grid);
+    }
+  }
+
+  async function renderCharacterSheet(host, charId) {
+    setStatus("Loading character sheet…");
+    let sheet;
+    let prompts = {};
+    try {
+      const [charRes, promptRes] = await Promise.all([
+        callTool("app_get_character", { char_id: charId }),
+        callTool("get_character_prompts", { char_id: charId }),
+      ]);
+      sheet = charRes.character;
+      prompts = promptRes || {};
+      if (!state.outfitterCatalog) {
+        state.outfitterCatalog = await callTool("app_outfitter_and_equip", { action: "catalog" });
+      }
+      upsertLocalCharacter(sheet);
+    } catch (e) {
+      host.append(el("p", { className: "danger-text" }, "Error: " + e.message));
+      return;
+    }
+
+    const a = sheet.attributes || {};
+    const m = sheet.modifiers || {};
+    const hpIn = el("input", { type: "number", value: String(sheet.current_hp), style: "width:74px" });
+    const maxHpIn = el("input", { type: "number", value: String(sheet.max_hp), style: "width:74px" });
+    const acIn = el("input", { type: "number", value: String(sheet.armor_class), style: "width:64px" });
+    const xpIn = el("input", { type: "number", value: String(sheet.xp), style: "width:84px" });
+    const domarsIn = el("input", { type: "number", value: String(sheet.domars), style: "width:84px" });
+    const goldIn = el("input", { type: "number", value: String(sheet.gold), style: "width:74px" });
+    const stageIn = el("input", { type: "number", value: sheet.stage_id != null ? String(sheet.stage_id) : "", style: "width:64px" });
+    const notesIn = el("textarea", { rows: "3" }, sheet.notes || "");
+    const backstoryIn = el("textarea", { rows: "4" }, sheet.backstory || "");
+    const aiFallback = el("div");
+    const healNote = el("div", { className: "muted", style: "font-size:0.82rem" });
+
+    async function doHeal(mode) {
+      try {
+        const res = await callTool("app_outfitter_and_equip", { action: "heal", char_id: charId, heal_mode: mode });
+        if (res.character) upsertLocalCharacter(res.character);
+        hpIn.value = String(res.current_hp);
+        healNote.textContent = res.note || "Healed.";
+        setStatus(res.note || "Healed.");
+      } catch (e) {
+        setStatus(e.message, true);
+      }
+    }
+
+    const cat = state.outfitterCatalog || {};
+    const spendChk = el("input", { type: "checkbox", checked: true });
+    const weaponSel = el("select", { style: "max-width:260px" },
+      el("optgroup", { label: "Primitive Weapons" },
+        ...(cat.primitive_weapons || []).map((w) =>
+          el("option", { value: w.id }, w.name + " (WC " + w.weapon_class + ", " + w.damage_dice + ", " + w.domars_cost + "d)")
+        )
+      ),
+      el("optgroup", { label: "Artifact Weapons" },
+        ...(cat.artifact_weapons || []).map((w) =>
+          el("option", { value: w.id }, w.name + " (WC " + w.weapon_class + ", " + w.damage_dice + ")")
+        )
+      )
+    );
+    const armorSel = el("select", { style: "max-width:260px" },
+      el("optgroup", { label: "Primitive Armor" },
+        ...(cat.primitive_armors || []).map((ar) =>
+          el("option", { value: ar.id }, ar.name + " (AC " + ar.base_ac + ", " + ar.domars_cost + "d)")
+        )
+      ),
+      el("optgroup", { label: "Artifact Armor" },
+        ...(cat.artifact_armors || []).map((ar) =>
+          el("option", { value: ar.id }, ar.name + " (AC " + ar.base_ac + ")")
+        )
+      )
+    );
+
+    async function runEquip(action, itemId = null) {
+      try {
+        const res = await callTool("app_outfitter_and_equip", {
+          action,
+          char_id: charId,
+          item_id: itemId,
+          spend_domars: spendChk.checked,
+        });
+        if (res.character) upsertLocalCharacter(res.character);
+        setStatus("Updated equipment for " + sheet.name + ".");
+        await renderCharacters();
+      } catch (e) {
+        setStatus(e.message, true);
+      }
+    }
+
+    const equippedWeaponEls = (sheet.equipped_weapons || []).map((w) =>
+      el("div", { className: "row", style: "justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line)" },
+        el("span", {},
+          el("strong", {}, w.name),
+          " · WC " + w.weapon_class + " · " + w.damage_dice
+          + (w.shots_remaining != null ? " · Ammo " + w.shots_remaining + "/" + w.max_shots : "")
+        ),
+        el("button", {
+          type: "button",
+          className: "btn btn-sm btn-danger",
+          onClick: () => runEquip("unequip_weapon", w.id),
+        }, "Unequip")
+      )
+    );
+
+    const physMuts = (sheet.physical_mutations || []).map((mut) =>
+      el("span", { className: mut.is_defect ? "badge badge-danger" : "badge" }, mut.name + (mut.is_defect ? " (Defect)" : ""))
+    );
+    const mentMuts = (sheet.mental_mutations || []).map((mut) =>
+      el("span", { className: mut.is_defect ? "badge badge-danger" : "badge" }, mut.name + (mut.is_defect ? " (Defect)" : ""))
+    );
+
+    host.append(
+      el("div", { className: "row", style: "justify-content:space-between" },
+        el("div", { className: "row" },
+          el("button", {
+            type: "button",
+            className: "btn",
+            onClick: () => { state.selectedSheetId = ""; renderCharacters(); },
+          }, "← Roster"),
+          el("button", {
+            type: "button",
+            className: "btn",
+            onClick: () => { state.activeExplorerId = charId; updateExplorerSelect(); setStatus("Active Explorer set to " + sheet.name + "."); },
+          }, state.activeExplorerId === charId ? "Active Explorer ✓" : "Set Active Explorer")
+        ),
+        el("button", {
+          type: "button",
+          className: "btn btn-primary",
+          onClick: async () => {
+            try {
+              const args = {
+                char_id: charId,
+                current_hp: Number(hpIn.value),
+                max_hp: Number(maxHpIn.value),
+                armor_class: Number(acIn.value),
+                xp: Number(xpIn.value),
+                domars: Number(domarsIn.value),
+                gold: Number(goldIn.value),
+                notes: notesIn.value,
+                backstory: backstoryIn.value,
+              };
+              if (stageIn.value.trim() !== "") args.stage_id = Number(stageIn.value);
+              const saved = await callTool("update_character", args);
+              if (saved.character) upsertLocalCharacter(saved.character);
+              setStatus("Saved changes for " + sheet.name + ".");
+            } catch (e) {
+              setStatus(e.message, true);
+            }
+          },
+        }, "Save Sheet")
+      ),
+
+      el("section", { className: "panel stack" },
+        el("div", { className: "media-row" },
+          makeThumb("character", sheet.id, "thumb-lg"),
+          el("div", { style: "flex:1" },
+            el("h2", { style: "margin:0" }, sheet.name),
+            el("div", { className: "muted" },
+              sheet.character_type + (sheet.base_animal_species ? " · " + sheet.base_animal_species : "")
+            ),
+            el("div", { className: "stats-row" },
+              ...[
+                ["MS", a.mental_strength, "Psionics"],
+                ["IN", a.intelligence, "Art " + (m.in_artifact_mod >= 0 ? "+" : "") + (m.in_artifact_mod ?? 0)],
+                ["DX", a.dexterity, "Hit " + (m.dx_to_hit_mod >= 0 ? "+" : "") + (m.dx_to_hit_mod ?? 0)],
+                ["CH", a.charisma, "React " + (m.ch_reaction_mod >= 0 ? "+" : "") + (m.ch_reaction_mod ?? 0)],
+                ["CN", a.constitution, "Hazards"],
+                ["PS", a.physical_strength, "Dmg " + (m.ps_damage_mod >= 0 ? "+" : "") + (m.ps_damage_mod ?? 0)],
+              ].map(([k, v, sub]) =>
+                el("div", { className: "stat" }, el("span", {}, k), el("strong", {}, String(v ?? "")), el("small", {}, sub))
+              )
+            ),
+            el("div", { className: "row" },
+              el("span", { className: "badge" }, "Max Followers: " + (m.ch_max_followers ?? 4)),
+              el("span", { className: "badge" }, "Morale: " + (m.ch_morale_mod >= 0 ? "+" : "") + (m.ch_morale_mod ?? 0)),
+              m.psh_robot_recognition ? el("span", { className: "badge badge-ok" }, "PSH Robot Recognition") : null
+            )
+          )
+        ),
+        el("div", { className: "row" },
+          el("label", { className: "field" }, "HP", hpIn),
+          el("label", { className: "field" }, "Max HP", maxHpIn),
+          el("label", { className: "field" }, "AC", acIn),
+          el("label", { className: "field" }, "XP", xpIn),
+          el("label", { className: "field" }, "Domars", domarsIn),
+          el("label", { className: "field" }, "Gold", goldIn),
+          el("label", { className: "field" }, "Stage ID", stageIn)
+        ),
+        el("div", { className: "row" },
+          el("strong", { style: "font-size:0.82rem;color:var(--gold)" }, "Rest & Healing:"),
+          el("button", { type: "button", className: "btn btn-sm btn-ok", onClick: () => doHeal("rest_day") }, "Rest 1 Day (1d6)"),
+          el("button", { type: "button", className: "btn btn-sm btn-ok", onClick: () => doHeal("stim_dose") }, "Stim Dose (2d6)"),
+          el("button", { type: "button", className: "btn btn-sm btn-ok", onClick: () => doHeal("medi_kit") }, "Medi-Kit (3d6)")
+        ),
+        healNote
+      ),
+
+      el("section", { className: "panel stack" },
+        el("h3", {}, "Mutations"),
+        el("div", { className: "row" },
+          el("strong", { style: "font-size:0.8rem" }, "Physical:"),
+          physMuts.length ? physMuts : el("span", { className: "muted" }, "None")
+        ),
+        el("div", { className: "row" },
+          el("strong", { style: "font-size:0.8rem" }, "Mental:"),
+          mentMuts.length ? mentMuts : el("span", { className: "muted" }, "None")
+        )
+      ),
+
+      el("section", { className: "panel stack" },
+        el("div", { className: "row", style: "justify-content:space-between" },
+          el("h3", { style: "margin:0" }, "Gear Outfitter"),
+          el("label", { className: "inline" }, spendChk, "Spend Domars (Have " + sheet.domars + "d)")
+        ),
+        el("div", { className: "row" },
+          el("span", { className: "badge" }, "Armor: " + (sheet.equipped_armor ? sheet.equipped_armor.name + " (AC " + sheet.equipped_armor.base_ac + ")" : "Unarmored (AC 10)")),
+          sheet.equipped_armor ? el("button", { type: "button", className: "btn btn-sm btn-danger", onClick: () => runEquip("unequip_armor") }, "Unequip Armor") : null,
+          el("button", { type: "button", className: "btn btn-sm", onClick: () => runEquip("toggle_shield") },
+            sheet.equipped_shield ? "Remove Shield (-1 AC active)" : "Equip Shield (-1 AC, 50d)"
+          )
+        ),
+        el("div", { className: "row" },
+          weaponSel,
+          el("button", { type: "button", className: "btn btn-sm btn-primary", onClick: () => runEquip("equip_weapon", weaponSel.value) }, "Equip Weapon"),
+          armorSel,
+          el("button", { type: "button", className: "btn btn-sm btn-primary", onClick: () => runEquip("equip_armor", armorSel.value) }, "Equip Armor")
+        ),
+        equippedWeaponEls.length
+          ? el("div", {}, ...equippedWeaponEls)
+          : el("div", { className: "muted", style: "font-size:0.82rem" }, "No weapons equipped (Combat Arena falls back to Improvised Club 1d6).")
+      ),
+
+      el("section", { className: "panel stack" },
+        el("h3", {}, "Notes, Backstory & Antigravity AI"),
+        el("label", { className: "field" }, "Field Notes", notesIn),
+        el("label", { className: "field" }, "Backstory", backstoryIn),
+        el("div", { className: "row" },
+          el("button", {
+            type: "button",
+            className: "btn btn-primary",
+            onClick: () => askAntigravity(
+              "Write a Gamma World 1E backstory for " + sheet.name + " (id: " + charId + ") and persist it with update_character.\n\n" + (prompts.backstory_prompt || ""),
+              aiFallback,
+              "Backstory Prompt for " + sheet.name
+            ),
+          }, "Ask Antigravity: Write Backstory"),
+          el("button", {
+            type: "button",
+            className: "btn",
+            onClick: () => askAntigravity(
+              "Generate a Gamma World 1E portrait PNG for " + sheet.name + " (id: " + charId + ").\n\n" + (prompts.portrait_prompt || ""),
+              aiFallback,
+              "Portrait Prompt for " + sheet.name
+            ),
+          }, "Ask Antigravity: Generate Portrait")
+        ),
+        aiFallback
+      )
+    );
+    setStatus("Viewing " + sheet.name + ".");
+  }
+
+  function renderCharacterGenerator(host) {
+    const nameIn = el("input", { type: "text", placeholder: "Explorer name (optional)" });
+    const typeSel = el("select", {},
+      el("option", { value: "Humanoid" }, "Humanoid"),
+      el("option", { value: "Pure Strain Human" }, "Pure Strain Human"),
+      el("option", { value: "Mutated Animal" }, "Mutated Animal")
+    );
+    const speciesIn = el("input", { type: "text", placeholder: "Base animal (e.g. Gray Wolf)" });
+    const attrSel = el("select", {},
+      el("option", { value: "4d6_drop_lowest" }, "Heroic (4d6 drop lowest)"),
+      el("option", { value: "3d6" }, "Classic 1E (3d6)")
+    );
+    const mutSel = el("select", {},
+      el("option", { value: "method_1" }, "Method 1 (Random Roll)"),
+      el("option", { value: "method_2" }, "Method 2 (Player Choice)")
+    );
+    const defChk = el("input", { type: "checkbox" });
+    const out = el("div", { className: "stack" });
+
+    host.append(
+      el("section", { className: "panel stack" },
+        el("h3", {}, "Character Generator"),
+        el("div", { className: "row" },
+          el("label", { className: "field" }, "Name", nameIn),
+          el("label", { className: "field" }, "Type", typeSel),
+          el("label", { className: "field" }, "Animal Species", speciesIn),
+          el("label", { className: "field" }, "Attributes", attrSel),
+          el("label", { className: "field" }, "Mutations", mutSel),
+          el("label", { className: "inline", style: "margin-top:14px" }, defChk, "Choose Defects")
+        ),
+        el("div", { className: "row" },
+          el("button", {
+            type: "button",
+            className: "btn btn-primary",
+            onClick: async () => {
+              setStatus("Rolling 1E character…");
+              try {
+                const res = await callTool("generate_character", {
+                  name: nameIn.value.trim(),
+                  character_type: typeSel.value,
+                  base_animal_species: typeSel.value === "Mutated Animal" && speciesIn.value.trim() ? speciesIn.value.trim() : null,
+                  attribute_method: attrSel.value,
+                  mutation_method: mutSel.value,
+                  choose_defects: defChk.checked,
+                });
+                clear(out);
+                const ch = res.character || res.intermediate;
+                if (!ch) return;
+                const a = ch.attributes || {};
+                const pMuts = (ch.physical_mutations || []).map((x) => el("span", { className: x.is_defect ? "badge badge-danger" : "badge" }, x.name));
+                const mMuts = (ch.mental_mutations || []).map((x) => el("span", { className: x.is_defect ? "badge badge-danger" : "badge" }, x.name));
+                out.append(
+                  el("div", { className: "stats-row" },
+                    ...[["MS", a.mental_strength], ["IN", a.intelligence], ["DX", a.dexterity], ["CH", a.charisma], ["CN", a.constitution], ["PS", a.physical_strength]]
+                      .map(([k, v]) => el("div", { className: "stat" }, el("span", {}, k), el("strong", {}, String(v))))
+                  ),
+                  el("div", { className: "row" },
+                    el("span", { className: "badge" }, "Status: " + res.status),
+                    el("span", { className: "badge" }, "Max HP: " + ch.max_hp),
+                    el("span", { className: "badge" }, "AC: " + ch.armor_class),
+                    el("span", { className: "badge" }, "Domars: " + ch.domars)
+                  ),
+                  pMuts.length ? el("div", { className: "row" }, el("strong", {}, "Physical:"), ...pMuts) : null,
+                  mMuts.length ? el("div", { className: "row" }, el("strong", {}, "Mental:"), ...mMuts) : null
+                );
+
+                if (res.character) {
+                  out.append(
+                    el("div", { className: "row" },
+                      el("button", {
+                        type: "button",
+                        className: "btn btn-primary",
+                        onClick: async () => {
+                          try {
+                            const saved = await callTool("save_character", { character: res.character });
+                            if (saved.character) {
+                              upsertLocalCharacter(saved.character);
+                              state.activeExplorerId = saved.character.id;
+                              updateExplorerSelect();
+                            }
+                            setStatus("Saved " + (saved.character ? saved.character.name : "character") + " to roster!");
+                          } catch (err) {
+                            setStatus(err.message, true);
+                          }
+                        },
+                      }, "Save to Roster")
+                    )
+                  );
+                } else {
+                  out.append(
+                    el("p", { className: "warn-text" },
+                      "Method 2 rolled " + (res.slots ? res.slots.length : 0) + " mutation slots awaiting selection. Switch to Method 1 for instant save, or save the base rolled sheet below."
+                    ),
+                    el("button", {
+                      type: "button",
+                      className: "btn btn-primary",
+                      onClick: async () => {
+                        try {
+                          const saved = await callTool("save_character", { character: ch });
+                          if (saved.character) upsertLocalCharacter(saved.character);
+                          setStatus("Saved rolled sheet to roster!");
+                        } catch (err) {
+                          setStatus(err.message, true);
+                        }
+                      },
+                    }, "Save Base Sheet to Roster")
+                  );
+                }
+                setStatus("Character rolled.");
+              } catch (e) {
+                setStatus(e.message, true);
+              }
+            },
+          }, "Roll Character")
+        ),
+        out
+      )
+    );
+  }
+
+  // ==================== 3. ARTIFACT LAB TAB ====================
+  async function ensureArtifactData() {
+    if (!state.artifactData) {
+      setStatus("Loading Artifacts & Charts…");
+      state.artifactData = await callTool("app_get_artifact_data", {});
+      setStatus("Artifact Lab ready (" + ((state.artifactData.items || []).length) + " artifacts).");
+    }
+  }
+
+  async function renderArtifacts() {
+    clear(viewEl);
+    try {
+      await ensureArtifactData();
+    } catch (e) {
+      viewEl.append(el("p", { className: "danger-text" }, e.message));
+      return;
+    }
+    const items = state.artifactData.items || [];
+    const subBar = el("div", { className: "subtabs" },
+      el("button", {
+        type: "button",
+        className: state.artifactSubTab === "lab" ? "btn btn-primary btn-sm" : "btn btn-sm",
+        onClick: () => { state.artifactSubTab = "lab"; renderArtifacts(); },
+      }, "Examination Lab"),
+      el("button", {
+        type: "button",
+        className: state.artifactSubTab === "catalog" ? "btn btn-primary btn-sm" : "btn btn-sm",
+        onClick: () => { state.artifactSubTab = "catalog"; renderArtifacts(); },
+      }, "Catalog (" + items.length + ")")
+    );
+    const bodyHost = el("div", { className: "stack" });
+    viewEl.append(subBar, bodyHost);
+
+    if (state.artifactSubTab === "catalog") {
+      renderArtifactCatalog(bodyHost);
+    } else {
+      renderArtifactExamLab(bodyHost);
+    }
+  }
+
+  function renderArtifactExamLab(host) {
+    const ex = state.exam;
+    const explorer = getActiveExplorer();
+    const effectiveIn = explorer ? explorer.attributes.intelligence : ex.inScore;
+    const effectiveGenius = explorer ? hasGeniusMutation(explorer) : ex.hasGenius;
+    const chartsObj = (state.artifactData.charts && state.artifactData.charts.charts) || {};
+    const chart = chartsObj[ex.chartId] || {};
+    const node = (chart.nodes && chart.nodes[ex.currentNode]) || { label: ex.currentNode, shape: "", prompt: "" };
+
+    const inInput = el("input", {
+      type: "number",
+      min: "3",
+      max: "24",
+      value: String(effectiveIn),
+      disabled: Boolean(explorer),
+      style: "width:68px",
+      onChange: (ev) => { ex.inScore = Number(ev.target.value) || 10; },
+    });
+    const geniusChk = el("input", {
+      type: "checkbox",
+      checked: effectiveGenius,
+      disabled: Boolean(explorer),
+      onChange: (ev) => { ex.hasGenius = ev.target.checked; },
+    });
+    const cloakChk = el("input", {
+      type: "checkbox",
+      checked: ex.cloaked,
+      onChange: (ev) => { ex.cloaked = ev.target.checked; renderArtifacts(); },
+    });
+    const chartSel = el("select", {
+      onChange: (ev) => {
+        ex.chartId = ev.target.value;
+        ex.currentNode = "S";
+        ex.trail = ["S"];
+        ex.terminal = false;
+        ex.outcome = null;
+        ex.log = ["Switched to Examination Chart " + ex.chartId + "."];
+        renderArtifacts();
+      },
+    },
+      el("option", { value: "A" }, "Chart A (Simple)"),
+      el("option", { value: "B" }, "Chart B (Complex)"),
+      el("option", { value: "C" }, "Chart C (Advanced)")
+    );
+    chartSel.value = ex.chartId;
+
+    const mysteryFallback = el("div");
+
+    async function doStep() {
+      if (ex.terminal) return false;
+      const res = await callTool("step_artifact_examination", {
+        chart_id: ex.chartId,
+        current_node: ex.currentNode,
+        in_score: effectiveIn,
+        has_genius_capability: effectiveGenius,
+      });
+      ex.currentNode = res.next_node;
+      ex.trail.push(res.next_node);
+      ex.terminal = Boolean(res.terminal);
+      ex.outcome = res.outcome;
+      ex.log.push(res.log_entry);
+      if (res.outcome === "figured_out") {
+        ex.revealed = true;
+      }
+      return !ex.terminal;
+    }
+
+    const isRevealed = !ex.cloaked || ex.revealed || ex.outcome === "figured_out";
+    const thumbSlug = ex.item ? (isRevealed ? ex.item.id : "mystery-relic") : "mystery-relic";
+    const canEquip = Boolean(
+      explorer && ex.item && isRevealed && (ex.item.weapon_class != null || ex.item.armor_class != null)
+    );
+
+    host.append(
+      el("section", { className: "panel stack" },
+        el("div", { className: "row", style: "justify-content:space-between" },
+          el("h3", { style: "margin:0" }, "Artifact Examination Flowchart"),
+          el("button", {
+            type: "button",
+            className: "btn btn-primary",
+            onClick: async () => {
+              setStatus("Rolling 1d100 Ancient Salvage…");
+              try {
+                const res = await callTool("roll_salvage_artifact", {});
+                const salv = res.salvage || {};
+                const matched = salv.matched_item || null;
+                ex.salvage = salv;
+                ex.item = matched;
+                ex.condition = res.condition || salv.condition || null;
+                ex.mysteryPrompt = res.mystery_prompt || "";
+                ex.chartId = (matched && matched.chart) ? String(matched.chart).toUpperCase() : "A";
+                if (!["A", "B", "C"].includes(ex.chartId)) ex.chartId = "A";
+                ex.currentNode = "S";
+                ex.trail = ["S"];
+                ex.terminal = false;
+                ex.outcome = null;
+                ex.revealed = false;
+                ex.log = [
+                  "Salvaged (1d100=" + salv.roll + ") · Condition: "
+                  + (ex.condition ? ex.condition.condition + " (" + ex.condition.chance_of_functioning + "%)" : "Unknown")
+                  + " · Loaded Chart " + ex.chartId + "."
+                ];
+                renderArtifacts();
+                setStatus("Salvaged relic on Chart " + ex.chartId + "!");
+              } catch (e) {
+                setStatus(e.message, true);
+              }
+            },
+          }, "Salvage Random Ancient Gadget")
+        ),
+
+        el("div", { className: "media-row" },
+          makeThumb("item", thumbSlug, "thumb-lg"),
+          el("div", { className: "stack", style: "flex:1" },
+            ex.salvage
+              ? el("div", { className: "stack" },
+                  el("strong", {},
+                    isRevealed
+                      ? (ex.item ? ex.item.name : ex.salvage.description)
+                      : "Unidentified Ancient Relic (Chart " + ex.chartId + ")"
+                  ),
+                  el("div", { className: "row" },
+                    el("span", { className: "badge" }, "Chart " + ex.chartId),
+                    ex.condition ? el("span", { className: "badge" }, ex.condition.condition + " (" + ex.condition.chance_of_functioning + "%)") : null,
+                    isRevealed && ex.item && ex.item.weapon_class != null ? el("span", { className: "badge" }, "WC " + ex.item.weapon_class) : null,
+                    isRevealed && ex.item && ex.item.armor_class != null ? el("span", { className: "badge" }, "AC " + ex.item.armor_class) : null,
+                    isRevealed && ex.item && ex.item.damage ? el("span", { className: "badge" }, "Dmg: " + ex.item.damage) : null
+                  ),
+                  isRevealed
+                    ? el("p", { className: "muted", style: "margin:0" }, (ex.item && ex.item.description) || ex.salvage.description || "")
+                    : el("p", { className: "muted", style: "margin:0" }, "Cloaked Mystery Mode active. Figure out the relic on the chart or click Reveal Relic."),
+                  el("div", { className: "row" },
+                    !isRevealed ? el("button", { type: "button", className: "btn btn-sm", onClick: () => { ex.revealed = true; renderArtifacts(); } }, "Reveal Relic") : null,
+                    ex.mysteryPrompt ? el("button", {
+                      type: "button",
+                      className: "btn btn-sm",
+                      onClick: () => askAntigravity(ex.mysteryPrompt, mysteryFallback, "2471 Mystery Artifact Prompt"),
+                    }, "Ask Antigravity: 2471 Mystery Description") : null,
+                    canEquip ? el("button", {
+                      type: "button",
+                      className: "btn btn-sm btn-ok",
+                      onClick: async () => {
+                        try {
+                          const act = ex.item.weapon_class != null ? "equip_weapon" : "equip_armor";
+                          const eq = await callTool("app_outfitter_and_equip", {
+                            action: act,
+                            char_id: explorer.id,
+                            item_id: ex.item.id,
+                            spend_domars: false,
+                          });
+                          if (eq.character) upsertLocalCharacter(eq.character);
+                          setStatus("Equipped " + ex.item.name + " on " + explorer.name + "!");
+                        } catch (err) {
+                          setStatus(err.message, true);
+                        }
+                      },
+                    }, "Equip on " + explorer.name) : null
+                  )
+                )
+              : el("p", { className: "muted", style: "margin:0" }, "Click 'Salvage Random Ancient Gadget' or pick a Chart below to run the Examination Flowchart.")
+          )
+        ),
+
+        el("div", { className: "row" },
+          el("label", { className: "field" }, "Chart", chartSel),
+          el("label", { className: "field" }, explorer ? "IN (Synced: " + explorer.name + ")" : "Intelligence (IN)", inInput),
+          el("label", { className: "inline", style: "margin-top:14px" }, geniusChk, "Genius Capability (-1)"),
+          el("label", { className: "inline", style: "margin-top:14px" }, cloakChk, "Cloaked Mystery Mode")
+        ),
+
+        el("div", { className: "card-static stack" },
+          el("div", { className: "row", style: "justify-content:space-between" },
+            el("strong", {}, "Current Node: " + node.label + (node.shape ? " (" + node.shape + ")" : "")),
+            el("span", { className: ex.outcome === "figured_out" ? "badge badge-ok" : (ex.terminal ? "badge badge-danger" : "badge") },
+              ex.terminal ? ("Terminal: " + (ex.outcome || "done")) : ("Trail: " + ex.trail.join(" → "))
+            )
+          ),
+          el("div", { className: "muted" }, node.prompt || ""),
+          el("div", { className: "row" },
+            el("button", {
+              type: "button",
+              className: "btn btn-primary",
+              disabled: ex.terminal,
+              onClick: async () => {
+                try {
+                  await doStep();
+                  renderArtifacts();
+                  setStatus("Stepped to " + ex.currentNode + ".");
+                } catch (e) {
+                  setStatus(e.message, true);
+                }
+              },
+            }, "Roll 1d10 Step"),
+            el("button", {
+              type: "button",
+              className: "btn",
+              disabled: ex.terminal,
+              onClick: async () => {
+                try {
+                  let guard = 0;
+                  while (!ex.terminal && guard < 12) {
+                    const cont = await doStep();
+                    guard++;
+                    if (!cont) break;
+                  }
+                  renderArtifacts();
+                  setStatus("Finished examination: " + (ex.outcome || ex.currentNode) + ".");
+                } catch (e) {
+                  setStatus(e.message, true);
+                }
+              },
+            }, "Roll Until Result"),
+            el("button", {
+              type: "button",
+              className: "btn",
+              onClick: () => {
+                ex.currentNode = "S";
+                ex.trail = ["S"];
+                ex.terminal = false;
+                ex.outcome = null;
+                ex.log = ["Reset Chart " + ex.chartId + " to Start."];
+                renderArtifacts();
+              },
+            }, "Reset Chart")
+          )
+        ),
+
+        mysteryFallback,
+        ex.log.length ? el("div", { className: "log-box" }, ...ex.log.map((line) => el("div", { className: "log-line" }, line))) : null
+      )
+    );
+  }
+
+  function renderArtifactCatalog(host) {
+    const items = state.artifactData.items || [];
+    const cats = state.artifactData.categories || [];
+    const common = state.artifactData.common_items || [];
+
+    const qIn = el("input", {
+      type: "search",
+      placeholder: "Search artifacts…",
+      value: state.artifactSearch,
+      style: "flex:1;min-width:180px",
+    });
+    const catSel = el("select", {},
+      el("option", { value: "" }, "All Categories"),
+      ...cats.map((c) => el("option", { value: c.id }, c.label + " (" + c.count + ")"))
+    );
+    catSel.value = state.artifactCat;
+
+    const listHost = el("div", { className: "grid" });
+    function draw() {
+      clear(listHost);
+      const q = state.artifactSearch.trim().toLowerCase();
+      const filtered = items.filter((it) => {
+        if (state.artifactCat && it.category !== state.artifactCat) return false;
+        if (!q) return true;
+        return (it.name || "").toLowerCase().includes(q)
+          || (it.description || "").toLowerCase().includes(q)
+          || (it.category || "").toLowerCase().includes(q);
+      });
+      const availIcons = new Set(state.artifactData.available_item_icons || []);
+      for (const it of filtered) {
+        const hasIcon = availIcons.size === 0 || availIcons.has(it.id);
+        listHost.append(
+          el("div", { className: "card-static stack" },
+            el("div", { className: "media-row" },
+              hasIcon ? makeThumb("item", it.id, "thumb-sm") : null,
+              el("div", { className: "row", style: "justify-content:space-between;flex:1" },
+                el("strong", {}, it.name),
+                el("span", { className: "badge" }, "Chart " + (it.chart || "?"))
+              )
+            ),
+            el("div", { className: "row" },
+              it.weapon_class != null ? el("span", { className: "badge" }, "WC " + it.weapon_class) : null,
+              it.armor_class != null ? el("span", { className: "badge" }, "AC " + it.armor_class) : null,
+              it.damage ? el("span", { className: "badge" }, "Dmg " + it.damage) : null,
+              it.power_source ? el("span", { className: "badge" }, it.power_source) : null
+            ),
+            el("div", { className: "muted", style: "font-size:0.78rem" }, it.description || it.weight_or_notes || "")
+          )
+        );
+      }
+    }
+    qIn.addEventListener("input", () => { state.artifactSearch = qIn.value; draw(); });
+    catSel.addEventListener("change", () => { state.artifactCat = catSel.value; draw(); });
+    draw();
+
+    host.append(
+      el("div", { className: "row" }, qIn, catSel),
+      listHost,
+      el("section", { className: "panel" },
+        el("h3", {}, "Common Trade Values (5 Domars = 1 Gold)"),
+        el("div", { className: "table-wrap" },
+          el("table", {},
+            el("thead", {}, el("tr", {}, el("th", {}, "Item"), el("th", {}, "Domars"), el("th", {}, "Gold"))),
+            el("tbody", {},
+              ...common.map((row) =>
+                el("tr", {},
+                  el("td", {}, row.item || ""),
+                  el("td", {}, String(row.domars ?? "")),
+                  el("td", {}, String(row.gold ?? ""))
+                )
+              )
+            )
+          )
+        )
+      )
+    );
+  }
+
+  // ==================== 4. WORKSHOP TAB ====================
+  async function ensureWorkshopData() {
+    if (!state.workshopData) {
+      setStatus("Loading Workshop datasets…");
+      state.workshopData = await callTool("app_get_workshop_data", {});
+      setStatus("Workshop ready.");
+    }
+  }
+
+  async function renderWorkshop() {
+    clear(viewEl);
+    try {
+      await ensureWorkshopData();
+    } catch (e) {
+      viewEl.append(el("p", { className: "danger-text" }, e.message));
+      return;
+    }
+    const pmCount = (state.workshopData.plant_mutations || []).length;
+    const subBar = el("div", { className: "subtabs" },
+      el("button", {
+        type: "button",
+        className: state.workshopSubTab === "mutant" ? "btn btn-primary btn-sm" : "btn btn-sm",
+        onClick: () => { state.workshopSubTab = "mutant"; renderWorkshop(); },
+      }, "Mutant Lab"),
+      el("button", {
+        type: "button",
+        className: state.workshopSubTab === "robot" ? "btn btn-primary btn-sm" : "btn btn-sm",
+        onClick: () => { state.workshopSubTab = "robot"; renderWorkshop(); },
+      }, "Robot Workshop"),
+      el("button", {
+        type: "button",
+        className: state.workshopSubTab === "plants" ? "btn btn-primary btn-sm" : "btn btn-sm",
+        onClick: () => { state.workshopSubTab = "plants"; renderWorkshop(); },
+      }, "Plant Mutations (" + pmCount + ")")
+    );
+    const bodyHost = el("div", { className: "stack" });
+    viewEl.append(subBar, bodyHost);
+
+    if (state.workshopSubTab === "robot") renderRobotWorkshop(bodyHost);
+    else if (state.workshopSubTab === "plants") renderPlantMutations(bodyHost);
+    else renderMutantLab(bodyHost);
+  }
+
+  function renderMutantLab(host) {
+    const typeSel = el("select", {},
+      el("option", { value: "plant" }, "Sentient / Mutant Plant"),
+      el("option", { value: "animal" }, "Mutant Animal"),
+      el("option", { value: "humanoid" }, "Mutant Humanoid")
+    );
+    const genSel = el("select", {},
+      el("option", { value: "" }, "Random (1d10)"),
+      ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((g) => el("option", { value: String(g) }, g + " Generation" + (g > 1 ? "s" : "")))
+    );
+    const spIn = el("input", { type: "text", placeholder: "Base species (optional)" });
+    const outHost = el("div", { className: "stack" });
+    const promptHost = el("div");
+
+    function drawMutant() {
+      clear(outHost);
+      clear(promptHost);
+      const m = state.mutantResult;
+      if (!m) return;
+      const st = m.stats || {};
+      const allMuts = [
+        ...(m.plant_mutations || []).map((x) => ({ ...x, tag: "Plant" })),
+        ...(m.physical_mutations || []).map((x) => ({ ...x, tag: "Physical" })),
+        ...(m.mental_mutations || []).map((x) => ({ ...x, tag: "Mental" })),
+      ];
+      outHost.append(
+        el("section", { className: "panel stack" },
+          el("div", { className: "row", style: "justify-content:space-between" },
+            el("h3", { style: "margin:0" }, m.name + " (" + m.generations + " Gen)"),
+            el("span", { className: m.sentient ? "badge badge-ok" : "badge" }, m.sentient ? "Sentient" : "Non-Sentient")
+          ),
+          el("div", { className: "row" },
+            el("span", { className: "badge" }, "HD " + st.hit_dice),
+            el("span", { className: "badge" }, "HP " + st.hit_points),
+            el("span", { className: "badge" }, "AC " + st.armor_class),
+            el("span", { className: "badge" }, "MS " + st.mental_strength),
+            el("span", { className: "badge" }, "IN " + st.intelligence),
+            el("span", { className: "badge" }, "MV " + st.movement)
+          ),
+          el("div", { className: m.viability_note && m.viability_note.includes("Warning") ? "warn-text" : "muted" }, m.viability_note || ""),
+          el("div", { className: "row" },
+            ...allMuts.map((mut) =>
+              el("span", { className: mut.is_defect ? "badge badge-danger" : "badge" },
+                "[" + mut.tag + "] " + mut.name + (mut.resolved_table_summary ? " (" + mut.resolved_table_summary + ")" : "")
+              )
+            )
+          ),
+          el("div", { className: "row" },
+            el("button", {
+              type: "button",
+              className: "btn btn-primary btn-sm",
+              onClick: () => askAntigravity(m.portrait_prompt || "", promptHost, "Mutant Portrait Prompt"),
+            }, "Ask Antigravity: Generate Mutant Portrait")
+          ),
+          promptHost,
+          el("div", { className: "log-box" }, ...(m.generation_log || []).map((l) => el("div", { className: "log-line" }, l)))
+        )
+      );
+    }
+
+    drawMutant();
+    host.append(
+      el("section", { className: "panel stack" },
+        el("h3", {}, "1–10 Generation Mutant Creature & Sentient Plant Lab"),
+        el("div", { className: "row" },
+          el("label", { className: "field" }, "Base Type", typeSel),
+          el("label", { className: "field" }, "Generations", genSel),
+          el("label", { className: "field" }, "Base Species", spIn),
+          el("button", {
+            type: "button",
+            className: "btn btn-primary",
+            style: "margin-top:14px",
+            onClick: async () => {
+              setStatus("Generating mutant specimen…");
+              try {
+                state.mutantResult = await callTool("generate_mutant_creature", {
+                  base_type: typeSel.value,
+                  generations: genSel.value ? Number(genSel.value) : null,
+                  base_species: spIn.value.trim() || null,
+                });
+                drawMutant();
+                setStatus("Generated " + state.mutantResult.name + "!");
+              } catch (e) {
+                setStatus(e.message, true);
+              }
+            },
+          }, "Generate Mutant")
+        )
+      ),
+      outHost
+    );
+  }
+
+  function renderRobotWorkshop(host) {
+    const robotsData = state.workshopData.robots || {};
+    const checklist = robotsData.design_checklist || {};
+    const powerOpts = [
+      ...((checklist.power_sources && checklist.power_sources.primary) || []),
+      ...((checklist.power_sources && checklist.power_sources.auxiliary) || []),
+    ];
+    const sensorOpts = checklist.sensors || [];
+    const controlOpts = checklist.control || [];
+    const constructOpts = checklist.construction || [];
+    const archetypes = robotsData.archetypes || [];
+
+    const nameIn = el("input", { type: "text", value: "Sentinel Mk-IV", placeholder: "Unit designation" });
+    const powerSel = el("select", {}, ...powerOpts.map((p) => el("option", { value: p.code }, p.code + ": " + p.name)));
+    const ctrlSel = el("select", {}, ...controlOpts.map((c) => el("option", { value: c.code }, c.code + ": " + c.name)));
+    const kphIn = el("input", { type: "number", value: "25", min: "0", max: "500", style: "width:80px" });
+    const mTurnBadge = el("span", { className: "badge" }, "70.0 m/turn (KPH × 2.8)");
+    kphIn.addEventListener("input", () => {
+      const val = Number(kphIn.value) || 0;
+      mTurnBadge.textContent = (val * 2.8).toFixed(1) + " m/turn (KPH × 2.8)";
+    });
+    const stageSel = el("select", {},
+      ...[1, 2, 3, 4, 5].map((s) => el("option", { value: String(s) }, "Stage " + s))
+    );
+    const weaponsIn = el("input", { type: "text", placeholder: "Blaster, Stun Ray (comma-separated)", style: "min-width:220px" });
+
+    const sensorChecks = sensorOpts.map((s, idx) => {
+      const cb = el("input", { type: "checkbox", checked: idx === 0, value: s.code });
+      return { cb, el: el("label", { className: "inline" }, cb, s.code + ": " + s.name) };
+    });
+    const constructChecks = constructOpts.map((c, idx) => {
+      const cb = el("input", { type: "checkbox", checked: idx === 0, value: c.code });
+      return { cb, el: el("label", { className: "inline" }, cb, c.code + ": " + c.name) };
+    });
+
+    const outHost = el("div");
+    const robotPromptHost = el("div");
+    function drawCustomRobot() {
+      clear(outHost);
+      clear(robotPromptHost);
+      const r = state.customRobotResult;
+      if (!r) return;
+      const st = r.stats || {};
+      outHost.append(
+        el("section", { className: "panel stack" },
+          el("div", { className: "row", style: "justify-content:space-between" },
+            el("h3", { style: "margin:0" }, r.name + " · " + r.classification),
+            el("span", { className: "badge" }, "Stage " + (r.security_clearance ? r.security_clearance.roman : ""))
+          ),
+          el("div", { className: "row" },
+            el("span", { className: "badge" }, "AC " + st.armor_class),
+            el("span", { className: "badge" }, "HP " + st.hit_points + " (" + st.hit_dice + "d6)"),
+            el("span", { className: "badge" }, "MV " + (r.movement ? r.movement.meters_per_turn + " m/turn" : "")),
+            st.energy_screen_hp ? el("span", { className: "badge badge-ok" }, "Energy Screen " + st.energy_screen_hp + " HP") : null
+          ),
+          el("div", { className: "muted", style: "font-size:0.8rem" }, st.degradation_rule || ""),
+          el("div", { className: "row" },
+            el("button", {
+              type: "button",
+              className: "btn btn-sm btn-primary",
+              onClick: () => askAntigravity(r.portrait_prompt || "", robotPromptHost, "Robot Portrait Prompt"),
+            }, "Ask Antigravity: Generate Robot Portrait")
+          ),
+          robotPromptHost
+        )
+      );
+    }
+    drawCustomRobot();
+
+    const archQ = el("input", { type: "search", placeholder: "Filter 18 robot archetypes…", value: state.robotQuery });
+    const archGrid = el("div", { className: "grid" });
+    function drawArchetypes() {
+      clear(archGrid);
+      const q = state.robotQuery.trim().toLowerCase();
+      for (const a of archetypes) {
+        if (q && !(a.name || "").toLowerCase().includes(q) && !(a.role || "").toLowerCase().includes(q)) continue;
+        archGrid.append(
+          el("div", { className: "card-static stack" },
+            el("strong", {}, a.name),
+            el("div", { className: "row" },
+              a.armor_class != null ? el("span", { className: "badge" }, "AC " + a.armor_class) : null,
+              a.hit_points ? el("span", { className: "badge" }, "HP " + a.hit_points) : null,
+              a.movement ? el("span", { className: "badge" }, "MV " + a.movement) : null
+            ),
+            el("div", { className: "muted", style: "font-size:0.78rem" }, a.role || a.description || "")
+          )
+        );
+      }
+    }
+    archQ.addEventListener("input", () => { state.robotQuery = archQ.value; drawArchetypes(); });
+    drawArchetypes();
+
+    host.append(
+      el("section", { className: "panel stack" },
+        el("h3", {}, "Custom Robot Designer"),
+        el("div", { className: "row" },
+          el("label", { className: "field" }, "Name", nameIn),
+          el("label", { className: "field" }, "Power Source", powerSel),
+          el("label", { className: "field" }, "Control Mode", ctrlSel),
+          el("label", { className: "field" }, "Speed (KPH)", kphIn),
+          mTurnBadge,
+          el("label", { className: "field" }, "Security Stage", stageSel)
+        ),
+        el("label", { className: "field" }, "Weapons (optional)", weaponsIn),
+        el("div", {}, el("strong", { style: "font-size:0.8rem;color:var(--gold)" }, "Sensors"), el("div", { className: "checkbox-grid" }, ...sensorChecks.map((x) => x.el))),
+        el("div", {}, el("strong", { style: "font-size:0.8rem;color:var(--gold)" }, "Construction"), el("div", { className: "checkbox-grid" }, ...constructChecks.map((x) => x.el))),
+        el("div", { className: "row" },
+          el("button", {
+            type: "button",
+            className: "btn btn-primary",
+            onClick: async () => {
+              const sensors = sensorChecks.filter((x) => x.cb.checked).map((x) => x.cb.value);
+              const construction = constructChecks.filter((x) => x.cb.checked).map((x) => x.cb.value);
+              const weapons = weaponsIn.value.split(",").map((s) => s.trim()).filter(Boolean);
+              try {
+                state.customRobotResult = await callTool("app_build_custom_robot", {
+                  name: nameIn.value.trim() || "Custom Unit",
+                  power_source: powerSel.value,
+                  sensors,
+                  control_mode: ctrlSel.value,
+                  construction,
+                  movement_kph: Number(kphIn.value) || 0,
+                  weapons,
+                  security_stage: Number(stageSel.value) || 1,
+                });
+                drawCustomRobot();
+                setStatus("Built " + state.customRobotResult.name + "!");
+              } catch (e) {
+                setStatus(e.message, true);
+              }
+            },
+          }, "Build Custom Robot")
+        )
+      ),
+      outHost,
+      el("section", { className: "panel stack" },
+        el("div", { className: "row", style: "justify-content:space-between" },
+          el("h3", { style: "margin:0" }, "18 Canonical Robot Archetypes"),
+          archQ
+        ),
+        archGrid
+      )
+    );
+  }
+
+  function renderPlantMutations(host) {
+    const all = state.workshopData.plant_mutations || [];
+    const qIn = el("input", { type: "search", placeholder: "Search 44 plant mutations…", value: state.plantQuery });
+    const listHost = el("div", { className: "grid" });
+    function draw() {
+      clear(listHost);
+      const q = state.plantQuery.trim().toLowerCase();
+      for (const m of all) {
+        if (q && !(m.name || "").toLowerCase().includes(q) && !(m.description || "").toLowerCase().includes(q)) continue;
+        listHost.append(
+          el("div", { className: "card-static stack" },
+            el("div", { className: "row", style: "justify-content:space-between" },
+              el("strong", {}, (m.number != null ? "#" + m.number + " " : "") + m.name),
+              el("span", { className: m.is_defect ? "badge badge-danger" : "badge" }, m.percentage || (m.is_defect ? "Defect" : "Plant"))
+            ),
+            el("div", { className: "muted", style: "font-size:0.78rem" }, m.description || "")
+          )
+        );
+      }
+    }
+    qIn.addEventListener("input", () => { state.plantQuery = qIn.value; draw(); });
+    draw();
+    host.append(qIn, listHost);
+  }
+
+  // ==================== 5. REFEREE TAB ====================
+  async function ensureRefereeData() {
+    if (!state.refData) {
+      setStatus("Loading Referee reference tables…");
+      state.refData = await callTool("app_get_referee_reference", {});
+      setStatus("Referee Workbench ready.");
+    }
+  }
+
+  async function renderReferee() {
+    clear(viewEl);
+    try {
+      await ensureRefereeData();
+    } catch (e) {
+      viewEl.append(el("p", { className: "danger-text" }, e.message));
+      return;
+    }
+    const alCount = (state.refData.alliances || []).length;
+    const subBar = el("div", { className: "subtabs" },
+      el("button", {
+        type: "button",
+        className: state.refereeSubTab === "encounters" ? "btn btn-primary btn-sm" : "btn btn-sm",
+        onClick: () => { state.refereeSubTab = "encounters"; renderReferee(); },
+      }, "Encounters & Reactions"),
+      el("button", {
+        type: "button",
+        className: state.refereeSubTab === "matrices" ? "btn btn-primary btn-sm" : "btn btn-sm",
+        onClick: () => { state.refereeSubTab = "matrices"; renderReferee(); },
+      }, "Combat & Hazards"),
+      el("button", {
+        type: "button",
+        className: state.refereeSubTab === "alliances" ? "btn btn-primary btn-sm" : "btn btn-sm",
+        onClick: () => { state.refereeSubTab = "alliances"; renderReferee(); },
+      }, "Alliances (" + alCount + ")")
+    );
+    const bodyHost = el("div", { className: "stack" });
+    viewEl.append(subBar, bodyHost);
+
+    if (state.refereeSubTab === "matrices") renderRefereeMatrices(bodyHost);
+    else if (state.refereeSubTab === "alliances") renderRefereeAlliances(bodyHost);
+    else renderRefereeEncounters(bodyHost);
+  }
+
+  function renderRefereeEncounters(host) {
+    const explorer = getActiveExplorer();
+    const terrains = state.refData.terrains || [];
+    const charTypes = state.refData.character_types || ["PSH", "Humanoid", "Mutated Animal"];
+
+    const encOut = el("div");
+    function drawEnc() {
+      clear(encOut);
+      const r = state.refEncounter;
+      if (!r) return;
+      const cr = r.creature;
+      const er = r.encounter_roll;
+      encOut.append(
+        el("div", { className: "card-static media-row" },
+          cr ? makeThumb("creature", cr.slug, "thumb") : null,
+          el("div", { className: "stack", style: "flex:1" },
+            el("div", { className: "row" },
+              el("strong", {}, r.name),
+              el("span", { className: "badge" }, r.terrain_label + " · 1d20=" + r.roll),
+              el("span", { className: "badge" }, r.encounter_type)
+            ),
+            er ? el("div", { className: "muted" }, er.count + " appearing · Total HP " + er.total_hp) : null,
+            r.note ? el("div", { className: "muted", style: "font-size:0.8rem" }, r.note) : null,
+            r.alliance ? el("div", { className: "muted", style: "font-size:0.8rem" }, r.alliance.summary || "") : null,
+            cr ? el("div", { className: "row" },
+              el("button", {
+                type: "button",
+                className: "btn btn-sm btn-danger",
+                onClick: () => launchCombatWithCreature(cr.slug),
+              }, "Fight in Combat Arena")
+            ) : null
+          )
+        )
+      );
+    }
+    drawEnc();
+
+    const chIn = el("input", {
+      type: "number",
+      min: "3",
+      max: "18",
+      value: String(explorer ? explorer.attributes.charisma : 10),
+      disabled: Boolean(explorer),
+      style: "width:66px",
+    });
+    const pcSel = el("select", { disabled: Boolean(explorer) }, ...charTypes.map((t) => el("option", { value: t }, t)));
+    pcSel.value = explorer ? normalizeReactionType(explorer.character_type) : "PSH";
+    const npcSel = el("select", {}, ...charTypes.map((t) => el("option", { value: t }, t)));
+    const offerIn = el("input", { type: "number", min: "-5", max: "5", value: "0", style: "width:64px" });
+    const reactOut = el("div");
+    function drawReact() {
+      clear(reactOut);
+      const r = state.refReaction;
+      if (!r) return;
+      reactOut.append(
+        el("div", { className: "card-static" },
+          el("strong", {}, r.reaction),
+          el("div", { className: "muted", style: "font-size:0.8rem" },
+            "2d6 [" + (r.rolls || []).join("+") + "] = " + r.raw_roll
+            + " (CH " + (r.charisma_modifier >= 0 ? "+" : "") + r.charisma_modifier
+            + ", Inter-Type " + (r.inter_type_modifier >= 0 ? "+" : "") + r.inter_type_modifier
+            + ", Offer " + (r.offer_modifier >= 0 ? "+" : "") + r.offer_modifier
+            + ") -> " + r.clamped_roll
+          )
+        )
+      );
+    }
+    drawReact();
+
+    host.append(
+      el("section", { className: "panel stack" },
+        el("h3", {}, "7-Terrain Wilderness Encounter Runner"),
+        el("div", { className: "row" },
+          ...terrains.map((t) =>
+            el("button", {
+              type: "button",
+              className: "btn",
+              onClick: async () => {
+                try {
+                  state.refEncounter = await callTool("roll_wilderness_encounter", { terrain: t.id });
+                  drawEnc();
+                  setStatus("Rolled " + state.refEncounter.name + " in " + t.label + ".");
+                } catch (e) {
+                  setStatus(e.message, true);
+                }
+              },
+            }, t.label)
+          )
+        ),
+        encOut
+      ),
+      el("section", { className: "panel stack" },
+        el("h3", {}, "Reaction Roll" + (explorer ? " (Synced: " + explorer.name + ")" : "")),
+        el("div", { className: "row" },
+          el("label", { className: "field" }, "Charisma", chIn),
+          el("label", { className: "field" }, "PC Type", pcSel),
+          el("label", { className: "field" }, "NPC Type", npcSel),
+          el("label", { className: "field" }, "Offer Mod", offerIn),
+          el("button", {
+            type: "button",
+            className: "btn btn-primary",
+            style: "margin-top:14px",
+            onClick: async () => {
+              try {
+                state.refReaction = await callTool("app_resolve_reaction", {
+                  charisma: Number(chIn.value),
+                  pc_type: pcSel.value,
+                  npc_type: npcSel.value,
+                  offer_modifier: Number(offerIn.value) || 0,
+                });
+                drawReact();
+                setStatus("Reaction: " + state.refReaction.reaction);
+              } catch (e) {
+                setStatus(e.message, true);
+              }
+            },
+          }, "Roll 2d6 Reaction")
+        ),
+        reactOut
+      )
+    );
+  }
+
+  function renderRefereeMatrices(host) {
+    const explorer = getActiveExplorer();
+    const wcList = state.refData.weapon_classes || [];
+    const hdBrackets = state.refData.hit_dice_brackets || ["1", "2-3", "4-5", "6-8", "9-10", "11-14", "15+"];
+
+    // Physical I / II
+    const modeSel = el("select", {},
+      el("option", { value: "matrix1" }, "Matrix I (Armed WC)"),
+      el("option", { value: "matrix2" }, "Matrix II (Unarmed HD)")
+    );
+    const wcSel = el("select", { style: "max-width:210px" },
+      ...wcList.map((w) => el("option", { value: String(w.class) }, "WC " + w.class + " · " + String(w.description || "").slice(0, 34)))
+    );
+    const hdSel = el("select", {}, ...hdBrackets.map((b) => el("option", { value: b }, "HD " + b)));
+    const acIn = el("input", { type: "number", min: "1", max: "10", value: "6", style: "width:60px" });
+    const dxIn = el("input", { type: "number", min: "1", max: "30", value: String(explorer ? explorer.attributes.dexterity : 10), style: "width:60px" });
+    const fatIn = el("input", { type: "number", min: "0", max: "15", value: "0", style: "width:60px" });
+    const physOut = el("div");
+
+    function drawPhys() {
+      clear(physOut);
+      const r = state.refPhysResult;
+      if (!r) return;
+      physOut.append(
+        el("div", { className: "card-static" },
+          el("strong", { className: r.hit ? "ok-text" : "danger-text" }, r.hit ? "HIT!" : "MISS"),
+          " · Rolled " + (r.raw_roll ?? "-") + (r.dx_modifier ? " (" + (r.dx_modifier > 0 ? "+" : "") + r.dx_modifier + " DX = " + r.modified_roll + ")" : "")
+          + " vs Needed " + (r.needed_roll ?? "-") + "+ · " + (r.note || "")
+        )
+      );
+    }
+    drawPhys();
+
+    // Mental
+    const atkMsIn = el("input", { type: "number", min: "3", max: "18", value: String(explorer ? explorer.attributes.mental_strength : 12), style: "width:64px" });
+    const defMsIn = el("input", { type: "number", min: "3", max: "18", value: "10", style: "width:64px" });
+    const mentOut = el("div");
+    function drawMent() {
+      clear(mentOut);
+      const r = state.refMentalResult;
+      if (!r) return;
+      mentOut.append(
+        el("div", { className: "card-static" },
+          el("strong", { className: r.hit ? "ok-text" : "danger-text" }, r.hit ? "MENTAL HIT" : "RESISTED"),
+          " · " + (r.note || "")
+        )
+      );
+    }
+    drawMent();
+
+    // Poison / Radiation
+    const hazTypeSel = el("select", {},
+      el("option", { value: "radiation" }, "Radiation Matrix"),
+      el("option", { value: "poison" }, "Poison Matrix")
+    );
+    const intIn = el("input", { type: "number", min: "3", max: "18", value: "10", style: "width:64px" });
+    const cnIn = el("input", {
+      type: "number",
+      min: "3",
+      max: "18",
+      value: String(explorer ? explorer.attributes.constitution : 10),
+      disabled: Boolean(explorer),
+      style: "width:64px",
+    });
+    const hazOut = el("div");
+    function drawHaz() {
+      clear(hazOut);
+      const r = state.refHazardResult;
+      if (!r) return;
+      const acts = el("div", { className: "row", style: "margin-top:6px" });
+      if (explorer && r.damage_total > 0) {
+        acts.append(
+          el("button", {
+            type: "button",
+            className: "btn btn-sm btn-danger",
+            onClick: async () => {
+              try {
+                const newHp = explorer.current_hp - r.damage_total;
+                const saved = await callTool("update_character", { char_id: explorer.id, current_hp: newHp });
+                if (saved.character) upsertLocalCharacter(saved.character);
+                setStatus("Applied " + r.damage_total + " damage to " + explorer.name + " (HP now " + newHp + ").");
+              } catch (e) {
+                setStatus(e.message, true);
+              }
+            },
+          }, "Apply -" + r.damage_total + " HP to " + explorer.name)
+        );
+      }
+      if (explorer && r.rolled_mutation) {
+        acts.append(
+          el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ok",
+            onClick: async () => {
+              try {
+                const full = await callTool("app_get_character", { char_id: explorer.id });
+                const prevNotes = (full.character && full.character.notes) || "";
+                const entry = "Radiation Mutation (" + r.rolled_mutation.category + "): " + r.rolled_mutation.name;
+                const saved = await callTool("update_character", {
+                  char_id: explorer.id,
+                  notes: prevNotes ? prevNotes + "\n" + entry : entry,
+                });
+                if (saved.character) upsertLocalCharacter(saved.character);
+                setStatus("Logged " + r.rolled_mutation.name + " to " + explorer.name + "'s notes!");
+              } catch (e) {
+                setStatus(e.message, true);
+              }
+            },
+          }, "Log Mutation to " + explorer.name)
+        );
+      }
+      hazOut.append(
+        el("div", { className: "card-static stack" },
+          el("div", {},
+            el("strong", { className: r.is_death ? "danger-text" : "" }, r.label || r.outcome),
+            " · " + (r.note || "")
+          ),
+          r.rolled_mutation
+            ? el("div", {},
+                el("span", { className: r.rolled_mutation.is_defect ? "badge badge-danger" : "badge badge-ok" },
+                  "Rolled Mutation: " + r.rolled_mutation.name + " (" + r.rolled_mutation.category + ")"
+                ),
+                el("div", { className: "muted", style: "font-size:0.78rem;margin-top:3px" }, r.rolled_mutation.description || "")
+              )
+            : null,
+          acts.childNodes.length ? acts : null
+        )
+      );
+    }
+    drawHaz();
+
+    host.append(
+      el("div", { className: "grid-2" },
+        el("section", { className: "panel stack" },
+          el("h3", {}, "Physical Attack Matrix I & II"),
+          el("div", { className: "row" },
+            el("label", { className: "field" }, "Matrix", modeSel),
+            el("label", { className: "field" }, "Weapon Class (M1)", wcSel),
+            el("label", { className: "field" }, "Hit Dice (M2)", hdSel)
+          ),
+          el("div", { className: "row" },
+            el("label", { className: "field" }, "Target AC", acIn),
+            el("label", { className: "field" }, "DX (M1)", dxIn),
+            el("label", { className: "field" }, "Fatigue", fatIn),
+            el("button", {
+              type: "button",
+              className: "btn btn-primary",
+              style: "margin-top:14px",
+              onClick: async () => {
+                try {
+                  state.refPhysResult = await callTool("app_resolve_physical_combat", {
+                    mode: modeSel.value,
+                    target_ac: Number(acIn.value),
+                    weapon_class: modeSel.value === "matrix1" ? Number(wcSel.value) : null,
+                    attacker_hd: modeSel.value === "matrix2" ? hdSel.value : null,
+                    dx_score: Number(dxIn.value),
+                    fatigue_penalty: Number(fatIn.value) || 0,
+                  });
+                  drawPhys();
+                } catch (e) {
+                  setStatus(e.message, true);
+                }
+              },
+            }, "Roll Attack")
+          ),
+          physOut
+        ),
+        el("section", { className: "panel stack" },
+          el("h3", {}, "Mental Attack Matrix"),
+          el("div", { className: "row" },
+            el("label", { className: "field" }, "Attacker MS", atkMsIn),
+            el("label", { className: "field" }, "Defender MS", defMsIn),
+            el("button", {
+              type: "button",
+              className: "btn btn-primary",
+              style: "margin-top:14px",
+              onClick: async () => {
+                try {
+                  state.refMentalResult = await callTool("app_resolve_mental_combat", {
+                    attacker_ms: Number(atkMsIn.value),
+                    defender_ms: Number(defMsIn.value),
+                  });
+                  drawMent();
+                } catch (e) {
+                  setStatus(e.message, true);
+                }
+              },
+            }, "Roll Mental")
+          ),
+          mentOut
+        )
+      ),
+      el("section", { className: "panel stack" },
+        el("h3", {}, "Poison & Radiation Matrices" + (explorer ? " (CN Synced: " + explorer.name + ")" : "")),
+        el("div", { className: "row" },
+          el("label", { className: "field" }, "Hazard", hazTypeSel),
+          el("label", { className: "field" }, "Intensity (3-18)", intIn),
+          el("label", { className: "field" }, "Constitution (3-18)", cnIn),
+          el("button", {
+            type: "button",
+            className: "btn btn-primary",
+            style: "margin-top:14px",
+            onClick: async () => {
+              try {
+                state.refHazardResult = await callTool("resolve_hazard", {
+                  hazard_type: hazTypeSel.value,
+                  intensity: Number(intIn.value),
+                  constitution: Number(cnIn.value),
+                });
+                drawHaz();
+                setStatus("Resolved " + hazTypeSel.value + " hazard.");
+              } catch (e) {
+                setStatus(e.message, true);
+              }
+            },
+          }, "Resolve Hazard")
+        ),
+        hazOut
+      )
+    );
+  }
+
+  function renderRefereeAlliances(host) {
+    const alliances = state.refData.alliances || [];
+    const qIn = el("input", { type: "search", placeholder: "Search 13 Cryptic Alliances…", value: state.refAllianceQuery });
+    const grid = el("div", { className: "grid" });
+    function draw() {
+      clear(grid);
+      const q = state.refAllianceQuery.trim().toLowerCase();
+      for (const a of alliances) {
+        const text = [a.name, a.summary, a.goals, a.attitude, a.secret_sign].join(" ").toLowerCase();
+        if (q && !text.includes(q)) continue;
+        grid.append(
+          el("div", { className: "card-static stack" },
+            el("strong", {}, a.name),
+            el("div", { className: "row" },
+              a.attitude ? el("span", { className: "badge" }, a.attitude) : null,
+              a.secret_sign ? el("span", { className: "badge" }, "Sign: " + a.secret_sign) : null
+            ),
+            el("div", { className: "muted", style: "font-size:0.78rem" }, a.summary || ""),
+            a.goals ? el("div", { style: "font-size:0.78rem" }, el("strong", {}, "Goals: "), a.goals) : null
+          )
+        );
+      }
+    }
+    qIn.addEventListener("input", () => { state.refAllianceQuery = qIn.value; draw(); });
+    draw();
+    host.append(qIn, grid);
+  }
+
+  // ==================== 6. COMBAT ARENA TAB ====================
+  async function renderCombat() {
+    clear(viewEl);
+    if (!state.creatures.length) {
+      try {
+        const res = await callTool("list_creatures", {});
+        state.creatures = res.creatures || [];
+      } catch (e) {
+        viewEl.append(el("p", { className: "danger-text" }, e.message));
+        return;
+      }
+    }
+
+    const creatureSel = el("select", { style: "min-width:200px" },
+      ...state.creatures.map((c) => el("option", { value: c.slug }, c.name + " (AC " + (c.stats ? c.stats.armor_class : "?") + ", HD " + (c.stats ? c.stats.hit_dice : "?") + ")"))
+    );
+    if (state.combat && state.combat.creature) creatureSel.value = state.combat.creature.slug;
+    const wildChk = el("input", { type: "checkbox" });
+
+    viewEl.append(
+      el("section", { className: "panel row", style: "justify-content:space-between" },
+        el("div", { className: "row" },
+          creatureSel,
+          el("label", { className: "inline" }, wildChk, "Wild"),
+          el("button", {
+            type: "button",
+            className: "btn btn-primary",
+            onClick: async () => {
+              try {
+                const res = await callTool("start_combat_encounter", {
+                  creature_slug: creatureSel.value,
+                  char_id: state.activeExplorerId || null,
+                  wild: wildChk.checked,
+                });
+                state.combat = res;
+                state.combatAftermath = null;
+                const firstAlive = (res.monsters || []).find((m) => m.alive);
+                state.selectedMonsterIdx = firstAlive ? firstAlive.index : 1;
+                const exp = getActiveExplorer();
+                state.selectedWeaponId = (exp && exp.equipped_weapons && exp.equipped_weapons.length)
+                  ? exp.equipped_weapons[0].id
+                  : "improvised-club";
+                state.selectedMentalMutation = (exp && exp.mental_mutations && exp.mental_mutations.length)
+                  ? exp.mental_mutations[0].name
+                  : "";
+                renderCombat();
+                setStatus("Started combat vs " + res.creature.name + "!");
+              } catch (e) {
+                setStatus(e.message, true);
+              }
+            },
+          }, state.combat ? "Restart Encounter" : "Start Combat")
+        ),
+        state.combat ? el("span", { className: "badge" }, "Melee Round " + state.combat.melee_round) : null
+      )
+    );
+
+    const cm = state.combat;
+    if (!cm) {
+      viewEl.append(el("p", { className: "muted" }, "Select an Active Explorer in the header and a creature above (or click 'Fight in Combat Arena' from Bestiary or Referee) to begin."));
+      return;
+    }
+
+    const explorer = getActiveExplorer();
+    const charSnap = cm.character || (explorer ? {
+      id: explorer.id,
+      name: explorer.name,
+      current_hp: explorer.current_hp,
+      max_hp: explorer.max_hp,
+      armor_class: explorer.armor_class,
+      dexterity: explorer.attributes.dexterity,
+      physical_strength: explorer.attributes.physical_strength,
+      constitution: explorer.attributes.constitution,
+      mental_strength: explorer.attributes.mental_strength,
+      equipped_weapons: explorer.equipped_weapons || [],
+      equipped_armor: explorer.equipped_armor || null,
+      equipped_shield: Boolean(explorer.equipped_shield),
+    } : {
+      id: null,
+      name: "Wasteland Explorer",
+      current_hp: 25,
+      max_hp: 25,
+      armor_class: 8,
+      dexterity: 10,
+      physical_strength: 10,
+      constitution: 10,
+      mental_strength: 10,
+      equipped_weapons: [],
+      equipped_armor: null,
+      equipped_shield: false,
+    });
+    cm.character = charSnap;
+
+    const weapons = (charSnap.equipped_weapons && charSnap.equipped_weapons.length)
+      ? charSnap.equipped_weapons
+      : [{ id: "improvised-club", name: "Improvised Club", weapon_class: 1, damage_dice: "1d6", is_ranged: false, is_powered: false, fatigue_key: "Club" }];
+    if (!weapons.some((w) => w.id === state.selectedWeaponId)) {
+      state.selectedWeaponId = weapons[0].id;
+    }
+
+    const mentalMuts = (explorer && explorer.mental_mutations && explorer.mental_mutations.length)
+      ? explorer.mental_mutations.map((m) => m.name)
+      : ["Mental Blast"];
+    if (!mentalMuts.includes(state.selectedMentalMutation)) {
+      state.selectedMentalMutation = mentalMuts[0];
+    }
+
+    const livingMonsters = (cm.monsters || []).filter((m) => m.alive);
+    const allDefeated = livingMonsters.length === 0;
+    const combatEnded = allDefeated || Boolean(cm.monstersRetreated) || Boolean(cm.playerFled) || charSnap.current_hp <= 0;
+
+    let targetMonster = livingMonsters.find((m) => m.index === state.selectedMonsterIdx) || livingMonsters[0] || null;
+    if (targetMonster) state.selectedMonsterIdx = targetMonster.index;
+
+    const mentalSel = el("select", {
+      onChange: (ev) => { state.selectedMentalMutation = ev.target.value; },
+    }, ...mentalMuts.map((mn) => el("option", { value: mn }, mn)));
+    mentalSel.value = state.selectedMentalMutation;
+
+    // Left column: Explorer
+    const leftCol = el("section", { className: "panel stack" },
+      el("div", { className: "media-row" },
+        charSnap.id ? makeThumb("character", charSnap.id, "thumb") : null,
+        el("div", { style: "flex:1" },
+          el("h3", { style: "margin:0" }, charSnap.name),
+          el("div", { className: "row", style: "margin-top:4px" },
+            el("span", { className: "badge" }, "HP " + charSnap.current_hp + "/" + charSnap.max_hp),
+            el("span", { className: "badge" }, "AC " + charSnap.armor_class),
+            el("span", { className: "badge" }, "DX " + charSnap.dexterity),
+            el("span", { className: "badge" }, "MS " + charSnap.mental_strength),
+            el("span", { className: "badge" }, "CN " + charSnap.constitution)
+          ),
+          hpBar(charSnap.current_hp, charSnap.max_hp)
+        )
+      ),
+      el("div", { className: "stack" },
+        el("strong", { style: "font-size:0.8rem;color:var(--gold)" }, "Select Weapon"),
+        ...weapons.map((w) => {
+          const rb = el("input", {
+            type: "radio",
+            name: "combat-weapon",
+            checked: state.selectedWeaponId === w.id,
+            onChange: () => { state.selectedWeaponId = w.id; },
+          });
+          return el("label", { className: "inline" },
+            rb,
+            w.name + " (WC " + w.weapon_class + ", " + w.damage_dice
+            + (w.shots_remaining != null ? ", Ammo " + w.shots_remaining : "") + ")"
+          );
+        })
+      ),
+      el("div", { className: "row" },
+        el("label", { className: "field" }, "Mental Attack Mutation", mentalSel)
+      )
+    );
+
+    // Right column: Monsters
+    const rightCol = el("section", { className: "panel stack" },
+      el("div", { className: "media-row" },
+        makeThumb("creature", cm.creature.slug, "thumb"),
+        el("div", { style: "flex:1" },
+          el("h3", { style: "margin:0" }, cm.creature.name + " (" + livingMonsters.length + "/" + cm.total_initial_count + " alive)"),
+          el("div", { className: "muted", style: "font-size:0.8rem" },
+            "AC " + cm.profile.armor_class + " · HD " + cm.profile.hit_dice + " · MS " + cm.profile.mental_strength
+            + " · " + cm.profile.attacks_summary
+          )
+        )
+      ),
+      el("div", { className: "grid" },
+        ...(cm.monsters || []).map((mon) =>
+          el("button", {
+            type: "button",
+            className: "card" + (!mon.alive ? " defeated" : (mon.index === state.selectedMonsterIdx ? " selected" : "")),
+            disabled: !mon.alive,
+            onClick: () => { state.selectedMonsterIdx = mon.index; renderCombat(); },
+          },
+            el("div", { className: "row", style: "justify-content:space-between" },
+              el("strong", {}, mon.label),
+              el("span", { className: mon.alive ? "badge" : "badge badge-danger" },
+                mon.alive ? (mon.index === state.selectedMonsterIdx ? "TARGET" : "AC " + mon.ac) : "DEFEATED"
+              )
+            ),
+            el("div", { className: "muted", style: "font-size:0.78rem" }, "HP " + mon.current_hp + "/" + mon.max_hp),
+            hpBar(mon.current_hp, mon.max_hp)
+          )
+        )
+      )
+    );
+
+    // Action bar
+    const actionBar = el("section", { className: "panel row" },
+      el("button", {
+        type: "button",
+        className: "btn btn-primary",
+        disabled: combatEnded || !targetMonster,
+        onClick: async () => {
+          try {
+            const chosenW = weapons.find((w) => w.id === state.selectedWeaponId) || weapons[0];
+            const payload = {
+              target_ac: targetMonster.ac,
+              target_hp: targetMonster.current_hp,
+              melee_round: cm.melee_round,
+              weapon: chosenW,
+            };
+            if (charSnap.id) {
+              payload.char_id = charSnap.id;
+              payload.weapon_id = chosenW.id;
+            } else {
+              payload.character = {
+                name: charSnap.name,
+                character_type: "Humanoid",
+                attributes: {
+                  mental_strength: charSnap.mental_strength,
+                  intelligence: 10,
+                  dexterity: charSnap.dexterity,
+                  charisma: 10,
+                  constitution: charSnap.constitution,
+                  physical_strength: charSnap.physical_strength,
+                },
+                modifiers: {},
+                max_hp: charSnap.max_hp,
+                current_hp: charSnap.current_hp,
+                armor_class: charSnap.armor_class,
+              };
+            }
+            const res = await callTool("app_combat_action", { action: "player_attack", payload });
+            targetMonster.current_hp = res.new_target_hp;
+            if (res.target_defeated) targetMonster.alive = false;
+            if (res.shots_remaining != null) chosenW.shots_remaining = res.shots_remaining;
+            cm.log.push(res.log_line);
+            renderCombat();
+            setStatus(res.hit ? "Hit for " + res.damage + " damage!" : "Attack missed.");
+          } catch (e) {
+            setStatus(e.message, true);
+          }
+        },
+      }, "Attack"),
+
+      el("button", {
+        type: "button",
+        className: "btn",
+        disabled: combatEnded || !targetMonster,
+        onClick: async () => {
+          try {
+            const payload = {
+              mutation_name: state.selectedMentalMutation || "Mental Blast",
+              target_ms: cm.profile.mental_strength,
+              target_hp: targetMonster.current_hp,
+            };
+            if (charSnap.id) {
+              payload.char_id = charSnap.id;
+            } else {
+              payload.character = {
+                name: charSnap.name,
+                character_type: "Humanoid",
+                attributes: {
+                  mental_strength: charSnap.mental_strength,
+                  intelligence: 10,
+                  dexterity: charSnap.dexterity,
+                  charisma: 10,
+                  constitution: charSnap.constitution,
+                  physical_strength: charSnap.physical_strength,
+                },
+                modifiers: {},
+                max_hp: charSnap.max_hp,
+                current_hp: charSnap.current_hp,
+                armor_class: charSnap.armor_class,
+              };
+            }
+            const res = await callTool("app_combat_action", { action: "player_mental", payload });
+            targetMonster.current_hp = res.new_target_hp;
+            if (res.target_defeated) targetMonster.alive = false;
+            cm.log.push(res.log_line);
+            renderCombat();
+            setStatus(res.hit ? "Mental attack succeeded!" : "Target resisted.");
+          } catch (e) {
+            setStatus(e.message, true);
+          }
+        },
+      }, "Mental Attack"),
+
+      el("button", {
+        type: "button",
+        className: "btn btn-ok",
+        disabled: combatEnded,
+        onClick: async () => {
+          try {
+            if (charSnap.id) {
+              const res = await callTool("app_outfitter_and_equip", { action: "heal", char_id: charSnap.id, heal_mode: "medi_kit" });
+              charSnap.current_hp = res.current_hp;
+              if (res.character) upsertLocalCharacter(res.character);
+              cm.log.push(res.note);
+            } else {
+              const roll = 3 + Math.floor(Math.random() * 16);
+              charSnap.current_hp = Math.min(charSnap.max_hp, charSnap.current_hp + roll);
+              cm.log.push("Medi-Kit restored up to " + roll + " HP (HP " + charSnap.current_hp + "/" + charSnap.max_hp + ").");
+            }
+            renderCombat();
+          } catch (e) {
+            setStatus(e.message, true);
+          }
+        },
+      }, "Medi-Kit (3d6)"),
+
+      el("button", {
+        type: "button",
+        className: "btn btn-danger",
+        disabled: combatEnded,
+        onClick: async () => {
+          try {
+            const res = await callTool("app_combat_action", {
+              action: "monster_turn",
+              payload: {
+                creature_slug: cm.creature.slug,
+                living_monsters: livingMonsters,
+                total_initial_count: cm.total_initial_count,
+                character_ac: charSnap.armor_class,
+                character_cn: charSnap.constitution,
+                character_hp: charSnap.current_hp,
+              },
+            });
+            charSnap.current_hp = res.new_character_hp;
+            if (res.morale && res.morale.retreated) cm.monstersRetreated = true;
+            for (const line of (res.log_lines || [])) cm.log.push(line);
+            cm.melee_round += 1;
+            renderCombat();
+            setStatus(res.morale && res.morale.retreated ? "Monsters retreated!" : "Monster turn resolved (total dmg " + res.total_damage + ").");
+          } catch (e) {
+            setStatus(e.message, true);
+          }
+        },
+      }, "Resolve Monster Turn"),
+
+      el("button", {
+        type: "button",
+        className: "btn",
+        disabled: combatEnded,
+        onClick: () => {
+          cm.playerFled = true;
+          cm.log.push(charSnap.name + " disengaged and fled the encounter!");
+          renderCombat();
+          setStatus("Fled encounter.");
+        },
+      }, "Flee")
+    );
+
+    const aftermathPanel = combatEnded
+      ? el("section", { className: "panel stack" },
+          el("h3", {}, allDefeated || cm.monstersRetreated ? "Victory / Encounter Cleared" : "Encounter Ended"),
+          state.combatAftermath
+            ? el("div", { className: "ok-text" }, state.combatAftermath.log_line + (state.combatAftermath.saved ? " (Saved to Explorer!)" : ""))
+            : el("div", { className: "row" },
+                el("button", {
+                  type: "button",
+                  className: "btn btn-primary",
+                  onClick: async () => {
+                    try {
+                      const defeatedHps = (cm.monsters || []).filter((m) => !m.alive).map((m) => m.max_hp);
+                      const res = await callTool("app_combat_action", {
+                        action: "aftermath",
+                        payload: {
+                          defeated_max_hps: defeatedHps,
+                          char_id: charSnap.id || null,
+                          remaining_hp: charSnap.current_hp,
+                          roll_salvage: allDefeated || cm.monstersRetreated,
+                          save_to_character: Boolean(charSnap.id),
+                        },
+                      });
+                      state.combatAftermath = res;
+                      if (res.character) upsertLocalCharacter(res.character);
+                      cm.log.push(res.log_line);
+                      renderCombat();
+                      setStatus("Aftermath resolved: +" + res.xp_awarded + " XP!");
+                    } catch (e) {
+                      setStatus(e.message, true);
+                    }
+                  },
+                }, charSnap.id ? "Claim XP, Salvage & Save HP to " + charSnap.name : "Roll XP & Salvage Aftermath")
+              )
+        )
+      : null;
+
+    const logPanel = el("section", { className: "panel stack" },
+      el("h3", {}, "Combat Log"),
+      el("div", { className: "log-box" },
+        ...(cm.log || []).map((line) => el("div", { className: "log-line" }, line))
+      )
+    );
+
+    viewEl.append(
+      el("div", { className: "grid-2" }, leftCol, rightCol),
+      actionBar
+    );
+    if (aftermathPanel) viewEl.append(aftermathPanel);
+    viewEl.append(logPanel);
+  }
+
+  // ==================== ROUTER & INIT ====================
+  function render() {
+    if (state.activeTab === "bestiary") renderBestiary();
+    else if (state.activeTab === "artifacts") renderArtifacts();
+    else if (state.activeTab === "workshop") renderWorkshop();
+    else if (state.activeTab === "referee") renderReferee();
+    else if (state.activeTab === "combat") renderCombat();
+    else renderCharacters();
+  }
+
+  explorerSel.addEventListener("change", async () => {
+    state.activeExplorerId = explorerSel.value;
+    const exp = await ensureActiveExplorerLoaded();
+    setStatus(exp ? "Active Explorer synced: " + exp.name : "Active Explorer cleared (Manual mode).");
+    render();
+  });
+
+  window.addEventListener("message", (event) => {
+    const msg = event.data;
+    if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
+    if (msg.id !== undefined && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) reject(new Error(msg.error.message || "RPC error"));
+      else resolve(msg.result);
+      return;
+    }
+    if (msg.method === "ui/notifications/tool-result" && msg.params && msg.params.structuredContent) {
+      const sc = msg.params.structuredContent;
+      if (Array.isArray(sc.characters)) {
+        state.characters = sc.characters;
+        if (!state.activeExplorerId && sc.characters.length) state.activeExplorerId = sc.characters[0].id;
+        updateExplorerSelect();
+      }
+      if (sc.character_id) {
+        state.activeExplorerId = sc.character_id;
+        state.selectedSheetId = sc.character_id;
+        updateExplorerSelect();
+      }
+      if (sc.creature_slug) state.selectedCreatureSlug = sc.creature_slug;
+      if (sc.active_tab) setTab(sc.active_tab);
+      else render();
+    }
+    if (msg.method === "ui/notifications/host-context-changed" && msg.params && msg.params.styles && msg.params.styles.variables) {
+      for (const [k, v] of Object.entries(msg.params.styles.variables)) {
+        document.documentElement.style.setProperty(k, String(v));
+      }
+    }
+  });
+
+  async function init() {
+    renderHeaderTabs();
+    updateExplorerSelect();
+    try {
+      const res = await rpcRequest("ui/initialize", {
+        appInfo: { name: "Gamma World 1E", version: "2.0.0" },
+        appCapabilities: {},
+        protocolVersion: "2026-01-26",
+      });
+      hostCaps = (res && res.hostCapabilities) || {};
+      rpcNotify("ui/notifications/initialized", {});
+      setStatus(hostCaps.message
+        ? "Connected to Antigravity (conversation AI enabled)."
+        : "Connected to Antigravity (standalone view).");
+      await refreshCharacters();
+    } catch {
+      setStatus("Preview mode (no MCP host detected).");
+    }
+    render();
+  }
+  init();
+})();
+</script>
+</body>
+</html>

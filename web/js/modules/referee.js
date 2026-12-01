@@ -342,7 +342,7 @@ function buildEncountersTab(reference, ctx, registerCleanup) {
     el(
       "p",
       { className: "muted" },
-      "Select one of the seven Gamma World terrains to roll 1d20 on the 1978 Encounters Table."
+      "Select one of the seven Gamma World terrains to roll 1d20 on the Encounters Table."
     ),
     el(
       "div",
@@ -1211,7 +1211,7 @@ export async function mountReferee(container, ctx) {
     el(
       "p",
       { className: "module-intro" },
-      "Run wilderness encounters across all seven terrains, resolve 1978 physical, mental, poison, and radiation matrices, and consult the thirteen Cryptic Alliances."
+      "Run wilderness encounters across all seven terrains, resolve physical, mental, poison, and radiation matrices, and consult the thirteen Cryptic Alliances."
     )
   );
 

@@ -185,6 +185,7 @@ def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
                 "shots_remaining": max_shots,
                 "fatigue_key": fatigue_key,
                 "notes": notes,
+                "image_url": f"/assets/images/items/{item_id}.webp",
             }
         )
 
@@ -198,6 +199,7 @@ def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
             "domars_cost": 50,
             "is_powered": False,
             "notes": armor_desc_by_ac.get(8, "Furs or skins"),
+            "image_url": "/assets/images/items/furs-or-skins.webp",
         },
         {
             "id": "cured-hide-armor",
@@ -208,6 +210,7 @@ def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
             "domars_cost": 150,
             "is_powered": False,
             "notes": armor_desc_by_ac.get(6, "Cured hide or plant fiber armor"),
+            "image_url": "/assets/images/items/cured-hide-armor.webp",
         },
         {
             "id": "sheath-metal-armor",
@@ -218,6 +221,7 @@ def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
             "domars_cost": costs["armor"],
             "is_powered": False,
             "notes": armor_desc_by_ac.get(4, "Sheath and piece metal armors"),
+            "image_url": "/assets/images/items/sheath-metal-armor.webp",
         },
     ]
 
@@ -228,6 +232,7 @@ def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
         "ac_bonus": -1,
         "domars_cost": costs["shield"],
         "notes": "Improves Armor Class by -1 (minimum AC 1).",
+        "image_url": "/assets/images/items/shield.webp",
     }
 
     artifact_weapons: list[dict[str, Any]] = []
@@ -238,6 +243,7 @@ def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
     )
     for item in raw_items:
         cat = str(item.get("category", ""))
+        item_id = str(item["id"])
         power_source = item.get("power_source")
         is_powered = _is_powered_source(power_source)
 
@@ -249,7 +255,7 @@ def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
             is_ranged = cat in ("pistols", "rifles", "grenades", "bombs_and_missiles")
             artifact_weapons.append(
                 {
-                    "id": str(item["id"]),
+                    "id": item_id,
                     "name": str(item["name"]),
                     "category": cat,
                     "weapon_class": int(item["weapon_class"]),
@@ -267,6 +273,7 @@ def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
                     "shots_remaining": max_shots,
                     "fatigue_key": None,
                     "notes": str(item.get("description") or raw_damage or ""),
+                    "image_url": f"/assets/images/items/{item_id}.webp",
                 }
             )
 
@@ -274,7 +281,7 @@ def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
             ac_val = int(item["armor_class"])
             artifact_armors.append(
                 {
-                    "id": str(item["id"]),
+                    "id": item_id,
                     "name": str(item["name"]),
                     "category": cat,
                     "base_ac": ac_val,
@@ -285,6 +292,7 @@ def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
                     "shots_or_duration": item.get("shots_or_duration"),
                     "damage": item.get("damage"),
                     "notes": str(item.get("description") or ""),
+                    "image_url": f"/assets/images/items/{item_id}.webp",
                 }
             )
 
@@ -413,6 +421,7 @@ def equip_item_on_character(
             max_shots=found.get("max_shots"),
             fatigue_key=found.get("fatigue_key"),
             notes=str(found.get("notes", ""))[:500],
+            image_url=found.get("image_url"),
         )
         weapons = [w for w in weapons if w.id != equipped.id]
         weapons.append(equipped)
@@ -447,6 +456,7 @@ def equip_item_on_character(
             base_ac=int(found["base_ac"]),
             is_powered=bool(found.get("is_powered", False)),
             notes=str(found.get("notes", ""))[:500],
+            image_url=found.get("image_url"),
         )
 
     elif normalized_action == "unequip_armor":

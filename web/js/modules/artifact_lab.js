@@ -1,6 +1,25 @@
 let cachedCatalog = null;
 let cachedCharts = null;
 
+const MYSTERY_ICON_URL = "/assets/images/items/mystery-relic.webp";
+
+function resolveArtifactIconUrl(item) {
+  if (!item) return MYSTERY_ICON_URL;
+  return item.image_url || `/assets/images/items/${item.id}.webp`;
+}
+
+function buildItemIcon(el, src, alt, className = "item-icon") {
+  return el("img", {
+    className,
+    src,
+    alt: alt || "",
+    loading: "lazy",
+    onError: (event) => {
+      event.currentTarget.hidden = true;
+    },
+  });
+}
+
 function computeInModifier(inScore, hasGenius) {
   const score = Number.isFinite(inScore) ? inScore : 10;
   let inMod = 0;
@@ -113,7 +132,12 @@ function openArtifactModal(item, trigger, ctx, onExamine) {
   const body = el(
     "div",
     { className: "details" },
-    statsList,
+    el(
+      "div",
+      { className: "item-modal-hero" },
+      buildItemIcon(el, resolveArtifactIconUrl(item), item.name, "item-icon-lg"),
+      statsList
+    ),
     item.weight_or_notes
       ? el("p", { className: "muted" }, `Notes: ${item.weight_or_notes}`)
       : null,
@@ -141,7 +165,7 @@ export async function mountArtifactLab(container, ctx) {
     el(
       "p",
       { className: "module-intro" },
-      "Walk the 1978 Examination Charts (A, B, and C), salvage Ancient relics in cloaked mystery mode, browse all 80 artifacts, and consult the Domars trade exchange."
+      "Walk the Examination Charts (A, B, and C), salvage Ancient relics in cloaked mystery mode, browse all 80 artifacts, and consult the Domars trade exchange."
     )
   );
 
@@ -150,7 +174,7 @@ export async function mountArtifactLab(container, ctx) {
   container.append(hero, subtabBar, bodyHost);
 
   if (!cachedCatalog || !cachedCharts) {
-    bodyHost.append(el("p", { className: "muted" }, "Loading 1978 artifact archives…"));
+    bodyHost.append(el("p", { className: "muted" }, "Loading artifact archives…"));
     try {
       const [catalogRes, chartsRes] = await Promise.all([
         apiJson("/api/artifacts"),
@@ -609,6 +633,12 @@ export async function mountArtifactLab(container, ctx) {
 
     // 2. Active Relic Banner (Cloaked vs Revealed)
     const isRevealed = !state.cloakedMystery || state.lastOutcome === "figured_out";
+    const activeIconSrc = isRevealed
+      ? resolveArtifactIconUrl(state.selectedItem)
+      : (cachedCharts?.mystery_image_url || MYSTERY_ICON_URL);
+    const activeIconAlt = isRevealed
+      ? state.selectedItem?.name || "Artifact"
+      : "Cloaked Ancient Relic";
     const relicHeader = state.selectedItem
       ? el(
           "section",
@@ -618,19 +648,24 @@ export async function mountArtifactLab(container, ctx) {
             { className: "char-sheet-header" },
             el(
               "div",
-              {},
-              el("p", { className: "eyebrow" }, isRevealed ? "Identified Artifact" : "Cloaked Ancient Relic"),
+              { className: "item-with-icon" },
+              buildItemIcon(el, activeIconSrc, activeIconAlt, "item-icon-lg"),
               el(
-                "h2",
-                { style: "margin-bottom: 6px;" },
-                isRevealed ? state.selectedItem.name : "Unidentified Pre-Collapse Gadget"
-              ),
-              el(
-                "p",
-                { className: "muted", style: "margin: 0;" },
-                isRevealed
-                  ? state.selectedItem.description
-                  : "Modern identity concealed. Step through the Examination Chart to figure out how this relic works, or generate a 2471 Mystery Prompt."
+                "div",
+                {},
+                el("p", { className: "eyebrow" }, isRevealed ? "Identified Artifact" : "Cloaked Ancient Relic"),
+                el(
+                  "h2",
+                  { style: "margin-bottom: 6px;" },
+                  isRevealed ? state.selectedItem.name : "Unidentified Pre-Collapse Gadget"
+                ),
+                el(
+                  "p",
+                  { className: "muted", style: "margin: 0;" },
+                  isRevealed
+                    ? state.selectedItem.description
+                    : "Modern identity concealed. Step through the Examination Chart to figure out how this relic works, or generate a 2471 Mystery Prompt."
+                )
               )
             ),
             el(
@@ -1068,8 +1103,17 @@ export async function mountArtifactLab(container, ctx) {
             el(
               "td",
               {},
-              el("strong", {}, item.name),
-              el("div", { className: "muted", style: "font-size: 0.78rem;" }, item.category.replace(/_/g, " "))
+              el(
+                "div",
+                { className: "item-with-icon" },
+                buildItemIcon(el, resolveArtifactIconUrl(item), item.name, "item-icon"),
+                el(
+                  "div",
+                  {},
+                  el("strong", {}, item.name),
+                  el("div", { className: "muted", style: "font-size: 0.78rem;" }, item.category.replace(/_/g, " "))
+                )
+              )
             ),
             el("td", {}, el("span", { className: chartBadgeClass(item.chart) }, `Chart ${item.chart}`)),
             el("td", {}, wcAc.length > 0 ? wcAc.join(" · ") : "—"),
@@ -1166,7 +1210,7 @@ export async function mountArtifactLab(container, ctx) {
     const tablePanel = el(
       "section",
       { className: "panel", style: "overflow-x: auto;" },
-      el("h2", {}, "Common Items Trade Values (1978 Rulebook)"),
+      el("h2", {}, "Common Items Trade Values"),
       el(
         "table",
         { className: "data-table" },

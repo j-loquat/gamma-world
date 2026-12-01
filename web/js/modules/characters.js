@@ -20,6 +20,18 @@ function fmtSigned(value) {
   return String(n);
 }
 
+function buildItemIcon(el, src, alt, className = "item-icon") {
+  return el("img", {
+    className,
+    src,
+    alt: alt || "",
+    loading: "lazy",
+    onError: (event) => {
+      event.currentTarget.hidden = true;
+    },
+  });
+}
+
 function isEmbeddedInMcpHost() {
   try {
     return window.parent !== window;
@@ -196,7 +208,7 @@ export const charactersModule = {
       el(
         "p",
         { className: "module-intro" },
-        "Roll 1978 Gamma World 1st Edition characters with derived modifiers, manage playable sheets, and craft backstories or portraits."
+        "Roll Gamma World 1st Edition characters with derived modifiers, manage playable sheets, and craft backstories or portraits."
       )
     );
 
@@ -970,7 +982,7 @@ export const charactersModule = {
         ...healButtons
       );
 
-      // Equipped Combat Gear & 1978 Outfitter
+      // Equipped Combat Gear & Outfitter
       async function runEquipAction(payload, successBuilder) {
         state.errorBanner = "";
         state.statusBanner = "";
@@ -1002,18 +1014,27 @@ export const charactersModule = {
         ),
       ];
       if (equippedArmor) {
+        const armorIconSrc =
+          equippedArmor.image_url || `/assets/images/items/${equippedArmor.id}.webp`;
         const armorMeta = el(
           "div",
-          { className: "card-meta" },
-          el("strong", {}, equippedArmor.name),
-          equippedArmor.is_powered ? el("span", { className: "badge badge-ok" }, "Powered") : null
+          { className: "item-with-icon" },
+          buildItemIcon(el, armorIconSrc, equippedArmor.name, "item-icon"),
+          el(
+            "div",
+            {},
+            el(
+              "div",
+              { className: "card-meta" },
+              el("strong", {}, equippedArmor.name),
+              equippedArmor.is_powered ? el("span", { className: "badge badge-ok" }, "Powered") : null
+            ),
+            equippedArmor.notes
+              ? el("p", { className: "muted char-mutation-desc" }, equippedArmor.notes)
+              : null
+          )
         );
         armorCardChildren.push(armorMeta);
-        if (equippedArmor.notes) {
-          armorCardChildren.push(
-            el("p", { className: "muted char-mutation-desc" }, equippedArmor.notes)
-          );
-        }
         armorCardChildren.push(
           el(
             "div",
@@ -1038,7 +1059,7 @@ export const charactersModule = {
           el(
             "p",
             { className: "muted char-mutation-desc" },
-            "No armor worn. Equip armor from the 1978 Outfitter below."
+            "No armor worn. Equip armor from the Outfitter below."
           )
         );
       }
@@ -1057,9 +1078,14 @@ export const charactersModule = {
             : el("span", { className: "badge" }, "Not Equipped")
         ),
         el(
-          "p",
-          { className: "muted char-mutation-desc" },
-          "Improves Armor Class by -1 (minimum AC 1)."
+          "div",
+          { className: "item-with-icon" },
+          buildItemIcon(el, "/assets/images/items/shield.webp", "Shield", "item-icon"),
+          el(
+            "p",
+            { className: "muted char-mutation-desc", style: "margin: 0;" },
+            "Improves Armor Class by -1 (minimum AC 1)."
+          )
         ),
         el(
           "div",
@@ -1105,7 +1131,7 @@ export const charactersModule = {
           el(
             "li",
             { className: "muted" },
-            "No weapons equipped. Open the 1978 Gear Outfitter below to arm this explorer."
+            "No weapons equipped. Open the Gear Outfitter below to arm this explorer."
           )
         );
       } else {
@@ -1127,15 +1153,21 @@ export const charactersModule = {
                 : `Shots ${w.shots_remaining}`;
             weaponBadges.push(el("span", { className: "badge badge-ok" }, shotsLabel));
           }
+          const weaponIconSrc = w.image_url || `/assets/images/items/${w.id}.webp`;
           equippedWeaponsList.append(
             el(
               "li",
               { className: "char-inv-item" },
               el(
                 "div",
-                { className: "card-meta", style: "align-items: center;" },
-                el("strong", {}, w.name),
-                ...weaponBadges
+                { className: "item-with-icon" },
+                buildItemIcon(el, weaponIconSrc, w.name, "item-icon"),
+                el(
+                  "div",
+                  { className: "card-meta", style: "align-items: center;" },
+                  el("strong", {}, w.name),
+                  ...weaponBadges
+                )
               ),
               el(
                 "button",
@@ -1160,7 +1192,7 @@ export const charactersModule = {
       async function renderOutfitterDrawerContent() {
         clearEl(outfitterContent);
         if (!cachedOutfitter) {
-          outfitterContent.append(el("p", { className: "muted" }, "Loading 1978 Outfitter catalog…"));
+          outfitterContent.append(el("p", { className: "muted" }, "Loading Outfitter catalog…"));
           try {
             cachedOutfitter = await apiJson("/api/combat/outfitter");
           } catch (err) {
@@ -1262,22 +1294,28 @@ export const charactersModule = {
               )
             );
 
+            const itemIconSrc = item.image_url || `/assets/images/items/${item.id}.webp`;
             catalogList.append(
               el(
                 "li",
                 { className: "char-inv-item", style: "flex-wrap: wrap;" },
                 el(
                   "div",
-                  { style: "flex: 1 1 280px;" },
+                  { className: "item-with-icon", style: "flex: 1 1 280px;" },
+                  buildItemIcon(el, itemIconSrc, item.name, "item-icon"),
                   el(
                     "div",
-                    { className: "card-meta", style: "align-items: center; margin-bottom: 4px;" },
-                    el("strong", {}, item.name),
-                    ...badges
-                  ),
-                  item.notes
-                    ? el("div", { className: "muted", style: "font-size: 0.8rem;" }, item.notes)
-                    : null
+                    {},
+                    el(
+                      "div",
+                      { className: "card-meta", style: "align-items: center; margin-bottom: 4px;" },
+                      el("strong", {}, item.name),
+                      ...badges
+                    ),
+                    item.notes
+                      ? el("div", { className: "muted", style: "font-size: 0.8rem;" }, item.notes)
+                      : null
+                  )
                 ),
                 el("div", { className: "card-meta" }, ...actionBtns)
               )
@@ -1291,7 +1329,7 @@ export const charactersModule = {
       const outfitterDetails = el(
         "details",
         { className: "char-log-drawer", open: state.outfitterOpen },
-        el("summary", {}, "1978 Gear Outfitter & Armory"),
+        el("summary", {}, "Gear Outfitter & Armory"),
         outfitterContent
       );
       outfitterDetails.addEventListener("toggle", () => {
@@ -1310,7 +1348,7 @@ export const charactersModule = {
         el(
           "div",
           { className: "char-sheet-header", style: "margin-bottom: 14px;" },
-          el("h3", { style: "margin: 0;" }, "Equipped Combat Gear & 1978 Outfitter"),
+          el("h3", { style: "margin: 0;" }, "Equipped Combat Gear & Outfitter"),
           el(
             "div",
             { className: "card-meta" },

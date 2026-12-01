@@ -2,39 +2,76 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import os
 import random
+import re
 from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
+from PIL import Image
 
 from app import __version__
 from app.engine.artifacts import (
     build_mystery_artifact_prompt,
+    get_charts_metadata,
+    list_artifact_categories,
+    list_artifacts,
+    list_common_items,
     roll_artifact_condition,
     roll_salvage,
     step_examination,
 )
-from app.engine.character_store import CharacterStore, CharacterUpdateRequest
+from app.engine.character_store import CharacterStore, CharacterUpdateRequest, validate_char_id
 from app.engine.characters import (
     AttributeRollMethod,
     CharacterSheet,
     CharacterType,
+    EquippedWeapon,
     GenerateCharacterRequest,
+    InventoryItem,
     MutationSelectionMethod,
     generate_character as engine_generate_character,
 )
-from app.engine.combat import start_combat as engine_start_combat
+from app.engine.combat import (
+    resolve_combat_aftermath,
+    resolve_monster_turn,
+    resolve_player_mental_attack,
+    resolve_player_weapon_attack,
+    start_combat as engine_start_combat,
+)
 from app.engine.creatures import (
     get_creature as engine_get_creature,
     list_creatures as engine_list_creatures,
     roll_creature_encounter,
 )
 from app.engine.data_store import load_game_data
-from app.engine.encounters import roll_terrain_encounter
-from app.engine.matrices import resolve_poison, resolve_radiation
-from app.engine.workshop import generate_mutant_creature as engine_generate_mutant_creature
+from app.engine.encounters import (
+    list_alliances,
+    list_terrains,
+    roll_reaction,
+    roll_terrain_encounter,
+)
+from app.engine.equipment import (
+    equip_item_on_character,
+    get_outfitter_catalog,
+    heal_character,
+)
+from app.engine.matrices import (
+    resolve_mental_attack,
+    resolve_physical_attack_m1,
+    resolve_physical_attack_m2,
+    resolve_poison,
+    resolve_radiation,
+)
+from app.engine.workshop import (
+    build_custom_robot as engine_build_custom_robot,
+    generate_mutant_creature as engine_generate_mutant_creature,
+    list_plant_mutations,
+    list_robot_archetypes,
+)
 from app.server.ai_bridge import build_backstory_prompt, build_portrait_prompt
 from app.server.config import Settings, load_settings
 
@@ -54,6 +91,17 @@ APP_AND_MODEL_META: dict[str, Any] = {
     "ui": {"visibility": ["model", "app"]},
 }
 
+APP_ONLY_META: dict[str, Any] = {
+    "ui": {"visibility": ["app"]},
+}
+
+_SAFE_THUMB_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,119}$")
+_THUMB_KIND_FOLDERS: dict[str, str] = {
+    "creature": "creatures",
+    "character": "characters",
+    "item": "items",
+}
+
 
 def _render_mcp_app_html() -> str:
     """Return a self-contained single-file HTML MCP App (dark forest & gold theme)."""
@@ -61,436 +109,42 @@ def _render_mcp_app_html() -> str:
     if override_path and Path(override_path).is_file():
         return Path(override_path).read_text(encoding="utf-8")
 
-    return """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Gamma World 1E Companion</title>
-<style>
-:root {
-  --bg: var(--color-background-primary, #101914);
-  --panel: var(--color-background-secondary, #19251d);
-  --panel-2: var(--color-background-tertiary, #213026);
-  --ink: var(--color-text-primary, #f1eadc);
-  --muted: var(--color-text-secondary, #b4bbaa);
-  --line: var(--color-border-primary, #354435);
-  --gold: #d7b478;
-  --danger: #d9756c;
-  --ok: #78c494;
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--ink);
-  font: 14px/1.55 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
-}
-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--line);
-  background: var(--bg);
-  position: sticky;
-  top: 0;
-  z-index: 5;
-}
-.brand { font-family: Georgia, serif; font-size: 1.1rem; color: var(--gold); }
-.tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-button, input, select, textarea { font: inherit; color: inherit; }
-.btn {
-  padding: 6px 12px;
-  border-radius: 6px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  cursor: pointer;
-}
-.btn:hover { border-color: var(--gold); }
-.btn-primary { background: var(--gold); border-color: var(--gold); color: #101914; font-weight: 600; }
-main { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
-.panel {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
-  padding: 14px 16px;
-}
-.muted { color: var(--muted); }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
-.card {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel-2);
-  padding: 12px;
-  text-align: left;
-  cursor: pointer;
-}
-.card:hover { border-color: var(--gold); }
-.card h3 { margin: 0 0 4px; font-family: Georgia, serif; font-size: 1.05rem; color: var(--ink); }
-.badge {
-  display: inline-block;
-  padding: 2px 7px;
-  border-radius: 4px;
-  border: 1px solid var(--line);
-  font-size: 0.75rem;
-  color: var(--gold);
-  margin-right: 4px;
-}
-.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-input[type="text"], input[type="search"], input[type="number"], select, textarea {
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
-  padding: 6px 10px;
-}
-textarea { width: 100%; }
-.stats-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin: 10px 0; }
-.stat { text-align: center; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
-.stat span { display: block; font-size: 0.7rem; color: var(--gold); }
-.stat strong { font-family: Georgia, serif; font-size: 1.15rem; }
-#status { font-size: 0.82rem; color: var(--ok); }
-</style>
-</head>
-<body>
-<header>
-  <span class="brand">Gamma World · 1E</span>
-  <div class="tabs">
-    <button id="tab-chars" class="btn btn-primary" type="button">Characters</button>
-    <button id="tab-gen" class="btn" type="button">Generator</button>
-    <button id="tab-bestiary" class="btn" type="button">Bestiary</button>
-  </div>
-</header>
-<main>
-  <div id="status" role="status">Connecting to Antigravity host…</div>
-  <div id="view"></div>
-</main>
-<script>
-(() => {
-  const statusEl = document.getElementById("status");
-  const viewEl = document.getElementById("view");
-  const pending = new Map();
-  let nextId = 1;
-  let hostCaps = {};
-  let activeTab = "characters";
-  let currentCharacters = [];
-  let currentCreatures = [];
+    return Path(__file__).with_name("mcp_app.html").read_text(encoding="utf-8")
 
-  function el(tag, attrs = {}, ...children) {
-    const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) {
-      if (v === null || v === undefined || v === false) continue;
-      if (k === "className") n.className = String(v);
-      else if (k.startsWith("on") && typeof v === "function") n.addEventListener(k.slice(2).toLowerCase(), v);
-      else if (v === true) n.setAttribute(k, "");
-      else n.setAttribute(k, String(v));
-    }
-    for (const c of children.flat()) {
-      if (c === null || c === undefined || c === false) continue;
-      n.append(c instanceof Node ? c : document.createTextNode(String(c)));
-    }
-    return n;
-  }
 
-  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+def _encode_thumb_data_url(image_path: Path, max_size: int = 220) -> str:
+    """Load an image, resize to fit within max_size square, and encode as WebP data URL."""
+    with Image.open(image_path) as img:
+        converted = img.convert("RGBA") if img.mode in ("RGBA", "LA", "P") else img.convert("RGB")
+        converted.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        converted.save(buf, format="WEBP", quality=80, method=4)
+        encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+        return f"data:image/webp;base64,{encoded}"
 
-  function rpcRequest(method, params = {}) {
-    return new Promise((resolve, reject) => {
-      const id = nextId++;
-      pending.set(id, { resolve, reject });
-      window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
-      setTimeout(() => {
-        if (pending.has(id)) {
-          pending.delete(id);
-          reject(new Error("Host RPC timeout: " + method));
-        }
-      }, 15000);
-    });
-  }
 
-  function rpcNotify(method, params = {}) {
-    window.parent.postMessage({ jsonrpc: "2.0", method, params }, "*");
-  }
+def _find_thumb_path(settings: Settings, kind: str, slug: str) -> Path | None:
+    """Safely locate a PNG/WebP thumbnail inside allowed asset or portrait directories."""
+    if kind not in _THUMB_KIND_FOLDERS:
+        raise ValueError(f"Invalid image kind {kind!r}. Expected creature, character, or item.")
+    cleaned_slug = slug.strip().lower()
+    if not cleaned_slug or not _SAFE_THUMB_SLUG_RE.match(cleaned_slug):
+        raise ValueError(f"Invalid image slug {slug!r}.")
 
-  async function callTool(name, args = {}) {
-    const res = await rpcRequest("tools/call", { name, arguments: args });
-    if (res && res.structuredContent) return res.structuredContent;
-    const textPart = res && Array.isArray(res.content) ? res.content.find((p) => p.type === "text") : null;
-    if (textPart) {
-      try { return JSON.parse(textPart.text); } catch { return { text: textPart.text }; }
-    }
-    return res || {};
-  }
+    search_dirs: list[Path] = []
+    if kind == "character":
+        search_dirs.append(settings.characters_dir / "portraits")
+    search_dirs.append(settings.images_dir / _THUMB_KIND_FOLDERS[kind])
 
-  async function sendToConversation(text) {
-    if (!hostCaps.message) {
-      statusEl.textContent = "This surface has no active conversation. Copy the prompt manually.";
-      return;
-    }
-    await rpcRequest("ui/message", { role: "user", content: [{ type: "text", text }] });
-    statusEl.textContent = "Sent request to your Antigravity conversation!";
-  }
-
-  window.addEventListener("message", (event) => {
-    const msg = event.data;
-    if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
-    if (msg.id !== undefined && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id);
-      pending.delete(msg.id);
-      if (msg.error) reject(new Error(msg.error.message || "RPC error"));
-      else resolve(msg.result);
-      return;
-    }
-    if (msg.method === "ui/notifications/tool-result" && msg.params && msg.params.structuredContent) {
-      const sc = msg.params.structuredContent;
-      if (Array.isArray(sc.characters)) currentCharacters = sc.characters;
-      if (sc.active_tab) activeTab = sc.active_tab;
-      render();
-    }
-    if (msg.method === "ui/notifications/host-context-changed" && msg.params && msg.params.styles && msg.params.styles.variables) {
-      for (const [k, v] of Object.entries(msg.params.styles.variables)) {
-        document.documentElement.style.setProperty(k, String(v));
-      }
-    }
-  });
-
-  function setTab(tab) {
-    activeTab = tab;
-    document.getElementById("tab-chars").className = tab === "characters" ? "btn btn-primary" : "btn";
-    document.getElementById("tab-gen").className = tab === "generator" ? "btn btn-primary" : "btn";
-    document.getElementById("tab-bestiary").className = tab === "bestiary" ? "btn btn-primary" : "btn";
-    render();
-  }
-
-  async function openSheet(charId) {
-    statusEl.textContent = "Loading character sheet…";
-    const data = await callTool("list_characters", {});
-    const match = (data.characters || []).find((c) => c.id === charId);
-    const prompts = await callTool("get_character_prompts", { char_id: charId });
-    clear(viewEl);
-    if (!match) {
-      viewEl.append(el("p", { className: "muted" }, "Character not found."));
-      return;
-    }
-    const hpIn = el("input", { type: "number", value: String(match.current_hp) });
-    const xpIn = el("input", { type: "number", value: String(match.xp) });
-    const acIn = el("input", { type: "number", value: String(match.armor_class) });
-    const saveBtn = el("button", {
-      type: "button",
-      className: "btn btn-primary",
-      onClick: async () => {
-        await callTool("update_character", {
-          char_id: charId,
-          current_hp: Number(hpIn.value),
-          xp: Number(xpIn.value),
-          armor_class: Number(acIn.value),
-        });
-        statusEl.textContent = "Saved changes for " + match.name + ".";
-      },
-    }, "Save Sheet");
-
-    const aiRow = el("div", { className: "row" });
-    if (hostCaps.message) {
-      aiRow.append(
-        el("button", {
-          type: "button",
-          className: "btn btn-primary",
-          onClick: () => sendToConversation(
-            "Write a Gamma World 1E backstory for " + match.name + " (id: " + charId + ") and persist it with update_character.\\n\\n" + (prompts.backstory_prompt || "")
-          ),
-        }, "Ask Antigravity: Write Backstory"),
-        el("button", {
-          type: "button",
-          className: "btn",
-          onClick: () => sendToConversation(
-            "Generate a Gamma World 1E portrait PNG for " + match.name + " (id: " + charId + ").\\n\\n" + (prompts.portrait_prompt || "")
-          ),
-        }, "Ask Antigravity: Generate Portrait")
-      );
-    }
-
-    viewEl.append(
-      el("div", { className: "row" },
-        el("button", { type: "button", className: "btn", onClick: () => setTab("characters") }, "← Roster"),
-        saveBtn
-      ),
-      el("section", { className: "panel" },
-        el("h3", {}, match.name),
-        el("p", { className: "muted" }, match.character_type + (match.base_animal_species ? " · " + match.base_animal_species : "")),
-        el("div", { className: "row" },
-          el("label", {}, "HP ", hpIn),
-          el("label", {}, "AC ", acIn),
-          el("label", {}, "XP ", xpIn)
-        ),
-        el("div", { style: "margin-top:12px" }, aiRow)
-      ),
-      el("section", { className: "panel" },
-        el("strong", {}, "Backstory Prompt"),
-        el("textarea", { rows: "5", readonly: true }, prompts.backstory_prompt || "")
-      )
-    );
-    statusEl.textContent = "Viewing " + match.name;
-  }
-
-  async function renderCharacters() {
-    clear(viewEl);
-    if (!currentCharacters.length) {
-      try {
-        const res = await callTool("list_characters", {});
-        currentCharacters = res.characters || [];
-      } catch (e) {
-        viewEl.append(el("p", { className: "muted" }, e.message));
-        return;
-      }
-    }
-    const grid = el("div", { className: "grid" });
-    for (const c of currentCharacters) {
-      grid.append(
-        el("button", { type: "button", className: "card", onClick: () => openSheet(c.id) },
-          el("h3", {}, c.name),
-          el("div", { className: "muted" }, c.character_type),
-          el("div", { style: "margin-top:6px" },
-            el("span", { className: "badge" }, "HP " + c.current_hp + "/" + c.max_hp),
-            el("span", { className: "badge" }, "AC " + c.armor_class)
-          )
-        )
-      );
-    }
-    viewEl.append(grid);
-  }
-
-  function renderGenerator() {
-    clear(viewEl);
-    const nameIn = el("input", { type: "text", placeholder: "Character name" });
-    const typeSel = el("select", {},
-      el("option", { value: "Humanoid" }, "Humanoid"),
-      el("option", { value: "Pure Strain Human" }, "Pure Strain Human"),
-      el("option", { value: "Mutated Animal" }, "Mutated Animal")
-    );
-    const out = el("div");
-    viewEl.append(
-      el("section", { className: "panel" },
-        el("div", { className: "row" },
-          nameIn,
-          typeSel,
-          el("button", {
-            type: "button",
-            className: "btn btn-primary",
-            onClick: async () => {
-              statusEl.textContent = "Rolling 1E character…";
-              const res = await callTool("generate_character", {
-                name: nameIn.value.trim(),
-                character_type: typeSel.value,
-              });
-              clear(out);
-              const ch = res.character || res.intermediate;
-              if (!ch) return;
-              const a = ch.attributes;
-              out.append(
-                el("div", { className: "stats-row" },
-                  ...[["MS", a.mental_strength], ["IN", a.intelligence], ["DX", a.dexterity], ["CH", a.charisma], ["CN", a.constitution], ["PS", a.physical_strength]]
-                    .map(([k, v]) => el("div", { className: "stat" }, el("span", {}, k), el("strong", {}, String(v))))
-                ),
-                el("p", { className: "muted" }, "Status: " + res.status + " · Max HP: " + ch.max_hp + " · Domars: " + ch.domars)
-              );
-              if (res.character) {
-                out.append(
-                  el("button", {
-                    type: "button",
-                    className: "btn btn-primary",
-                    onClick: async () => {
-                      const saved = await callTool("save_character", { character: res.character });
-                      currentCharacters = [];
-                      statusEl.textContent = "Saved " + (saved.character?.name || "character") + "!";
-                    },
-                  }, "Save to Roster")
-                );
-              }
-              statusEl.textContent = "Character rolled.";
-            },
-          }, "Roll Character")
-        ),
-        out
-      )
-    );
-  }
-
-  async function renderBestiary() {
-    clear(viewEl);
-    if (!currentCreatures.length) {
-      const res = await callTool("list_creatures", {});
-      currentCreatures = res.creatures || [];
-    }
-    const qIn = el("input", { type: "search", placeholder: "Filter creatures…" });
-    const listHost = el("div", { className: "grid" });
-    const encOut = el("div", { className: "panel", hidden: true });
-
-    function draw() {
-      clear(listHost);
-      const q = qIn.value.trim().toLowerCase();
-      const filtered = currentCreatures.filter((c) => !q || c.name.toLowerCase().includes(q) || c.base_species.toLowerCase().includes(q));
-      for (const c of filtered.slice(0, 36)) {
-        listHost.append(
-          el("button", {
-            type: "button",
-            className: "card",
-            onClick: async () => {
-              const rolled = await callTool("roll_encounter", { slug: c.slug });
-              encOut.hidden = false;
-              clear(encOut);
-              encOut.append(
-                el("strong", {}, rolled.name + " Encounter: "),
-                document.createTextNode(rolled.count + " appearing · Total HP " + rolled.total_hp)
-              );
-            },
-          },
-            el("h3", {}, c.name),
-            el("div", { className: "muted" }, c.base_species),
-            el("span", { className: "badge" }, "AC " + c.stats.armor_class),
-            el("span", { className: "badge" }, "HD " + c.stats.hit_dice)
-          )
-        );
-      }
-    }
-    qIn.addEventListener("input", draw);
-    draw();
-    viewEl.append(qIn, encOut, listHost);
-  }
-
-  function render() {
-    if (activeTab === "generator") renderGenerator();
-    else if (activeTab === "bestiary") renderBestiary();
-    else renderCharacters();
-  }
-
-  document.getElementById("tab-chars").addEventListener("click", () => setTab("characters"));
-  document.getElementById("tab-gen").addEventListener("click", () => setTab("generator"));
-  document.getElementById("tab-bestiary").addEventListener("click", () => setTab("bestiary"));
-
-  async function init() {
-    try {
-      const res = await rpcRequest("ui/initialize", {
-        appInfo: { name: "Gamma World 1E", version: "2.0.0" },
-        appCapabilities: {},
-        protocolVersion: "2026-01-26",
-      });
-      hostCaps = (res && res.hostCapabilities) || {};
-      rpcNotify("ui/notifications/initialized", {});
-      statusEl.textContent = hostCaps.message
-        ? "Connected to Antigravity (conversation AI enabled)."
-        : "Connected to Antigravity (standalone view).";
-    } catch {
-      statusEl.textContent = "Preview mode (no MCP host detected).";
-    }
-    render();
-  }
-  init();
-})();
-</script>
-</body>
-</html>
-"""
+    for base_dir in search_dirs:
+        if not base_dir.is_dir():
+            continue
+        base_resolved = base_dir.resolve()
+        for ext in (".webp", ".png"):
+            candidate = (base_resolved / f"{cleaned_slug}{ext}").resolve()
+            if candidate.parent == base_resolved and candidate.is_file():
+                return candidate
+    return None
 
 
 def create_mcp_server(settings: Settings | None = None) -> MCPServer:
@@ -700,8 +354,8 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
     )
     def roll_salvage_artifact(seed: int | None = None) -> dict[str, Any]:
         rng = random.Random(seed) if seed is not None else random.Random()
-        salvage = roll_salvage(game_data, rng=rng)
-        condition = roll_artifact_condition(game_data, rng=rng)
+        salvage = roll_salvage(rng=rng, data=game_data)
+        condition = roll_artifact_condition(rng=rng, data=game_data)
         item = salvage.get("matched_item")
         mystery_prompt = (
             build_mystery_artifact_prompt(item, condition=condition) if item else ""
@@ -813,6 +467,450 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
             wild=wild,
             rng=rng,
         )
+
+    # --- App-only UI helper tools (visibility: ["app"]) ---
+
+    @mcp.tool(
+        name="app_get_character",
+        title="Get Full Character Sheet (App UI)",
+        description="Fetch a full CharacterSheet dictionary for the MCP App UI.",
+        meta=APP_ONLY_META,
+    )
+    def app_get_character(char_id: str) -> dict[str, Any]:
+        safe_id = validate_char_id(char_id)
+        sheet = store.get_character(safe_id)
+        if sheet is None:
+            raise ValueError(f"Character '{safe_id}' not found.")
+        return {"character": sheet.model_dump(mode="json")}
+
+    @mcp.tool(
+        name="app_get_image_thumb",
+        title="Get Thumbnail Data URL (App UI)",
+        description="Return a 220px max-dimension WebP data URL for a creature, character, or item asset.",
+        meta=APP_ONLY_META,
+    )
+    def app_get_image_thumb(kind: str, slug: str) -> dict[str, Any]:
+        path = _find_thumb_path(resolved, kind=kind, slug=slug)
+        if path is None:
+            return {"data_url": None}
+        return {"data_url": _encode_thumb_data_url(path, max_size=220)}
+
+    @mcp.tool(
+        name="app_get_artifact_data",
+        title="Get Artifact Lab Data (App UI)",
+        description="Return 1978 artifacts, categories, examination charts, and common trade items.",
+        meta=APP_ONLY_META,
+    )
+    def app_get_artifact_data() -> dict[str, Any]:
+        items_img_dir = resolved.images_dir / "items"
+        available_icons = (
+            sorted(p.stem for p in items_img_dir.glob("*.webp"))
+            if items_img_dir.is_dir()
+            else []
+        )
+        return {
+            "items": list_artifacts(game_data),
+            "categories": list_artifact_categories(game_data),
+            "charts": get_charts_metadata(game_data),
+            "common_items": list_common_items(game_data),
+            "available_item_icons": available_icons,
+        }
+
+    @mcp.tool(
+        name="app_get_workshop_data",
+        title="Get Workshop Reference Data (App UI)",
+        description="Return all 44 plant mutations and all 18 robot archetypes plus design checklist.",
+        meta=APP_ONLY_META,
+    )
+    def app_get_workshop_data() -> dict[str, Any]:
+        return {
+            "plant_mutations": list_plant_mutations(game_data),
+            "robots": list_robot_archetypes(game_data),
+        }
+
+    @mcp.tool(
+        name="app_build_custom_robot",
+        title="Build Custom Robot (App UI)",
+        description="Build a custom 1978 Gamma World robotic unit using the Design Checklist.",
+        meta=APP_ONLY_META,
+    )
+    def app_build_custom_robot(
+        name: str,
+        power_source: str,
+        sensors: list[str],
+        control_mode: str,
+        construction: list[str],
+        movement_kph: float,
+        weapons: list[str] | None = None,
+        security_stage: int = 1,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        rng = random.Random(seed) if seed is not None else random.Random()
+        return engine_build_custom_robot(
+            game_data,
+            name=name,
+            power_source=power_source,
+            sensors=sensors,
+            control_mode=control_mode,
+            construction=construction,
+            movement_kph=movement_kph,
+            weapons=weapons,
+            security_stage=security_stage,
+            rng=rng,
+        )
+
+    @mcp.tool(
+        name="app_get_referee_reference",
+        title="Get Referee Reference Data (App UI)",
+        description="Return terrains, 13 alliances, weapon classes, armor classes, and character types.",
+        meta=APP_ONLY_META,
+    )
+    def app_get_referee_reference() -> dict[str, Any]:
+        matrices = game_data.matrices if isinstance(game_data.matrices, dict) else {}
+        m2 = matrices.get("physical_attack_matrix_2", {})
+        return {
+            "terrains": list_terrains(game_data),
+            "alliances": list_alliances(game_data),
+            "alliance_encounter_chance": (
+                game_data.alliances.get("encounter_chance", {})
+                if isinstance(game_data.alliances, dict)
+                else {}
+            ),
+            "weapon_classes": matrices.get("weapon_classes", []),
+            "armor_classes": matrices.get("armor_classes", []),
+            "hit_dice_brackets": m2.get("brackets", []),
+            "character_types": ["PSH", "Humanoid", "Mutated Animal"],
+        }
+
+    @mcp.tool(
+        name="app_resolve_reaction",
+        title="Resolve NPC Reaction Roll (App UI)",
+        description="Roll 2d6 + Charisma + inter-type reaction modifier on the 1978 Reaction Table.",
+        meta=APP_ONLY_META,
+    )
+    def app_resolve_reaction(
+        charisma: int,
+        pc_type: str = "PSH",
+        npc_type: str = "PSH",
+        offer_modifier: int = 0,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        rng = random.Random(seed) if seed is not None else random.Random()
+        return roll_reaction(
+            game_data,
+            charisma=charisma,
+            pc_type=pc_type,
+            npc_type=npc_type,
+            offer_modifier=offer_modifier,
+            rng=rng,
+        )
+
+    @mcp.tool(
+        name="app_resolve_physical_combat",
+        title="Resolve Physical Combat Matrix (App UI)",
+        description="Resolve Physical Attack Matrix I (armed) or Matrix II (unarmed creature).",
+        meta=APP_ONLY_META,
+    )
+    def app_resolve_physical_combat(
+        mode: str = "matrix1",
+        target_ac: int = 10,
+        weapon_class: int | None = None,
+        attacker_hd: int | str | None = None,
+        dx_score: int = 10,
+        fatigue_penalty: int = 0,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        rng = random.Random(seed) if seed is not None else random.Random()
+        if mode == "matrix1":
+            if weapon_class is None:
+                raise ValueError("weapon_class is required when mode is 'matrix1'.")
+            return resolve_physical_attack_m1(
+                game_data,
+                weapon_class=weapon_class,
+                target_ac=target_ac,
+                dx_score=dx_score,
+                fatigue_penalty=fatigue_penalty,
+                rng=rng,
+            )
+        if attacker_hd is None:
+            raise ValueError("attacker_hd is required when mode is 'matrix2'.")
+        return resolve_physical_attack_m2(
+            game_data,
+            attacker_hd=attacker_hd,
+            target_ac=target_ac,
+            rng=rng,
+        )
+
+    @mcp.tool(
+        name="app_resolve_mental_combat",
+        title="Resolve Mental Combat Matrix (App UI)",
+        description="Resolve a psionic attack on the 1978 Mental Attack Matrix.",
+        meta=APP_ONLY_META,
+    )
+    def app_resolve_mental_combat(
+        attacker_ms: int,
+        defender_ms: int,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        rng = random.Random(seed) if seed is not None else random.Random()
+        return resolve_mental_attack(
+            game_data,
+            attacker_ms=attacker_ms,
+            defender_ms=defender_ms,
+            rng=rng,
+        )
+
+    @mcp.tool(
+        name="app_outfitter_and_equip",
+        title="Outfitter, Equip, and Heal (App UI)",
+        description="Fetch outfitter catalog, heal a character, or buy/equip/unequip weapons, armor, and shield.",
+        meta=APP_ONLY_META,
+    )
+    def app_outfitter_and_equip(
+        action: str,
+        char_id: str | None = None,
+        item_id: str | None = None,
+        spend_domars: bool = False,
+        heal_mode: str | None = None,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        normalized = action.strip().lower()
+        if normalized == "catalog":
+            return get_outfitter_catalog(game_data)
+
+        if not char_id:
+            raise ValueError(f"char_id is required for action {action!r}.")
+        safe_id = validate_char_id(char_id)
+        sheet = store.get_character(safe_id)
+        if sheet is None:
+            raise ValueError(f"Character '{safe_id}' not found.")
+
+        if normalized == "heal":
+            rng = random.Random(seed) if seed is not None else random.Random()
+            result = heal_character(sheet, mode=heal_mode or "rest_day", rng=rng)
+            saved = store.update_character(
+                sheet.id or safe_id,
+                CharacterUpdateRequest(current_hp=result["current_hp"]),
+            )
+            return {
+                **result,
+                "character": saved.model_dump(mode="json") if saved is not None else None,
+            }
+
+        if normalized in {
+            "equip_weapon",
+            "unequip_weapon",
+            "equip_armor",
+            "unequip_armor",
+            "toggle_shield",
+        }:
+            updated = equip_item_on_character(
+                sheet,
+                game_data,
+                item_id=item_id,
+                action=normalized,
+                spend_domars=spend_domars,
+            )
+            saved_sheet = store.save_character(updated)
+            return {"character": saved_sheet.model_dump(mode="json")}
+
+        raise ValueError(f"Unsupported outfitter action {action!r}.")
+
+    @mcp.tool(
+        name="app_combat_action",
+        title="Combat Arena Action (App UI)",
+        description="Resolve player weapon attack, mental attack, monster turn, or combat aftermath.",
+        meta=APP_ONLY_META,
+    )
+    def app_combat_action(
+        action: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        normalized = action.strip().lower()
+        seed = payload.get("seed")
+        rng = random.Random(seed) if seed is not None else random.Random()
+
+        if normalized == "player_attack":
+            char_id = payload.get("char_id")
+            stored_sheet: CharacterSheet | None = None
+            if char_id:
+                safe_id = validate_char_id(str(char_id))
+                stored_sheet = store.get_character(safe_id)
+                if stored_sheet is None:
+                    raise ValueError(f"Character '{safe_id}' not found.")
+                character = stored_sheet
+            elif payload.get("character"):
+                character = CharacterSheet.model_validate(payload["character"])
+            else:
+                raise ValueError("Either char_id or character must be provided.")
+
+            weapon_data = payload.get("weapon")
+            weapon: EquippedWeapon | None = (
+                EquippedWeapon.model_validate(weapon_data) if weapon_data else None
+            )
+            if weapon is None and payload.get("weapon_id"):
+                target_id = str(payload["weapon_id"]).strip().lower()
+                weapon = next(
+                    (w for w in character.equipped_weapons if w.id.lower() == target_id),
+                    None,
+                )
+            if weapon is None:
+                weapon = EquippedWeapon(
+                    id="improvised-club",
+                    name="Improvised Club",
+                    weapon_class=1,
+                    damage_dice="1d6",
+                    is_ranged=False,
+                    is_powered=False,
+                    fatigue_key="Club",
+                )
+
+            result = resolve_player_weapon_attack(
+                game_data,
+                character=character,
+                weapon=weapon,
+                target_ac=int(payload["target_ac"]),
+                target_hp=int(payload["target_hp"]),
+                melee_round=int(payload.get("melee_round", 1)),
+                rng=rng,
+            )
+
+            if (
+                stored_sheet is not None
+                and payload.get("save_ammo", True)
+                and result["shots_remaining"] != weapon.shots_remaining
+            ):
+                updated_weapons = [
+                    w.model_copy(update={"shots_remaining": result["shots_remaining"]})
+                    if w.id == weapon.id
+                    else w
+                    for w in stored_sheet.equipped_weapons
+                ]
+                store.update_character(
+                    stored_sheet.id or str(char_id),
+                    CharacterUpdateRequest(equipped_weapons=updated_weapons),
+                )
+            return result
+
+        if normalized == "player_mental":
+            char_id = payload.get("char_id")
+            if char_id:
+                safe_id = validate_char_id(str(char_id))
+                character = store.get_character(safe_id)
+                if character is None:
+                    raise ValueError(f"Character '{safe_id}' not found.")
+            elif payload.get("character"):
+                character = CharacterSheet.model_validate(payload["character"])
+            else:
+                raise ValueError("Either char_id or character must be provided.")
+
+            return resolve_player_mental_attack(
+                game_data,
+                character=character,
+                mutation_name=str(payload["mutation_name"]),
+                target_ms=int(payload["target_ms"]),
+                target_hp=int(payload["target_hp"]),
+                rng=rng,
+            )
+
+        if normalized == "monster_turn":
+            creature_slug = str(payload["creature_slug"])
+            creature = engine_get_creature(game_data, creature_slug)
+            if creature is None:
+                raise ValueError(f"Creature '{creature_slug}' not found.")
+
+            char_id = payload.get("char_id")
+            stored_sheet = None
+            if char_id:
+                safe_id = validate_char_id(str(char_id))
+                stored_sheet = store.get_character(safe_id)
+                if stored_sheet is None:
+                    raise ValueError(f"Character '{safe_id}' not found.")
+
+            char_ac = (
+                int(payload["character_ac"])
+                if payload.get("character_ac") is not None
+                else (stored_sheet.armor_class if stored_sheet is not None else 10)
+            )
+            char_cn = (
+                int(payload["character_cn"])
+                if payload.get("character_cn") is not None
+                else (stored_sheet.attributes.constitution if stored_sheet is not None else 10)
+            )
+            char_hp = (
+                int(payload["character_hp"])
+                if payload.get("character_hp") is not None
+                else (stored_sheet.current_hp if stored_sheet is not None else 20)
+            )
+
+            result = resolve_monster_turn(
+                game_data,
+                creature=creature,
+                living_monsters=list(payload.get("living_monsters", [])),
+                total_initial_count=int(payload["total_initial_count"]),
+                character_ac=char_ac,
+                character_cn=char_cn,
+                character_hp=char_hp,
+                rng=rng,
+            )
+
+            if stored_sheet is not None and payload.get("save_hp", False):
+                store.update_character(
+                    stored_sheet.id or str(char_id),
+                    CharacterUpdateRequest(current_hp=result["new_character_hp"]),
+                )
+            return result
+
+        if normalized == "aftermath":
+            aftermath = resolve_combat_aftermath(
+                game_data,
+                defeated_max_hps=[int(x) for x in payload.get("defeated_max_hps", [])],
+                roll_salvage_loot=bool(payload.get("roll_salvage", True)),
+                rng=rng,
+            )
+            saved_sheet: CharacterSheet | None = None
+            char_id = payload.get("char_id")
+            if char_id and payload.get("save_to_character", True):
+                safe_id = validate_char_id(str(char_id))
+                sheet = store.get_character(safe_id)
+                if sheet is None:
+                    raise ValueError(f"Character '{safe_id}' not found.")
+                inventory = list(sheet.inventory)
+                salvage = aftermath.get("salvage")
+                if salvage:
+                    matched = salvage.get("matched_item")
+                    item_name = (
+                        str(matched["name"]) if matched else str(salvage["description"])[:160]
+                    )
+                    cond = salvage["condition"]["condition"]
+                    inventory.append(
+                        InventoryItem(
+                            name=item_name,
+                            quantity=1,
+                            notes=f"Combat salvage (d100={salvage['roll']}, Condition: {cond}).",
+                        )
+                    )
+                new_hp = (
+                    int(payload["remaining_hp"])
+                    if payload.get("remaining_hp") is not None
+                    else sheet.current_hp
+                )
+                updated = sheet.model_copy(
+                    update={
+                        "xp": sheet.xp + int(aftermath["xp_awarded"]),
+                        "current_hp": new_hp,
+                        "inventory": inventory,
+                    }
+                )
+                saved_sheet = store.save_character(updated)
+
+            return {
+                **aftermath,
+                "saved": saved_sheet is not None,
+                "character": saved_sheet.model_dump(mode="json") if saved_sheet is not None else None,
+            }
+
+        raise ValueError(f"Unsupported combat action {action!r}.")
 
     return mcp
 

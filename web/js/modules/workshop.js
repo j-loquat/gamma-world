@@ -108,7 +108,7 @@ function buildPortraitPromptBox(el, promptText, subjectLabel) {
   return el(
     "div",
     { className: "char-prompt-output" },
-    el("h3", {}, "Portrait Art Prompt (1978 Bestiary Style)"),
+    el("h3", {}, "Portrait Art Prompt (Bestiary Style)"),
     el("div", { className: "char-ai-actions" }, copyBtn, mcpBtn),
     feedbackEl,
     promptArea
@@ -255,7 +255,7 @@ function openRobotArchetypeModal(robot, trigger, ctx) {
 
   openDialog({
     title: robot.name,
-    subtitle: `${robot.category} Robotic Unit · 1978 1st Edition`,
+    subtitle: `${robot.category} Robotic Unit · First Edition`,
     content,
     trigger,
   });
@@ -281,7 +281,7 @@ export async function mountWorkshop(container, ctx) {
     el(
       "p",
       { className: "module-intro" },
-      "Generate 1–10 generation mutant animals, sentient plants, and humanoids using the 1978 PDF p.17 rules, design custom robotic units from the official Design Checklist, or browse all 44 vegetable mutations."
+      "Generate 1–10 generation mutant animals, sentient plants, and humanoids using the official rulebook tables, design custom robotic units from the official Design Checklist, or browse all 44 vegetable mutations."
     )
   );
 
@@ -510,7 +510,7 @@ export async function mountWorkshop(container, ctx) {
     const form = el(
       "form",
       { className: "panel", onSubmit: handleGenerate },
-      el("h2", {}, "1978 Mutant Generation Lab (PDF p. 17)"),
+      el("h2", {}, "Mutant Generation Lab"),
       el(
         "div",
         { className: "char-form-grid" },
@@ -825,7 +825,7 @@ export async function mountWorkshop(container, ctx) {
     const designerForm = el(
       "form",
       { className: "panel", onSubmit: handleBuildRobot },
-      el("h2", {}, "Custom Robotic Unit Designer (1978 Design Checklist)"),
+      el("h2", {}, "Custom Robotic Unit Designer"),
       el("p", { className: "muted" }, checklist.damage_and_armor_rules || ""),
       el(
         "div",

@@ -13,7 +13,27 @@ const FALLBACK_WEAPON = {
   max_shots: null,
   fatigue_key: null,
   notes: "Fallback improvised weapon (WC 1, 1-6 damage).",
+  image_url: "/assets/images/items/club.webp",
 };
+
+function resolveWeaponIconUrl(weapon) {
+  if (!weapon) return "/assets/images/items/club.webp";
+  if (weapon.image_url) return weapon.image_url;
+  if (weapon.id === "improvised-club") return "/assets/images/items/club.webp";
+  return `/assets/images/items/${weapon.id}.webp`;
+}
+
+function buildItemIcon(el, src, alt, className = "item-icon item-icon-sm") {
+  return el("img", {
+    className,
+    src,
+    alt: alt || "",
+    loading: "lazy",
+    onError: (event) => {
+      event.currentTarget.hidden = true;
+    },
+  });
+}
 
 function createManualExplorer() {
   return {
@@ -234,7 +254,7 @@ export const combatModule = {
       el(
         "p",
         { className: "module-intro" },
-        "Resolve Physical Attack Matrix I & II, Mental Attacks, Poison/Radiation hazards, 1978 Morale checks, and post-combat XP & salvage."
+        "Resolve Physical Attack Matrix I & II, Mental Attacks, Poison/Radiation hazards, Morale checks, and post-combat XP & salvage."
       )
     );
 
@@ -572,9 +592,14 @@ export const combatModule = {
           },
           el(
             "span",
-            { className: "combat-weapon-main" },
-            el("strong", {}, w.name),
-            el("span", { className: "muted" }, `WC ${w.weapon_class} · ${w.damage_dice}`)
+            { className: "item-with-icon" },
+            buildItemIcon(el, resolveWeaponIconUrl(w), w.name, "item-icon item-icon-sm"),
+            el(
+              "span",
+              { className: "combat-weapon-main" },
+              el("strong", {}, w.name),
+              el("span", { className: "muted" }, `WC ${w.weapon_class} · ${w.damage_dice}`)
+            )
           ),
           el(
             "span",
