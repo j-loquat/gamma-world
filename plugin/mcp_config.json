@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "gamma-world": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "${GAMMA_WORLD_REPO_ROOT}",
+        "python",
+        "-m",
+        "app.server.mcp_server"
+      ]
+    }
+  }
+}

@@ -1,0 +1,1378 @@
+{
+  "source": "Gamma World 1st Edition (1978), PDF pp. 31-32 (book pp. 30-31)",
+  "rules": {
+    "rolls_per_hour": 5,
+    "extra_helper_bonus": "+1 roll per hour per additional character concentrating on the artifact",
+    "interruption_rule": "If an examination session is interrupted or stopped, the character must begin again at Start (S).",
+    "intelligence_modifier": "Subtract 1 from each 1d10 roll for every point of Intelligence over 15; add 1 for every point of Intelligence under 7 (clamped to 1-10 for table lookup).",
+    "inoperative_short_out_chance_percent": 10,
+    "xp_rule": "Experience is awarded for figuring out how to work an artifact regardless of whether it currently functions."
+  },
+  "charts": {
+    "A": {
+      "id": "A",
+      "title": "Chart A: Simple Artifacts",
+      "description": "Simple items with only a few switches or operating mechanisms: pistols, rifles, energy weapons, grenades, bombs, missiles, defensive armor, portent, energy cloak, control baton, communication sender, anti-grav sled, UV/IR goggles, etc.",
+      "example_items": [
+        "pistols",
+        "rifles",
+        "energy weapons",
+        "grenades",
+        "bombs",
+        "missiles",
+        "defensive armor",
+        "portent",
+        "energy cloak",
+        "control baton",
+        "communication sender",
+        "anti-grav sled",
+        "uv/ir goggles"
+      ],
+      "start_node": "S",
+      "nodes": {
+        "S": {
+          "id": "S",
+          "label": "Start (S)",
+          "shape": "square",
+          "prompt": "Begin inspecting the artifact controls and exterior.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 7,
+              "next_node": "A",
+              "effect": "Advance to Square A."
+            },
+            {
+              "min": 8,
+              "max": 10,
+              "next_node": "S",
+              "effect": "No progress; remain at Start (S).",
+              "result": "no_progress"
+            }
+          ]
+        },
+        "A": {
+          "id": "A",
+          "label": "Square A",
+          "shape": "square",
+          "prompt": "Test primary switches and basic handling.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 5,
+              "next_node": "sq_1",
+              "effect": "Advance toward final understanding."
+            },
+            {
+              "min": 6,
+              "max": 7,
+              "next_node": "A",
+              "effect": "No progress; remain at Square A.",
+              "result": "no_progress"
+            },
+            {
+              "min": 8,
+              "max": 10,
+              "next_node": "cir_top",
+              "effect": "Confused by a secondary mechanism; move to upper loop."
+            }
+          ]
+        },
+        "cir_top": {
+          "id": "cir_top",
+          "label": "Upper Side-Track",
+          "shape": "circle",
+          "prompt": "Try to recover from a confusing control layout.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "sq_1",
+              "effect": "Breakthrough! Advance to final stage."
+            },
+            {
+              "min": 3,
+              "max": 10,
+              "next_node": "cir_top",
+              "effect": "Still baffled; remain in upper side-track.",
+              "result": "no_progress"
+            }
+          ]
+        },
+        "sq_1": {
+          "id": "sq_1",
+          "label": "Final Stage",
+          "shape": "square",
+          "prompt": "Verify the activation trigger and safety mechanism.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 3,
+              "next_node": "F",
+              "effect": "Success! You figure out how the artifact works.",
+              "result": "figured_out"
+            },
+            {
+              "min": 4,
+              "max": 7,
+              "next_node": "sq_1",
+              "effect": "No progress; remain at final stage.",
+              "result": "no_progress"
+            },
+            {
+              "min": 8,
+              "max": 10,
+              "next_node": "cir_bot_right",
+              "effect": "Unexpected reaction! Slip into lower hazard loop."
+            }
+          ]
+        },
+        "cir_bot_right": {
+          "id": "cir_bot_right",
+          "label": "Lower Hazard Loop",
+          "shape": "circle",
+          "prompt": "Stabilize the device before triggering a mishap.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 1,
+              "next_node": "F",
+              "effect": "Lucky insight! You figure out how the artifact works.",
+              "result": "figured_out"
+            },
+            {
+              "min": 2,
+              "max": 5,
+              "next_node": "cir_bot_left",
+              "effect": "Lose footing on controls; fall back to lower-left loop."
+            },
+            {
+              "min": 6,
+              "max": 8,
+              "next_node": "cir_bot_right",
+              "effect": "No progress; remain in lower hazard loop.",
+              "result": "no_progress"
+            },
+            {
+              "min": 9,
+              "max": 10,
+              "next_node": "dia_mishap",
+              "effect": "Critical mistake! Enter danger diamond."
+            }
+          ]
+        },
+        "cir_bot_left": {
+          "id": "cir_bot_left",
+          "label": "Lower Recovery Loop",
+          "shape": "circle",
+          "prompt": "Attempt to reset the device to a known state.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "A",
+              "effect": "Regain bearings; return to Square A."
+            },
+            {
+              "min": 3,
+              "max": 4,
+              "next_node": "S",
+              "effect": "Reset completely; return to Start (S)."
+            },
+            {
+              "min": 5,
+              "max": 10,
+              "next_node": "cir_bot_left",
+              "effect": "No progress; remain in lower recovery loop.",
+              "result": "no_progress"
+            }
+          ]
+        },
+        "dia_mishap": {
+          "id": "dia_mishap",
+          "label": "Danger Diamond",
+          "shape": "diamond",
+          "prompt": "The artifact sparks or arms unexpectedly!",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 3,
+              "next_node": "cir_bot_left",
+              "effect": "Avoid mishap; pull back to lower recovery loop."
+            },
+            {
+              "min": 4,
+              "max": 7,
+              "next_node": "A",
+              "effect": "Recover safely; return to Square A."
+            },
+            {
+              "min": 8,
+              "max": 10,
+              "next_node": "mishap",
+              "effect": "Mishap! You harm yourself or companions (if possible) and must restart at S.",
+              "result": "mishap"
+            }
+          ]
+        },
+        "F": {
+          "id": "F",
+          "label": "Figured Out (F)",
+          "shape": "terminal",
+          "prompt": "You have determined what the artifact is for and how to operate it. Roll condition % if activating it.",
+          "roll": null,
+          "apply_in_modifier": false,
+          "terminal": true,
+          "result": "figured_out",
+          "outcomes": []
+        },
+        "mishap": {
+          "id": "mishap",
+          "label": "Mishap (Skull & Crossbones)",
+          "shape": "terminal",
+          "prompt": "You trigger a mishap! Roll condition % to see if the artifact activates and harms you or companions; if inoperative, roll 1-10% for short-out/explosion. Examination fails and must restart at S.",
+          "roll": null,
+          "apply_in_modifier": false,
+          "terminal": true,
+          "result": "mishap",
+          "outcomes": []
+        }
+      }
+    },
+    "B": {
+      "id": "B",
+      "title": "Chart B: Complex Equipment",
+      "description": "Medical machinery, robotic devices, vehicles, offensive armor, and other equipment with multiple controls and indicators.",
+      "example_items": [
+        "offensive armor",
+        "combustion vehicles",
+        "turbine car",
+        "hover car",
+        "flit car",
+        "medi-kit",
+        "energy cell charger",
+        "robotic units",
+        "rejuv-chamber",
+        "stasis chamber"
+      ],
+      "start_node": "S",
+      "nodes": {
+        "S": {
+          "id": "S",
+          "label": "Start (S)",
+          "shape": "square",
+          "prompt": "Inspect the external housings and primary control panel.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 7,
+              "next_node": "A",
+              "effect": "Advance to Square A."
+            },
+            {
+              "min": 8,
+              "max": 9,
+              "next_node": "S",
+              "effect": "No progress; remain at Start (S).",
+              "result": "no_progress"
+            },
+            {
+              "min": 10,
+              "max": 10,
+              "next_node": "cir_ul",
+              "effect": "Sidetracked by secondary indicators; move to upper-left circle."
+            }
+          ]
+        },
+        "cir_ul": {
+          "id": "cir_ul",
+          "label": "Upper-Left Loop",
+          "shape": "circle",
+          "prompt": "Trace unfamiliar indicator lights.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 3,
+              "next_node": "C",
+              "effect": "Discover secondary subsystem; advance to Square C."
+            },
+            {
+              "min": 4,
+              "max": 4,
+              "next_node": "A",
+              "effect": "Return to primary controls at Square A."
+            },
+            {
+              "min": 5,
+              "max": 10,
+              "next_node": "cir_ul",
+              "effect": "No progress; remain in upper-left loop.",
+              "result": "no_progress"
+            }
+          ]
+        },
+        "A": {
+          "id": "A",
+          "label": "Square A",
+          "shape": "square",
+          "prompt": "Examine the main operating controls.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 5,
+              "next_node": "B",
+              "effect": "Advance to Square B."
+            },
+            {
+              "min": 6,
+              "max": 7,
+              "next_node": "C",
+              "effect": "Branch to secondary controls at Square C."
+            },
+            {
+              "min": 8,
+              "max": 10,
+              "next_node": "cir_bl",
+              "effect": "Misread a gauge; drop to lower-left circle."
+            }
+          ]
+        },
+        "C": {
+          "id": "C",
+          "label": "Square C",
+          "shape": "square",
+          "prompt": "Work through the upper subsystem controls.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "sq_top",
+              "effect": "Advance to upper-middle square."
+            },
+            {
+              "min": 3,
+              "max": 3,
+              "next_node": "B",
+              "effect": "Cross over to Square B."
+            },
+            {
+              "min": 4,
+              "max": 6,
+              "next_node": "C",
+              "effect": "No progress; remain at Square C.",
+              "result": "no_progress"
+            },
+            {
+              "min": 7,
+              "max": 10,
+              "next_node": "cir_top",
+              "effect": "Confused by feedback; move to top circle."
+            }
+          ]
+        },
+        "cir_top": {
+          "id": "cir_top",
+          "label": "Top Loop",
+          "shape": "circle",
+          "prompt": "Untangle feedback loops in the upper subsystem.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "sq_top",
+              "effect": "Breakthrough; move to upper-middle square."
+            },
+            {
+              "min": 3,
+              "max": 10,
+              "next_node": "cir_top",
+              "effect": "No progress; remain in top loop.",
+              "result": "no_progress"
+            }
+          ]
+        },
+        "sq_top": {
+          "id": "sq_top",
+          "label": "Upper-Middle Stage",
+          "shape": "square",
+          "prompt": "Calibrate the upper subsystem toward final activation.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 5,
+              "next_node": "sq_mid2",
+              "effect": "Advance to final stage before F."
+            },
+            {
+              "min": 6,
+              "max": 10,
+              "next_node": "dia_tr",
+              "effect": "Overload warning! Enter upper-right danger diamond."
+            }
+          ]
+        },
+        "dia_tr": {
+          "id": "dia_tr",
+          "label": "Upper-Right Danger Diamond",
+          "shape": "diamond",
+          "prompt": "High-voltage or subsystem fault detected!",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "cir_top",
+              "effect": "Avoid mishap; retreat to top loop."
+            },
+            {
+              "min": 3,
+              "max": 5,
+              "next_node": "B",
+              "effect": "Safe reset; return to Square B."
+            },
+            {
+              "min": 6,
+              "max": 10,
+              "next_node": "mishap",
+              "effect": "Mishap! Harm self/companions (if possible) and restart at S.",
+              "result": "mishap"
+            }
+          ]
+        },
+        "B": {
+          "id": "B",
+          "label": "Square B",
+          "shape": "square",
+          "prompt": "Test core activation sequences.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 3,
+              "next_node": "sq_mid1",
+              "effect": "Advance to middle stage."
+            },
+            {
+              "min": 4,
+              "max": 10,
+              "next_node": "B",
+              "effect": "No progress; remain at Square B.",
+              "result": "no_progress"
+            }
+          ]
+        },
+        "sq_mid1": {
+          "id": "sq_mid1",
+          "label": "Middle Stage",
+          "shape": "square",
+          "prompt": "Coordinate multiple control dials.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "sq_mid2",
+              "effect": "Advance to final stage before F."
+            },
+            {
+              "min": 3,
+              "max": 6,
+              "next_node": "sq_mid1",
+              "effect": "No progress; remain at middle stage.",
+              "result": "no_progress"
+            },
+            {
+              "min": 7,
+              "max": 10,
+              "next_node": "sq_top",
+              "effect": "Diverted to upper-middle stage."
+            }
+          ]
+        },
+        "sq_mid2": {
+          "id": "sq_mid2",
+          "label": "Final Stage",
+          "shape": "square",
+          "prompt": "Complete final calibration and test activation.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 1,
+              "next_node": "F",
+              "effect": "Success! You figure out how the artifact works.",
+              "result": "figured_out"
+            },
+            {
+              "min": 2,
+              "max": 5,
+              "next_node": "sq_mid2",
+              "effect": "No progress; remain at final stage.",
+              "result": "no_progress"
+            },
+            {
+              "min": 6,
+              "max": 10,
+              "next_node": "cir_br",
+              "effect": "System surge! Drop to lower-right circle."
+            }
+          ]
+        },
+        "cir_br": {
+          "id": "cir_br",
+          "label": "Lower-Right Loop",
+          "shape": "circle",
+          "prompt": "Attempt to regain control after a surge.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 1,
+              "next_node": "F",
+              "effect": "Breakthrough! You figure out how the artifact works.",
+              "result": "figured_out"
+            },
+            {
+              "min": 2,
+              "max": 5,
+              "next_node": "cir_br",
+              "effect": "No progress; remain in lower-right loop.",
+              "result": "no_progress"
+            },
+            {
+              "min": 6,
+              "max": 7,
+              "next_node": "cir_bm",
+              "effect": "Fall back to lower-middle loop."
+            },
+            {
+              "min": 8,
+              "max": 10,
+              "next_node": "dia_br",
+              "effect": "Critical fault! Enter lower-right danger diamond."
+            }
+          ]
+        },
+        "dia_br": {
+          "id": "dia_br",
+          "label": "Lower-Right Danger Diamond",
+          "shape": "diamond",
+          "prompt": "Containment or power surge threatens a mishap!",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 3,
+              "next_node": "cir_bm",
+              "effect": "Avoid mishap; pull back to lower-middle loop."
+            },
+            {
+              "min": 4,
+              "max": 7,
+              "next_node": "A",
+              "effect": "Emergency shutdown; return to Square A."
+            },
+            {
+              "min": 8,
+              "max": 10,
+              "next_node": "mishap",
+              "effect": "Mishap! Harm self/companions (if possible) and restart at S.",
+              "result": "mishap"
+            }
+          ]
+        },
+        "cir_bm": {
+          "id": "cir_bm",
+          "label": "Lower-Middle Loop",
+          "shape": "circle",
+          "prompt": "Re-establish baseline readings.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 1,
+              "next_node": "sq_mid2",
+              "effect": "Recover straight to final stage."
+            },
+            {
+              "min": 2,
+              "max": 4,
+              "next_node": "sq_mid1",
+              "effect": "Recover to middle stage."
+            },
+            {
+              "min": 5,
+              "max": 10,
+              "next_node": "cir_bl",
+              "effect": "Slip back to lower-left loop."
+            }
+          ]
+        },
+        "cir_bl": {
+          "id": "cir_bl",
+          "label": "Lower-Left Loop",
+          "shape": "circle",
+          "prompt": "Attempt to return to the main control track.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 3,
+              "next_node": "B",
+              "effect": "Recover to Square B."
+            },
+            {
+              "min": 4,
+              "max": 7,
+              "next_node": "cir_bl",
+              "effect": "No progress; remain in lower-left loop.",
+              "result": "no_progress"
+            },
+            {
+              "min": 8,
+              "max": 10,
+              "next_node": "dia_bl",
+              "effect": "Danger! Enter lower-left danger diamond."
+            }
+          ]
+        },
+        "dia_bl": {
+          "id": "dia_bl",
+          "label": "Lower-Left Danger Diamond",
+          "shape": "diamond",
+          "prompt": "Unintended activation imminent!",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 1,
+              "next_node": "A",
+              "effect": "Recover to Square A."
+            },
+            {
+              "min": 2,
+              "max": 4,
+              "next_node": "S",
+              "effect": "Reset to Start (S)."
+            },
+            {
+              "min": 5,
+              "max": 8,
+              "next_node": "C",
+              "effect": "Divert safely; return to Square C."
+            },
+            {
+              "min": 9,
+              "max": 10,
+              "next_node": "mishap",
+              "effect": "Mishap! Harm self/companions (if possible) and restart at S.",
+              "result": "mishap"
+            }
+          ]
+        },
+        "F": {
+          "id": "F",
+          "label": "Figured Out (F)",
+          "shape": "terminal",
+          "prompt": "You have determined what the artifact is for and how to operate it. Roll condition % if activating it.",
+          "roll": null,
+          "apply_in_modifier": false,
+          "terminal": true,
+          "result": "figured_out",
+          "outcomes": []
+        },
+        "mishap": {
+          "id": "mishap",
+          "label": "Mishap (Skull & Crossbones)",
+          "shape": "terminal",
+          "prompt": "You trigger a mishap! Roll condition % to see if the artifact activates and harms you or companions; if inoperative, roll 1-10% for short-out/explosion. Examination fails and must restart at S.",
+          "roll": null,
+          "apply_in_modifier": false,
+          "terminal": true,
+          "result": "mishap",
+          "outcomes": []
+        }
+      }
+    },
+    "C": {
+      "id": "C",
+      "title": "Chart C: Very Complex Devices",
+      "description": "Very complex devices such as computers, think tanks, permanent cybernetic installations, life rays, environmental/bubble cars, broadcast power stations, or portions of a space ship.",
+      "example_items": [
+        "environmental car",
+        "bubble car",
+        "permanent cybernetic installation",
+        "think tank",
+        "life ray",
+        "main building computer",
+        "broadcast power station"
+      ],
+      "start_node": "S",
+      "nodes": {
+        "S": {
+          "id": "S",
+          "label": "Start (S)",
+          "shape": "square",
+          "prompt": "Examine the exterior interfaces and access terminals.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 6,
+              "next_node": "A",
+              "effect": "Advance to Square A."
+            },
+            {
+              "min": 7,
+              "max": 7,
+              "next_node": "cir_bl",
+              "effect": "Misread initial interface; drop to lower-left circle."
+            },
+            {
+              "min": 8,
+              "max": 10,
+              "next_node": "S",
+              "effect": "No progress; remain at Start (S).",
+              "result": "no_progress"
+            }
+          ]
+        },
+        "A": {
+          "id": "A",
+          "label": "Square A",
+          "shape": "square",
+          "prompt": "Identify primary input and power bus.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 5,
+              "next_node": "B",
+              "effect": "Advance to Square B."
+            },
+            {
+              "min": 6,
+              "max": 10,
+              "next_node": "cir_u1",
+              "effect": "Diverted to upper-left diagnostic loop."
+            }
+          ]
+        },
+        "B": {
+          "id": "B",
+          "label": "Square B",
+          "shape": "square",
+          "prompt": "Navigate system boot and status menus.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 3,
+              "next_node": "C",
+              "effect": "Advance to Square C."
+            },
+            {
+              "min": 4,
+              "max": 7,
+              "next_node": "B",
+              "effect": "No progress; remain at Square B.",
+              "result": "no_progress"
+            },
+            {
+              "min": 8,
+              "max": 10,
+              "next_node": "cir_bl",
+              "effect": "Lose track of controls; drop to lower-left circle."
+            }
+          ]
+        },
+        "C": {
+          "id": "C",
+          "label": "Square C",
+          "shape": "square",
+          "prompt": "Probe core logic and command pathways.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "sq_m1",
+              "effect": "Advance to middle-right stage."
+            },
+            {
+              "min": 3,
+              "max": 5,
+              "next_node": "C",
+              "effect": "No progress; remain at Square C.",
+              "result": "no_progress"
+            },
+            {
+              "min": 6,
+              "max": 7,
+              "next_node": "sq_b2",
+              "effect": "Branch down to lower-middle square."
+            },
+            {
+              "min": 8,
+              "max": 10,
+              "next_node": "cir_u2",
+              "effect": "Branch up to upper-center-left circle."
+            }
+          ]
+        },
+        "sq_m1": {
+          "id": "sq_m1",
+          "label": "Middle-Right Stage",
+          "shape": "square",
+          "prompt": "Align high-level command protocols.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 1,
+              "next_node": "sq_m2",
+              "effect": "Advance to final stage before F."
+            },
+            {
+              "min": 2,
+              "max": 10,
+              "next_node": "cir_u3",
+              "effect": "Protocol error; move up to upper-center-right circle."
+            }
+          ]
+        },
+        "sq_m2": {
+          "id": "sq_m2",
+          "label": "Final Stage",
+          "shape": "square",
+          "prompt": "Execute final system verification.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 1,
+              "next_node": "F",
+              "effect": "Success! You master the complex device.",
+              "result": "figured_out"
+            },
+            {
+              "min": 2,
+              "max": 6,
+              "next_node": "sq_m2",
+              "effect": "No progress; remain at final stage.",
+              "result": "no_progress"
+            },
+            {
+              "min": 7,
+              "max": 10,
+              "next_node": "cir_u4",
+              "effect": "Feedback spike; move up to upper-right circle."
+            }
+          ]
+        },
+        "cir_u1": {
+          "id": "cir_u1",
+          "label": "Upper-Left Diagnostic Loop",
+          "shape": "circle",
+          "prompt": "Interpret cryptic diagnostic readouts.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "B",
+              "effect": "Recover to Square B."
+            },
+            {
+              "min": 3,
+              "max": 4,
+              "next_node": "cir_u2",
+              "effect": "Move right to upper-center-left circle."
+            },
+            {
+              "min": 5,
+              "max": 10,
+              "next_node": "cir_u1",
+              "effect": "No progress; remain in upper-left diagnostic loop.",
+              "result": "no_progress"
+            }
+          ]
+        },
+        "cir_u2": {
+          "id": "cir_u2",
+          "label": "Upper-Center-Left Loop",
+          "shape": "circle",
+          "prompt": "Trace deep logic pathways.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "sq_m1",
+              "effect": "Breakthrough! Drop to middle-right stage."
+            },
+            {
+              "min": 3,
+              "max": 5,
+              "next_node": "cir_u3",
+              "effect": "Move right to upper-center-right circle."
+            },
+            {
+              "min": 6,
+              "max": 10,
+              "next_node": "dia_tr",
+              "effect": "System alarm! Enter upper-right danger diamond."
+            }
+          ]
+        },
+        "cir_u3": {
+          "id": "cir_u3",
+          "label": "Upper-Center-Right Loop",
+          "shape": "circle",
+          "prompt": "Resolve protocol mismatch.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 3,
+              "next_node": "sq_m2",
+              "effect": "Recover to final stage."
+            },
+            {
+              "min": 4,
+              "max": 10,
+              "next_node": "cir_u4",
+              "effect": "Move right to upper-right circle."
+            }
+          ]
+        },
+        "cir_u4": {
+          "id": "cir_u4",
+          "label": "Upper-Right Loop",
+          "shape": "circle",
+          "prompt": "Stabilize final diagnostic cascade.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "F",
+              "effect": "Success! You figure out how the device works.",
+              "result": "figured_out"
+            },
+            {
+              "min": 3,
+              "max": 5,
+              "next_node": "cir_u4",
+              "effect": "No progress; remain in upper-right loop.",
+              "result": "no_progress"
+            },
+            {
+              "min": 6,
+              "max": 10,
+              "next_node": "dia_tr",
+              "effect": "Overload! Enter upper-right danger diamond."
+            }
+          ]
+        },
+        "dia_tr": {
+          "id": "dia_tr",
+          "label": "Upper-Right Danger Diamond",
+          "shape": "diamond",
+          "prompt": "High-level system fault triggered!",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "cir_u3",
+              "effect": "Recover to upper-center-right loop."
+            },
+            {
+              "min": 3,
+              "max": 4,
+              "next_node": "dia_tl",
+              "effect": "Cascading fault! Move left to upper-left danger diamond."
+            },
+            {
+              "min": 5,
+              "max": 8,
+              "next_node": "C",
+              "effect": "Safe fallback; return to Square C."
+            },
+            {
+              "min": 9,
+              "max": 10,
+              "next_node": "mishap",
+              "effect": "Mishap! Harm self/companions (if possible) and restart at S.",
+              "result": "mishap"
+            }
+          ]
+        },
+        "dia_tl": {
+          "id": "dia_tl",
+          "label": "Upper-Left Danger Diamond",
+          "shape": "diamond",
+          "prompt": "Secondary containment warning!",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "cir_u2",
+              "effect": "Recover to upper-center-left loop."
+            },
+            {
+              "min": 3,
+              "max": 5,
+              "next_node": "cir_u1",
+              "effect": "Pull back to upper-left diagnostic loop."
+            },
+            {
+              "min": 6,
+              "max": 7,
+              "next_node": "cir_tl",
+              "effect": "Thrown into far top-left loop."
+            },
+            {
+              "min": 8,
+              "max": 10,
+              "next_node": "mishap",
+              "effect": "Mishap! Harm self/companions (if possible) and restart at S.",
+              "result": "mishap"
+            }
+          ]
+        },
+        "cir_tl": {
+          "id": "cir_tl",
+          "label": "Top-Left Reset Loop",
+          "shape": "circle",
+          "prompt": "Attempt to clear a total system lockup.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "S",
+              "effect": "System resets; return to Start (S)."
+            },
+            {
+              "min": 3,
+              "max": 10,
+              "next_node": "cir_tl",
+              "effect": "Locked up; remain in top-left loop.",
+              "result": "no_progress"
+            }
+          ]
+        },
+        "cir_bl": {
+          "id": "cir_bl",
+          "label": "Lower-Left Loop",
+          "shape": "circle",
+          "prompt": "Trace lower auxiliary conduits.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "A",
+              "effect": "Recover to Square A."
+            },
+            {
+              "min": 3,
+              "max": 3,
+              "next_node": "sq_b1",
+              "effect": "Enter lower-left square."
+            },
+            {
+              "min": 4,
+              "max": 10,
+              "next_node": "cir_bl",
+              "effect": "No progress; remain in lower-left loop.",
+              "result": "no_progress"
+            }
+          ]
+        },
+        "sq_b1": {
+          "id": "sq_b1",
+          "label": "Lower-Left Stage",
+          "shape": "square",
+          "prompt": "Test auxiliary bypass controls.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 4,
+              "next_node": "sq_b2",
+              "effect": "Advance to lower-middle square."
+            },
+            {
+              "min": 5,
+              "max": 10,
+              "next_node": "C",
+              "effect": "Rejoin main track at Square C."
+            }
+          ]
+        },
+        "sq_b2": {
+          "id": "sq_b2",
+          "label": "Lower-Middle Stage",
+          "shape": "square",
+          "prompt": "Route auxiliary power to main console.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "sq_b3",
+              "effect": "Advance to lower-right square."
+            },
+            {
+              "min": 3,
+              "max": 10,
+              "next_node": "sq_b2",
+              "effect": "No progress; remain at lower-middle stage.",
+              "result": "no_progress"
+            }
+          ]
+        },
+        "sq_b3": {
+          "id": "sq_b3",
+          "label": "Lower-Right Stage",
+          "shape": "square",
+          "prompt": "Attempt final bypass activation.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "F",
+              "effect": "Success! You figure out how the device works.",
+              "result": "figured_out"
+            },
+            {
+              "min": 3,
+              "max": 4,
+              "next_node": "sq_m1",
+              "effect": "Rejoin main track at middle-right stage."
+            },
+            {
+              "min": 5,
+              "max": 10,
+              "next_node": "cir_bm",
+              "effect": "Power drop; slip to bottom-middle loop."
+            }
+          ]
+        },
+        "cir_bm": {
+          "id": "cir_bm",
+          "label": "Bottom-Middle Loop",
+          "shape": "circle",
+          "prompt": "Recover from auxiliary power drop.",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 1,
+              "next_node": "sq_b2",
+              "effect": "Recover to lower-middle stage."
+            },
+            {
+              "min": 2,
+              "max": 6,
+              "next_node": "sq_b1",
+              "effect": "Fall back to lower-left stage."
+            },
+            {
+              "min": 7,
+              "max": 8,
+              "next_node": "dia_br",
+              "effect": "Surge! Enter lower-right danger diamond."
+            },
+            {
+              "min": 9,
+              "max": 10,
+              "next_node": "dia_bl",
+              "effect": "Fault! Enter lower-left danger diamond."
+            }
+          ]
+        },
+        "dia_bl": {
+          "id": "dia_bl",
+          "label": "Lower-Left Danger Diamond",
+          "shape": "diamond",
+          "prompt": "Auxiliary circuit threatens to short out!",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 5,
+              "next_node": "sq_b1",
+              "effect": "Avoid mishap; recover to lower-left stage."
+            },
+            {
+              "min": 6,
+              "max": 8,
+              "next_node": "A",
+              "effect": "Safe reset; return to Square A."
+            },
+            {
+              "min": 9,
+              "max": 10,
+              "next_node": "mishap",
+              "effect": "Mishap! Harm self/companions (if possible) and restart at S.",
+              "result": "mishap"
+            }
+          ]
+        },
+        "dia_br": {
+          "id": "dia_br",
+          "label": "Lower-Right Danger Diamond",
+          "shape": "diamond",
+          "prompt": "Bypass overload threatens a mishap!",
+          "roll": "1d10",
+          "apply_in_modifier": true,
+          "terminal": false,
+          "outcomes": [
+            {
+              "min": 1,
+              "max": 2,
+              "next_node": "sq_b3",
+              "effect": "Recover to lower-right stage."
+            },
+            {
+              "min": 3,
+              "max": 6,
+              "next_node": "B",
+              "effect": "Safe reset; return to Square B."
+            },
+            {
+              "min": 7,
+              "max": 10,
+              "next_node": "mishap",
+              "effect": "Mishap! Harm self/companions (if possible) and restart at S.",
+              "result": "mishap"
+            }
+          ]
+        },
+        "F": {
+          "id": "F",
+          "label": "Figured Out (F)",
+          "shape": "terminal",
+          "prompt": "You have determined what the artifact is for and how to operate it. Roll condition % if activating it.",
+          "roll": null,
+          "apply_in_modifier": false,
+          "terminal": true,
+          "result": "figured_out",
+          "outcomes": []
+        },
+        "mishap": {
+          "id": "mishap",
+          "label": "Mishap (Skull & Crossbones)",
+          "shape": "terminal",
+          "prompt": "You trigger a mishap! Roll condition % to see if the artifact activates and harms you or companions; if inoperative, roll 1-10% for short-out/explosion. Examination fails and must restart at S.",
+          "roll": null,
+          "apply_in_modifier": false,
+          "terminal": true,
+          "result": "mishap",
+          "outcomes": []
+        }
+      }
+    }
+  }
+}

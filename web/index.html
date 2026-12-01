@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Gamma World · First Edition Companion</title>
+  <link rel="stylesheet" href="/web/styles/theme.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap site-header-inner">
+      <div class="brand">
+        <p class="eyebrow">Gamma World · First Edition</p>
+        <a class="brand-title" href="#bestiary">Field Companion</a>
+      </div>
+
+      <nav class="main-nav" aria-label="Primary modules">
+        <a class="nav-tab" data-route="bestiary" href="#bestiary">Bestiary</a>
+        <a class="nav-tab" data-route="characters" href="#characters">Characters</a>
+        <a class="nav-tab" data-route="artifact-lab" href="#artifact-lab">Artifact Lab</a>
+        <a class="nav-tab" data-route="workshop" href="#workshop">Workshop</a>
+        <a class="nav-tab" data-route="referee" href="#referee">Referee Workbench</a>
+        <a class="nav-tab" data-route="combat" href="#combat">Combat Arena</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="active-explorer-picker">
+          <label class="sr-only" for="active-character-select">Active Explorer</label>
+          <select id="active-character-select" class="active-explorer-select" title="Active character from roster">
+            <option value="">Explorer: Manual</option>
+          </select>
+        </div>
+        <button
+          id="dice-tray-toggle"
+          class="btn btn-secondary"
+          type="button"
+          aria-expanded="false"
+          aria-controls="dice-tray"
+        >
+          Dice Tray
+        </button>
+      </div>
+    </div>
+
+    <section id="dice-tray" class="dice-tray" aria-label="Dice Roller" hidden>
+      <div class="wrap dice-tray-inner">
+        <div class="dice-quick" role="group" aria-label="Quick dice rolls">
+          <button type="button" class="btn btn-chip" data-dice="1d6">1d6</button>
+          <button type="button" class="btn btn-chip" data-dice="2d6">2d6</button>
+          <button type="button" class="btn btn-chip" data-dice="3d6">3d6</button>
+          <button type="button" class="btn btn-chip" data-dice="1d10">1d10</button>
+          <button type="button" class="btn btn-chip" data-dice="1d20">1d20</button>
+          <button type="button" class="btn btn-chip" data-dice="1d100">d%</button>
+        </div>
+
+        <form id="dice-form" class="dice-form">
+          <label class="sr-only" for="dice-expression">Dice expression</label>
+          <input
+            id="dice-expression"
+            name="expression"
+            type="text"
+            placeholder="e.g. 3d6, 2d6+2, 1-100"
+            autocomplete="off"
+          >
+          <button type="submit" class="btn btn-primary">Roll</button>
+        </form>
+
+        <div id="dice-output" class="dice-output" role="status" aria-live="polite">
+          <span class="muted">Select a die or enter an expression.</span>
+        </div>
+      </div>
+    </section>
+  </header>
+
+  <main id="module-root" class="wrap main-content" tabindex="-1">
+    <noscript>
+      <p class="empty">Enable JavaScript to use the Gamma World Field Companion.</p>
+    </noscript>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap site-footer-inner">
+      <span>Gamma World · First Edition Companion</span>
+      <span id="footer-status" class="muted">Loading archive…</span>
+    </div>
+  </footer>
+
+  <dialog id="app-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-subtitle">
+    <div class="modal-header">
+      <div>
+        <h2 id="dialog-title"></h2>
+        <p id="dialog-subtitle"></p>
+      </div>
+      <button
+        class="close"
+        id="dialog-close"
+        type="button"
+        aria-label="Close dialog"
+      >
+        <span aria-hidden="true">×</span>
+      </button>
+    </div>
+    <div id="dialog-body" class="modal-body"></div>
+  </dialog>
+
+  <script type="module" src="/web/js/app.js"></script>
+</body>
+</html>

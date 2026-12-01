@@ -1,0 +1,152 @@
+{
+  "source": "Gamma World 1st Edition (1978), PDF pp. 28-29 (book pp. 27-28)",
+  "encounter_chance": {
+    "chance_percent_per_day": 75,
+    "rule": "Any adventurers approaching within a referee-established radius of a Cryptic Alliance's map area have a 75% chance per day of encountering representatives of that group, in addition to the basic encounter chance listed on the Encounters Table."
+  },
+  "alliances": [
+    {
+      "id": "brotherhood-of-thought",
+      "name": "Brotherhood of Thought",
+      "aliases": [],
+      "summary": "Founded by a biochemist who survived the holocaust and discovered that non-human mutations often possess brains equal to or greater than humans.",
+      "goals": "Unify all intelligent creatures in a world of enlightened coexistence and freedom of choice.",
+      "membership": "Humans, humanoids, and mutated animals traveling in groups of three (one human, one humanoid, and one mutated animal) to spread their cause.",
+      "headquarters_or_locations": "Forests, mountains, and hills, usually in tiny villages; maintain a very low profile.",
+      "secret_sign": "Tracing the infinity symbol across the forehead as though casually brushing hair.",
+      "attitude": "Friendly and cooperative; has ties with moderate alliances such as the Seekers and opposes the Knights of Genetic Purity and Friends of Entropy."
+    },
+    {
+      "id": "seekers",
+      "name": "Seekers",
+      "aliases": [],
+      "summary": "A group of humans and human-appearing mutants who hate the ancient technology that destroyed civilization.",
+      "goals": "Get humans and mutants of all types to work together while eradicating all traces of ancient technology from the face of the earth.",
+      "membership": "Humans and mutants who all appear completely human; usually very rich in local currency (domars).",
+      "headquarters_or_locations": "Large populated areas, either among other human factions or by themselves.",
+      "secret_sign": "Scanning the horizon using both hands to shade the eyes.",
+      "attitude": "Cooperative with humans and humanoids; consider mutated animals inferior but do not press the issue and sometimes accept their help; violently hostile toward ancient technology."
+    },
+    {
+      "id": "knights-of-genetic-purity",
+      "name": "Knights of Genetic Purity",
+      "aliases": ["Purists"],
+      "summary": "Pure Strain Humans dedicated to exterminating all mutated humans, often hiring out as mercenaries for anti-mutant slaughter.",
+      "goals": "Destroy all mutated humans. Unaccountably, they do not realize that animal and vegetable mutants are not pure either.",
+      "membership": "Pure Strain Humans fighting with sword and lance on any available mount; many also carry ancient energy weapons.",
+      "headquarters_or_locations": "Mobile mercenary bands and regional strongholds.",
+      "secret_sign": "Openly wear a bright red square printed, painted, or emblazoned on the front of their garments or armor.",
+      "attitude": "Hostile toward humanoid mutants; indifferent to or oblivious of animal and plant mutants; willing to hire out as mercenaries against humanoid mutants."
+    },
+    {
+      "id": "friends-of-entropy",
+      "name": "Friends of Entropy",
+      "aliases": ["Red Death"],
+      "summary": "A nomadic nihilist cult seeking the total extinction of all life and the destruction of all machinery.",
+      "goals": "Bring about the extinction of all life and the cessation of all mechanical operations, especially destroying robotic equipment.",
+      "membership": "Nomadic small groups of humans and mutants; they steal babies of both humans and mutants to raise as the next generation of the Red Death.",
+      "headquarters_or_locations": "Nomadic; travel in small groups spying out populated areas to raid or attack.",
+      "secret_sign": "Cleaning the blade of a dagger with a red cloth, followed by thrusting the dagger through that cloth.",
+      "attitude": "Universally hostile to all life, robots, and even the Healers."
+    },
+    {
+      "id": "the-iron-society",
+      "name": "The Iron Society",
+      "aliases": [],
+      "summary": "A militant faction of human mutants armed with both mutated powers and ancient weapons.",
+      "goals": "Destroy all non-mutated Pure Strain Humans.",
+      "membership": "Human mutants wielding mutations and ancient weapons of all sorts.",
+      "headquarters_or_locations": "Scattered across Gamma World, especially near radiated areas, and within societies of other mutants.",
+      "secret_sign": "None specified.",
+      "attitude": "Hostile to all Pure Strain Humans; will not mingle with humans, but integrates with other mutant societies."
+    },
+    {
+      "id": "zoopremisists",
+      "name": "Zoopremisists",
+      "aliases": [],
+      "summary": "A fringe movement of intelligent non-humanoid mutant animals backed by a telepathic secret police.",
+      "goals": "Establish the rule of mutated beasts over the world.",
+      "membership": "Non-humanoid thinking mutant animals, including a secret police of highly trained, dangerous telepathic mutants.",
+      "headquarters_or_locations": "Secreted within any large mass of mutants.",
+      "secret_sign": "Telepathic signaling among their agents.",
+      "attitude": "Hostile to humans and any who oppose animal supremacy; terrorizes opponents."
+    },
+    {
+      "id": "healers",
+      "name": "Healers",
+      "aliases": [],
+      "summary": "A quasi-monastic wandering medical order founded by a medical technician during the Shadow Years.",
+      "goals": "Care for the sick and wounded without regard for race, creed, or biological origins.",
+      "membership": "Humans and mutants using ancient medical devices and natural herbs; all have a mysterious ability to approach and befriend non-intelligent creatures.",
+      "headquarters_or_locations": "No fixed headquarters; wander continually across Gamma World.",
+      "secret_sign": "None specified.",
+      "attitude": "Benevolent and neutral; universally respected and rarely attacked by anyone except the Friends of Entropy."
+    },
+    {
+      "id": "restorationists",
+      "name": "Restorationists",
+      "aliases": [],
+      "summary": "Technologically armed humans and humanoid mutants who have recovered extensive knowledge of the past.",
+      "goals": "Rebuild the lost civilization of the Ancients.",
+      "membership": "Primarily humans and humanoid mutants, usually armed with ancient weapons and frequently accompanied by robotic units.",
+      "headquarters_or_locations": "Enclaves and recovered ancient sites.",
+      "secret_sign": "None specified.",
+      "attitude": "Focused and aloof; shun other moderate cryptic alliances and work single-mindedly toward their goal."
+    },
+    {
+      "id": "the-followers-of-the-voice",
+      "name": "The Followers of the Voice",
+      "aliases": [],
+      "summary": "Machine-worshipping cultists who revere ancient computers as divine creators.",
+      "goals": "Worship computers and seek machines to use as shrines, believing machines created the world and can restore peace and order.",
+      "membership": "Beings of all types; in some cases large computers such as Think Tanks have taken dictatorial control over their followers.",
+      "headquarters_or_locations": "Near installations with functioning computers; roving bands also roam vast areas searching for machinery shrines.",
+      "secret_sign": "None specified.",
+      "attitude": "Reverent toward computers and machinery; variable toward outsiders depending on the controlling computer's directives."
+    },
+    {
+      "id": "the-ranks-of-the-fit",
+      "name": "The Ranks of the Fit",
+      "aliases": [],
+      "summary": "A militaristic-religious empire founded by an enormous mutated bear inspired by Mein Kampf, Animal Farm, and biographies of Napoleon Bonaparte.",
+      "goals": "Control the world and establish a form of Code Napoleon by any means necessary.",
+      "membership": "All forms of life may join, but only intelligent mutated animals may hold positions of power. Armies use crossbows and spears backed by heavy ancient weapons.",
+      "headquarters_or_locations": "Control large groups of people and several cities under organized military rule.",
+      "secret_sign": "Banner is the Tricolor with a gammadion superimposed.",
+      "attitude": "Expansionist and authoritarian; will fight to acquire heavy ancient weapons."
+    },
+    {
+      "id": "the-archivists",
+      "name": "The Archivists",
+      "aliases": [],
+      "summary": "Small humanoids who treat all ancient artifacts as sacred objects and deactivate robots to serve as temple statues.",
+      "goals": "Collect, polish, store, and worship all artifacts of the Ancients.",
+      "membership": "Various small humanoids with strong attack and defense mutations; never appear in groups of fewer than 10.",
+      "headquarters_or_locations": "Deep caves and underground temples guarded by deactivated robots mounted as statues of gods.",
+      "secret_sign": "None specified.",
+      "attitude": "Obsessive collectors; will try to buy valuable artifacts but are not above stealing them if the price is too high."
+    },
+    {
+      "id": "the-radioactivists",
+      "name": "The Radioactivists",
+      "aliases": [],
+      "summary": "Radiation-resistant cultists who worship a radiation god called the Radiant Divine Glory.",
+      "goals": "Seek out new radioactive holy lands and revere the Radiant Divine Glory.",
+      "membership": "Mutants and beings with high radiation resistance; initiation requires spending a week in a radioactive area.",
+      "headquarters_or_locations": "Desolate and radioactive areas of Gamma World.",
+      "secret_sign": "None specified.",
+      "attitude": "Zealous pilgrims of radioactive zones."
+    },
+    {
+      "id": "the-created",
+      "name": "The Created",
+      "aliases": [],
+      "summary": "An android-only supremacist cult infiltrating human and humanoid societies to steal technology.",
+      "goals": "Ensure that only machine-created life (computers, cyborgs, robots, and androids) survives, with androids as the ruling class.",
+      "membership": "Open only to androids, who often pass as humans to subvert societies and steal technological devices.",
+      "headquarters_or_locations": "Infiltrated within human and humanoid societies as well as machine installations.",
+      "secret_sign": "None specified.",
+      "attitude": "Covertly hostile to biological life; supremacist even among machines."
+    }
+  ]
+}

@@ -1,0 +1,351 @@
+{
+  "source": "Gamma World 1st Edition (1978), PDF p. 37 (book p. 36) and pp. 39-42 (book pp. 38-41)",
+  "operational_modes": [
+    {
+      "id": "programmed",
+      "name": "Programmed",
+      "description": "Powered and activated units still performing pre-assigned tasks, oblivious to changes since the Black Years."
+    },
+    {
+      "id": "wild",
+      "name": "Wild",
+      "description": "Units whose logic circuits or memory banks have been damaged, ranging from minor omissions to totally irrational actions and failure to respond to any control."
+    },
+    {
+      "id": "controlled",
+      "name": "Controlled",
+      "description": "Units programmed or directed by another robotic unit/computer with high-order logic or by authorized humans, humanoids, mutants, or androids."
+    }
+  ],
+  "security_id_stages": {
+    "rule": "Each stage includes all the privileges of those under it. If a Second Stage I.D. is needed, a Third Stage I.D. is acceptable.",
+    "stages": [
+      {"stage": 1, "roman": "I", "name": "First Stage", "authority": "Ordinary citizens"},
+      {"stage": 2, "roman": "II", "name": "Second Stage", "authority": "Civil service (military, emergency, etc.)"},
+      {"stage": 3, "roman": "III", "name": "Third Stage", "authority": "Scientific and medical"},
+      {"stage": 4, "roman": "IV", "name": "Fourth Stage", "authority": "Law enforcement (military and civilian)"},
+      {"stage": 5, "roman": "V", "name": "Fifth Stage", "authority": "Military command and civil authorities"}
+    ],
+    "common_color_keying": [
+      {"color": "Blue", "department": "Military"},
+      {"color": "Brown or Yellow", "department": "Common citizens"},
+      {"color": "Gray or Green", "department": "Scientific and technical"},
+      {"color": "Red", "department": "Law enforcement"},
+      {"color": "Red and Blue", "department": "Civil authorities"},
+      {"color": "Red and White", "department": "Emergency"},
+      {"color": "White", "department": "Medical"}
+    ]
+  },
+  "design_checklist": {
+    "power_sources": {
+      "primary": [
+        {"code": "A", "name": "Broadcast power"},
+        {"code": "B", "name": "Nuclear plant"}
+      ],
+      "auxiliary": [
+        {"code": "C", "name": "Hydrogen energy cell (replaceable)"},
+        {"code": "D", "name": "Solar energy cell"},
+        {"code": "E", "name": "Chemical battery (rechargeable)"}
+      ]
+    },
+    "sensors": [
+      {"code": "A", "name": "Standard (visual and audio)"},
+      {"code": "B", "name": "Infrared"},
+      {"code": "C", "name": "Ultra-violet"},
+      {"code": "D", "name": "Telescopic"},
+      {"code": "E", "name": "Microscopic"},
+      {"code": "F", "name": "Extra-sensitive Audio"},
+      {"code": "G", "name": "Other Specialized (touch, taste, smell)"}
+    ],
+    "control": [
+      {"code": "A", "name": "Vocal (Stage I I.D. required)"},
+      {"code": "B", "name": "Vocal (Stage II I.D.)"},
+      {"code": "C", "name": "Vocal (Stage III I.D.)"},
+      {"code": "D", "name": "Vocal (Stage IV I.D.)"},
+      {"code": "E", "name": "Vocal (Stage V I.D.)"},
+      {"code": "F", "name": "Vocal, Special (requires keyed I.D.)"},
+      {"code": "G", "name": "Electronic, Standard (responds to standard electronic signals from a main computer, building computer, hand com unit, etc.)"},
+      {"code": "H", "name": "Electronic, Special (responds only to designated commands from a particular control source)"}
+    ],
+    "construction": [
+      {"code": "A", "name": "Physical Design (size, shape, housing material, etc.)"},
+      {"code": "B", "name": "Locomotion (anti-grav support coils with tractor/pressor beams, or wheels, treads, tracks, etc.)"},
+      {"code": "C", "name": "Manipulation (one or more pairs of tentacles, mechanical arms, or other manipulators)"},
+      {"code": "D", "name": "Function-related Equipment (specialized equipment attached to or stored inside the unit)"},
+      {"code": "E", "name": "Armament (only military or security units possess weapons, armor class, and hit dice)"}
+    ],
+    "damage_and_armor_rules": "Most robotic units have AC 3 (lower if large amounts of external plastic or glass). Military and security units are made of duralloy and have AC 2 or 1. Generally 1 hit die (d6) per cubic meter of size (household servos fewer, military/security more). When one-fourth of a unit's hit points are lost, one-fourth of its abilities are also lost (sensors, locomotion, armament, etc.)."
+  },
+  "archetypes": [
+    {
+      "id": "light-cargo-lifter",
+      "name": "Light Cargo Lifter",
+      "category": "Cargo",
+      "power_sources": "Broadcast power, 12-hour chemical battery",
+      "sensors": "Standard, infrared",
+      "control": "Vocal (Stage I I.D.), standard electronic",
+      "hit_dice": 18,
+      "hit_points": 90,
+      "armor_class": 3,
+      "energy_screen_hp": 0,
+      "dimensions": "3m wide x 6m long x 1m high (front 3x1m equipment platform)",
+      "movement": "Treads 24 KPH loaded; anti-grav pods 48 KPH unloaded only",
+      "description": "Three manipulative devices: a 5m front-center crane arm with 3-fingered claw (lifts 900 kg), two 5m tentacles (lift 100 kg each), and a tractor/pressor beam (moves 450 kg at 10m range). Load capacity is 2500 kg on a 3x5m area."
+    },
+    {
+      "id": "heavy-cargo-lifter",
+      "name": "Heavy Cargo Lifter",
+      "category": "Cargo",
+      "power_sources": "Broadcast power, 8-hour chemical battery",
+      "sensors": "Standard, infrared",
+      "control": "Vocal (Stage I I.D.), standard electronic",
+      "hit_dice": 72,
+      "hit_points": 360,
+      "armor_class": 3,
+      "energy_screen_hp": 0,
+      "dimensions": "6m wide x 12m long x 1.5m high (front 6x2m equipment platform)",
+      "movement": "Treads 16 KPH loaded; anti-grav pods 48 KPH unloaded only",
+      "description": "Three manipulative devices: a 10m front-center crane arm with 3-fingered claw (lifts 4000 kg), four 7m tentacles (lift 500 kg each), and a tractor/pressor beam (moves 1800 kg at 25m range). Load capacity is 9000 kg on a 6x10m area."
+    },
+    {
+      "id": "small-cargo-transport",
+      "name": "Small Cargo Transport",
+      "category": "Cargo",
+      "power_sources": "Broadcast power, solar cell",
+      "sensors": "Standard, infrared, ultraviolet",
+      "control": "Vocal (Stage I I.D.), standard electronic",
+      "hit_dice": 18,
+      "hit_points": 90,
+      "armor_class": 3,
+      "energy_screen_hp": 0,
+      "dimensions": "3m wide x 6m long x 1.5m high (front 3x1m equipment platform)",
+      "movement": "Treads 40 KPH loaded; anti-grav pods 24 KPH loaded, 48 KPH unloaded",
+      "description": "Two 5m tentacles (lift 100 kg each) and a tractor/pressor beam (moves 450 kg at 10m range). Can be electronically coupled with other cargo movers to move in convoy. Load capacity is 4500 kg on a 3x5m area."
+    },
+    {
+      "id": "large-cargo-transport",
+      "name": "Large Cargo Transport",
+      "category": "Cargo",
+      "power_sources": "Broadcast power, solar cell, 8-hour chemical battery",
+      "sensors": "Standard, infrared, ultraviolet",
+      "control": "Vocal (Stage I I.D.), standard electronic",
+      "hit_dice": 72,
+      "hit_points": 360,
+      "armor_class": 3,
+      "energy_screen_hp": 0,
+      "dimensions": "6m wide x 12m long x 2m high (front 6x2m equipment platform)",
+      "movement": "Treads 36 KPH loaded; anti-grav pods 24 KPH loaded, 48 KPH unloaded",
+      "description": "Four 7m tentacles (lift 500 kg each) and a tractor/pressor beam (moves 1800 kg at 25m range). Can be electronically coupled with other cargo movers to move in convoy. Load capacity is 16,000 kg on a 6x10m area."
+    },
+    {
+      "id": "ecology-bot-agricultural",
+      "name": "Ecology Bot (Agricultural)",
+      "category": "Ecology",
+      "power_sources": "Broadcast power, solar cell, 72-hour chemical battery",
+      "sensors": "Standard, infrared, ultraviolet, microscopic",
+      "control": "Vocal (Stage II I.D.), standard electronic, programmed",
+      "hit_dice": 12,
+      "hit_points": 60,
+      "armor_class": 3,
+      "energy_screen_hp": 0,
+      "dimensions": "3m wide x 4.5m long x 1.5m high, ovoid shape",
+      "movement": "Anti-grav pods 50 KPH with up to 900 kg excess weight",
+      "description": "Two 5m tentacles (lift 100 kg each) with touch sensors, electric paralysis devices, and 3-fingered claws. Equipped with soil analysis equipment, horticultural tools (plow, disc, rake, mower), 10m spray nozzles (water, herbicide, insecticide, fertilizer), and minor power tools (flame gun, vibrosaw)."
+    },
+    {
+      "id": "ecology-bot-wilderness",
+      "name": "Ecology Bot (Wilderness)",
+      "category": "Ecology",
+      "power_sources": "Broadcast power, solar cell",
+      "sensors": "Standard, infrared, ultraviolet, microscopic, extra-sensitive audio, telescopic",
+      "control": "Vocal (Stage II I.D.), standard electronic, programmed",
+      "hit_dice": 16,
+      "hit_points": 80,
+      "armor_class": 3,
+      "energy_screen_hp": 0,
+      "dimensions": "3.5m wide x 5m long x 1.5m high, ovoid shape",
+      "movement": "Anti-grav pods 96 KPH with up to 1000 kg excess weight",
+      "description": "Two 7m tentacles (250 kg each) and four 5m tentacles (100 kg each) with touch sensors, electric paralysis devices, and 3-fingered claws. Equipped with soil/water/air analysis, 10m spray nozzles (fertilizer, herbicide, insecticide, defoliant), minor power tools (sonic torch, laser torch, flame gun, vibrosaw), capture equipment (30m-radius paralysis field, 3 weighted throwing nets with 20m launcher, small expandable capture cage), and minor field veterinary surgical tools."
+    },
+    {
+      "id": "engineering-bot-standard",
+      "name": "Engineering Bot (Standard)",
+      "category": "Engineering",
+      "power_sources": "Broadcast power, 12-hour hydrogen cell",
+      "sensors": "Standard, infrared, ultraviolet, microscopic",
+      "control": "Vocal (Stage II I.D.), standard electronic, programmed",
+      "hit_dice": 9,
+      "hit_points": 45,
+      "armor_class": 3,
+      "energy_screen_hp": 0,
+      "dimensions": "1.5m wide x 3m long x 2m high",
+      "movement": "Anti-grav pods 24 KPH with up to 2000 kg",
+      "description": "Two 5m crane arms (lift 1500 kg each), four 5m tentacles (250 kg each), and a tractor/pressor beam (500 kg at 10m range). Carries stock parts and repair materials, sonic torch, micro-laser, atomic torch, power wrenches, and other power tools. Sealed body functions underwater or in a vacuum."
+    },
+    {
+      "id": "engineering-bot-light-duty",
+      "name": "Engineering Bot (Light Duty)",
+      "category": "Engineering",
+      "power_sources": "Broadcast power, 18-hour hydrogen cell",
+      "sensors": "Standard, infrared, ultraviolet, microscopic",
+      "control": "Vocal (Stage II I.D.), standard electronic, programmed",
+      "hit_dice": 6,
+      "hit_points": 30,
+      "armor_class": 3,
+      "energy_screen_hp": 0,
+      "dimensions": "1m wide x 2m long x 1m high",
+      "movement": "Anti-grav pods 96 KPH (no load capacity)",
+      "description": "Two 3m tentacles (150 kg each) plus two 2m special tentacles (100 kg each) adapted for human tools, and a tractor/pressor beam (500 kg at 10m range). Carries stock parts, repair materials, sonic torch, micro-laser, power wrenches, and other power tools. Sealed body functions in water up to 30m deep and in near-vacuum."
+    },
+    {
+      "id": "engineering-bot-heavy-duty",
+      "name": "Engineering Bot (Heavy Duty)",
+      "category": "Engineering",
+      "power_sources": "Broadcast power, 90-hour hydrogen cell",
+      "sensors": "Standard, infrared, ultraviolet, telescopic",
+      "control": "Vocal (Stage II I.D.), standard electronic, programmed",
+      "hit_dice": 40,
+      "hit_points": 200,
+      "armor_class": 2,
+      "energy_screen_hp": 0,
+      "dimensions": "20m long x 7m diameter, cigar-shaped",
+      "movement": "Treads 32 KPH with up to 9000 kg; anti-grav pods 30 KPH loaded, 40 KPH unloaded",
+      "description": "Four 20m crane arms (5000 kg each), eight 20m tentacles (800 kg each), four pairs of 5m special tentacles for human tools, and a tractor/pressor beam (2000 kg at 30m range). Carries heavy structural repair materials, batteries of sonic torches, lasers, atomic torches, and heavy-duty power tools. Sealed body functions at great ocean depths or in near-vacuum."
+    },
+    {
+      "id": "medical-robotoid",
+      "name": "Medical Robotoid",
+      "category": "Robotoid",
+      "power_sources": "Broadcast power, 24-hour hydrogen cell",
+      "sensors": "Standard, microscopic",
+      "control": "Vocal (Stage III I.D.), standard electronic, programmed",
+      "hit_dice": 9,
+      "hit_points": 36,
+      "armor_class": 3,
+      "energy_screen_hp": 0,
+      "dimensions": "2m tall, humanoid shape",
+      "movement": "Walking; anti-grav devices in soles allow 96 KPH carrying up to 200 kg",
+      "description": "Two arms and two tentacles equipped for precision surgical tools. Carries extensive medical analysis equipment, vibro-scalpels, sonic sterilizers, various medicines, life support mechanisms, and emergency medical gear."
+    },
+    {
+      "id": "security-robotoid",
+      "name": "Security Robotoid",
+      "category": "Security",
+      "power_sources": "Broadcast power or nuclear plant",
+      "sensors": "Standard, infrared, ultraviolet",
+      "control": "Vocal (Stage IV I.D.), special electronic, programmed",
+      "hit_dice": 12,
+      "hit_points": 72,
+      "armor_class": 2,
+      "energy_screen_hp": 0,
+      "dimensions": "2.5m tall, humanoid shape",
+      "movement": "Walking; anti-grav devices move 400 kg at 96 KPH",
+      "description": "Two arms with two padded 3m paralyzing tentacles (lift 200 kg each) and twin tractor/pressor beams (200 kg each at 30m). Armed with 4 paralysis rods (3m extensions), slug projector (10 clips), and 50m grenade launcher (up to 4 sleep and 5 tear-gas grenades). Programmed to subdue violent life forms and can summon medical robotoids or engineering bots."
+    },
+    {
+      "id": "general-household-robotoid",
+      "name": "General Household Robotoid",
+      "category": "Robotoid",
+      "power_sources": "Broadcast power, 4-hour chemical battery",
+      "sensors": "Standard, infrared",
+      "control": "Vocal (Stage I I.D.), programmed",
+      "hit_dice": 5,
+      "hit_points": 20,
+      "armor_class": 4,
+      "energy_screen_hp": 0,
+      "dimensions": "1.5m tall, humanoid shape",
+      "movement": "Walking",
+      "description": "Two arms with two 1m tentacles for handling small objects. Equipped with cleaners, polishers, insecticides, disinfectants, maintenance tools, storage bin, trash compactor, incinerator unit, and vacuum hose."
+    },
+    {
+      "id": "supervisory-borg",
+      "name": "Supervisory Borg",
+      "category": "Borg",
+      "power_sources": "Nuclear plant",
+      "sensors": "Standard, infrared, ultraviolet",
+      "control": "Self-controlled, or obeys Stage V I.D.",
+      "hit_dice": 15,
+      "hit_points": 75,
+      "armor_class": 2,
+      "energy_screen_hp": 0,
+      "dimensions": "2m tall humanoid trunk on a 1m square base",
+      "movement": "Anti-grav pods 96 KPH",
+      "description": "Organic brain coupled to electronic logic. Humanoid arms manipulate all human tools and lift 200 kg each. Verbal and radio circuits control all units as a Stage IV I.D.; commands can only be superseded by Stage V I.D. with special authorization or by Permanent Cybernetic Installations. Can communicate with and question Think Tanks."
+    },
+    {
+      "id": "defense-attack-borg",
+      "name": "Defense/Attack Borg",
+      "category": "Military",
+      "power_sources": "Nuclear plant",
+      "sensors": "Standard, infrared, ultraviolet, telescopic",
+      "control": "Self-controlled, Stage V I.D., special electronic",
+      "hit_dice": null,
+      "hit_points": 200,
+      "armor_class": 1,
+      "energy_screen_hp": 100,
+      "dimensions": "3m diameter sphere with 1m turret on top",
+      "movement": "Anti-grav pods 96 KPH",
+      "description": "Organic brain coupled to electronic logic. Two 5m tentacles with 10m-diameter paralysis fields and twin tractor/pressor beams (500 kg each at 50m). Armed with 3 laser batteries of 5 guns each (500m/1000m/1500m for 20d6/15d6/10d6), 2 energy grenade launchers (100/300/500m, 2d20 grenades each), 2 micro-missile launchers (2d20 missiles each), and 1 photon grenade launcher (250m, 1d20 grenades)."
+    },
+    {
+      "id": "warbot",
+      "name": "Warbot",
+      "category": "Military",
+      "power_sources": "Nuclear plant",
+      "sensors": "Standard, infrared, ultraviolet at 3 km range",
+      "control": "Only by a specific Permanent Cybernetic Installation",
+      "hit_dice": null,
+      "hit_points": 500,
+      "armor_class": 1,
+      "energy_screen_hp": 200,
+      "dimensions": "9m long x 5m wide x 3m high, turtle-shell shaped",
+      "movement": "Anti-grav pods 150 KPH",
+      "description": "Armed with 4 micro-missile launchers, 6 torc grenade launchers (500m range, 1-100 grenades each), 4 black ray cannons (200m range), 8 batteries of 3 Mark VII blaster rifles each, 25 matter bombs with 200m launcher, and 6 laser batteries of 5 guns each (750m/1500m/3000m for 20d6/15d6/10d6). Energy screens absorb 200 HP at AC 1."
+    },
+    {
+      "id": "death-machine",
+      "name": "Death Machine",
+      "category": "Military",
+      "power_sources": "Nuclear plant",
+      "sensors": "Standard, infrared, ultraviolet at 10 km range",
+      "control": "Only by a specific Permanent Cybernetic Installation",
+      "hit_dice": null,
+      "hit_points": 750,
+      "armor_class": 1,
+      "energy_screen_hp": 400,
+      "dimensions": "20m long x 9m wide x 4m high, covered in knobby projections",
+      "movement": "Anti-grav pods 150 KPH",
+      "description": "Armed with 2 blaster cannons (750m/1500m/3000m for 100/75/50 HP), 6 black ray cannons (300m range), 16 batteries of 4 Mark VII blaster rifles each, 4 trek guns (bomb damage, 200m range), 8 laser batteries of 5 guns each (750m/1500m/3000m for 20d6/15d6/10d6), 6 mini-missile launchers (1-100 missiles each), 5-50 fusion bombs (3000m launcher), and an energy damping field that disables robots within 50m (or deals 200 HP to energy screens). Energy screens absorb 400 HP at AC 1."
+    },
+    {
+      "id": "permanent-cybernetic-installation",
+      "name": "Permanent Cybernetic Installation",
+      "category": "Installation",
+      "power_sources": "One or more full-size nuclear power plants",
+      "sensors": "Via various subsidiary units (such as Supervisory Borgs)",
+      "control": "Authorized Stage V I.D., special electronic",
+      "hit_dice": null,
+      "hit_points": null,
+      "armor_class": null,
+      "energy_screen_hp": null,
+      "dimensions": "Usually building-sized",
+      "movement": "Immobile",
+      "description": "Highly advanced building computer with several organic brains complementing electronic circuitry. Controls all robotic units in a large installation and is defended by security and military units. Extremely difficult to take over. Can communicate with and question Think Tanks."
+    },
+    {
+      "id": "think-tank",
+      "name": "Think Tank",
+      "category": "Installation",
+      "power_sources": "One or more full-size nuclear power plants",
+      "sensors": "Standard, special radio frequency",
+      "control": "Authorized Stage V I.D., special electronic",
+      "hit_dice": null,
+      "hit_points": null,
+      "armor_class": null,
+      "energy_screen_hp": null,
+      "dimensions": "Usually building-sized",
+      "movement": "Immobile",
+      "description": "Strategic organic-brain computer located in high-security military bases and space ports to plan for all contingencies and answer correlated queries. Each is defended by its own Permanent Cybernetic Installation. Stage IV and V I.D. holders, Supervisory Borgs, and Permanent Cybernetic Installations may communicate with (not control) a Think Tank."
+    }
+  ]
+}

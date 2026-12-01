@@ -1,66 +1,34 @@
-# Repository Guidelines (Gamma World FastAPI App)
+# Repository Guidelines (Gamma World 1st Edition Companion)
 
-These guidelines are for making safe, consistent changes to this repository. Read `DOCUMENTATION.md` before changing shared modules or endpoints, and update it if behavior changes.
+These guidelines cover making safe, consistent changes to this repository. Read `DOCUMENTATION.md` before changing shared modules or endpoints, and update it if behavior changes.
 
 ## Project Structure & Key Files
-- `main.py`: FastAPI entry point (routes, templates, startup loading, static mount).
-- `config.py`: Centralized paths, limits, and environment lookups (loads `.env` via `python-dotenv`).
-- `core.py`: Game rules + generation logic (attributes, HP, mutation selection/rolls).
-- `models.py`: Pydantic models/enums for requests/responses and domain structures.
-- `utils.py`: Logging, file I/O helpers, dice rolling, parsing, and Jinja filters.
-- `ai_services.py`: Google Gemini integration (text + image generation).
-- `templates/`: Jinja2 HTML templates (`menu.html`, `chargen.html`, `charbrowse.html`, `creaturebrowse.html`).
-- `characters/`: Persisted character JSON files plus `characters/index.json` (browser list).
-- `images/`: Character images (`<id>.png`), creature art, and style reference images.
-- Root data files: `Attributes.json`, mutation lists, `Creatures.json`, plus `backstory.md`.
+- `run.py`: Local CLI entrypoint (`uv run python run.py`).
+- `app/engine/`: Pure Python 1978 Gamma World rules modules (no FastAPI imports; injectable `random.Random` for deterministic tests):
+  - `dice.py`, `data_store.py`, `creatures.py`, `characters.py`, `character_store.py`, `equipment.py`, `artifacts.py`, `workshop.py`, `matrices.py`, `encounters.py`, `combat.py`.
+- `app/server/`: FastAPI app factory (`app.py`), settings (`config.py`), optional BYOK AI bridge (`ai_bridge.py`), modular routers (`routers/characters.py`, `artifacts.py`, `workshop.py`, `referee.py`, `combat.py`), and Antigravity MCP App server (`mcp_server.py`).
+- `data/`: Verified 1978 1st Edition rulebook JSON files and `backstory.md`.
+- `web/`: Zero-build, zero-CDN dark forest & gold vanilla HTML/CSS/ES modules (`index.html`, `styles/theme.css`, `js/app.js`, `js/modules/*.js`).
+- `assets/images/`: Organized PNG artwork (`creatures/`, `characters/`, `ui/`, `items/`).
+- `characters/`: Saved character JSON files and `characters/portraits/`.
+- `plugin/`: Antigravity MCP App manifest and configuration.
+- `tests/`: Automated pytest suite (`test_phase1.py` through `test_phase6_combat.py`).
 
 ## Running & Dev Commands
-- `uv run main.py`: Preferred dev run (uses dependencies from `pyproject.toml`).
-- `uv run uvicorn main:app --reload --port 8000`: Reload loop for templates/endpoints.
-- Open in browser: `http://127.0.0.1:8000` (Swagger: `http://127.0.0.1:8000/docs`).
-- `uv run python creatures-img-gen.py`: (Costly) regenerates creature images from `Creatures.json` into `images/` (requires `GOOGLE_API_KEY`).
+- `uv run python run.py`: Start local server on `http://127.0.0.1:8000` (Swagger at `/docs`).
+- `uv run python run.py --reload --port 8000`: Auto-reload dev loop.
+- `uv run pytest tests -v`: Run full automated test suite.
+- `uv run ruff check app tests run.py`: Lint Python code.
 
-## Data & Persistence Conventions
-- Saved characters:
-  - JSON: `characters/<char_id>.json`
-  - Image (optional): `images/<char_id>.png`
-  - Index: `characters/index.json` (list of summaries for the browser)
-- `char_id` is generated in `main.py` as: `<slug>-<unix_timestamp>-<uuid6>` (slug comes from the character name).
-- Character JSON is saved using internal Python field names (snake_case), not by-alias keys.
-- Static files are mounted at `/static` from the repo root (`config.STATIC_DIR = BASE_DIR`), so templates should reference assets like `/static/images/<file>.png`.
+## Security & Architecture Conventions
+- **Never mount the repository root as static files.** Only `web/`, `assets/images/`, and `characters/portraits/` are mounted.
+- **No mutable module globals.** Load immutable `GameData` and `CharacterStore` inside FastAPI `lifespan` on `app.state`.
+- **Safe DOM rendering only.** Never use `innerHTML` with untrusted strings; use the `el()` helper in `web/js/app.js`, and never pass `null` to native `Element.prototype.append()`.
+- **Strict ID validation.** Character IDs and creature slugs are validated against allowlist regexes and resolved strictly inside their base directories.
+- **Zero required API keys.** The app must boot and run 100% offline without `GOOGLE_API_KEY`.
+- Never commit `.env` or API keys.
 
-## Dependencies
-- This repo is `uv`-managed; dependencies live in `pyproject.toml`.
-- Add dependencies via `uv add <pkg>` (and dev deps via `uv add --dev <pkg>`), then commit `pyproject.toml` and `uv.lock`.
-
-## Coding Style & Naming
-- PEP 8, 4-space indentation, `snake_case` for functions/vars, PascalCase for Pydantic models.
-- Add type hints for public helpers and any new module-level functions.
-- Prefer FastAPI endpoints to declare `response_model=...` and return Pydantic models or plain dicts; templates should return `TemplateResponse`.
-- Keep templates lowercase with hyphen-free filenames (match existing `chargen.html`, etc.).
-- Avoid "drive-by" reformatting of large data files (`Creatures.json`, mutation lists). Only touch what is required.
-
-## AI / Gemini Integration
-- AI features require `GOOGLE_API_KEY` (loaded from `.env` by `config.py`).
-- The app should continue to boot without an API key; AI routes should fail gracefully.
-- Image style reference defaults to `images/evil-robot.png` (`config.STYLE_IMAGE_PATH`).
-- Be cautious running any bulk generation script (time/cost + large diffs).
-
-## Testing & Verification
-Automated tests are not present yet.
-- Lint/format: `uv run ruff check .` and `uv run ruff format .` (Ruff config lives in `pyproject.toml`).
-- If adding tests, put them under `tests/` and use FastAPI's `TestClient` for route coverage.
-- Make randomness deterministic in tests (seed `random` or refactor to inject an RNG).
-- Manual smoke-test checklist:
-  - Run server, load `/generator`, generate a character, save it.
-  - Verify `characters/<id>.json` and `characters/index.json` update.
-  - If image was generated/sent, verify `images/<id>.png` renders via `/static/...`.
-
-## Security & Repo Hygiene
-- Never commit secrets (API keys). `.env` is ignored and must remain untracked.
-- Treat `characters/` and `images/` as potentially sensitive (they may contain personal content); avoid committing new personal artifacts unless explicitly intended.
-- Don't add `.gitignore` rules that broadly ignore `characters/*.json` or `images/*.png` - the repo intentionally keeps baseline assets and index state.
-
-## Commit / PR Notes
-- Prefer concise imperative subjects (e.g., `update ai model`, `fix char save`).
-- PRs should call out data-file changes and any `.env`/AI implications, and include screenshots when templates change.
+## Coding Style
+- PEP 8, 4-space indentation, `snake_case` everywhere across Python and JSON APIs, PascalCase for Pydantic models.
+- Type hints on all public functions and endpoints.
+- Keep `data/` JSON files clean and faithful to `Gamma World (original Rules)_text.pdf`.

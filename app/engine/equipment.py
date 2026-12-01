@@ -1,0 +1,524 @@
+"""Gamma World 1st Edition Equipment Outfitter, AC calculation, and field healing."""
+
+from __future__ import annotations
+
+import random
+import re
+from typing import Any
+
+from app.engine.characters import (
+    CharacterSheet,
+    EquippedArmor,
+    EquippedWeapon,
+    MutationEntry,
+)
+from app.engine.data_store import GameData
+from app.engine.dice import roll_individual
+
+_RANGE_TO_DICE: dict[str, str] = {
+    "1-3": "1d3",
+    "1-4": "1d4",
+    "1-6": "1d6",
+    "1-8": "1d8",
+    "1-10": "1d10",
+    "1-12": "1d12",
+    "2-5": "1d4+1",
+    "2-7": "1d6+1",
+    "2-8": "2d4",
+    "3-18": "3d6",
+}
+
+_EFFECTIVE_RANGE_M_RE = re.compile(r"(?:effective\s+)?(\d+)\s*m\b", re.IGNORECASE)
+_EFFECTIVE_RANGE_KM_RE = re.compile(r"(?:effective\s+)?(\d+)\s*km\b", re.IGNORECASE)
+_DICE_OR_HP_RE = re.compile(
+    r"\b(\d+d\d+(?:\s*[+-]\s*\d+)?|\d+\s*(?:hit\s*points?|hp))\b",
+    re.IGNORECASE,
+)
+_SHOTS_RE = re.compile(r"\b(\d+)\s*(?:shots?|uses?|clips?)\b", re.IGNORECASE)
+
+# (id, display_name, matrices_table_key, weapon_class, cost_key, is_ranged, max_shots, fatigue_key, notes)
+_PRIMITIVE_WEAPON_SPECS: tuple[
+    tuple[str, str, str, int, str, bool, int | None, str, str], ...
+] = (
+    ("club", "Club", "Club", 1, "standard", False, None, "Club", "Blunt wood or scrap metal club; can be thrown up to 10m."),
+    ("dagger", "Dagger", "Dagger", 2, "standard", False, None, "Dagger", "Light blade; can be thrown up to 20m."),
+    ("spear", "Spear", "Spear", 1, "standard", False, None, "Spear", "Versatile pole weapon; can be thrown up to 20m."),
+    ("short-sword", "Short Sword", "Sword, Short", 3, "standard", False, None, "Sword, Long or Short", "Quick single-handed thrusting blade."),
+    ("long-sword", "Long Sword", "Sword, Long", 3, "standard", False, None, "Sword, Long or Short", "Forged wasteland cutting and thrusting sword."),
+    ("two-handed-sword", "Two-Handed Sword", "Sword, Two-handed", 3, "heavy", False, None, "Sword, Two-handed", "Heavy two-handed greatsword; devastating vs large foes."),
+    ("battle-axe", "Battle Axe", "Axe, Battle", 2, "heavy", False, None, "Any Axe", "Heavy cleaving axe."),
+    ("hand-axe", "Hand Axe", "Axe, Hand or Throwing", 2, "standard", False, None, "Any Axe", "Balanced hatchet; can be thrown up to 20m."),
+    ("mace", "Mace", "Mace", 1, "standard", False, None, "Mace", "Flanged heavy impact weapon."),
+    ("flail", "Flail", "Flail", 2, "heavy", False, None, "Flail", "Hinged striking head on chain and haft."),
+    ("morning-star", "Morning Star", "Morning Star", 2, "heavy", False, None, "Morning Star", "Spiked heavy club."),
+    ("pole-arms", "Pole Arms", "Pole Arms", 3, "heavy", False, None, "Pole Arms", "Long reach halberd, glaive, or pike."),
+    ("javelin", "Javelin", "Javelin", 8, "standard", True, None, "Javelin", "Light throwing spear; 40m effective range."),
+    ("bow", "Bow (with 15 Arrows)", "Arrow", 9, "bow", True, 15, "Any Bow", "Wasteland bow with quiver of 15 arrows; 100m effective range."),
+    ("crossbow", "Crossbow (with 15 Bolts)", "Crossbow Bolt", 9, "crossbow", True, 15, "Any Bow", "Mechanical crossbow with case of 15 bolts; 120m effective range."),
+    ("sling", "Sling", "Sling Stone", 9, "standard", True, None, "Sling", "Simple leather sling using stones; 80m effective range."),
+)
+
+_HEAL_MODES: dict[str, tuple[int, str, str]] = {
+    "rest_day": (1, "Rest 1 Day", "1d6"),
+    "medi_kit": (3, "Medi-Kit", "3d6"),
+    "stim_dose": (2, "Stim Dose", "2d6"),
+}
+
+
+def _range_to_dice(expr: str | None) -> str:
+    if not expr:
+        return "1d6"
+    cleaned = str(expr).strip()
+    return _RANGE_TO_DICE.get(cleaned, cleaned)
+
+
+def _lookup_common_costs(data: GameData) -> dict[str, int]:
+    defaults = {
+        "standard": 50,
+        "heavy": 75,
+        "bow": 75,
+        "crossbow": 100,
+        "shield": 50,
+        "armor": 300,
+    }
+    if not isinstance(data.artifacts, dict):
+        return defaults
+    for row in data.artifacts.get("common_items", []):
+        label = str(row.get("item", "")).strip().lower()
+        cost = int(row.get("domars", 0))
+        if cost <= 0:
+            continue
+        if "standard cut and thrust" in label:
+            defaults["standard"] = cost
+        elif "heavier and larger" in label:
+            defaults["heavy"] = cost
+        elif label == "bow":
+            defaults["bow"] = cost
+        elif label == "crossbow":
+            defaults["crossbow"] = cost
+        elif label == "shield":
+            defaults["shield"] = cost
+        elif label == "armor":
+            defaults["armor"] = cost
+    return defaults
+
+
+def _parse_effective_range_m(range_text: str | None) -> int | None:
+    if not range_text:
+        return None
+    km_match = _EFFECTIVE_RANGE_KM_RE.search(range_text)
+    if km_match:
+        return int(km_match.group(1)) * 1000
+    m_match = _EFFECTIVE_RANGE_M_RE.search(range_text)
+    if m_match:
+        return int(m_match.group(1))
+    return None
+
+
+def _parse_artifact_damage_dice(damage_text: str | None) -> str:
+    if not damage_text:
+        return "Special"
+    match = _DICE_OR_HP_RE.search(damage_text)
+    if match:
+        return match.group(1).strip()
+    return damage_text.strip()
+
+
+def _parse_max_shots(shots_text: str | None) -> int | None:
+    if not shots_text:
+        return None
+    match = _SHOTS_RE.search(shots_text)
+    if match:
+        return int(match.group(1))
+    return None
+
+
+def _is_powered_source(power_source: str | None) -> bool:
+    if not power_source:
+        return False
+    normalized = str(power_source).strip().lower()
+    return normalized not in ("", "none", "n/a", "unpowered")
+
+
+def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
+    """Build the 1978 Gamma World Outfitter catalog from matrices.json and artifacts.json."""
+    matrices = data.matrices if isinstance(data.matrices, dict) else {}
+    weapons_table = {
+        str(row["weapon"]): row for row in matrices.get("weapons_damage_table", [])
+    }
+    armor_desc_by_ac = {
+        int(row["class"]): str(row.get("description", ""))
+        for row in matrices.get("armor_classes", [])
+        if row.get("class") is not None
+    }
+    costs = _lookup_common_costs(data)
+
+    primitive_weapons: list[dict[str, Any]] = []
+    for (
+        item_id,
+        name,
+        table_key,
+        wc,
+        cost_key,
+        is_ranged,
+        max_shots,
+        fatigue_key,
+        notes,
+    ) in _PRIMITIVE_WEAPON_SPECS:
+        row = weapons_table.get(table_key, {})
+        damage_dice = _range_to_dice(row.get("damage_small_medium"))
+        damage_large = _range_to_dice(row.get("damage_large")) if row.get("damage_large") else None
+        range_m = row.get("effective_range_m")
+        primitive_weapons.append(
+            {
+                "id": item_id,
+                "name": name,
+                "category": "primitive_weapon",
+                "weapon_class": wc,
+                "damage_dice": damage_dice,
+                "damage_large": damage_large,
+                "range_m": int(range_m) if range_m is not None else None,
+                "domars_cost": costs[cost_key],
+                "is_ranged": is_ranged,
+                "is_powered": False,
+                "max_shots": max_shots,
+                "shots_remaining": max_shots,
+                "fatigue_key": fatigue_key,
+                "notes": notes,
+            }
+        )
+
+    primitive_armors: list[dict[str, Any]] = [
+        {
+            "id": "furs-or-skins",
+            "name": "Furs or Skins",
+            "category": "primitive_armor",
+            "base_ac": 8,
+            "armor_class": 8,
+            "domars_cost": 50,
+            "is_powered": False,
+            "notes": armor_desc_by_ac.get(8, "Furs or skins"),
+        },
+        {
+            "id": "cured-hide-armor",
+            "name": "Cured Hide / Plant Fiber Armor",
+            "category": "primitive_armor",
+            "base_ac": 6,
+            "armor_class": 6,
+            "domars_cost": 150,
+            "is_powered": False,
+            "notes": armor_desc_by_ac.get(6, "Cured hide or plant fiber armor"),
+        },
+        {
+            "id": "sheath-metal-armor",
+            "name": "Sheath / Piece Metal Armor",
+            "category": "primitive_armor",
+            "base_ac": 4,
+            "armor_class": 4,
+            "domars_cost": costs["armor"],
+            "is_powered": False,
+            "notes": armor_desc_by_ac.get(4, "Sheath and piece metal armors"),
+        },
+    ]
+
+    shield: dict[str, Any] = {
+        "id": "shield",
+        "name": "Shield",
+        "category": "shield",
+        "ac_bonus": -1,
+        "domars_cost": costs["shield"],
+        "notes": "Improves Armor Class by -1 (minimum AC 1).",
+    }
+
+    artifact_weapons: list[dict[str, Any]] = []
+    artifact_armors: list[dict[str, Any]] = []
+
+    raw_items = (
+        data.artifacts.get("items", []) if isinstance(data.artifacts, dict) else []
+    )
+    for item in raw_items:
+        cat = str(item.get("category", ""))
+        power_source = item.get("power_source")
+        is_powered = _is_powered_source(power_source)
+
+        if item.get("weapon_class") is not None:
+            raw_damage = item.get("damage")
+            raw_range = item.get("range")
+            shots_raw = item.get("shots_or_duration")
+            max_shots = _parse_max_shots(shots_raw)
+            is_ranged = cat in ("pistols", "rifles", "grenades", "bombs_and_missiles")
+            artifact_weapons.append(
+                {
+                    "id": str(item["id"]),
+                    "name": str(item["name"]),
+                    "category": cat,
+                    "weapon_class": int(item["weapon_class"]),
+                    "damage": raw_damage,
+                    "damage_dice": _parse_artifact_damage_dice(raw_damage),
+                    "damage_large": None,
+                    "range": raw_range,
+                    "range_m": _parse_effective_range_m(raw_range),
+                    "domars_cost": 0,
+                    "is_ranged": is_ranged,
+                    "is_powered": is_powered,
+                    "power_source": power_source,
+                    "shots_or_duration": shots_raw,
+                    "max_shots": max_shots,
+                    "shots_remaining": max_shots,
+                    "fatigue_key": None,
+                    "notes": str(item.get("description") or raw_damage or ""),
+                }
+            )
+
+        if item.get("armor_class") is not None:
+            ac_val = int(item["armor_class"])
+            artifact_armors.append(
+                {
+                    "id": str(item["id"]),
+                    "name": str(item["name"]),
+                    "category": cat,
+                    "base_ac": ac_val,
+                    "armor_class": ac_val,
+                    "domars_cost": 0,
+                    "is_powered": is_powered,
+                    "power_source": power_source,
+                    "shots_or_duration": item.get("shots_or_duration"),
+                    "damage": item.get("damage"),
+                    "notes": str(item.get("description") or ""),
+                }
+            )
+
+    medical_items: list[dict[str, Any]] = [
+        {
+            "id": "medi_kit",
+            "name": "Medi-Kit",
+            "mode": "medi_kit",
+            "heal_dice": "3d6",
+            "domars_cost": 150,
+            "notes": "Field trauma & surgical kit. Restores 3d6 HP.",
+        },
+        {
+            "id": "stim_dose",
+            "name": "Stim Dose",
+            "mode": "stim_dose",
+            "heal_dice": "2d6",
+            "domars_cost": 75,
+            "notes": "Ancient emergency stimulant injector. Restores 2d6 HP.",
+        },
+        {
+            "id": "rest_day",
+            "name": "Rest 1 Day",
+            "mode": "rest_day",
+            "heal_dice": "1d6",
+            "domars_cost": 0,
+            "notes": "Full day of camp rest (1978 1E rule). Restores 1d6 HP.",
+        },
+    ]
+
+    return {
+        "primitive_weapons": primitive_weapons,
+        "primitive_armors": primitive_armors,
+        "shield": shield,
+        "artifact_weapons": artifact_weapons,
+        "artifact_armors": artifact_armors,
+        "medical_items": medical_items,
+    }
+
+
+def compute_armor_class(
+    equipped_armor: EquippedArmor | None,
+    equipped_shield: bool,
+    physical_mutations: list[MutationEntry] | list[dict[str, Any]],
+) -> int:
+    """Compute Gamma World 1E Armor Class with carapace mutations and shield."""
+    base_ac = equipped_armor.base_ac if equipped_armor is not None else 10
+
+    carapace_ac: int | None = None
+    for mutation in physical_mutations:
+        name = (
+            mutation.name
+            if isinstance(mutation, MutationEntry)
+            else str(mutation.get("name", ""))
+        ).strip().lower()
+        if "total carapace" in name:
+            carapace_ac = 4 if carapace_ac is None else min(carapace_ac, 4)
+        elif "partial carapace" in name:
+            carapace_ac = 6 if carapace_ac is None else min(carapace_ac, 6)
+
+    effective_ac = min(base_ac, carapace_ac) if carapace_ac is not None else base_ac
+    if equipped_shield:
+        effective_ac -= 1
+    return max(1, effective_ac)
+
+
+def _find_catalog_weapon(catalog: dict[str, Any], item_id: str) -> dict[str, Any] | None:
+    target = item_id.strip().lower()
+    for group in ("primitive_weapons", "artifact_weapons"):
+        for item in catalog[group]:
+            if str(item["id"]).lower() == target:
+                return item
+    return None
+
+
+def _find_catalog_armor(catalog: dict[str, Any], item_id: str) -> dict[str, Any] | None:
+    target = item_id.strip().lower()
+    for group in ("primitive_armors", "artifact_armors"):
+        for item in catalog[group]:
+            if str(item["id"]).lower() == target:
+                return item
+    return None
+
+
+def equip_item_on_character(
+    sheet: CharacterSheet,
+    data: GameData,
+    item_id: str | None,
+    action: str,
+    spend_domars: bool = False,
+) -> CharacterSheet:
+    """Equip, unequip, or purchase weapons, armor, or shield on a CharacterSheet."""
+    catalog = get_outfitter_catalog(data)
+    normalized_action = action.strip().lower()
+
+    weapons = list(sheet.equipped_weapons)
+    armor = sheet.equipped_armor
+    shield_equipped = sheet.equipped_shield
+    domars = sheet.domars
+
+    if normalized_action == "equip_weapon":
+        if not item_id:
+            raise ValueError("item_id is required for equip_weapon")
+        found = _find_catalog_weapon(catalog, item_id)
+        if found is None:
+            raise ValueError(f"Unknown weapon item_id: {item_id!r}")
+        cost = int(found.get("domars_cost", 0))
+        if spend_domars and cost > 0:
+            if domars < cost:
+                raise ValueError(
+                    f"Insufficient Domars: {found['name']} costs {cost} domars, "
+                    f"character only has {domars}."
+                )
+            domars -= cost
+
+        equipped = EquippedWeapon(
+            id=str(found["id"]),
+            name=str(found["name"]),
+            weapon_class=int(found["weapon_class"]),
+            damage_dice=str(found["damage_dice"]),
+            damage_large=found.get("damage_large"),
+            range_m=found.get("range_m"),
+            is_ranged=bool(found.get("is_ranged", False)),
+            is_powered=bool(found.get("is_powered", False)),
+            shots_remaining=found.get("max_shots"),
+            max_shots=found.get("max_shots"),
+            fatigue_key=found.get("fatigue_key"),
+            notes=str(found.get("notes", ""))[:500],
+        )
+        weapons = [w for w in weapons if w.id != equipped.id]
+        weapons.append(equipped)
+
+    elif normalized_action == "unequip_weapon":
+        if not item_id:
+            raise ValueError("item_id is required for unequip_weapon")
+        target = item_id.strip().lower()
+        remaining = [w for w in weapons if w.id.lower() != target]
+        if len(remaining) == len(weapons):
+            raise ValueError(f"Weapon {item_id!r} is not equipped on character")
+        weapons = remaining
+
+    elif normalized_action == "equip_armor":
+        if not item_id:
+            raise ValueError("item_id is required for equip_armor")
+        found = _find_catalog_armor(catalog, item_id)
+        if found is None:
+            raise ValueError(f"Unknown armor item_id: {item_id!r}")
+        cost = int(found.get("domars_cost", 0))
+        if spend_domars and cost > 0:
+            if domars < cost:
+                raise ValueError(
+                    f"Insufficient Domars: {found['name']} costs {cost} domars, "
+                    f"character only has {domars}."
+                )
+            domars -= cost
+
+        armor = EquippedArmor(
+            id=str(found["id"]),
+            name=str(found["name"]),
+            base_ac=int(found["base_ac"]),
+            is_powered=bool(found.get("is_powered", False)),
+            notes=str(found.get("notes", ""))[:500],
+        )
+
+    elif normalized_action == "unequip_armor":
+        armor = None
+
+    elif normalized_action == "toggle_shield":
+        new_shield = not shield_equipped
+        if new_shield and spend_domars:
+            shield_cost = int(catalog["shield"]["domars_cost"])
+            if domars < shield_cost:
+                raise ValueError(
+                    f"Insufficient Domars: Shield costs {shield_cost} domars, "
+                    f"character only has {domars}."
+                )
+            domars -= shield_cost
+        shield_equipped = new_shield
+
+    else:
+        raise ValueError(
+            f"Unsupported equip action {action!r}. Expected one of: "
+            "equip_weapon, unequip_weapon, equip_armor, unequip_armor, toggle_shield."
+        )
+
+    new_ac = compute_armor_class(armor, shield_equipped, sheet.physical_mutations)
+    return sheet.model_copy(
+        update={
+            "equipped_weapons": weapons,
+            "equipped_armor": armor,
+            "equipped_shield": shield_equipped,
+            "domars": domars,
+            "armor_class": new_ac,
+        }
+    )
+
+
+def heal_character(
+    sheet: CharacterSheet,
+    mode: str,
+    rng: random.Random | None = None,
+) -> dict[str, Any]:
+    """Heal a character using 1E rest (1d6), Stim Dose (2d6), or Medi-Kit (3d6)."""
+    normalized = mode.strip().lower()
+    if normalized not in _HEAL_MODES:
+        valid = ", ".join(sorted(_HEAL_MODES))
+        raise ValueError(f"Unknown healing mode {mode!r}. Expected one of: {valid}")
+
+    dice_count, label, dice_expr = _HEAL_MODES[normalized]
+    generator = rng if rng is not None else random.Random()
+    rolls = roll_individual(dice_count, 6, rng=generator)
+    rolled_total = sum(rolls)
+
+    previous_hp = sheet.current_hp
+    new_hp = min(sheet.max_hp, previous_hp + rolled_total)
+    healed = max(0, new_hp - previous_hp)
+
+    if healed == 0 and previous_hp >= sheet.max_hp:
+        note = f"{label} ({dice_expr} = {rolled_total}): already at full HP ({sheet.max_hp}/{sheet.max_hp})."
+    else:
+        note = (
+            f"{label} rolled {dice_expr} {rolls} = {rolled_total}; "
+            f"restored {healed} HP ({previous_hp} -> {new_hp}/{sheet.max_hp})."
+        )
+
+    return {
+        "mode": normalized,
+        "label": label,
+        "dice": dice_expr,
+        "rolls": rolls,
+        "rolled_total": rolled_total,
+        "healed": healed,
+        "previous_hp": previous_hp,
+        "current_hp": new_hp,
+        "max_hp": sheet.max_hp,
+        "note": note,
+    }

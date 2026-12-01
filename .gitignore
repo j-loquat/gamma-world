@@ -31,6 +31,9 @@ changelog.txt
 Thumbs.db
 
 
+# Local migration marker
+characters/.legacy_migrated
+
 # NOTE: We are INTENTIONALLY committing the base images and character index.
 # Do NOT add lines here to ignore characters/*.json or images/*.png generally,
 # as we want to commit the base application state.

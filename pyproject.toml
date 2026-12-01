@@ -1,7 +1,7 @@
 [project]
 name = "gamma-world"
-version = "0.4.0"
-description = "Gamma World (1e) character generator and browser (FastAPI)."
+version = "2.0.0"
+description = "Gamma World (1st Edition, 1978) interactive companion, bestiary, character suite, artifact lab, workshop, referee workbench, and combat arena."
 requires-python = ">=3.12"
 dependencies = [
   "fastapi",
@@ -13,10 +13,12 @@ dependencies = [
   "google-genai",
   "python-dotenv",
   "termcolor",
+  "mcp>=2.3.0",
 ]
 
 [dependency-groups]
 dev = [
+    "pytest>=9.2.0",
     "ruff>=0.14.9",
 ]
 
@@ -24,8 +26,10 @@ dev = [
 target-version = "py312"
 line-length = 100
 extend-exclude = [
+  "assets",
   "characters",
-  "images",
+  "data",
+  "web",
 ]
 
 [tool.ruff.lint]

@@ -1,0 +1,418 @@
+"""Atomic JSON persistence and legacy character migration for Gamma World v2."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, Field
+from slugify import slugify
+
+from app.engine.characters import (
+    Attributes,
+    CharacterSheet,
+    CharacterSummary,
+    CharacterType,
+    EquippedArmor,
+    EquippedWeapon,
+    InventoryItem,
+    MutationCategory,
+    compute_derived_modifiers,
+    normalize_raw_mutation,
+)
+from app.engine.data_store import GameData
+
+SAFE_CHAR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,95}$")
+MAX_PORTRAIT_BYTES = 2 * 1024 * 1024  # 2 MiB
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+class CharacterUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    base_animal_species: str | None = Field(default=None, max_length=120)
+    current_hp: int | None = Field(default=None, ge=-999, le=9999)
+    max_hp: int | None = Field(default=None, ge=1, le=9999)
+    armor_class: int | None = Field(default=None, ge=-10, le=20)
+    xp: int | None = Field(default=None, ge=0, le=10_000_000)
+    domars: int | None = Field(default=None, ge=0, le=10_000_000)
+    gold: int | None = Field(default=None, ge=0, le=10_000_000)
+    stage_id: int | None = Field(default=None, ge=0, le=100)
+    inventory: list[InventoryItem] | None = None
+    equipped_weapons: list[EquippedWeapon] | None = None
+    equipped_armor: EquippedArmor | None = None
+    equipped_shield: bool | None = None
+    notes: str | None = Field(default=None, max_length=10000)
+    backstory: str | None = Field(default=None, max_length=20000)
+    portrait_url: str | None = None
+    portrait_base64: str | None = None
+
+
+def validate_char_id(char_id: str) -> str:
+    """Validate character ID against strict allowlist regex to block path traversal."""
+    if not char_id or not SAFE_CHAR_ID_RE.match(char_id):
+        raise ValueError(f"Invalid character ID: {char_id!r}")
+    return char_id
+
+
+def _atomic_write_bytes(target: Path, data: bytes) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_name = f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    tmp_path = target.parent / tmp_name
+    try:
+        tmp_path.write_bytes(data)
+        os.replace(tmp_path, target)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
+def _atomic_write_json(target: Path, payload: dict[str, Any]) -> None:
+    encoded = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+    _atomic_write_bytes(target, encoded)
+
+
+def _decode_png_base64(raw_b64: str) -> bytes:
+    cleaned = raw_b64.strip()
+    if "," in cleaned and cleaned.lower().startswith("data:"):
+        cleaned = cleaned.split(",", 1)[1].strip()
+    try:
+        raw_bytes = base64.b64decode(cleaned, validate=True)
+    except Exception as exc:
+        raise ValueError("Invalid base64 portrait payload.") from exc
+    if len(raw_bytes) > MAX_PORTRAIT_BYTES:
+        raise ValueError("Portrait image exceeds maximum size of 2 MB.")
+    if not raw_bytes.startswith(PNG_SIGNATURE):
+        raise ValueError("Portrait image must be a valid PNG file.")
+    return raw_bytes
+
+
+def _generate_char_id(name: str) -> str:
+    base_slug = slugify(name or "mutant")[:48] or "mutant"
+    ts = int(time.time())
+    short_uid = uuid.uuid4().hex[:6]
+    candidate = f"{base_slug}-{ts}-{short_uid}"
+    return validate_char_id(candidate)
+
+
+class CharacterStore:
+    """Persistent store for v2 character sheets with non-destructive legacy migration."""
+
+    def __init__(
+        self,
+        characters_dir: Path,
+        legacy_characters_dir: Path | None,
+        game_data: GameData,
+        images_dir: Path | None = None,
+    ) -> None:
+        self.characters_dir = characters_dir
+        self.portraits_dir = characters_dir / "portraits"
+        self.legacy_characters_dir = legacy_characters_dir
+        self.game_data = game_data
+        self.images_dir = images_dir
+        self._migration_marker = self.characters_dir / ".legacy_migrated"
+        self.ensure_migrated()
+
+    def _safe_char_path(self, char_id: str) -> Path:
+        safe_id = validate_char_id(char_id)
+        resolved_base = self.characters_dir.resolve()
+        candidate = (resolved_base / f"{safe_id}.json").resolve()
+        try:
+            candidate.relative_to(resolved_base)
+        except ValueError as exc:
+            raise ValueError("Character path escapes characters directory.") from exc
+        return candidate
+
+    def _safe_portrait_path(self, char_id: str) -> Path:
+        safe_id = validate_char_id(char_id)
+        resolved_base = self.portraits_dir.resolve()
+        candidate = (resolved_base / f"{safe_id}.png").resolve()
+        try:
+            candidate.relative_to(resolved_base)
+        except ValueError as exc:
+            raise ValueError("Portrait path escapes portraits directory.") from exc
+        return candidate
+
+    def ensure_migrated(self) -> int:
+        """Non-destructively migrate legacy ../characters/*.json on first load."""
+        self.characters_dir.mkdir(parents=True, exist_ok=True)
+        self.portraits_dir.mkdir(parents=True, exist_ok=True)
+
+        if self._migration_marker.exists():
+            return 0
+        if any(self.characters_dir.glob("*.json")):
+            self._migration_marker.write_text("existing\n", encoding="utf-8")
+            return 0
+        if self.legacy_characters_dir is None or not self.legacy_characters_dir.is_dir():
+            return 0
+
+        # Read legacy index.json for saved timestamps and portrait hints if present
+        index_meta: dict[str, dict[str, Any]] = {}
+        legacy_index = self.legacy_characters_dir / "index.json"
+        if legacy_index.is_file():
+            try:
+                raw_index = json.loads(legacy_index.read_text(encoding="utf-8"))
+                if isinstance(raw_index, list):
+                    for entry in raw_index:
+                        if isinstance(entry, dict) and entry.get("id"):
+                            index_meta[str(entry["id"])] = entry
+            except Exception:
+                index_meta = {}
+
+        migrated = 0
+        for legacy_file in sorted(self.legacy_characters_dir.glob("*.json")):
+            if legacy_file.name.lower() == "index.json":
+                continue
+            char_id = legacy_file.stem.lower()
+            if not SAFE_CHAR_ID_RE.match(char_id):
+                continue
+            try:
+                raw = json.loads(legacy_file.read_text(encoding="utf-8"))
+                sheet = self._convert_legacy_character(char_id, raw, index_meta.get(char_id, {}))
+                _atomic_write_json(self._safe_char_path(char_id), sheet.model_dump(mode="json"))
+                migrated += 1
+            except Exception:
+                continue
+
+        self._migration_marker.write_text(f"migrated={migrated}\n", encoding="utf-8")
+        return migrated
+
+    def _convert_legacy_character(
+        self,
+        char_id: str,
+        raw: dict[str, Any],
+        meta: dict[str, Any],
+    ) -> CharacterSheet:
+        raw_type = str(raw.get("character_type", CharacterType.HUMANOID.value))
+        char_type = CharacterType(raw_type)
+        raw_attrs = raw.get("attributes") or {}
+        attrs = Attributes(
+            mental_strength=int(raw_attrs.get("mental_strength", 10)),
+            intelligence=int(raw_attrs.get("intelligence", 10)),
+            dexterity=int(raw_attrs.get("dexterity", 10)),
+            charisma=int(raw_attrs.get("charisma", 10)),
+            constitution=int(raw_attrs.get("constitution", 10)),
+            physical_strength=int(raw_attrs.get("physical_strength", 10)),
+        )
+        modifiers = compute_derived_modifiers(attrs, char_type, self.game_data.attributes)
+        max_hp = max(1, int(raw.get("hit_points", raw.get("max_hp", 10))))
+
+        phys = [
+            normalize_raw_mutation(m, MutationCategory.PHYSICAL)
+            for m in (raw.get("physical_mutations") or [])
+            if isinstance(m, dict)
+        ]
+        ment = [
+            normalize_raw_mutation(m, MutationCategory.MENTAL)
+            for m in (raw.get("mental_mutations") or [])
+            if isinstance(m, dict)
+        ]
+
+        portrait_url: str | None = None
+        if raw.get("portrait_url"):
+            portrait_url = str(raw["portrait_url"])
+        elif meta.get("image"):
+            image_name = Path(str(meta["image"])).name
+            if self.images_dir and (self.images_dir / "characters" / image_name).is_file():
+                portrait_url = f"/assets/images/characters/{image_name}"
+            else:
+                portrait_url = f"/assets/images/{image_name}"
+        elif self.images_dir and (self.images_dir / "characters" / f"{char_id}.png").is_file():
+            portrait_url = f"/assets/images/characters/{char_id}.png"
+        elif self.images_dir and (self.images_dir / f"{char_id}.png").is_file():
+            portrait_url = f"/assets/images/{char_id}.png"
+
+        saved_ts = meta.get("saved")
+        created_at = int(saved_ts) if isinstance(saved_ts, (int, float)) else int(time.time())
+
+        return CharacterSheet(
+            id=char_id,
+            name=str(raw.get("name") or meta.get("name") or char_id),
+            character_type=char_type,
+            base_animal_species=raw.get("base_animal_species"),
+            attributes=attrs,
+            modifiers=modifiers,
+            max_hp=max_hp,
+            current_hp=max_hp,
+            armor_class=10,
+            xp=0,
+            domars=0,
+            gold=0,
+            stage_id=None,
+            physical_mutations=phys,
+            mental_mutations=ment,
+            inventory=[],
+            notes="",
+            backstory=str(raw.get("backstory") or raw.get("description") or ""),
+            portrait_url=portrait_url,
+            generation_log=[str(line) for line in (raw.get("generation_log") or [])],
+            created_at=created_at,
+            updated_at=created_at,
+        )
+
+    def _to_summary(self, sheet: CharacterSheet) -> CharacterSummary:
+        return CharacterSummary(
+            id=sheet.id or "",
+            name=sheet.name or "Unnamed",
+            character_type=sheet.character_type,
+            base_animal_species=sheet.base_animal_species,
+            max_hp=sheet.max_hp,
+            current_hp=sheet.current_hp,
+            armor_class=sheet.armor_class,
+            xp=sheet.xp,
+            portrait_url=sheet.portrait_url,
+            mutation_count=len(sheet.physical_mutations) + len(sheet.mental_mutations),
+            created_at=sheet.created_at,
+            updated_at=sheet.updated_at,
+        )
+
+    def list_characters(
+        self,
+        query: str | None = None,
+        character_type: str | None = None,
+    ) -> list[CharacterSummary]:
+        self.ensure_migrated()
+        summaries: list[CharacterSummary] = []
+        q_norm = (query or "").strip().lower()
+        type_norm = (character_type or "").strip().lower()
+
+        for path in sorted(self.characters_dir.glob("*.json")):
+            if not SAFE_CHAR_ID_RE.match(path.stem):
+                continue
+            try:
+                sheet = CharacterSheet.model_validate_json(path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+
+            if type_norm and sheet.character_type.value.lower() != type_norm:
+                continue
+
+            if q_norm:
+                haystack = " ".join(
+                    [
+                        sheet.name,
+                        sheet.character_type.value,
+                        sheet.base_animal_species or "",
+                        sheet.backstory,
+                        sheet.notes,
+                        *(m.name for m in sheet.physical_mutations),
+                        *(m.name for m in sheet.mental_mutations),
+                    ]
+                ).lower()
+                if q_norm not in haystack:
+                    continue
+
+            summaries.append(self._to_summary(sheet))
+
+        summaries.sort(key=lambda s: (s.updated_at or s.created_at or 0, s.name.lower()), reverse=True)
+        return summaries
+
+    def get_character(self, char_id: str) -> CharacterSheet | None:
+        self.ensure_migrated()
+        path = self._safe_char_path(char_id)
+        if not path.is_file():
+            return None
+        sheet = CharacterSheet.model_validate_json(path.read_text(encoding="utf-8"))
+        # Always keep derived modifiers fresh
+        recomputed = compute_derived_modifiers(
+            sheet.attributes, sheet.character_type, self.game_data.attributes
+        )
+        return sheet.model_copy(update={"id": char_id, "modifiers": recomputed})
+
+    def save_character(
+        self,
+        sheet: CharacterSheet,
+        portrait_base64: str | None = None,
+    ) -> CharacterSheet:
+        self.ensure_migrated()
+        char_id = validate_char_id(sheet.id) if sheet.id else _generate_char_id(sheet.name)
+        now = int(time.time())
+        portrait_url = sheet.portrait_url
+
+        if portrait_base64:
+            png_bytes = _decode_png_base64(portrait_base64)
+            portrait_path = self._safe_portrait_path(char_id)
+            _atomic_write_bytes(portrait_path, png_bytes)
+            portrait_url = f"/assets/portraits/{char_id}.png"
+
+        modifiers = compute_derived_modifiers(
+            sheet.attributes, sheet.character_type, self.game_data.attributes
+        )
+        saved = sheet.model_copy(
+            update={
+                "id": char_id,
+                "name": sheet.name.strip() or "Unnamed Mutant",
+                "modifiers": modifiers,
+                "portrait_url": portrait_url,
+                "created_at": sheet.created_at or now,
+                "updated_at": now,
+            }
+        )
+        _atomic_write_json(self._safe_char_path(char_id), saved.model_dump(mode="json"))
+        return saved
+
+    def update_character(
+        self,
+        char_id: str,
+        patch: CharacterUpdateRequest,
+    ) -> CharacterSheet | None:
+        existing = self.get_character(char_id)
+        if existing is None:
+            return None
+
+        _non_nullable_fields = {
+            "name",
+            "current_hp",
+            "max_hp",
+            "armor_class",
+            "xp",
+            "domars",
+            "gold",
+            "inventory",
+            "equipped_weapons",
+            "equipped_shield",
+            "notes",
+            "backstory",
+        }
+        updates: dict[str, Any] = {}
+        for field in patch.model_fields_set:
+            if field == "portrait_base64":
+                continue
+            value = getattr(patch, field)
+            if field in _non_nullable_fields and value is None:
+                continue
+            updates[field] = value
+        portrait_url = updates.get("portrait_url", existing.portrait_url)
+        if patch.portrait_base64:
+            png_bytes = _decode_png_base64(patch.portrait_base64)
+            portrait_path = self._safe_portrait_path(char_id)
+            _atomic_write_bytes(portrait_path, png_bytes)
+            portrait_url = f"/assets/portraits/{char_id}.png"
+
+        updates["portrait_url"] = portrait_url
+        updates["updated_at"] = int(time.time())
+        updated = existing.model_copy(update=updates)
+        _atomic_write_json(self._safe_char_path(char_id), updated.model_dump(mode="json"))
+        return updated
+
+    def delete_character(self, char_id: str) -> bool:
+        self.ensure_migrated()
+        path = self._safe_char_path(char_id)
+        if not path.is_file():
+            return False
+        path.unlink()
+        portrait_path = self._safe_portrait_path(char_id)
+        if portrait_path.is_file():
+            try:
+                portrait_path.unlink()
+            except OSError:
+                pass
+        return True

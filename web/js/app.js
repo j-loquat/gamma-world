@@ -1,0 +1,398 @@
+import { artifactLabModule } from "/web/js/modules/artifact_lab.js";
+import { bestiaryModule } from "/web/js/modules/bestiary.js";
+import { charactersModule } from "/web/js/modules/characters.js";
+import { combatModule } from "/web/js/modules/combat.js";
+import { refereeModule } from "/web/js/modules/referee.js";
+import { workshopModule } from "/web/js/modules/workshop.js";
+
+/**
+ * Safe DOM element builder — never uses innerHTML.
+ */
+export function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value === null || value === undefined || value === false) {
+      continue;
+    }
+    if (key === "className") {
+      node.className = String(value);
+    } else if (key === "dataset" && typeof value === "object") {
+      for (const [dKey, dVal] of Object.entries(value)) {
+        node.dataset[dKey] = String(dVal);
+      }
+    } else if (key.startsWith("on") && typeof value === "function") {
+      node.addEventListener(key.slice(2).toLowerCase(), value);
+    } else if (value === true) {
+      node.setAttribute(key, "");
+    } else {
+      node.setAttribute(key, String(value));
+    }
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) {
+      continue;
+    }
+    node.append(
+      child instanceof Node ? child : document.createTextNode(String(child))
+    );
+  }
+  return node;
+}
+
+export function clearEl(node) {
+  while (node.firstChild) {
+    node.removeChild(node.firstChild);
+  }
+}
+
+export async function apiJson(url, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (options.body && !headers["Content-Type"]) {
+    headers["Content-Type"] = "application/json";
+  }
+  const response = await fetch(url, { ...options, headers });
+  const text = await response.text();
+  let data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { detail: text };
+    }
+  }
+  if (!response.ok) {
+    const message = (data && data.detail) || `Request failed (${response.status})`;
+    throw new Error(message);
+  }
+  return data;
+}
+
+/* Accessible shared dialog controller */
+const dialogEl = document.getElementById("app-dialog");
+const dialogTitleEl = document.getElementById("dialog-title");
+const dialogSubtitleEl = document.getElementById("dialog-subtitle");
+const dialogBodyEl = document.getElementById("dialog-body");
+const dialogCloseEl = document.getElementById("dialog-close");
+let lastDialogTrigger = null;
+
+export function openDialog({ title, subtitle = "", content, trigger = null }) {
+  lastDialogTrigger = trigger || document.activeElement;
+  dialogTitleEl.textContent = title;
+  dialogSubtitleEl.textContent = subtitle;
+  clearEl(dialogBodyEl);
+  if (Array.isArray(content)) {
+    dialogBodyEl.append(...content);
+  } else if (content instanceof Node) {
+    dialogBodyEl.append(content);
+  }
+  document.documentElement.classList.add("modal-open");
+  if (!dialogEl.open) {
+    dialogEl.showModal();
+  }
+  dialogCloseEl.focus();
+}
+
+export function closeDialog() {
+  if (dialogEl.open) {
+    dialogEl.close();
+  }
+}
+
+dialogCloseEl.addEventListener("click", closeDialog);
+dialogEl.addEventListener("click", (event) => {
+  if (event.target === dialogEl) {
+    closeDialog();
+  }
+});
+dialogEl.addEventListener("close", () => {
+  document.documentElement.classList.remove("modal-open");
+  if (lastDialogTrigger && typeof lastDialogTrigger.focus === "function") {
+    lastDialogTrigger.focus();
+  }
+  lastDialogTrigger = null;
+});
+
+/* Module Registry (Phases 2-5 register here cleanly) */
+const modules = new Map();
+
+function createPlaceholderModule(title, summary) {
+  return {
+    title,
+    mount(container) {
+      clearEl(container);
+      container.append(
+        el(
+          "section",
+          { className: "module-hero" },
+          el("p", { className: "eyebrow" }, "Gamma World · First Edition"),
+          el("h1", {}, title),
+          el("p", { className: "module-intro" }, summary)
+        ),
+        el(
+          "div",
+          { className: "panel" },
+          el("h2", {}, "Module Ready for Integration"),
+          el(
+            "p",
+            { className: "muted" },
+            "This workspace slot is wired into the v2 shell router and ready for its module implementation."
+          )
+        )
+      );
+    },
+  };
+}
+
+export function registerModule(routeId, moduleDef) {
+  modules.set(routeId, moduleDef);
+}
+
+registerModule("bestiary", bestiaryModule);
+registerModule("characters", charactersModule);
+registerModule("artifact-lab", artifactLabModule);
+registerModule("workshop", workshopModule);
+registerModule("referee", refereeModule);
+registerModule("combat", combatModule);
+
+/* Hash Router */
+const moduleRoot = document.getElementById("module-root");
+const navLinks = Array.from(document.querySelectorAll(".nav-tab[data-route]"));
+let activeRoute = null;
+let activeModule = null;
+
+function parseRouteFromHash() {
+  const raw = window.location.hash.replace(/^#\/?/, "").trim().toLowerCase();
+  const route = raw.split("/")[0];
+  return modules.has(route) ? route : "bestiary";
+}
+
+/* Shared Active Explorer (Roster Character) Store */
+const activeCharSelectEl = document.getElementById("active-character-select");
+let rosterSummaries = [];
+let activeCharacterSheet = null;
+const activeCharListeners = new Set();
+
+function notifyActiveCharListeners() {
+  for (const listener of activeCharListeners) {
+    try {
+      listener(activeCharacterSheet, rosterSummaries);
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+function renderActiveCharSelect() {
+  if (!activeCharSelectEl) {
+    return;
+  }
+  const currentId = activeCharacterSheet ? activeCharacterSheet.id : "";
+  clearEl(activeCharSelectEl);
+  activeCharSelectEl.append(el("option", { value: "" }, "Explorer: Manual"));
+  for (const c of rosterSummaries) {
+    const label = `${c.name} (${c.character_type})`;
+    activeCharSelectEl.append(
+      el("option", { value: c.id, selected: c.id === currentId }, label)
+    );
+  }
+}
+
+async function refreshRoster() {
+  try {
+    const list = await apiJson("/api/characters");
+    rosterSummaries = Array.isArray(list) ? list : [];
+    if (
+      activeCharacterSheet &&
+      !rosterSummaries.some((c) => c.id === activeCharacterSheet.id)
+    ) {
+      activeCharacterSheet = null;
+    }
+    renderActiveCharSelect();
+    notifyActiveCharListeners();
+  } catch {
+    rosterSummaries = [];
+  }
+  return rosterSummaries;
+}
+
+async function setActiveCharacter(charId) {
+  if (!charId) {
+    activeCharacterSheet = null;
+    renderActiveCharSelect();
+    notifyActiveCharListeners();
+    return null;
+  }
+  try {
+    const sheet = await apiJson(`/api/characters/${encodeURIComponent(charId)}`);
+    activeCharacterSheet = sheet;
+    renderActiveCharSelect();
+    notifyActiveCharListeners();
+    return sheet;
+  } catch {
+    activeCharacterSheet = null;
+    renderActiveCharSelect();
+    notifyActiveCharListeners();
+    return null;
+  }
+}
+
+async function updateActiveCharacter(patch) {
+  if (!activeCharacterSheet || !activeCharacterSheet.id) {
+    throw new Error("No active character selected.");
+  }
+  const updated = await apiJson(
+    `/api/characters/${encodeURIComponent(activeCharacterSheet.id)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }
+  );
+  activeCharacterSheet = updated;
+  await refreshRoster();
+  return updated;
+}
+
+function onActiveCharacterChange(fn) {
+  activeCharListeners.add(fn);
+  return () => activeCharListeners.delete(fn);
+}
+
+if (activeCharSelectEl) {
+  activeCharSelectEl.addEventListener("change", () => {
+    setActiveCharacter(activeCharSelectEl.value);
+  });
+}
+
+/* Pending Combat Arena Launch Handoff */
+let pendingCombatLaunch = null;
+
+function launchCombat({ creatureSlug, wild = false } = {}) {
+  if (!creatureSlug) {
+    return;
+  }
+  pendingCombatLaunch = {
+    creatureSlug: String(creatureSlug),
+    wild: Boolean(wild),
+  };
+  closeDialog();
+  if (parseRouteFromHash() === "combat") {
+    renderRoute();
+  } else {
+    window.location.hash = "#combat";
+  }
+}
+
+function consumePendingCombat() {
+  const next = pendingCombatLaunch;
+  pendingCombatLaunch = null;
+  return next;
+}
+
+const appContext = {
+  el,
+  clearEl,
+  apiJson,
+  openDialog,
+  closeDialog,
+  getRoster: () => rosterSummaries,
+  refreshRoster,
+  getActiveCharacter: () => activeCharacterSheet,
+  setActiveCharacter,
+  updateActiveCharacter,
+  onActiveCharacterChange,
+  launchCombat,
+  consumePendingCombat,
+};
+
+async function renderRoute() {
+  const nextRoute = parseRouteFromHash();
+  if (activeModule && typeof activeModule.unmount === "function") {
+    activeModule.unmount();
+  }
+  activeRoute = nextRoute;
+  activeModule = modules.get(nextRoute);
+
+  for (const link of navLinks) {
+    if (link.dataset.route === activeRoute) {
+      link.setAttribute("aria-current", "page");
+    } else {
+      link.removeAttribute("aria-current");
+    }
+  }
+
+  document.title = `Gamma World · ${activeModule.title}`;
+  clearEl(moduleRoot);
+  await activeModule.mount(moduleRoot, appContext);
+}
+
+window.addEventListener("hashchange", renderRoute);
+
+/* Dice Tray Controller */
+const diceToggleBtn = document.getElementById("dice-tray-toggle");
+const diceTrayEl = document.getElementById("dice-tray");
+const diceFormEl = document.getElementById("dice-form");
+const diceInputEl = document.getElementById("dice-expression");
+const diceOutputEl = document.getElementById("dice-output");
+
+diceToggleBtn.addEventListener("click", () => {
+  const isOpen = !diceTrayEl.hidden;
+  diceTrayEl.hidden = isOpen;
+  diceToggleBtn.setAttribute("aria-expanded", String(!isOpen));
+  if (!isOpen) {
+    diceInputEl.focus();
+  }
+});
+
+async function runDiceRoll(expression) {
+  const trimmed = expression.trim();
+  if (!trimmed) {
+    return;
+  }
+  clearEl(diceOutputEl);
+  diceOutputEl.append(el("span", { className: "muted" }, "Rolling…"));
+  try {
+    const result = await apiJson("/api/dice/roll", {
+      method: "POST",
+      body: JSON.stringify({ expression: trimmed }),
+    });
+    clearEl(diceOutputEl);
+    diceOutputEl.append(
+      el("span", { className: "dice-total" }, String(result.total)),
+      el("span", { className: "dice-detail" }, result.detail)
+    );
+  } catch (err) {
+    clearEl(diceOutputEl);
+    diceOutputEl.append(el("span", { className: "dice-error" }, err.message));
+  }
+}
+
+diceTrayEl.addEventListener("click", (event) => {
+  const chip = event.target.closest("[data-dice]");
+  if (!chip) {
+    return;
+  }
+  const expr = chip.dataset.dice;
+  diceInputEl.value = expr;
+  runDiceRoll(expr);
+});
+
+diceFormEl.addEventListener("submit", (event) => {
+  event.preventDefault();
+  runDiceRoll(diceInputEl.value);
+});
+
+/* Footer health status */
+async function loadHealthStatus() {
+  const statusEl = document.getElementById("footer-status");
+  try {
+    const health = await apiJson("/api/health");
+    statusEl.textContent = `v${health.version} · ${health.creature_count} creatures · ${health.loaded_datasets.length} datasets loaded`;
+  } catch {
+    statusEl.textContent = "Server offline";
+  }
+}
+
+loadHealthStatus();
+refreshRoster().finally(() => {
+  renderRoute();
+});

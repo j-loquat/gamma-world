@@ -1,106 +1,53 @@
-# Gamma World Character Generator
+# Gamma World (1st Edition, 1978) Field Companion
 
-![Cover Art](./images/cover-art.png)
+A local-first, modular companion web application and Antigravity MCP App faithful to the original 1978 TSR *Gamma World* 1st Edition rules. Runs 100% offline with zero external CDN dependencies and zero required API keys.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+## Modules Included
 
-## Overview
+1. **Bestiary (`#bestiary`)**: All 48 creatures from the 1978 rulebook (with Android Thinker, Worker, and Warrior fixed Hit Points verified against page 22), uncropped 1:1 portraits, instant search and species filtering, encounter HP rolling, and one-click launch into the Combat Arena.
+2. **Characters & Playable Sheets (`#characters`)**: Full 1978 character generator (Pure Strain Human, Humanoid, Mutated Animal; 3d6 or 4d6-drop-lowest; Method 1 random d100 tables and Method 2 player choice with defect assignment; automatic derived IN, DX, PS, and CH modifiers), searchable roster, editable play sheets, 1978 Gear Outfitter & Armory, Rest & Healing controls, PNG portrait upload, and dual-mode AI prompt tools.
+3. **Artifact Examination Lab (`#artifact-lab`)**: Interactive 1978 Examination Flowcharts (Charts A, B, and C), 2d6 Artifact Condition rolls, 100-item Salvage table, Cloaked Mystery Mode with spoiler-free 2471 prompts, Roll Until Result, 80-item Artifact Catalog, Common Items & Domars exchange, and one-click inventory/equip handoff to the active explorer.
+4. **Mutant Creature & Robot Workshop (`#workshop`)**: 1-to-10 generation mutant animal, humanoid, and sentient plant builder (using all 44 vegetable mutations), searchable Plant Mutations reference, all 18 classic Robotic Unit archetypes, 5-Stage I.D. security hierarchy, and a Custom Robot Designer with 1978 KPH-to-meters/turn conversion.
+5. **Referee Workbench (`#referee`)**: 7-terrain Wilderness Encounter Runner with creature artwork and Combat Arena handoff, Reaction Roll resolver with Charisma and Inter-Type modifiers, Physical Attack Matrices I & II, Mental Attack Matrix, Poison Matrix, Radiation Matrix (with automatic mutation rolls on `M`), and all 13 Cryptic Alliances.
+6. **Combat Arena (`#combat`)**: Two-column Explorer vs. Monsters battle view with live HP bars, individual clickable monster targets, Physical Matrix I weapon attacks (with weapon fatigue and ammo tracking), Mental Matrix mutation attacks, Matrix II monster turns (with poison/radiation triggers and 2d6 morale checks), chronological combat log, and post-combat XP & salvage aftermath.
 
-This project is a web application built with Python and FastAPI to generate characters for the 1st Edition Gamma World role-playing game. It implements the core rules for attribute generation, HP calculation, and mutation determination (both random and player-choice methods). Key features include a character generator UI, a browser for saved characters and creatures, and integration with Google Gemini AI to automatically generate character descriptions and images.
+## Quick Start
 
-## Standalone Creature Browser
-
-Open [creature-browser.html](creature-browser.html) directly in a modern browser to explore all 48 creatures with their refreshed artwork. No installation, server, API key, or internet connection is needed.
-
-Scroll through the portrait cards or search by name or species. Click a card to open its image, description, statistics, and special abilities in a centered popup. Close it with the top-right **X**, **Escape**, or a click outside the popup. The layout supports desktop and mobile screens.
-
-Keep the `images/` folder beside the HTML file. To share the browser, include both in the same folder structure. Creature text is embedded from `Creatures.json`; future text/data changes must also be reflected in the HTML's `creature-data` block. Image replacements load directly from `images/`.
-
-## Installation
-
-Follow these steps to set up the project locally:
-
-1.  **Prerequisites**:
-    *   Python 3.12 or higher.
-    *   `uv`: This project is managed with `uv` (do not use `pip`, `venv`, poetry, or conda). Install it by following the official instructions: [uv Installation Guide](https://docs.astral.sh/uv/getting-started/installation/)
-        *   *Windows PowerShell Example*: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
-
-2.  **Clone the Repository**:
-    ```bash
-    git clone <repository-url> # Replace <repository-url> with the actual URL
-    cd Gamma-World # Or your repository directory name
-    ```
-
-3.  **Install Dependencies**:
-    *   `uv` manages dependencies for you. Run `uv sync` once (or just run the app; `uv run` will also ensure deps are present).
-
-4.  **Environment Variables**:
-    *   Create a file named `.env` in the project's root directory.
-    *   Add your Google AI Studio API key to the `.env` file:
-        ```dotenv
-        GOOGLE_API_KEY=YOUR_API_KEY_HERE
-        ```
-    *   Replace `YOUR_API_KEY_HERE` with your actual key. The AI features for description and image generation will not work without a valid key.
-
-## Usage
-
-To start the application server:
+Requires Python 3.12+ and [`uv`](https://docs.astral.sh/uv/).
 
 ```bash
-uv run main.py
+uv run python run.py
 ```
 
-This command uses `uv` to set up a virtual environment (if needed), install dependencies from `pyproject.toml`, and run the FastAPI application using Uvicorn.
+Then open **http://127.0.0.1:8000** in your browser.
 
-Once the server is running, access the application in your web browser at: `http://localhost:8000` (or the address provided in the terminal output).
+Optional flags:
 
-## Documentation
+```bash
+uv run python run.py --port 8080 --reload
+```
 
-For a detailed breakdown of the project structure, modules, classes, functions, and comprehensive API endpoint descriptions, please refer to the [DOCUMENTATION.md](DOCUMENTATION.md) file.
+## Antigravity MCP App (Subscription-Backed AI, Zero API Cost)
 
-## API Reference (Summary)
+To open the companion inside Google Antigravity and use your Antigravity subscription for backstory writing, mystery artifact descriptions, and portrait generation without paying for direct Gemini API calls, see [`plugin/README.md`](plugin/README.md).
 
-Here are some of the key API endpoints provided by the application:
+Optional BYOK Gemini API support is also isolated in `app/server/ai_bridge.py` if `GOOGLE_API_KEY` is set in `.env`. Without a key, the app boots cleanly and offers Copy Prompt workflows everywhere.
 
-| Method | Path                               | Summary                                                              |
-| :----- | :--------------------------------- | :------------------------------------------------------------------- |
-| GET    | `/`                                | Serves the main menu page.                                           |
-| GET    | `/generator`                       | Serves the character generator UI page.                              |
-| GET    | `/browser`                         | Serves the character browser page, listing saved characters.         |
-| GET    | `/browser/{char_id}`               | Displays the details of a specific saved character.                  |
-| GET    | `/creature_browser`                | Serves the creature browser page, listing loaded creatures.          |
-| GET    | `/creature_browser/{creature_slug}`| Displays the details of a specific creature.                         |
-| POST   | `/generate_character`              | Starts the character generation process.                             |
-| POST   | `/save_character`                  | Saves a completed character's JSON data and optional image to disk.  |
-| DELETE | `/characters/{character_id}`       | Deletes a character's data (JSON, image).                            |
-| POST   | `/generate_description`            | Generates an AI textual description for the character.               |
-| POST   | `/generate_image`                  | Generates an AI image based on the character's description.          |
+## Project Layout
 
-*(See [DOCUMENTATION.md](DOCUMENTATION.md) for full details)*
+- `run.py` — Local server entrypoint (`uv run python run.py`).
+- `app/engine/` — Pure, deterministic 1978 rules modules with injectable RNG (`dice.py`, `data_store.py`, `creatures.py`, `characters.py`, `character_store.py`, `equipment.py`, `artifacts.py`, `workshop.py`, `matrices.py`, `encounters.py`, `combat.py`).
+- `app/server/` — Lean FastAPI app (`app.py`, `config.py`, `ai_bridge.py`, `routers/`) and Antigravity MCP App server (`mcp_server.py`).
+- `data/` — Verified 1978 1st Edition JSON datasets and lore.
+- `web/` — Zero-build, zero-CDN dark forest and gold vanilla HTML/CSS/ES modules frontend.
+- `assets/images/` — Organized artwork (`creatures/`, `characters/`, `ui/`, `items/`).
+- `characters/` — Saved character sheets (JSON) and uploaded portraits (`characters/portraits/`).
+- `plugin/` — Antigravity MCP App manifest and setup guide.
+- `tests/` — Automated pytest suite (`uv run pytest tests`).
 
-## Authors
+## Development & Verification
 
-Contributors names and contact info
-
-* David Jackson
-* [GitHub](https://github.com/j-loquat)
-
-## Contributing
-
-Contributions are welcome!
-
-*   **Issues**: Please report bugs or suggest features by opening an issue on the GitHub repository.
-*   **Pull Requests**: If you'd like to contribute code, please fork the repository and submit a pull request.
-*   **Code Style**: Please try to maintain consistency with the existing code style (e.g., formatting, naming conventions).
-*   **Lint/Format**: `uv run ruff check .` and `uv run ruff format .`
-*   **Testing**: (No automated tests are currently set up). Please manually test your changes thoroughly before submitting a pull request.
-
-## License
-
-This project is licensed under the CC0 License. Feel free to use, modify, and distribute the code.
-
-## Acknowledgments
-
-Inspiration from the original Gamma World RPG 1e rules:
-* [Gamma World Wiki](https://gammaworld.fandom.com/wiki/Gamma_World_First_Edition)
-* [Gamma World Wikipedia](https://en.wikipedia.org/wiki/Gamma_World)
+```bash
+uv run pytest tests -v
+uv run ruff check app tests run.py
+```

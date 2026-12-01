@@ -1,0 +1,2265 @@
+{
+  "source": "Gamma World 1st Edition (1978), PDF pp. 30-38, 49, 56-57 (book pp. 29-37, 48, 55-56)",
+  "currency_exchange": {
+    "domars_per_gold": 5,
+    "note": "One 1-ounce gold piece equals 5 domars in trade value."
+  },
+  "condition_table": [
+    {
+      "min": 2,
+      "max": 5,
+      "condition": "Obviously Broken",
+      "chance_of_functioning": 0
+    },
+    {
+      "min": 6,
+      "max": 7,
+      "condition": "Poor",
+      "chance_of_functioning": 20
+    },
+    {
+      "min": 8,
+      "max": 9,
+      "condition": "Fair",
+      "chance_of_functioning": 40
+    },
+    {
+      "min": 10,
+      "max": 10,
+      "condition": "Good",
+      "chance_of_functioning": 60
+    },
+    {
+      "min": 11,
+      "max": 11,
+      "condition": "Excellent",
+      "chance_of_functioning": 80
+    },
+    {
+      "min": 12,
+      "max": 12,
+      "condition": "Perfect",
+      "chance_of_functioning": 100
+    }
+  ],
+  "roll_tables": {
+    "artifact_category": {
+      "die": "1d100",
+      "entries": [
+        {
+          "min": 1,
+          "max": 10,
+          "category": "pistols",
+          "label": "Pistol"
+        },
+        {
+          "min": 11,
+          "max": 20,
+          "category": "rifles",
+          "label": "Rifle"
+        },
+        {
+          "min": 21,
+          "max": 30,
+          "category": "energy_weapons",
+          "label": "Other Energy Weapon"
+        },
+        {
+          "min": 31,
+          "max": 40,
+          "category": "grenades",
+          "label": "Grenade"
+        },
+        {
+          "min": 41,
+          "max": 50,
+          "category": "bombs_and_missiles",
+          "label": "Bomb or Missile"
+        },
+        {
+          "min": 51,
+          "max": 60,
+          "category": "armor",
+          "label": "Armor"
+        },
+        {
+          "min": 61,
+          "max": 70,
+          "category": "vehicles",
+          "label": "Vehicle"
+        },
+        {
+          "min": 71,
+          "max": 80,
+          "category": "misc_energy_devices",
+          "label": "Miscellaneous Energy Device"
+        },
+        {
+          "min": 81,
+          "max": 90,
+          "category": "robotic_units",
+          "label": "Robotic Unit"
+        },
+        {
+          "min": 91,
+          "max": 100,
+          "category": "medical_equipment",
+          "label": "Medical Equipment"
+        }
+      ]
+    },
+    "pistols": {
+      "die": "1d6",
+      "entries": [
+        {
+          "roll": 1,
+          "name": "Slug Thrower",
+          "item_id": "slug-thrower"
+        },
+        {
+          "roll": 2,
+          "name": "Needler",
+          "item_id": "needler"
+        },
+        {
+          "roll": 3,
+          "name": "Stun Ray",
+          "item_id": "stun-ray"
+        },
+        {
+          "roll": 4,
+          "name": "Laser Pistol",
+          "item_id": "laser-pistol"
+        },
+        {
+          "roll": 5,
+          "name": "Mark V Blaster",
+          "item_id": "mark-v-blaster"
+        },
+        {
+          "roll": 6,
+          "name": "Black Ray Gun",
+          "item_id": "black-ray-gun"
+        }
+      ]
+    },
+    "rifles": {
+      "die": "1d4",
+      "entries": [
+        {
+          "roll": 1,
+          "name": "Stun Rifle",
+          "item_id": "stun-rifle"
+        },
+        {
+          "roll": 2,
+          "name": "Laser Rifle",
+          "item_id": "laser-rifle"
+        },
+        {
+          "roll": 3,
+          "name": "Mark VII Blaster Rifle",
+          "item_id": "mark-vii-blaster-rifle"
+        },
+        {
+          "roll": 4,
+          "name": "Fusion Rifle",
+          "item_id": "fusion-rifle"
+        }
+      ]
+    },
+    "energy_weapons": {
+      "die": "1d4",
+      "entries": [
+        {
+          "roll": 1,
+          "name": "Vibro Dagger",
+          "item_id": "vibro-dagger"
+        },
+        {
+          "roll": 2,
+          "name": "Vibro Blade",
+          "item_id": "vibro-blade"
+        },
+        {
+          "roll": 3,
+          "name": "Energy Mace",
+          "item_id": "energy-mace"
+        },
+        {
+          "roll": 4,
+          "name": "Stun Whip",
+          "item_id": "stun-whip"
+        }
+      ]
+    },
+    "grenades": {
+      "die": "1d6",
+      "entries": [
+        {
+          "roll": 1,
+          "name": "Gas Grenade (Tear Gas, Stun, or Poisonous Gas)",
+          "item_id": "tear-gas-grenade"
+        },
+        {
+          "roll": 2,
+          "name": "Chemical Explosive Grenade",
+          "item_id": "chemical-explosive-grenade"
+        },
+        {
+          "roll": 3,
+          "name": "Fragmentation Grenade",
+          "item_id": "fragmentation-grenade"
+        },
+        {
+          "roll": 4,
+          "name": "Energy Grenade",
+          "item_id": "energy-grenade"
+        },
+        {
+          "roll": 5,
+          "name": "Photon Grenade",
+          "item_id": "photon-grenade"
+        },
+        {
+          "roll": 6,
+          "name": "Torc Grenade",
+          "item_id": "torc-grenade"
+        }
+      ]
+    },
+    "bombs_and_missiles": {
+      "die": "1d16",
+      "rulebook_dice": "2d8 (first d8 = 1-8; second d8 5-8 adds 8)",
+      "entries": [
+        {
+          "roll": 1,
+          "name": "Small Damage Pack",
+          "item_id": "small-damage-pack"
+        },
+        {
+          "roll": 2,
+          "name": "Concentrated Damage Pack",
+          "item_id": "concentrated-damage-pack"
+        },
+        {
+          "roll": 3,
+          "name": "Fission Bomb",
+          "item_id": "fission-bomb"
+        },
+        {
+          "roll": 4,
+          "name": "Fusion Bomb",
+          "item_id": "fusion-bomb"
+        },
+        {
+          "roll": 5,
+          "name": "Concussion Bomb",
+          "item_id": "concussion-bomb"
+        },
+        {
+          "roll": 6,
+          "name": "Matter Bomb",
+          "item_id": "matter-bomb"
+        },
+        {
+          "roll": 7,
+          "name": "Negation Bomb",
+          "item_id": "negation-bomb"
+        },
+        {
+          "roll": 8,
+          "name": "Neutron Bomb",
+          "item_id": "neutron-bomb"
+        },
+        {
+          "roll": 9,
+          "name": "Trek Bomb",
+          "item_id": "trek-bomb"
+        },
+        {
+          "roll": 10,
+          "name": "Mutation Bomb",
+          "item_id": "mutation-bomb"
+        },
+        {
+          "roll": 11,
+          "name": "Micro-Missile",
+          "item_id": "micro-missile"
+        },
+        {
+          "roll": 12,
+          "name": "Mini-Missile",
+          "item_id": "mini-missile"
+        },
+        {
+          "roll": 13,
+          "name": "Surface Missile",
+          "item_id": "surface-missile"
+        },
+        {
+          "roll": 14,
+          "name": "Neutron Missile",
+          "item_id": "neutron-missile"
+        },
+        {
+          "roll": 15,
+          "name": "Negation Missile",
+          "item_id": "negation-missile"
+        },
+        {
+          "roll": 16,
+          "name": "Fission Missile",
+          "item_id": "fission-missile"
+        }
+      ]
+    },
+    "armor": {
+      "die": "1d10",
+      "entries": [
+        {
+          "roll": 1,
+          "name": "Sheath Armor",
+          "item_id": "sheath-armor"
+        },
+        {
+          "roll": 2,
+          "name": "Powered Plate Armor",
+          "item_id": "powered-plate-armor"
+        },
+        {
+          "roll": 3,
+          "name": "Powered Alloyed Plate Armor",
+          "item_id": "powered-alloyed-plate-armor"
+        },
+        {
+          "roll": 4,
+          "name": "Plastic Armor (Unpowered)",
+          "item_id": "plastic-armor"
+        },
+        {
+          "roll": 5,
+          "name": "Energized Armor",
+          "item_id": "energized-armor"
+        },
+        {
+          "roll": 6,
+          "name": "Inertia Armor",
+          "item_id": "inertia-armor"
+        },
+        {
+          "roll": 7,
+          "name": "Powered Scout Armor",
+          "item_id": "powered-scout-armor"
+        },
+        {
+          "roll": 8,
+          "name": "Powered Battle Armor",
+          "item_id": "powered-battle-armor"
+        },
+        {
+          "roll": 9,
+          "name": "Powered Attack Armor",
+          "item_id": "powered-attack-armor"
+        },
+        {
+          "roll": 10,
+          "name": "Powered Assault Armor",
+          "item_id": "powered-assault-armor"
+        }
+      ]
+    },
+    "vehicles": {
+      "die": "1d8",
+      "entries": [
+        {
+          "roll": 1,
+          "name": "Civilian Internal Combustion",
+          "item_id": "civilian-internal-combustion"
+        },
+        {
+          "roll": 2,
+          "name": "Military Alcohol Combustion",
+          "item_id": "military-alcohol-combustion"
+        },
+        {
+          "roll": 3,
+          "name": "Turbine Car",
+          "item_id": "turbine-car"
+        },
+        {
+          "roll": 4,
+          "name": "Hover Car",
+          "item_id": "hover-car"
+        },
+        {
+          "roll": 5,
+          "name": "Flit Car",
+          "item_id": "flit-car"
+        },
+        {
+          "roll": 6,
+          "name": "Environmental Car",
+          "item_id": "environmental-car"
+        },
+        {
+          "roll": 7,
+          "name": "Bubble Car",
+          "item_id": "bubble-car"
+        },
+        {
+          "roll": 8,
+          "name": "Other Vehicle",
+          "item_id": "other-vehicle"
+        }
+      ]
+    },
+    "misc_energy_devices": {
+      "die": "1d12",
+      "entries": [
+        {
+          "roll": 1,
+          "name": "Portent",
+          "item_id": "portent"
+        },
+        {
+          "roll": 2,
+          "name": "Energy Cloak",
+          "item_id": "energy-cloak"
+        },
+        {
+          "roll": 3,
+          "name": "Control Baton",
+          "item_id": "control-baton"
+        },
+        {
+          "roll": 4,
+          "name": "Communication Sender",
+          "item_id": "communication-sender"
+        },
+        {
+          "roll": 5,
+          "name": "Medi-Kit",
+          "item_id": "medi-kit"
+        },
+        {
+          "roll": 6,
+          "name": "Anti-Grav Sled",
+          "item_id": "anti-grav-sled"
+        },
+        {
+          "roll": 7,
+          "name": "Ultra-Violet & Infra-Red Goggles",
+          "item_id": "uv-ir-goggles"
+        },
+        {
+          "roll": 8,
+          "name": "Chemical Energy Cell",
+          "item_id": "chemical-energy-cell"
+        },
+        {
+          "roll": 9,
+          "name": "Solar Energy Cell",
+          "item_id": "solar-energy-cell"
+        },
+        {
+          "roll": 10,
+          "name": "Hydrogen Energy Cell",
+          "item_id": "hydrogen-energy-cell"
+        },
+        {
+          "roll": 11,
+          "name": "Atomic Energy Cell",
+          "item_id": "atomic-energy-cell"
+        },
+        {
+          "roll": 12,
+          "name": "Energy Cell Charger",
+          "item_id": "energy-cell-charger"
+        }
+      ]
+    },
+    "robotic_units": {
+      "die": "1d18",
+      "rulebook_dice": "2d6 (first d6 = 1-6; second d6 3-4 adds 6, 5-6 adds 12)",
+      "entries": [
+        {
+          "roll": 1,
+          "name": "Light Cargo Lifter",
+          "robot_id": "light-cargo-lifter"
+        },
+        {
+          "roll": 2,
+          "name": "Heavy Cargo Lifter",
+          "robot_id": "heavy-cargo-lifter"
+        },
+        {
+          "roll": 3,
+          "name": "Small Cargo Transport",
+          "robot_id": "small-cargo-transport"
+        },
+        {
+          "roll": 4,
+          "name": "Large Cargo Transport",
+          "robot_id": "large-cargo-transport"
+        },
+        {
+          "roll": 5,
+          "name": "Ecology Bot (Agricultural)",
+          "robot_id": "ecology-bot-agricultural"
+        },
+        {
+          "roll": 6,
+          "name": "Ecology Bot (Wilderness)",
+          "robot_id": "ecology-bot-wilderness"
+        },
+        {
+          "roll": 7,
+          "name": "Engineering Bot (Standard)",
+          "robot_id": "engineering-bot-standard"
+        },
+        {
+          "roll": 8,
+          "name": "Engineering Bot (Light Duty)",
+          "robot_id": "engineering-bot-light-duty"
+        },
+        {
+          "roll": 9,
+          "name": "Engineering Bot (Heavy Duty)",
+          "robot_id": "engineering-bot-heavy-duty"
+        },
+        {
+          "roll": 10,
+          "name": "Medical Robotoid",
+          "robot_id": "medical-robotoid"
+        },
+        {
+          "roll": 11,
+          "name": "General Household Robotoid",
+          "robot_id": "general-household-robotoid"
+        },
+        {
+          "roll": 12,
+          "name": "Security Robotoid",
+          "robot_id": "security-robotoid"
+        },
+        {
+          "roll": 13,
+          "name": "Supervisory Borg",
+          "robot_id": "supervisory-borg"
+        },
+        {
+          "roll": 14,
+          "name": "Defense/Attack Borg",
+          "robot_id": "defense-attack-borg"
+        },
+        {
+          "roll": 15,
+          "name": "Warbot",
+          "robot_id": "warbot"
+        },
+        {
+          "roll": 16,
+          "name": "Death Machine",
+          "robot_id": "death-machine"
+        },
+        {
+          "roll": 17,
+          "name": "Permanent Cybernetic Installation",
+          "robot_id": "permanent-cybernetic-installation"
+        },
+        {
+          "roll": 18,
+          "name": "Think Tank",
+          "robot_id": "think-tank"
+        }
+      ]
+    },
+    "medical_equipment": {
+      "die": "1d12",
+      "entries": [
+        {
+          "roll": 1,
+          "name": "Pain Reducer",
+          "item_id": "pain-reducer"
+        },
+        {
+          "roll": 2,
+          "name": "Mind Booster",
+          "item_id": "mind-booster"
+        },
+        {
+          "roll": 3,
+          "name": "Sustenance Dose",
+          "item_id": "sustenance-dose"
+        },
+        {
+          "roll": 4,
+          "name": "Interra Shot",
+          "item_id": "interra-shot"
+        },
+        {
+          "roll": 5,
+          "name": "Stim Dose",
+          "item_id": "stim-dose"
+        },
+        {
+          "roll": 6,
+          "name": "Cur-In Dose",
+          "item_id": "cur-in-dose"
+        },
+        {
+          "roll": 7,
+          "name": "Suggestion Change",
+          "item_id": "suggestion-change"
+        },
+        {
+          "roll": 8,
+          "name": "Accelera Dose",
+          "item_id": "accelera-dose"
+        },
+        {
+          "roll": 9,
+          "name": "Anti-Radiation Serum",
+          "item_id": "anti-radiation-serum"
+        },
+        {
+          "roll": 10,
+          "name": "Rejuv-Chamber",
+          "item_id": "rejuv-chamber"
+        },
+        {
+          "roll": 11,
+          "name": "Stasis Chamber",
+          "item_id": "stasis-chamber"
+        },
+        {
+          "roll": 12,
+          "name": "Life Ray",
+          "item_id": "life-ray"
+        }
+      ]
+    }
+  },
+  "items": [
+    {
+      "id": "slug-thrower",
+      "name": "Slug Thrower",
+      "category": "pistols",
+      "chart": "A",
+      "weapon_class": 10,
+      "armor_class": null,
+      "power_source": "Hydrogen Energy Cell",
+      "shots_or_duration": "5 clips (1 slug per melee turn)",
+      "range": "Effective 10/20/30m; Max 20/40/60m",
+      "damage": "1d6, 2d6, or 3d6 (stunning)",
+      "weight_or_notes": "Three calibers (.17, .38, .75)",
+      "description": "Police riot-suppression and crowd-control pistol firing rubber slugs (15-50 per clip) in .17 derringer, .38, or .75 prison special calibers. When cumulative stunning damage reaches half the target original HP, the victim falls unconscious for 1-6 minutes and regains all stunning HP upon waking."
+    },
+    {
+      "id": "needler",
+      "name": "Needler",
+      "category": "pistols",
+      "chart": "A",
+      "weapon_class": 11,
+      "armor_class": null,
+      "power_source": "Chemical Energy Cell",
+      "shots_or_duration": "3 clips (1 dart per melee turn)",
+      "range": "Effective 50m; Max 100m",
+      "damage": "Paralysis (int. 12) or Poison (int. 17)",
+      "weight_or_notes": "Clips of 10 darts",
+      "description": "Soundless weapon firing poison (intensity 17) or paralysis (intensity 12) darts in clips of 10. Paralysis immobilizes the victim (except involuntary muscles) for up to 20 minutes minus 1 minute per point of Constitution."
+    },
+    {
+      "id": "stun-ray",
+      "name": "Stun Ray",
+      "category": "pistols",
+      "chart": "A",
+      "weapon_class": 12,
+      "armor_class": null,
+      "power_source": "Solar Cell",
+      "shots_or_duration": "10 shots",
+      "range": "Effective 25m; Max 50m",
+      "damage": "Stun (20 - CON minutes)",
+      "weight_or_notes": null,
+      "description": "Fires a stunning ray. A hit stuns the target for 20 minutes minus 1 minute per point of Constitution; only involuntary muscles function while stunned."
+    },
+    {
+      "id": "laser-pistol",
+      "name": "Laser Pistol",
+      "category": "pistols",
+      "chart": "A",
+      "weapon_class": 13,
+      "armor_class": null,
+      "power_source": "Hydrogen Energy Cell",
+      "shots_or_duration": "10 shots",
+      "range": "Effective 100m; Max 200m",
+      "damage": "5d6",
+      "weight_or_notes": null,
+      "description": "Fires a high-intensity beam. Armor Class 2 automatically deflects the first hit; Armor Class 1 automatically deflects the first two hits. Subsequent hits deal full damage."
+    },
+    {
+      "id": "mark-v-blaster",
+      "name": "Mark V Blaster",
+      "category": "pistols",
+      "chart": "A",
+      "weapon_class": 14,
+      "armor_class": null,
+      "power_source": "Hydrogen Energy Cell",
+      "shots_or_duration": "5 shots",
+      "range": "Effective 75m; Max 150m",
+      "damage": "7d6 (10 cm hole when applicable)",
+      "weight_or_notes": null,
+      "description": "Fires a disrupting ray that bores a 10 cm diameter hole out to maximum range through inanimate objects or killed targets without force shields."
+    },
+    {
+      "id": "black-ray-gun",
+      "name": "Black Ray Gun",
+      "category": "pistols",
+      "chart": "A",
+      "weapon_class": 15,
+      "armor_class": null,
+      "power_source": "Chemical Energy Cell",
+      "shots_or_duration": "4 shots",
+      "range": "Effective 25m; Max 50m",
+      "damage": "Instant death to unshielded living targets",
+      "weight_or_notes": null,
+      "description": "The ultimate hand-held weapon. Fires a death ray that instantly kills any living target not protected by a force field. Does no damage to inanimate targets."
+    },
+    {
+      "id": "stun-rifle",
+      "name": "Stun Rifle",
+      "category": "rifles",
+      "chart": "A",
+      "weapon_class": 12,
+      "armor_class": null,
+      "power_source": "Solar Cell",
+      "shots_or_duration": "5 shots",
+      "range": "Effective 100m; Max 200m",
+      "damage": "Stun (20 - CON minutes)",
+      "weight_or_notes": null,
+      "description": "Long-range stunning ray rifle. Stuns target for 20 minutes minus 1 minute per point of Constitution; only involuntary muscles function while stunned."
+    },
+    {
+      "id": "laser-rifle",
+      "name": "Laser Rifle",
+      "category": "rifles",
+      "chart": "A",
+      "weapon_class": 13,
+      "armor_class": null,
+      "power_source": "Hydrogen Energy Cell",
+      "shots_or_duration": "5 shots",
+      "range": "Effective 300m; Max 600m",
+      "damage": "6d6",
+      "weight_or_notes": null,
+      "description": "High-intensity light beam rifle. Armor Class 2 automatically deflects the first hit; Armor Class 1 automatically deflects the first two hits. Subsequent hits deal full damage."
+    },
+    {
+      "id": "mark-vii-blaster-rifle",
+      "name": "Mark VII Blaster Rifle",
+      "category": "rifles",
+      "chart": "A",
+      "weapon_class": 14,
+      "armor_class": null,
+      "power_source": "2 Hydrogen Energy Cells",
+      "shots_or_duration": "5 shots",
+      "range": "Effective 225m; Max 450m",
+      "damage": "8d6 (10 cm hole when applicable)",
+      "weight_or_notes": null,
+      "description": "Fires a disrupting ray that bores a 10 cm diameter hole out to maximum range through inanimate objects or killed targets without force shields."
+    },
+    {
+      "id": "fusion-rifle",
+      "name": "Fusion Rifle",
+      "category": "rifles",
+      "chart": "A",
+      "weapon_class": 16,
+      "armor_class": null,
+      "power_source": "Atomic Energy Cell",
+      "shots_or_duration": "10 shots",
+      "range": "Effective 350m; Max 700m",
+      "damage": "2 beams of intensity 18 radiation (Radiation Matrix)",
+      "weight_or_notes": "Requires converter backpack + 1.5m cable",
+      "description": "Fires 2 beams of intensity 18 radiation. Must be connected by a 1.5m cable to a converter and atomic energy cell worn in a backpack fitting human-shaped users."
+    },
+    {
+      "id": "vibro-dagger",
+      "name": "Vibro Dagger",
+      "category": "energy_weapons",
+      "chart": "A",
+      "weapon_class": 4,
+      "armor_class": null,
+      "power_source": "Hydrogen Energy Cell",
+      "shots_or_duration": "30 minutes",
+      "range": "Melee reach",
+      "damage": "10 HP",
+      "weight_or_notes": null,
+      "description": "A 20 cm long knife-shaped force field that cuts anything except another force field."
+    },
+    {
+      "id": "vibro-blade",
+      "name": "Vibro Blade",
+      "category": "energy_weapons",
+      "chart": "A",
+      "weapon_class": 5,
+      "armor_class": null,
+      "power_source": "Hydrogen Energy Cell",
+      "shots_or_duration": "20 minutes",
+      "range": "Melee reach",
+      "damage": "25 HP",
+      "weight_or_notes": null,
+      "description": "A sword-shaped force field that cuts anything except another force field."
+    },
+    {
+      "id": "energy-mace",
+      "name": "Energy Mace",
+      "category": "energy_weapons",
+      "chart": "A",
+      "weapon_class": 5,
+      "armor_class": null,
+      "power_source": "Chemical Energy Cell",
+      "shots_or_duration": "15 minutes",
+      "range": "Melee reach",
+      "damage": "30 HP",
+      "weight_or_notes": null,
+      "description": "An energized club. Cannot damage targets protected by energy shields."
+    },
+    {
+      "id": "stun-whip",
+      "name": "Stun Whip",
+      "category": "energy_weapons",
+      "chart": "A",
+      "weapon_class": 6,
+      "armor_class": null,
+      "power_source": "Chemical Energy Cell",
+      "shots_or_duration": "30 minutes",
+      "range": "3m reach",
+      "damage": "Stun (20 - CON minutes)",
+      "weight_or_notes": null,
+      "description": "A 3m energized whip. On a hit, stuns the target for 20 minutes minus 1 minute per point of Constitution; only involuntary muscles function."
+    },
+    {
+      "id": "tear-gas-grenade",
+      "name": "Tear Gas Grenade",
+      "category": "grenades",
+      "chart": "A",
+      "weapon_class": 8,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use; cloud 1-6 min",
+      "range": "Thrown 3m x PS; 10m radius",
+      "damage": "Debilitating tear gas (-1 AC, +2 to-hit penalty per turn)",
+      "weight_or_notes": null,
+      "description": "Explodes the melee round after pin pull. Cloud lasts 1-6 minutes depending on wind. Each melee turn in the cloud worsens AC by 1 and adds +2 penalty to hit rolls; recover at 1 increment per 3 melee turns out of the cloud."
+    },
+    {
+      "id": "stun-grenade",
+      "name": "Stun Grenade",
+      "category": "grenades",
+      "chart": "A",
+      "weapon_class": 8,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use; cloud 1-4 min",
+      "range": "Thrown 3m x PS; 10m radius",
+      "damage": "Stun gas (poison save; D = stun 20 - CON min)",
+      "weight_or_notes": null,
+      "description": "Gas grenade subtype. Cloud lasts 1-4 minutes. Each turn in cloud requires a poison save vs referee-rolled intensity; D result stuns for 20 - CON minutes."
+    },
+    {
+      "id": "poisonous-gas-grenade",
+      "name": "Poisonous Gas Grenade",
+      "category": "grenades",
+      "chart": "A",
+      "weapon_class": 8,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use; cloud 1-6 min",
+      "range": "Thrown 3m x PS; 10m radius",
+      "damage": "Poison gas (3d6 intensity per melee turn)",
+      "weight_or_notes": null,
+      "description": "Gas grenade subtype. Cloud lasts 1-6 minutes. All beings in the cloud make a poison save each melee turn against 3d6 rolled intensity."
+    },
+    {
+      "id": "chemical-explosive-grenade",
+      "name": "Chemical Explosive Grenade",
+      "category": "grenades",
+      "chart": "A",
+      "weapon_class": 8,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "Thrown 3m x PS; 10m radius",
+      "damage": "10d6 per target in blast area",
+      "weight_or_notes": null,
+      "description": "High-explosive hand grenade detonating the melee round after activation."
+    },
+    {
+      "id": "fragmentation-grenade",
+      "name": "Fragmentation Grenade",
+      "category": "grenades",
+      "chart": "A",
+      "weapon_class": 8,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "Thrown 3m x PS; 10m radius",
+      "damage": "5d6 per target in blast area",
+      "weight_or_notes": null,
+      "description": "Shrapnel hand grenade detonating the melee round after activation."
+    },
+    {
+      "id": "energy-grenade",
+      "name": "Energy Grenade",
+      "category": "grenades",
+      "chart": "A",
+      "weapon_class": 8,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "Thrown 3m x PS; 10m radius",
+      "damage": "12d6 per target (half vs AC 8-9)",
+      "weight_or_notes": null,
+      "description": "Releases a burst of destructive energy. Deals only half damage to Armor Classes 8 and 9."
+    },
+    {
+      "id": "photon-grenade",
+      "name": "Photon Grenade",
+      "category": "grenades",
+      "chart": "A",
+      "weapon_class": 8,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "Thrown 3m x PS; 10m radius",
+      "damage": "Instant death to unshielded beings",
+      "weight_or_notes": null,
+      "description": "Emits a lethal photon flash causing instant death to all beings in the blast radius not protected by force fields or energy shields."
+    },
+    {
+      "id": "torc-grenade",
+      "name": "Torc Grenade",
+      "category": "grenades",
+      "chart": "A",
+      "weapon_class": 8,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "Thrown 3m x PS; 15m radius",
+      "damage": "Disintegration (unshielded)",
+      "weight_or_notes": null,
+      "description": "Disintegrates everything in a 15m radius (leaving a crater) not protected by force fields or energy shields."
+    },
+    {
+      "id": "small-damage-pack",
+      "name": "Small Damage Pack",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "10m blast radius",
+      "damage": "6d6 per target",
+      "weight_or_notes": "Weight: 5 kg",
+      "description": "Small canvas bag of plastic explosive."
+    },
+    {
+      "id": "concentrated-damage-pack",
+      "name": "Concentrated Damage Pack",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "Small 30m / Large 50m radius",
+      "damage": "Small 10d6 / Large 12d6 per target",
+      "weight_or_notes": "Weight: 20 kg or 40 kg",
+      "description": "Large human backpack canvas pack of plastic explosive (small 20 kg or large 40 kg)."
+    },
+    {
+      "id": "fission-bomb",
+      "name": "Fission Bomb",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "1 km blast radius",
+      "damage": "200 HP (clean) or 300 HP + 3x int. 15 radiation (dirty)",
+      "weight_or_notes": "50 cm black steel sphere",
+      "description": "Usually a 50 cm diameter black steel sphere. Clean bomb deals 200 HP; dirty bomb deals 300 HP plus intensity 15 radiation requiring 3 saving throws per target."
+    },
+    {
+      "id": "fusion-bomb",
+      "name": "Fusion Bomb",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "50m blast radius",
+      "damage": "75 HP per target",
+      "weight_or_notes": null,
+      "description": "Small hand-sized disc-shaped metal can tactical fusion charge."
+    },
+    {
+      "id": "concussion-bomb",
+      "name": "Concussion Bomb",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use; cloud 2-12 min",
+      "range": "50m radius gas cloud",
+      "damage": "Intensity 15 stun gas",
+      "weight_or_notes": null,
+      "description": "Small canister fitted with mounting hooks. Releases a stunning gas cloud lasting 2-12 minutes; save vs intensity 15 poison or be stunned 20 - CON minutes."
+    },
+    {
+      "id": "matter-bomb",
+      "name": "Matter Bomb",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "10m blast radius",
+      "damage": "75 HP per target (larger variants possible)",
+      "weight_or_notes": null,
+      "description": "Disc-shaped bomb available in various sizes (standard deals 75 HP; larger variants can deal up to 1000 HP)."
+    },
+    {
+      "id": "negation-bomb",
+      "name": "Negation Bomb",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "30m blast radius",
+      "damage": "Drains energy sources; halves force fields",
+      "weight_or_notes": null,
+      "description": "10 cm aluminum sphere. Completely drains all unshielded energy sources in blast area and halves all force fields. Stops broadcast-powered robots without shields for 4-24 minutes. Does not affect living matter."
+    },
+    {
+      "id": "neutron-bomb",
+      "name": "Neutron Bomb",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "500m blast radius",
+      "damage": "100 HP + instant death to unshielded living creatures",
+      "weight_or_notes": "60 cm duralloy sphere in wheeled cradle",
+      "description": "60 cm duralloy sphere usually resting in a wheeled cradle. Deals 100 HP to all targets; any living creature without a force field or whose force field is destroyed by the 100 HP blast is instantly killed."
+    },
+    {
+      "id": "trek-bomb",
+      "name": "Trek Bomb",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "30m blast radius",
+      "damage": "Disintegration; 30 HP to force fields",
+      "weight_or_notes": "Weight: 25 kg",
+      "description": "25 cm black plastic box. Disintegrates everything in blast area not protected by a force field; all force fields in blast area take 30 HP damage."
+    },
+    {
+      "id": "mutation-bomb",
+      "name": "Mutation Bomb",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "30m blast radius",
+      "damage": "01-60% mutational defect; 61-100% int. 12 radiation",
+      "weight_or_notes": "Weight: 10 kg",
+      "description": "Pear-shaped red plastic case. Each unshielded living creature in blast area rolls d100: 01-60% one random mutational defect, 61-100% intensity 12 radiation blast."
+    },
+    {
+      "id": "micro-missile",
+      "name": "Micro-Missile",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": 16,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "Effective 500m; Max 1 km; 10m blast radius",
+      "damage": "7d6 per target",
+      "weight_or_notes": null,
+      "description": "10 cm streamlined cylinder fitted into a plastic handgrip/launcher. Visually sighted."
+    },
+    {
+      "id": "mini-missile",
+      "name": "Mini-Missile",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": 16,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "Effective 1 km; Max 2 km; 20m blast radius",
+      "damage": "50 HP per target",
+      "weight_or_notes": null,
+      "description": "35 cm streamlined cylinder requiring a shoulder-held bazooka-type launcher. Visually sighted."
+    },
+    {
+      "id": "surface-missile",
+      "name": "Surface Missile",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "Effective 40 km; Max 80 km; 100m blast radius",
+      "damage": "150 HP per target",
+      "weight_or_notes": null,
+      "description": "3m streamlined cylinder launched from a computer/radar-guided electronic turret affixed to a military installation or vehicle. May target aerial threats."
+    },
+    {
+      "id": "neutron-missile",
+      "name": "Neutron Missile",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "Effective 40 km; Max 80 km; 500m blast radius",
+      "damage": "100 HP + instant death to unshielded living creatures",
+      "weight_or_notes": null,
+      "description": "A surface missile armed with a neutron bomb warhead."
+    },
+    {
+      "id": "negation-missile",
+      "name": "Negation Missile",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "Effective 40 km; Max 80 km; 30m blast radius",
+      "damage": "Drains energy sources; halves force fields",
+      "weight_or_notes": null,
+      "description": "A surface missile armed with a negation bomb warhead."
+    },
+    {
+      "id": "fission-missile",
+      "name": "Fission Missile",
+      "category": "bombs_and_missiles",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 use",
+      "range": "Effective 40 km; Max 80 km; 1 km blast radius",
+      "damage": "200 HP (clean) or 300 HP + 3x int. 15 radiation (dirty)",
+      "weight_or_notes": null,
+      "description": "A surface missile armed with a fission bomb warhead."
+    },
+    {
+      "id": "sheath-armor",
+      "name": "Sheath Armor",
+      "category": "armor",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": 4,
+      "power_source": "None",
+      "shots_or_duration": "N/A",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Defensive armor; fits Pure Strain Human form",
+      "description": "Police riot control armor: padded breastplate, helmet, gloves, thigh and shin guards. Reasonable protection against primitive weapons."
+    },
+    {
+      "id": "powered-plate-armor",
+      "name": "Powered Plate Armor",
+      "category": "armor",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": 3,
+      "power_source": "Atomic Energy Cell",
+      "shots_or_duration": "50 hours constant use",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Defensive armor; locomotion 20m/turn",
+      "description": "Earliest form of powered armor, largely obsolete by the Apocalypse. Provides 20m/turn locomotion."
+    },
+    {
+      "id": "powered-alloyed-plate-armor",
+      "name": "Powered Alloyed Plate Armor",
+      "category": "armor",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": 2,
+      "power_source": "Atomic Energy Cell",
+      "shots_or_duration": "45 hours constant use",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Defensive armor; locomotion 30m/turn",
+      "description": "Improved powered plate armor with stronger alloy plating and 30m/turn locomotion."
+    },
+    {
+      "id": "plastic-armor",
+      "name": "Plastic Armor (Unpowered)",
+      "category": "armor",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": 3,
+      "power_source": "None",
+      "shots_or_duration": "N/A",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Defensive armor; no encumbrance",
+      "description": "Inexpensive protection against beam weapons that stands up well to most attacks without encumbering the wearer."
+    },
+    {
+      "id": "energized-armor",
+      "name": "Energized Armor",
+      "category": "armor",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": 2,
+      "power_source": "Atomic Energy Cell",
+      "shots_or_duration": "40 hours constant use",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Defensive armor; 200m jet-assisted jumps",
+      "description": "High-grade powered defensive armor with jet-assisted jumps up to 200m per melee turn."
+    },
+    {
+      "id": "inertia-armor",
+      "name": "Inertia Armor",
+      "category": "armor",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": 2,
+      "power_source": "2 Atomic Energy Cells",
+      "shots_or_duration": "60 hours constant use",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Defensive armor; partial force field (half dmg, max 25 HP/turn)",
+      "description": "Features jet-assisted 200m jumps and a partial force field protecting against black rays, radiation, and poison gases while absorbing half of all damage sustained (up to 25 HP max per melee turn)."
+    },
+    {
+      "id": "powered-scout-armor",
+      "name": "Powered Scout Armor",
+      "category": "armor",
+      "chart": "B",
+      "weapon_class": null,
+      "armor_class": 2,
+      "power_source": "2 Atomic Energy Cells",
+      "shots_or_duration": "54 hours constant use",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Offensive armor; 20 HP/turn force field; 250m/turn flight",
+      "description": "Offensive armor capsule with 2-way satellite radio, 72-hour life support, medi-kit, sound/UV/IR sensors, and death self-destruct. Force field absorbs up to 20 HP/turn; anti-grav flight at 250m/turn."
+    },
+    {
+      "id": "powered-battle-armor",
+      "name": "Powered Battle Armor",
+      "category": "armor",
+      "chart": "B",
+      "weapon_class": null,
+      "armor_class": 2,
+      "power_source": "2 Atomic Energy Cells",
+      "shots_or_duration": "48 hours constant use",
+      "range": null,
+      "damage": "8d6 hydraulic punch",
+      "weight_or_notes": "Offensive armor; 30 HP/turn force field; 100m/turn flight",
+      "description": "Offensive armor capsule with full life support, sensors, medi-kit, and 30 HP/turn force field. Anti-grav flight 100m/turn; hydraulics lift 1.5 metric tons, leap 25m/turn, and punch for 8d6 damage."
+    },
+    {
+      "id": "powered-attack-armor",
+      "name": "Powered Attack Armor",
+      "category": "armor",
+      "chart": "B",
+      "weapon_class": null,
+      "armor_class": 1,
+      "power_source": "2 Atomic Energy Cells",
+      "shots_or_duration": "42 hours constant use",
+      "range": null,
+      "damage": "9d6 punch + built-in lasers/missiles/grenades",
+      "weight_or_notes": "Offensive armor; 40 HP/turn force field; 150m/turn flight",
+      "description": "Offensive armor with 40 HP/turn force field, 150m/turn flight, 2-ton hydraulic lift, 25m leap, and 9d6 punch. Built-in weapons: laser pistol in each forefinger, helmet micro-missile launcher (20 clip), shoulder grenade launcher (15-round belt)."
+    },
+    {
+      "id": "powered-assault-armor",
+      "name": "Powered Assault Armor",
+      "category": "armor",
+      "chart": "B",
+      "weapon_class": null,
+      "armor_class": 1,
+      "power_source": "3 Atomic Energy Cells",
+      "shots_or_duration": "48 hours constant use",
+      "range": null,
+      "damage": "9d6 punch + built-in lasers/missiles/grenades",
+      "weight_or_notes": "Offensive armor; 50 HP/turn force field; 200m/turn flight",
+      "description": "Heaviest offensive armor with 50 HP/turn force field and 200m/turn flight, plus all weapons, hydraulics, and subsystems of Powered Attack Armor."
+    },
+    {
+      "id": "civilian-internal-combustion",
+      "name": "Civilian Internal Combustion",
+      "category": "vehicles",
+      "chart": "B",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Alcohol or fossil fuel",
+      "shots_or_duration": null,
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Wheeled civilian vehicle",
+      "description": "Fuel-efficient cars and trucks running on alcohol or fossil fuel; usually requires fresh fuel since old tank contents have evaporated."
+    },
+    {
+      "id": "military-alcohol-combustion",
+      "name": "Military Alcohol Combustion",
+      "category": "vehicles",
+      "chart": "B",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Alcohol fuel",
+      "shots_or_duration": null,
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Military ground/hover carrier",
+      "description": "24th-century military jeeps, trucks, APCs, and cargo carriers (wheeled, tracked, or limited anti-grav). Speed depends on alcohol fuel purity."
+    },
+    {
+      "id": "turbine-car",
+      "name": "Turbine Car",
+      "category": "vehicles",
+      "chart": "B",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Fossil fuel turbine + roof solar cell",
+      "shots_or_duration": null,
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Wheeled passenger car",
+      "description": "23rd-century holdover wheeled vehicle powered by a fossil-fuel turbine, with a roof solar cell running lights, radar, and climate control."
+    },
+    {
+      "id": "hover-car",
+      "name": "Hover Car",
+      "category": "vehicles",
+      "chart": "B",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Atomic Energy Cell + water (50L / 600 km)",
+      "shots_or_duration": "20,000 km per atomic cell",
+      "range": "Max speed 300 kph",
+      "damage": null,
+      "weight_or_notes": "Air-cushion passenger vehicle",
+      "description": "Most common 24th-century passenger vehicle; rides on an air cushion up to 300 kph via an atomic-powered steam turbine (600 km per 50 liters water; atomic cell lasts 20,000 km)."
+    },
+    {
+      "id": "flit-car",
+      "name": "Flit Car",
+      "category": "vehicles",
+      "chart": "B",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Atomic Energy Cell",
+      "shots_or_duration": "200 hrs ground / 100 hrs flight",
+      "range": "200 kph hover / 400 kph flight (16 km ceiling)",
+      "damage": null,
+      "weight_or_notes": null,
+      "description": "Combination air/ground anti-grav vehicle. Hover mode up to 200 kph (200 hours); flight mode up to 400 kph with 16 km ceiling (100 hours)."
+    },
+    {
+      "id": "environmental-car",
+      "name": "Environmental Car",
+      "category": "vehicles",
+      "chart": "C",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Nuclear reactor fuel cylinder",
+      "shots_or_duration": "4 weeks Earth / 1 week space",
+      "range": "500 kph air / 150 kph ground / 75 kph underwater",
+      "damage": null,
+      "weight_or_notes": null,
+      "description": "Rare government all-environment craft (ground 150 kph, air 500 kph, underwater 75 kph, and outer space for one lunar round trip). Powered by onboard nuclear reactor and anti-grav circuits."
+    },
+    {
+      "id": "bubble-car",
+      "name": "Bubble Car",
+      "category": "vehicles",
+      "chart": "C",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Solar cells + Atomic Energy Cell backup",
+      "shots_or_duration": "Self-recharging; 24 hrs shield/backup",
+      "range": "Mach 10 airspeed",
+      "damage": null,
+      "weight_or_notes": "25 HP/turn energy shield; 20 passengers or 3 tons",
+      "description": "Ultra-rare solar/anti-grav craft carrying 20 passengers or 3 metric tons into deep space or ocean depths at Mach 10. Recharges with 10 hrs sunlight per 72 hrs; atomic backup powers 25 HP/turn energy shield for 24 hrs."
+    },
+    {
+      "id": "other-vehicle",
+      "name": "Other Vehicle",
+      "category": "vehicles",
+      "chart": "B",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Varies",
+      "shots_or_duration": null,
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Referee discretion",
+      "description": "Referee-determined ancient transport such as railroad transports, cargo ships, helicopters, or police vehicles."
+    },
+    {
+      "id": "portent",
+      "name": "Portent",
+      "category": "misc_energy_devices",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "2 Solar Energy Cells",
+      "shots_or_duration": "24 hours constant use",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "4-man shelter shield; burns out after 5 HP",
+      "description": "Backpack-sized unit generating a 4-man weather energy shield. Recharges in daylight while marching. If attacked, absorbs 5 HP damage and burns out."
+    },
+    {
+      "id": "energy-cloak",
+      "name": "Energy Cloak",
+      "category": "misc_energy_devices",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Chemical Energy Cell",
+      "shots_or_duration": "12 hours constant use",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Complete immunity to laser beams when powered",
+      "description": "Full-body powered cloak and cowl glowing with scintillating colors. Completely resistant to laser beams while powered."
+    },
+    {
+      "id": "control-baton",
+      "name": "Control Baton",
+      "category": "misc_energy_devices",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Internal",
+      "shots_or_duration": null,
+      "range": "Touch / 1 km armor detector",
+      "damage": null,
+      "weight_or_notes": "Stage IV/V command authority",
+      "description": "Stage IV or V military command baton. Activates or deactivates any powered armor at a touch, locates powered armor within 1 km via directional antenna, and identifies user as command personnel to robots at a specific installation."
+    },
+    {
+      "id": "communication-sender",
+      "name": "Communication Sender",
+      "category": "misc_energy_devices",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Chemical and Solar Energy Cells",
+      "shots_or_duration": null,
+      "range": "Up to 100 km",
+      "damage": null,
+      "weight_or_notes": null,
+      "description": "Short-range two-way radio or TV unit available in hundreds of civilian and military varieties."
+    },
+    {
+      "id": "medi-kit",
+      "name": "Medi-Kit",
+      "category": "misc_energy_devices",
+      "chart": "B",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Chemical Energy Cell",
+      "shots_or_duration": "~4 treatments per problem",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Designed for Pure Strain Humans",
+      "description": "Belt-sized computerized first-aid unit with microwave sensors. Takes blood sample, injects antidotes/antibiotics/antitoxins, sutures wounds, gives verbal surgical instructions, and sprays antiseptic dressing. Less effective on non-PSH mutants."
+    },
+    {
+      "id": "anti-grav-sled",
+      "name": "Anti-Grav Sled",
+      "category": "misc_energy_devices",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Atomic Energy Cell",
+      "shots_or_duration": "100 hours continuous",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "2m x 3m; 25 metric ton capacity",
+      "description": "2m x 3m floating cargo platform hovering 50 cm off the ground, supporting up to 25 metric tons. Pushable by hand for light loads; cargoes over 2 metric tons require powered towing due to inertia."
+    },
+    {
+      "id": "uv-ir-goggles",
+      "name": "Ultra-Violet & Infra-Red Goggles",
+      "category": "misc_energy_devices",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Internal",
+      "shots_or_duration": null,
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Thermal and UV vision",
+      "description": "Enables the wearer to detect heat and ultraviolet light sources invisible to the naked eye."
+    },
+    {
+      "id": "chemical-energy-cell",
+      "name": "Chemical Energy Cell",
+      "category": "misc_energy_devices",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Rechargeable chemical",
+      "shots_or_duration": "Loses charge in 1-6 years idle",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": null,
+      "description": "Common rechargeable battery in many sizes. Loses its charge after 1-6 years of disuse."
+    },
+    {
+      "id": "solar-energy-cell",
+      "name": "Solar Energy Cell",
+      "category": "misc_energy_devices",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Solar-rechargeable chemical",
+      "shots_or_duration": null,
+      "range": null,
+      "damage": null,
+      "weight_or_notes": null,
+      "description": "Chemical energy cell equipped with or attached to a solar panel that recharges in bright light."
+    },
+    {
+      "id": "hydrogen-energy-cell",
+      "name": "Hydrogen Energy Cell",
+      "category": "misc_energy_devices",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Rechargeable hydrogen",
+      "shots_or_duration": "Indefinite shelf life",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": null,
+      "description": "More expensive rechargeable battery that does not lose its charge through disuse."
+    },
+    {
+      "id": "atomic-energy-cell",
+      "name": "Atomic Energy Cell",
+      "category": "misc_energy_devices",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Nuclear fuel cylinder",
+      "shots_or_duration": "1000-year shelf life",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Weight: 12 kg",
+      "description": "Bulky shielded 12 kg nuclear battery holding its charge for up to 1000 years unused. Recharged only by replacing its fuel cylinder."
+    },
+    {
+      "id": "energy-cell-charger",
+      "name": "Energy Cell Charger",
+      "category": "misc_energy_devices",
+      "chart": "B",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Line or broadcast power",
+      "shots_or_duration": null,
+      "range": null,
+      "damage": null,
+      "weight_or_notes": null,
+      "description": "When connected to line or broadcast power, recharges chemical or hydrogen energy cells (hydrogen cells take twice as long as chemical cells)."
+    },
+    {
+      "id": "pain-reducer",
+      "name": "Pain Reducer",
+      "category": "medical_equipment",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 dose; 4 hours duration",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Drug",
+      "description": "Eliminates pain for 4 hours and grants +1 temporary HP per point of Constitution. When it wears off, the extra HP are lost (fatal if 0 or fewer HP remain)."
+    },
+    {
+      "id": "mind-booster",
+      "name": "Mind Booster",
+      "category": "medical_equipment",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 dose; 1 hour duration",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Drug",
+      "description": "Adds +3 to Mental Strength for 1 hour. Patient must then take 4 hours total rest or permanently lose 3 points of Intelligence."
+    },
+    {
+      "id": "sustenance-dose",
+      "name": "Sustenance Dose",
+      "category": "medical_equipment",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 dose; 24 hours",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Drug",
+      "description": "Provides a full day of nourishment and suppresses hunger signals for 24 hours."
+    },
+    {
+      "id": "interra-shot",
+      "name": "Interra Shot",
+      "category": "medical_equipment",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 dose; 10 minutes",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Drug",
+      "description": "Truth serum opening the subconscious to direct interrogation for 10 minutes; recipient remembers nothing of the questioning afterward."
+    },
+    {
+      "id": "stim-dose",
+      "name": "Stim Dose",
+      "category": "medical_equipment",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 dose; 1 hour duration",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Drug",
+      "description": "Temporarily adds +3 Physical Strength and +1 Dexterity for 1 hour. Patient must rest 4 hours afterward or permanently lose 1 point of Physical Strength."
+    },
+    {
+      "id": "cur-in-dose",
+      "name": "Cur-In Dose",
+      "category": "medical_equipment",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 dose",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Drug",
+      "description": "Miracle universal antidote that negates the effects of any poison or drug."
+    },
+    {
+      "id": "suggestion-change",
+      "name": "Suggestion Change",
+      "category": "medical_equipment",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 dose; up to 4 hours",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Drug",
+      "description": "Hypnotic drug knocking the user unconscious for a few seconds; upon waking, the subject obeys any suggestions from the first person seen for up to 4 hours."
+    },
+    {
+      "id": "accelera-dose",
+      "name": "Accelera Dose",
+      "category": "medical_equipment",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 dose",
+      "range": null,
+      "damage": "Heals 1d10 HP",
+      "weight_or_notes": "Drug",
+      "description": "Restores 1-10 (1d10) lost hit points per application."
+    },
+    {
+      "id": "anti-radiation-serum",
+      "name": "Anti-Radiation Serum",
+      "category": "medical_equipment",
+      "chart": "A",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": null,
+      "shots_or_duration": "1 dose",
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Drug; immediate use only",
+      "description": "If administered immediately after radiation exposure, restores all hit points lost to radiation. Does not cure death."
+    },
+    {
+      "id": "rejuv-chamber",
+      "name": "Rejuv-Chamber",
+      "category": "medical_equipment",
+      "chart": "B",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Installation/hospital power",
+      "shots_or_duration": null,
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Large hospital machine",
+      "description": "Large hospital iron-lung appliance that repairs medical problems. Restores all lost HP with 100% chance if >=50% HP remain, 75% if >=25% remain, 50% if <25% remain. Safe once per month; each extra use in a month carries a 30% chance of death by system shock."
+    },
+    {
+      "id": "stasis-chamber",
+      "name": "Stasis Chamber",
+      "category": "medical_equipment",
+      "chart": "B",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Installation/hospital power",
+      "shots_or_duration": null,
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "Large hospital machine",
+      "description": "Similar in appearance to a Rejuv-Chamber; places the occupant in suspended animation until authorized personnel program the chamber to release them."
+    },
+    {
+      "id": "life-ray",
+      "name": "Life Ray",
+      "category": "medical_equipment",
+      "chart": "C",
+      "weapon_class": null,
+      "armor_class": null,
+      "power_source": "Installation/hospital power",
+      "shots_or_duration": null,
+      "range": null,
+      "damage": null,
+      "weight_or_notes": "50% resurrection within 24h; reroll all attributes",
+      "description": "Extremely rare pre-war machine able to revitalize the dead within 24 hours of death (50% chance, one attempt per individual). Resurrected character retains memory but must reroll all ability traits."
+    }
+  ],
+  "common_items": [
+    {
+      "item": "Standard cut and thrust weapons",
+      "domars": 50,
+      "gold": 10
+    },
+    {
+      "item": "Heavier and larger weapons",
+      "domars": 75,
+      "gold": 15
+    },
+    {
+      "item": "Shield",
+      "domars": 50,
+      "gold": 10
+    },
+    {
+      "item": "Armor",
+      "domars": 300,
+      "gold": 60
+    },
+    {
+      "item": "Bow",
+      "domars": 75,
+      "gold": 15
+    },
+    {
+      "item": "Quiver of 15 arrows",
+      "domars": 10,
+      "gold": 2
+    },
+    {
+      "item": "Crossbow",
+      "domars": 100,
+      "gold": 20
+    },
+    {
+      "item": "Case with 15 crossbow bolts",
+      "domars": 10,
+      "gold": 2
+    },
+    {
+      "item": "Clothing, backpack, woven goods, etc.",
+      "domars": 5,
+      "gold": 1
+    },
+    {
+      "item": "Traveling supplies (rope, lantern, etc.)",
+      "domars": 5,
+      "gold": 1
+    },
+    {
+      "item": "Special food stores (wine skin, dried foods), per week",
+      "domars": 5,
+      "gold": 1
+    },
+    {
+      "item": "Unusual items (mirrors, oil flasks, etc.)",
+      "domars": 15,
+      "gold": 3
+    },
+    {
+      "item": "Riding beasts (non-horselike)",
+      "domars": 200,
+      "gold": 40
+    },
+    {
+      "item": "Riding beasts (horselike)",
+      "domars": 300,
+      "gold": 60
+    },
+    {
+      "item": "Riding equipment (saddle, saddle bags, etc.)",
+      "domars": 75,
+      "gold": 15
+    },
+    {
+      "item": "Small carts, wagons, and rafts",
+      "domars": 250,
+      "gold": 50
+    },
+    {
+      "item": "Large carts, wagons, and rafts",
+      "domars": 400,
+      "gold": 80
+    },
+    {
+      "item": "Small boats and canoes",
+      "domars": 500,
+      "gold": 100
+    },
+    {
+      "item": "Large boat with sail and oars",
+      "domars": 1000,
+      "gold": 200
+    }
+  ],
+  "salvage_table": [
+    {
+      "roll": 1,
+      "description": "Ballpoint pen - good condition"
+    },
+    {
+      "roll": 2,
+      "description": "Lamp - fair condition"
+    },
+    {
+      "roll": 3,
+      "description": "Slot machine - excellent condition"
+    },
+    {
+      "roll": 4,
+      "description": "Film can - excellent condition; containing a one-reel Mickey Mouse cartoon"
+    },
+    {
+      "roll": 5,
+      "description": "Wind-up alarm clock - poor condition"
+    },
+    {
+      "roll": 6,
+      "description": "Pencil sharpener - good condition"
+    },
+    {
+      "roll": 7,
+      "description": "Electric fan - good condition"
+    },
+    {
+      "roll": 8,
+      "description": "Pleasure globe - excellent condition: when grasped firmly, gives holder pleasurable sensations"
+    },
+    {
+      "roll": 9,
+      "description": "Wristwatch - poor condition"
+    },
+    {
+      "roll": 10,
+      "description": "Cigarette lighter - good condition, no fluid"
+    },
+    {
+      "roll": 11,
+      "description": "Automobile battery - excellent condition, drained"
+    },
+    {
+      "roll": 12,
+      "description": "Jerrycan - fair condition: rusty, but intact and full of high octane petrol"
+    },
+    {
+      "roll": 13,
+      "description": "Carton of soap bars - fair condition (crumbly, but usable)"
+    },
+    {
+      "roll": 14,
+      "description": "Pocket color television - fair condition, no batteries"
+    },
+    {
+      "roll": 15,
+      "description": "Attache case - poor condition, locks rusted shut, contains insurance papers"
+    },
+    {
+      "roll": 16,
+      "description": "Instant movie camera - obviously broken"
+    },
+    {
+      "roll": 17,
+      "description": "Stamp machine - poor condition"
+    },
+    {
+      "roll": 18,
+      "description": "Marble lionhead - obviously broken off larger statue"
+    },
+    {
+      "roll": 19,
+      "description": "Leather pouch - containing 10-60 domars (10d6)"
+    },
+    {
+      "roll": 20,
+      "description": "Hand calculator - perfect condition, no batteries"
+    },
+    {
+      "roll": 21,
+      "description": "Bicycle pump - good condition"
+    },
+    {
+      "roll": 22,
+      "description": "Parking meter - perfect condition"
+    },
+    {
+      "roll": 23,
+      "description": "Stopwatch - good condition"
+    },
+    {
+      "roll": 24,
+      "description": "Microwave oven - fair condition"
+    },
+    {
+      "roll": 25,
+      "description": "Traffic light - obviously broken"
+    },
+    {
+      "roll": 26,
+      "description": "Plastic container (unopened) - contains 1 kg household cleanser"
+    },
+    {
+      "roll": 27,
+      "description": "Aluminum cylinder set - each contains remains of fine cigar"
+    },
+    {
+      "roll": 28,
+      "description": "Metal charcoal grill - good condition"
+    },
+    {
+      "roll": 29,
+      "description": "Home laser optics projector (for light shows) - poor condition"
+    },
+    {
+      "roll": 30,
+      "description": "Magnetic compass - perfect condition"
+    },
+    {
+      "roll": 31,
+      "description": "TS-3 Sempila module - working, but barely audible"
+    },
+    {
+      "roll": 32,
+      "description": "Duralloy cylinder - 15 cm diameter, 1 meter long, 1 cm thick"
+    },
+    {
+      "roll": 33,
+      "description": "Dog whistle - perfect condition"
+    },
+    {
+      "roll": 34,
+      "description": "Telescope - obviously broken"
+    },
+    {
+      "roll": 35,
+      "description": "Rusted can (unopened) - contains spoiled sauerkraut, intensity 10 poison"
+    },
+    {
+      "roll": 36,
+      "description": "Plastic case (sealed) - contains 8 packets of single hallucination pills, each giving 4 hours of mental entertainment when ingested"
+    },
+    {
+      "roll": 37,
+      "description": "Mama doll - fair condition"
+    },
+    {
+      "roll": 38,
+      "description": "Hearing aid - poor condition"
+    },
+    {
+      "roll": 39,
+      "description": "Eyeglasses - obviously broken"
+    },
+    {
+      "roll": 40,
+      "description": "Jeweled gold crown - good condition, but missing a large stone in back"
+    },
+    {
+      "roll": 41,
+      "description": "Cedar chest (locked) - containing assorted old-fashioned (from the late 21st century) ladies dresses in fair condition"
+    },
+    {
+      "roll": 42,
+      "description": "Rollerball trophy - fair condition"
+    },
+    {
+      "roll": 43,
+      "description": "Partial control panel (from a military hover car) - looks good, but is totally useless"
+    },
+    {
+      "roll": 44,
+      "description": "Powered carving knife - fair condition, no battery"
+    },
+    {
+      "roll": 45,
+      "description": "Cash register - obviously broken"
+    },
+    {
+      "roll": 46,
+      "description": "Cuckoo clock - excellent condition, weights missing"
+    },
+    {
+      "roll": 47,
+      "description": "Riding lawn mower - fair condition, blade broken, no fuel"
+    },
+    {
+      "roll": 48,
+      "description": "Bicycle - poor condition, tires flat and rotted, frame bent"
+    },
+    {
+      "roll": 49,
+      "description": "Togulen machine (civilian) - poor condition, instructions worn off"
+    },
+    {
+      "roll": 50,
+      "description": "Polarizing sunglasses - perfect condition"
+    },
+    {
+      "roll": 51,
+      "description": "Locket - good condition, contains 2 photographs"
+    },
+    {
+      "roll": 52,
+      "description": "Scout knife - fair condition, some blades rusted shut"
+    },
+    {
+      "roll": 53,
+      "description": "Soft drink vending machine - poor condition, empty"
+    },
+    {
+      "roll": 54,
+      "description": "Ceramic coffee cup - chipped, shows image of Director of Genetic Security fused on side"
+    },
+    {
+      "roll": 55,
+      "description": "Tuba - unusable (mashed flat by a steamroller)"
+    },
+    {
+      "roll": 56,
+      "description": "Perforated pollinator - obviously broken"
+    },
+    {
+      "roll": 57,
+      "description": "Jungle gym - fair condition, rusted"
+    },
+    {
+      "roll": 58,
+      "description": "Three folding metal chairs - good condition, but giving off intensity 5 radiation"
+    },
+    {
+      "roll": 59,
+      "description": "Mounted collection of military medals (from wars between 2047 and 2133) - contains 10-100 medals (10d10)"
+    },
+    {
+      "roll": 60,
+      "description": "Small pewter belt buckle - with cryptic writing (TSR Hobbies)"
+    },
+    {
+      "roll": 61,
+      "description": "Vetkon tube apparatus - excellent condition, 3 charges remaining"
+    },
+    {
+      "roll": 62,
+      "description": "Manual typewriter - obviously broken"
+    },
+    {
+      "roll": 63,
+      "description": "Scissors - perfect condition"
+    },
+    {
+      "roll": 64,
+      "description": "Chest of antique coins - worth 50-500 domars (5d10 x 10)"
+    },
+    {
+      "roll": 65,
+      "description": "Pair of retractable detractors - poor condition, batteries leaked"
+    },
+    {
+      "roll": 66,
+      "description": "Diamond ring - excellent condition"
+    },
+    {
+      "roll": 67,
+      "description": "Saxophone - fair condition"
+    },
+    {
+      "roll": 68,
+      "description": "Suitcase - good condition, locks rusty; contains synthetic furs (stole, coat, etc.)"
+    },
+    {
+      "roll": 69,
+      "description": "Pocket radiation intensity indicator - excellent condition"
+    },
+    {
+      "roll": 70,
+      "description": "Office copying machine - poor condition"
+    },
+    {
+      "roll": 71,
+      "description": "3-dimensional-animate-inanimator - perfect condition, never used, including rechargeable solar battery (built in)"
+    },
+    {
+      "roll": 72,
+      "description": "Adjustable wrench - excellent condition"
+    },
+    {
+      "roll": 73,
+      "description": "Fishing rod and reel - fair condition"
+    },
+    {
+      "roll": 74,
+      "description": "4-drawer filing cabinet - poor condition, rusted shut; empty"
+    },
+    {
+      "roll": 75,
+      "description": "Binoculars - fair condition"
+    },
+    {
+      "roll": 76,
+      "description": "1859 Swiss Infantry Sabre - excellent condition, well polished blade"
+    },
+    {
+      "roll": 77,
+      "description": "Chemical explosive in soft container, no fuses - good condition"
+    },
+    {
+      "roll": 78,
+      "description": "Expansive foam fire extinguisher - good condition"
+    },
+    {
+      "roll": 79,
+      "description": "Leather bag full of miscellaneous knobs and buttons - late model bubble-car parts"
+    },
+    {
+      "roll": 80,
+      "description": "Small box of assorted small lead figurines, well painted - perfect"
+    },
+    {
+      "roll": 81,
+      "description": "3.5m circular stained glass window - intact"
+    },
+    {
+      "roll": 82,
+      "description": "4-wheeled cart, of recent construction - lined with hinged lead plates (all radiation directed at occupants reduced by 6 points); can be pulled by four rakoxen"
+    },
+    {
+      "roll": 83,
+      "description": "5-litre can of liquid duralloy - hardens after three hours of exposure to air"
+    },
+    {
+      "roll": 84,
+      "description": "Boxed engine tune-up kit for a 2302 Chrysler-General model 407 moonflier - good condition"
+    },
+    {
+      "roll": 85,
+      "description": "Metal box containing 24 .50 cal. machine gun cartridges"
+    },
+    {
+      "roll": 86,
+      "description": "Samurai sword - blade in good condition, grip rotted off"
+    },
+    {
+      "roll": 87,
+      "description": "Steel drum - full of intensity 6 radioactive wastes, markings rusted off"
+    },
+    {
+      "roll": 88,
+      "description": "Four-handed sword - excellent condition, forged by Orlens"
+    },
+    {
+      "roll": 89,
+      "description": "Paired Mnemoxing plates - obviously broken, but well polished"
+    },
+    {
+      "roll": 90,
+      "description": "Plastic crate - contains scrap metal, at the bottom is a Mk. V blaster in poor condition"
+    },
+    {
+      "roll": 91,
+      "description": "#303 can of Martian Snovi (regeneration grass) - looks and smells like rot; any creature brave enough to consume this rolls d10: 1-5 no effect (1978 print lists 1-3), 6-9 add 2 pts to constitution and 2d6 to total hit points, 10 lose 2 pts from constitution and subtract 2d6 from total hit points; all effects are permanent. Only one dose per character!"
+    },
+    {
+      "roll": 92,
+      "description": "Brass nameplate - excellent condition, bearing the words R.O. Elumb, Chairman, Board of Directors"
+    },
+    {
+      "roll": 93,
+      "description": "Pocket elevator - poor condition, dead batteries"
+    },
+    {
+      "roll": 94,
+      "description": "12-gauge shotgun - poor condition, barrel clogged"
+    },
+    {
+      "roll": 95,
+      "description": "Plastic box - containing 10 clips of 60 .17 cal. slugs"
+    },
+    {
+      "roll": 96,
+      "description": "60 cm duralloy sphere resting on a wheeled cart (time capsule from 2076) - looks like a neutron bomb"
+    },
+    {
+      "roll": 97,
+      "description": "Coil of 00 gauge copper wire - 10-60 meters long (1d6 x 10)"
+    },
+    {
+      "roll": 98,
+      "description": "5-Forked Breen/Gola - duralloy construction, one tine broken"
+    },
+    {
+      "roll": 99,
+      "description": "Two-thirds of a metric ton of Mygnyl Chorts - still fresh in plastic packets"
+    },
+    {
+      "roll": 100,
+      "description": "Solid duralloy scale model of the starship Savage Dictator on 0.6m x 0.3m x 6cm walnut base"
+    }
+  ]
+}
