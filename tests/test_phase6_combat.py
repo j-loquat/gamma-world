@@ -267,8 +267,11 @@ def test_heal_character_modes_and_cap(game_data):
     assert r1["current_hp"] == 25 + r1["healed"]
 
     r2 = heal_character(sheet, "stim_dose", rng=random.Random(7))
-    assert len(r2["rolls"]) == 2
-    assert r2["current_hp"] == min(40, 25 + sum(r2["rolls"]))
+    assert r2["rolls"] == []
+    assert r2["healed"] == 0
+    assert r2["current_hp"] == 25
+    assert r2["ps_bonus"] == 3
+    assert r2["dx_bonus"] == 1
 
     r3 = heal_character(sheet.model_copy(update={"current_hp": 38}), "medi_kit", rng=random.Random(7))
     assert len(r3["rolls"]) == 3
@@ -380,7 +383,8 @@ def test_player_mental_attack_damaging_and_utility(game_data):
     assert dmg_res["auto_hit"] is True
     assert dmg_res["hit"] is True
     assert dmg_res["is_damaging"] is True
-    assert 2 <= dmg_res["damage"] <= 12
+    assert len(dmg_res["damage_rolls"]) == 3
+    assert 3 <= dmg_res["damage"] <= 18
     assert dmg_res["new_target_hp"] == 30 - dmg_res["damage"]
 
     util_res = resolve_player_mental_attack(

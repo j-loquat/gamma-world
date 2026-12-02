@@ -139,7 +139,7 @@ class CharacterSheet(BaseModel):
     modifiers: DerivedModifiers
     max_hp: int = Field(..., ge=1, le=9999)
     current_hp: int = Field(..., ge=-999, le=9999)
-    armor_class: int = Field(default=10, ge=-10, le=20)
+    armor_class: int = Field(default=10, ge=1, le=10)
     xp: int = Field(default=0, ge=0, le=10_000_000)
     domars: int = Field(default=0, ge=0, le=10_000_000)
     gold: int = Field(default=0, ge=0, le=10_000_000)
@@ -213,6 +213,39 @@ class FinalizeCharacterRequest(BaseModel):
 
 def _resolve_rng(rng: random.Random | None) -> random.Random:
     return rng if rng is not None else random.Random()
+
+
+def compute_carapace_ac(
+    physical_mutations: list[MutationEntry] | list[dict[str, Any]],
+) -> int | None:
+    """Return natural AC from Total Carapace (4) or Partial Carapace (6), if present."""
+    carapace_ac: int | None = None
+    for mutation in physical_mutations:
+        name = (
+            mutation.name
+            if isinstance(mutation, MutationEntry)
+            else str(mutation.get("name", ""))
+        ).strip().lower()
+        if "total carapace" in name:
+            carapace_ac = 4 if carapace_ac is None else min(carapace_ac, 4)
+        elif "partial carapace" in name:
+            carapace_ac = 6 if carapace_ac is None else min(carapace_ac, 6)
+    return carapace_ac
+
+
+def has_total_carapace(
+    physical_mutations: list[MutationEntry] | list[dict[str, Any]],
+) -> bool:
+    """Return True if the character possesses the Total Carapace physical mutation."""
+    for mutation in physical_mutations:
+        name = (
+            mutation.name
+            if isinstance(mutation, MutationEntry)
+            else str(mutation.get("name", ""))
+        ).strip().lower()
+        if "total carapace" in name:
+            return True
+    return False
 
 
 def parse_percentage_range(range_str: str) -> tuple[int, int]:
@@ -778,6 +811,10 @@ def generate_character(
             if slot.category == MutationCategory.MENTAL and slot.assigned_mutation is not None
         ]
         log_list.append("All mutation slots resolved automatically.")
+        carapace_ac = compute_carapace_ac(phys)
+        initial_ac = carapace_ac if carapace_ac is not None else 10
+        if carapace_ac is not None:
+            log_list.append(f"Carapace mutation sets initial Armor Class to AC {initial_ac}.")
         sheet = CharacterSheet(
             name=request.name.strip(),
             character_type=char_type,
@@ -786,6 +823,7 @@ def generate_character(
             modifiers=modifiers,
             max_hp=max_hp,
             current_hp=max_hp,
+            armor_class=initial_ac,
             domars=domars,
             physical_mutations=phys,
             mental_mutations=ment,
@@ -924,6 +962,10 @@ def finalize_character(
     modifiers = compute_derived_modifiers(
         state.attributes, state.character_type, game_data.attributes
     )
+    carapace_ac = compute_carapace_ac(final_physical)
+    initial_ac = carapace_ac if carapace_ac is not None else 10
+    if carapace_ac is not None:
+        log_list.append(f"Carapace mutation sets initial Armor Class to AC {initial_ac}.")
     return CharacterSheet(
         name=state.name,
         character_type=state.character_type,
@@ -932,6 +974,7 @@ def finalize_character(
         modifiers=modifiers,
         max_hp=state.max_hp,
         current_hp=state.max_hp,
+        armor_class=initial_ac,
         domars=state.domars,
         physical_mutations=final_physical,
         mental_mutations=final_mental,

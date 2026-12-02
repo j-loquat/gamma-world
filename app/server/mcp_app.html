@@ -1196,35 +1196,31 @@ th { color: var(--gold); font-weight: 600; }
                   choose_defects: defChk.checked,
                 });
                 clear(out);
-                const ch = res.character || res.intermediate;
-                if (!ch) return;
-                const a = ch.attributes || {};
-                const pMuts = (ch.physical_mutations || []).map((x) => el("span", { className: x.is_defect ? "badge badge-danger" : "badge" }, x.name));
-                const mMuts = (ch.mental_mutations || []).map((x) => el("span", { className: x.is_defect ? "badge badge-danger" : "badge" }, x.name));
-                out.append(
-                  el("div", { className: "stats-row" },
-                    ...[["MS", a.mental_strength], ["IN", a.intelligence], ["DX", a.dexterity], ["CH", a.charisma], ["CN", a.constitution], ["PS", a.physical_strength]]
-                      .map(([k, v]) => el("div", { className: "stat" }, el("span", {}, k), el("strong", {}, String(v))))
-                  ),
-                  el("div", { className: "row" },
-                    el("span", { className: "badge" }, "Status: " + res.status),
-                    el("span", { className: "badge" }, "Max HP: " + ch.max_hp),
-                    el("span", { className: "badge" }, "AC: " + ch.armor_class),
-                    el("span", { className: "badge" }, "Domars: " + ch.domars)
-                  ),
-                  pMuts.length ? el("div", { className: "row" }, el("strong", {}, "Physical:"), ...pMuts) : null,
-                  mMuts.length ? el("div", { className: "row" }, el("strong", {}, "Mental:"), ...mMuts) : null
-                );
-
-                if (res.character) {
+                const renderCompletedSheet = (sheet) => {
+                  clear(out);
+                  const a = sheet.attributes || {};
+                  const pMuts = (sheet.physical_mutations || []).map((x) => el("span", { className: x.is_defect ? "badge badge-danger" : "badge" }, x.name));
+                  const mMuts = (sheet.mental_mutations || []).map((x) => el("span", { className: x.is_defect ? "badge badge-danger" : "badge" }, x.name));
                   out.append(
+                    el("div", { className: "stats-row" },
+                      ...[["MS", a.mental_strength], ["IN", a.intelligence], ["DX", a.dexterity], ["CH", a.charisma], ["CN", a.constitution], ["PS", a.physical_strength]]
+                        .map(([k, v]) => el("div", { className: "stat" }, el("span", {}, k), el("strong", {}, String(v))))
+                    ),
+                    el("div", { className: "row" },
+                      el("span", { className: "badge" }, "Status: complete"),
+                      el("span", { className: "badge" }, "Max HP: " + sheet.max_hp),
+                      el("span", { className: "badge" }, "AC: " + sheet.armor_class),
+                      el("span", { className: "badge" }, "Domars: " + sheet.domars)
+                    ),
+                    pMuts.length ? el("div", { className: "row" }, el("strong", {}, "Physical:"), ...pMuts) : null,
+                    mMuts.length ? el("div", { className: "row" }, el("strong", {}, "Mental:"), ...mMuts) : null,
                     el("div", { className: "row" },
                       el("button", {
                         type: "button",
                         className: "btn btn-primary",
                         onClick: async () => {
                           try {
-                            const saved = await callTool("save_character", { character: res.character });
+                            const saved = await callTool("save_character", { character: sheet });
                             if (saved.character) {
                               upsertLocalCharacter(saved.character);
                               state.activeExplorerId = saved.character.id;
@@ -1238,27 +1234,81 @@ th { color: var(--gold); font-weight: 600; }
                       }, "Save to Roster")
                     )
                   );
-                } else {
+                };
+
+                if (res.character) {
+                  renderCompletedSheet(res.character);
+                  setStatus("Character rolled.");
+                } else if (res.intermediate) {
+                  const inter = res.intermediate;
+                  const a = inter.attributes || {};
+                  const slots = Array.isArray(inter.mutation_slots) ? inter.mutation_slots : [];
+                  const choiceSlots = slots.filter((s) => s.is_choice_required);
+                  const assignedSlots = slots.filter((s) => s.assigned_mutation);
+                  const selections = {};
+
+                  const choiceForm = el("div", { className: "stack" });
+                  for (const slot of choiceSlots) {
+                    const isPhys = slot.category === "physical";
+                    const pool = isPhys
+                      ? (slot.is_defect_slot ? (res.selectable_physical_defects || []) : (res.selectable_physical || []))
+                      : (slot.is_defect_slot ? (res.selectable_mental_defects || []) : (res.selectable_mental || []));
+                    const sel = el("select", {},
+                      el("option", { value: "" }, "-- Choose " + (slot.is_defect_slot ? "Defect" : "Mutation") + " --"),
+                      ...pool.map((m) => el("option", { value: m.name }, (m.number ? m.number + ". " : "") + m.name))
+                    );
+                    sel.addEventListener("change", () => {
+                      selections[slot.slot_id] = sel.value;
+                    });
+                    const labelText =
+                      (isPhys ? "Physical" : "Mental") +
+                      " Slot " + slot.slot_index +
+                      (slot.is_defect_slot ? " (Defect)" : " (Choice)");
+                    choiceForm.append(el("label", { className: "field" }, labelText, sel));
+                  }
+
                   out.append(
-                    el("p", { className: "warn-text" },
-                      "Method 2 rolled " + (res.slots ? res.slots.length : 0) + " mutation slots awaiting selection. Switch to Method 1 for instant save, or save the base rolled sheet below."
+                    el("div", { className: "stats-row" },
+                      ...[["MS", a.mental_strength], ["IN", a.intelligence], ["DX", a.dexterity], ["CH", a.charisma], ["CN", a.constitution], ["PS", a.physical_strength]]
+                        .map(([k, v]) => el("div", { className: "stat" }, el("span", {}, k), el("strong", {}, String(v))))
                     ),
-                    el("button", {
-                      type: "button",
-                      className: "btn btn-primary",
-                      onClick: async () => {
-                        try {
-                          const saved = await callTool("save_character", { character: ch });
-                          if (saved.character) upsertLocalCharacter(saved.character);
-                          setStatus("Saved rolled sheet to roster!");
-                        } catch (err) {
-                          setStatus(err.message, true);
-                        }
-                      },
-                    }, "Save Base Sheet to Roster")
+                    el("div", { className: "row" },
+                      el("span", { className: "badge" }, "Status: pending_choices"),
+                      el("span", { className: "badge" }, "Max HP: " + inter.max_hp),
+                      el("span", { className: "badge" }, "Domars: " + inter.domars)
+                    ),
+                    assignedSlots.length
+                      ? el("div", { className: "row" },
+                          el("strong", {}, "Rolled:"),
+                          ...assignedSlots.map((s) => el("span", { className: s.assigned_mutation.is_defect ? "badge badge-danger" : "badge" }, s.assigned_mutation.name))
+                        )
+                      : null,
+                    el("p", { className: "muted" }, "Select each remaining mutation/defect slot below, then finalize to save."),
+                    choiceForm,
+                    el("div", { className: "row" },
+                      el("button", {
+                        type: "button",
+                        className: "btn btn-primary",
+                        onClick: async () => {
+                          try {
+                            setStatus("Finalizing mutation selections…");
+                            const fin = await callTool("app_finalize_character", {
+                              intermediate: inter,
+                              selections,
+                            });
+                            if (fin && fin.character) {
+                              renderCompletedSheet(fin.character);
+                              setStatus("Character finalized! Click Save to Roster.");
+                            }
+                          } catch (err) {
+                            setStatus(err.message, true);
+                          }
+                        },
+                      }, "Finalize Character")
+                    )
                   );
+                  setStatus("Rolled " + choiceSlots.length + " mutation choice slot(s).");
                 }
-                setStatus("Character rolled.");
               } catch (e) {
                 setStatus(e.message, true);
               }

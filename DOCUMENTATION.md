@@ -61,13 +61,13 @@ Gamma World v2.0 separates deterministic 1978 game rules (`app/engine/`), canoni
 ### Equipment Outfitter & Combat Arena (`app/server/routers/combat.py`)
 - `GET /api/combat/outfitter` — Returns structured 1978 weapons, armors, shields, and medical items.
 - `POST /api/combat/equip` — Buys or equips weapons, armor, or shield onto a character sheet and recalculates AC.
-- `POST /api/combat/heal` — Rest 1 Day (1d6), Stim Dose (2d6), or Medi-Kit (3d6).
-- `POST /api/combat/start` — Initializes an Explorer vs. Monsters encounter with 1E initiative.
-- `POST /api/combat/player-attack` — Resolves weapon attack on Matrix I with fatigue, PS damage, and ammo tracking.
-- `POST /api/combat/player-mental` — Resolves mental mutation attack on Mental Attack Matrix.
-- `POST /api/combat/monster-turn` — Resolves living monsters on Matrix II with hazards and 2d6 morale check.
+- `POST /api/combat/heal` — Rest 1 Day (`1d6`) or Medi-Kit (`3d6`) HP recovery; `stim_dose` returns 1E temporary `+3 PS` / `+1 DX` combat boost details without granting free HP.
+- `POST /api/combat/start` — Initializes an Explorer vs. Monsters encounter with 1E initiative; accepts optional `encounter_individuals` to preserve rolled Bestiary/Referee encounter groups.
+- `POST /api/combat/player-attack` — Resolves weapon attack on Matrix I with fatigue, PS damage, ammo tracking, Stim Dose session bonuses (`ps_bonus`, `dx_bonus`), and instant-death artifact weapon handling.
+- `POST /api/combat/player-mental` — Resolves mental mutation attack on Mental Attack Matrix with 1E per-power rules (Mental Blast `3d6` every other melee turn, Death Field drain to 1 HP, Life Leech 6 HP, defensive Force Field).
+- `POST /api/combat/monster-turn` — Resolves living monsters on Matrix II with Total Carapace half-damage, lethal vs. paralytic poison distinction, radiation hazards, and 2d6 morale check.
 - `POST /api/combat/aftermath` — Awards 1978 XP, saves remaining HP, and rolls 1d100 salvage.
 
 ## Antigravity MCP App (`app/server/mcp_server.py`)
 
-Exposes `ui://gamma-world/app.html` (`text/html;profile=mcp-app`) plus 15 MCP tools spanning Bestiary, Characters, Artifact Lab, Workshop, Referee Workbench, and Combat Arena. See `plugin/README.md` for registration instructions.
+Exposes `ui://gamma-world/app.html` (`text/html;profile=mcp-app`) plus 15 shared MCP tools and app-only UI tools (including `app_finalize_character` for Method 1/2 mutation selection) spanning Bestiary, Characters, Artifact Lab, Workshop, Referee Workbench, and Combat Arena. See `plugin/README.md` for registration instructions.

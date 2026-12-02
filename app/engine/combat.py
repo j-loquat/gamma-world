@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from app.engine.artifacts import roll_salvage
-from app.engine.characters import CharacterSheet, EquippedWeapon
+from app.engine.characters import CharacterSheet, EquippedWeapon, has_total_carapace
 from app.engine.creatures import get_creature, roll_creature_encounter
 from app.engine.data_store import GameData
 from app.engine.dice import parse_and_roll, roll_dice, roll_individual
@@ -30,15 +30,24 @@ _DICE_PAREN_DAMAGE_RE = re.compile(
     re.IGNORECASE,
 )
 _GENERIC_DICE_RE = re.compile(r"\b(\d+d\d+(?:\s*[+-]\s*\d+)?)\b", re.IGNORECASE)
-_MS_RE = re.compile(r"mental\s+strength(?:\s+of)?\s+(\d+)(?!\s*[-–]\s*\d+)", re.IGNORECASE)
+_MS_RE = re.compile(
+    r"(?:mental\s+strength(?:\s+of)?\s+(\d+)(?!\s*[-–]\s*\d+))"
+    r"|(?:\b(\d+)\s+mental\s+strength\b)"
+    r"|(?:\bms\s+(\d+)\b)",
+    re.IGNORECASE,
+)
 
 _POISON_INTENSITY_RE = re.compile(
     r"(?:poison\s+(?:attack|claws|spines|scales|bite|sting|spit|gas|darts?)\b[^.]{0,45}?\bintensity\s+(\d+))"
-    r"|(?:\bintensity\s+(\d+)\s+poison\b)",
+    r"|(?:\bintensity\s+(\d+)\s+(?:paralytic\s+)?(?:contact\s+)?poison\b)",
     re.IGNORECASE,
 )
 _POISON_RANDOM_RE = re.compile(
     r"poison\s+(?:attack|claws|spines|scales|bite|sting|spit|gas)[^.]{0,40}random\s+intensity",
+    re.IGNORECASE,
+)
+_POISON_PARALYTIC_RE = re.compile(
+    r"\bparalytic(?:\s+contact)?\s+poison\b|\bpoison[^.]{0,35}\bparaly",
     re.IGNORECASE,
 )
 _RADIATION_INTENSITY_RE = re.compile(
@@ -51,24 +60,15 @@ _RADIATION_RANDOM_RE = re.compile(
     re.IGNORECASE,
 )
 
-_DAMAGING_MENTAL_KEYWORDS: tuple[str, ...] = (
-    "mental blast",
-    "cryokinesis",
-    "pyrokinesis",
-    "death field",
-    "life leech",
-    "molecular disruption",
+_DEFECT_MENTAL_KEYWORDS: tuple[str, ...] = (
     "multiple damage",
-    "sonic blast",
-    "sonic attack",
-    "energy blast",
-    "telekinesis",
-    "telekinetic arm",
-    "de-evolution",
     "hostility field",
-    "force field",
-    "light wave",
-    "weather manipulation",
+    "anti-reflection",
+    "complete mental block",
+    "epilepsy",
+    "fear impulse",
+    "mental defenselessness",
+    "poor dual brain",
 )
 
 
@@ -125,7 +125,12 @@ def parse_creature_combat_profile(creature: dict[str, Any]) -> dict[str, Any]:
 
     # Extract Mental Strength (default 10)
     ms_match = _MS_RE.search(full_text)
-    mental_strength = _clamp(int(ms_match.group(1)), 3, 18) if ms_match else 10
+    raw_ms = (
+        ms_match.group(1) or ms_match.group(2) or ms_match.group(3)
+        if ms_match
+        else None
+    )
+    mental_strength = _clamp(int(raw_ms), 3, 18) if raw_ms else 10
 
     # Extract Poison attack intensity (ignore poison resistance/immunity)
     poison_intensity: int | None = None
@@ -137,6 +142,10 @@ def parse_creature_combat_profile(creature: dict[str, Any]) -> dict[str, Any]:
             poison_intensity = _clamp(int(raw_p), 3, 18)
     elif _POISON_RANDOM_RE.search(full_text):
         poison_random = True
+    poison_paralytic = bool(
+        (poison_intensity is not None or poison_random)
+        and _POISON_PARALYTIC_RE.search(full_text)
+    )
 
     # Extract Radiation attack intensity (ignore radiation resistance/detection)
     radiation_intensity: int | None = None
@@ -157,10 +166,11 @@ def parse_creature_combat_profile(creature: dict[str, Any]) -> dict[str, Any]:
             radiation_random = True
 
     hazards: list[str] = []
+    poison_prefix = "Paralytic Poison" if poison_paralytic else "Poison"
     if poison_intensity is not None:
-        hazards.append(f"Poison (Intensity {poison_intensity})")
+        hazards.append(f"{poison_prefix} (Intensity {poison_intensity})")
     elif poison_random:
-        hazards.append("Poison (Random Intensity 3d6)")
+        hazards.append(f"{poison_prefix} (Random Intensity 3d6)")
     if radiation_intensity is not None:
         hazards.append(f"Radiation (Intensity {radiation_intensity})")
     elif radiation_random:
@@ -173,6 +183,7 @@ def parse_creature_combat_profile(creature: dict[str, Any]) -> dict[str, Any]:
         "mental_strength": mental_strength,
         "poison_intensity": poison_intensity,
         "poison_random": poison_random,
+        "poison_paralytic": poison_paralytic,
         "radiation_intensity": radiation_intensity,
         "radiation_random": radiation_random,
         "hazards": hazards,
@@ -188,6 +199,7 @@ def start_combat(
     creature_slug: str,
     character: CharacterSheet | None = None,
     wild: bool = False,
+    encounter_individuals: list[dict[str, Any]] | None = None,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
     """Initialize a Gamma World 1E Combat Arena encounter."""
@@ -196,8 +208,36 @@ def start_combat(
         raise ValueError(f"Creature '{creature_slug}' not found")
 
     generator = rng if rng is not None else random.Random()
-    encounter = roll_creature_encounter(creature, rng=generator, wild=wild)
     profile = parse_creature_combat_profile(creature)
+
+    if encounter_individuals:
+        normalized_individuals: list[dict[str, Any]] = []
+        for idx, raw_ind in enumerate(encounter_individuals, start=1):
+            raw_hp = raw_ind.get("hp", raw_ind.get("max_hp", 1))
+            hp_val = max(1, int(raw_hp))
+            ind_index = int(raw_ind.get("index", idx))
+            normalized_individuals.append(
+                {
+                    "index": ind_index,
+                    "hp": hp_val,
+                    "rolls": list(raw_ind.get("rolls", [])),
+                }
+            )
+        count = len(normalized_individuals)
+        stats = creature.get("stats", {})
+        encounter = {
+            "count": count,
+            "wild": wild,
+            "has_wild_variant": "wild" in str(stats.get("number_appearing", "")).lower(),
+            "number_appearing_expr": str(stats.get("number_appearing", "1")),
+            "hit_dice_expr": str(stats.get("hit_dice", "1")),
+            "individuals": normalized_individuals,
+            "total_hp": sum(ind["hp"] for ind in normalized_individuals),
+            "preserved_handoff": True,
+        }
+    else:
+        encounter = roll_creature_encounter(creature, rng=generator, wild=wild)
+        encounter["preserved_handoff"] = False
 
     count = encounter["count"]
     monsters: list[dict[str, Any]] = [
@@ -255,6 +295,7 @@ def start_combat(
                 else None
             ),
             "equipped_shield": character.equipped_shield,
+            "has_total_carapace": has_total_carapace(character.physical_mutations),
         }
 
     log = [
@@ -274,6 +315,7 @@ def start_combat(
             "number_appearing_expr": encounter["number_appearing_expr"],
             "hit_dice_expr": encounter["hit_dice_expr"],
             "total_hp": encounter["total_hp"],
+            "preserved_handoff": bool(encounter.get("preserved_handoff", False)),
         },
         "monsters": monsters,
         "total_initial_count": count,
@@ -321,6 +363,14 @@ def compute_weapon_fatigue_penalty(
     return max(0, raw_penalty - ps_relief)
 
 
+def _ps_damage_modifier(ps_score: int) -> int:
+    if ps_score > 15:
+        return ps_score - 15
+    if ps_score < 6:
+        return -(6 - ps_score)
+    return 0
+
+
 def resolve_player_weapon_attack(
     data: GameData,
     character: CharacterSheet,
@@ -328,12 +378,16 @@ def resolve_player_weapon_attack(
     target_ac: int,
     target_hp: int,
     melee_round: int = 1,
+    ps_bonus: int = 0,
+    dx_bonus: int = 0,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
     """Resolve a player weapon attack using Physical Attack Matrix I, fatigue, and ammo."""
     generator = rng if rng is not None else random.Random()
     safe_ac = _clamp(target_ac, 1, 10)
     safe_round = max(1, melee_round)
+    effective_ps = max(1, min(30, character.attributes.physical_strength + ps_bonus))
+    effective_dx = max(1, min(30, character.attributes.dexterity + dx_bonus))
 
     if weapon.shots_remaining is not None and weapon.shots_remaining <= 0:
         return {
@@ -359,6 +413,7 @@ def resolve_player_weapon_attack(
             "target_defeated": target_hp <= 0,
             "shots_remaining": 0,
             "special_effect": None,
+            "instant_kill": False,
             "log_line": f"{character.name or 'Character'} cannot fire {weapon.name}: out of ammo/charges!",
         }
 
@@ -366,14 +421,14 @@ def resolve_player_weapon_attack(
         data,
         weapon=weapon,
         melee_round=safe_round,
-        physical_strength=character.attributes.physical_strength,
+        physical_strength=effective_ps,
     )
 
     m1 = resolve_physical_attack_m1(
         data,
         weapon_class=weapon.weapon_class,
         target_ac=safe_ac,
-        dx_score=character.attributes.dexterity,
+        dx_score=effective_dx,
         fatigue_penalty=fatigue_penalty,
         rng=generator,
     )
@@ -386,8 +441,9 @@ def resolve_player_weapon_attack(
     hit = bool(m1["hit"])
     damage = 0
     damage_rolls: list[int] = []
-    ps_damage_mod = 0 if weapon.is_ranged else character.modifiers.ps_damage_mod
+    ps_damage_mod = 0 if weapon.is_ranged else _ps_damage_modifier(effective_ps)
     special_effect: str | None = None
+    instant_kill = False
 
     if hit:
         try:
@@ -397,9 +453,16 @@ def resolve_player_weapon_attack(
         except ValueError:
             damage = 0
             special_effect = weapon.damage_dice
+            lowered_effect = special_effect.lower()
+            if "instant death" in lowered_effect or "disintegration" in lowered_effect:
+                instant_kill = True
 
-    new_target_hp = max(0, target_hp - damage)
-    target_defeated = new_target_hp <= 0
+    if instant_kill:
+        new_target_hp = 0
+        target_defeated = True
+    else:
+        new_target_hp = max(0, target_hp - damage)
+        target_defeated = new_target_hp <= 0
 
     attacker_name = character.name or "Character"
     if not can_attack:
@@ -408,7 +471,13 @@ def resolve_player_weapon_attack(
             f"(Round {safe_round}, Fatigue -{fatigue_penalty})."
         )
     elif hit:
-        if special_effect:
+        if instant_kill and special_effect:
+            log_line = (
+                f"{attacker_name} HITS with {weapon.name} (WC {m1['effective_weapon_class']} vs AC {safe_ac}: "
+                f"rolled {m1['raw_roll']}{m1['dx_modifier']:+d}={m1['modified_roll']} vs {m1['needed_roll']}+) "
+                f"-> {special_effect}! Target defeated (HP {target_hp} -> 0; unshielded living targets only)."
+            )
+        elif special_effect:
             log_line = (
                 f"{attacker_name} HITS with {weapon.name} (WC {m1['effective_weapon_class']} vs AC {safe_ac}: "
                 f"rolled {m1['raw_roll']}{m1['dx_modifier']:+d}={m1['modified_roll']} vs {m1['needed_roll']}+) "
@@ -450,13 +519,9 @@ def resolve_player_weapon_attack(
         "target_defeated": target_defeated,
         "shots_remaining": shots_remaining,
         "special_effect": special_effect,
+        "instant_kill": instant_kill,
         "log_line": log_line,
     }
-
-
-def _is_damaging_mental_mutation(mutation_name: str) -> bool:
-    lowered = mutation_name.strip().lower()
-    return any(keyword in lowered for keyword in _DAMAGING_MENTAL_KEYWORDS)
 
 
 def resolve_player_mental_attack(
@@ -465,12 +530,101 @@ def resolve_player_mental_attack(
     mutation_name: str,
     target_ms: int,
     target_hp: int,
+    melee_round: int = 1,
+    last_mental_blast_round: int | None = None,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
-    """Resolve a player psionic attack on the 1978 Mental Attack Matrix."""
+    """Resolve a player psionic power on the 1978 Mental Attack Matrix with 1E power rules."""
     generator = rng if rng is not None else random.Random()
     attacker_ms = _clamp(character.attributes.mental_strength, 3, 18)
     defender_ms = _clamp(target_ms, 3, 18)
+    safe_round = max(1, melee_round)
+    lowered = mutation_name.strip().lower()
+    attacker_name = character.name or "Character"
+
+    # Mental Blast: usable every other melee turn per 1978 1E rules (pp. 12-13)
+    if (
+        "mental blast" in lowered
+        and last_mental_blast_round is not None
+        and (safe_round - last_mental_blast_round) < 2
+    ):
+        note = "Mental Blast may only be used every other melee turn (recharging this round)."
+        return {
+            "mutation_name": mutation_name,
+            "is_damaging": True,
+            "can_attack": False,
+            "on_cooldown": True,
+            "cooldown_turns": 1,
+            "attacker_ms": attacker_ms,
+            "defender_ms": defender_ms,
+            "needed_roll": None,
+            "raw_roll": None,
+            "auto_hit": False,
+            "no_effect": False,
+            "hit": False,
+            "damage_rolls": [],
+            "damage": 0,
+            "previous_target_hp": target_hp,
+            "new_target_hp": target_hp,
+            "target_defeated": target_hp <= 0,
+            "effect_note": note,
+            "log_line": f"{attacker_name} cannot use {mutation_name} on Round {safe_round}: {note}",
+        }
+
+    # Defensive / non-targeting powers (Force Field Generation) and defects
+    if "force field" in lowered:
+        barrier_rolls = roll_individual(5, 6, rng=generator)
+        barrier_hp = sum(barrier_rolls)
+        note = (
+            f"Force Field Generation creates a personal energy wall absorbing {barrier_hp} HP "
+            f"(5d6: {barrier_rolls}) of physical damage for up to 1 hour (1/day; does not damage targets)."
+        )
+        return {
+            "mutation_name": mutation_name,
+            "is_damaging": False,
+            "can_attack": True,
+            "on_cooldown": False,
+            "cooldown_turns": 0,
+            "force_field_hp": barrier_hp,
+            "attacker_ms": attacker_ms,
+            "defender_ms": defender_ms,
+            "needed_roll": None,
+            "raw_roll": None,
+            "auto_hit": True,
+            "no_effect": False,
+            "hit": True,
+            "damage_rolls": [],
+            "damage": 0,
+            "previous_target_hp": target_hp,
+            "new_target_hp": target_hp,
+            "target_defeated": target_hp <= 0,
+            "effect_note": note,
+            "log_line": f"{attacker_name} activates {mutation_name} -> {note}",
+        }
+
+    if any(k in lowered for k in _DEFECT_MENTAL_KEYWORDS):
+        note = f"{mutation_name} is a mental defect and cannot be used as an attack."
+        return {
+            "mutation_name": mutation_name,
+            "is_damaging": False,
+            "can_attack": False,
+            "on_cooldown": False,
+            "cooldown_turns": 0,
+            "attacker_ms": attacker_ms,
+            "defender_ms": defender_ms,
+            "needed_roll": None,
+            "raw_roll": None,
+            "auto_hit": False,
+            "no_effect": True,
+            "hit": False,
+            "damage_rolls": [],
+            "damage": 0,
+            "previous_target_hp": target_hp,
+            "new_target_hp": target_hp,
+            "target_defeated": target_hp <= 0,
+            "effect_note": note,
+            "log_line": f"{attacker_name} cannot attack with {mutation_name}: {note}",
+        }
 
     result = resolve_mental_attack(
         data,
@@ -479,17 +633,62 @@ def resolve_player_mental_attack(
         rng=generator,
     )
 
-    is_damaging = _is_damaging_mental_mutation(mutation_name)
+    is_damaging = False
     damage_rolls: list[int] = []
     damage = 0
+    cooldown_turns = 0
+    extra: dict[str, Any] = {}
     effect_note = ""
 
     if result["hit"]:
-        if is_damaging:
-            damage_rolls = roll_individual(2, 6, rng=generator)
+        if "mental blast" in lowered:
+            is_damaging = True
+            cooldown_turns = 1
+            damage_rolls = roll_individual(3, 6, rng=generator)
             damage = sum(damage_rolls)
-            effect_note = f"Inflicts {damage} psychic damage (2d6: {damage_rolls})."
+            effect_note = (
+                f"Inflicts {damage} psychic damage (3d6: {damage_rolls}; range 15m, usable every other melee turn)."
+            )
+        elif "death field" in lowered:
+            is_damaging = True
+            damage = max(0, target_hp - 1)
+            incap_turns = roll_dice(1, 20, rng=generator)
+            extra["caster_incapacitated_turns"] = incap_turns
+            effect_note = (
+                f"Death Field drains all beings within 20m down to 1 HP (-{damage} HP on target). "
+                f"Caster is incapacitated for {incap_turns} melee turns (1d20)."
+            )
+        elif "life leech" in lowered:
+            is_damaging = True
+            damage = 6
+            extra["leeched_hp"] = 6
+            effect_note = (
+                "Life Leech drains 6 HP from each intelligent/semi-intelligent being in range "
+                "and adds 6 temporary leeched HP to the mutant (lasts 24 hours)."
+            )
+        elif "cryokinesis" in lowered or "pyrokinesis" in lowered:
+            is_damaging = True
+            damage_rolls = roll_individual(1, 6, rng=generator)
+            damage = sum(damage_rolls)
+            effect_note = (
+                f"Inflicts {damage} damage on turn 1 (1d6: {damage_rolls}; builds up to 10d6 "
+                f"with undisturbed concentration over 10 melee turns)."
+            )
+        elif "molecular disruption" in lowered:
+            is_damaging = False
+            living_pct = min(100, attacker_ms * 5)
+            d100_roll = roll_dice(1, 100, rng=generator)
+            disrupted = d100_roll <= living_pct
+            extra["disruption_roll"] = d100_roll
+            extra["disruption_target_pct"] = living_pct
+            extra["disruption_succeeded"] = disrupted
+            effect_note = (
+                f"Molecular Disruption (5%/MS = {living_pct}%, rolled {d100_roll}): "
+                f"{'SUCCEEDS (destroys up to 50 kg of living matter; referee resolves)' if disrupted else 'FAILS'}. "
+                f"Caster is reduced to 1 HP and half movement for 1 full day."
+            )
         else:
+            is_damaging = False
             effect_note = f"{mutation_name} takes effect on target (non-damaging utility mutation)."
     elif result["no_effect"]:
         effect_note = "Target Mental Strength is too high; no effect (NE)."
@@ -498,7 +697,6 @@ def resolve_player_mental_attack(
 
     new_target_hp = max(0, target_hp - damage)
     target_defeated = new_target_hp <= 0
-    attacker_name = character.name or "Character"
 
     if result["auto_hit"]:
         roll_desc = "Auto-Hit (A)"
@@ -510,7 +708,7 @@ def resolve_player_mental_attack(
     if result["hit"] and is_damaging:
         log_line = (
             f"{attacker_name} uses {mutation_name} (MS {attacker_ms} vs MS {defender_ms}: {roll_desc}) "
-            f"-> HIT for {damage} psychic damage (HP {target_hp} -> {new_target_hp})."
+            f"-> HIT for {damage} damage (HP {target_hp} -> {new_target_hp}). {effect_note}"
         )
     elif result["hit"]:
         log_line = (
@@ -526,6 +724,9 @@ def resolve_player_mental_attack(
     return {
         "mutation_name": mutation_name,
         "is_damaging": is_damaging,
+        "can_attack": True,
+        "on_cooldown": False,
+        "cooldown_turns": cooldown_turns,
         "attacker_ms": attacker_ms,
         "defender_ms": defender_ms,
         "needed_roll": result["needed_roll"],
@@ -540,6 +741,7 @@ def resolve_player_mental_attack(
         "target_defeated": target_defeated,
         "effect_note": effect_note,
         "log_line": log_line,
+        **extra,
     }
 
 
@@ -551,6 +753,7 @@ def resolve_monster_turn(
     character_ac: int,
     character_cn: int,
     character_hp: int,
+    has_total_carapace_defense: bool = False,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
     """Resolve all living monsters' attacks (Matrix II), hazards, and 1978 Morale."""
@@ -603,12 +806,15 @@ def resolve_monster_turn(
                 "new_character_hp": character_hp,
                 "character_defeated": character_hp <= 0,
                 "hazard_death": False,
+                "character_paralyzed": False,
+                "carapace_active": has_total_carapace_defense,
                 "log_lines": log_lines,
             }
 
     attacks: list[dict[str, Any]] = []
     total_damage = 0
     hazard_death = False
+    character_paralyzed = False
 
     for idx, monster in enumerate(active_monsters, start=1):
         label = str(monster.get("label") or f"{creature['name']} #{monster.get('index', idx)}")
@@ -621,19 +827,30 @@ def resolve_monster_turn(
 
         hit = bool(m2["hit"])
         damage = 0
+        raw_damage = 0
+        carapace_halved = False
         damage_rolls: list[int] = []
         poison_result: dict[str, Any] | None = None
         radiation_result: dict[str, Any] | None = None
 
         if hit:
             rolled = parse_and_roll(profile["damage_dice"], rng=generator)
-            damage = max(1, rolled.total)
+            raw_damage = max(1, rolled.total)
+            damage = raw_damage
+            if has_total_carapace_defense:
+                damage = max(1, raw_damage // 2)
+                carapace_halved = True
             damage_rolls = list(rolled.rolls)
             total_damage += damage
+            carapace_note = (
+                f", halved from {raw_damage} by Total Carapace"
+                if carapace_halved
+                else ""
+            )
             line = (
                 f"{label} HITS (HD {profile['hit_dice']} [{m2['hd_bracket']}] vs AC {safe_ac}: "
                 f"rolled {m2['raw_roll']} vs {m2['needed_roll']}+) "
-                f"for {damage} damage ({profile['damage_dice']})."
+                f"for {damage} damage ({profile['damage_dice']}{carapace_note})."
             )
 
             if profile["poison_intensity"] is not None or profile["poison_random"]:
@@ -648,11 +865,29 @@ def resolve_monster_turn(
                     constitution=safe_cn,
                     rng=generator,
                 )
-                if poison_result.get("damage_total"):
-                    total_damage += int(poison_result["damage_total"])
-                if poison_result.get("is_death"):
-                    hazard_death = True
-                line += f" Poison (Int {p_int} vs CN {safe_cn}): {poison_result['label']}."
+                if profile.get("poison_paralytic"):
+                    if poison_result.get("outcome") != "no_effect":
+                        character_paralyzed = True
+                        poison_result = {
+                            **poison_result,
+                            "is_death": False,
+                            "damage_total": 0,
+                            "paralyzed": True,
+                            "label": "PARALYZED (Non-lethal paralytic venom)",
+                        }
+                        line += (
+                            f" Paralytic Poison (Int {p_int} vs CN {safe_cn}): "
+                            f"VICTIM PARALYZED! (Non-lethal; see creature paralysis rules.)"
+                        )
+                    else:
+                        poison_result = {**poison_result, "paralyzed": False}
+                        line += f" Paralytic Poison (Int {p_int} vs CN {safe_cn}): Resisted (No Effect)."
+                else:
+                    if poison_result.get("damage_total"):
+                        total_damage += int(poison_result["damage_total"])
+                    if poison_result.get("is_death"):
+                        hazard_death = True
+                    line += f" Poison (Int {p_int} vs CN {safe_cn}): {poison_result['label']}."
 
             if profile["radiation_intensity"] is not None or profile["radiation_random"]:
                 r_int = (
@@ -690,6 +925,8 @@ def resolve_monster_turn(
                 "hit": hit,
                 "damage_dice": profile["damage_dice"],
                 "damage_rolls": damage_rolls,
+                "raw_damage": raw_damage,
+                "carapace_halved": carapace_halved,
                 "damage": damage,
                 "poison": poison_result,
                 "radiation": radiation_result,
@@ -710,6 +947,8 @@ def resolve_monster_turn(
         "new_character_hp": new_character_hp,
         "character_defeated": character_defeated,
         "hazard_death": hazard_death,
+        "character_paralyzed": character_paralyzed,
+        "carapace_active": has_total_carapace_defense,
         "log_lines": log_lines,
     }
 

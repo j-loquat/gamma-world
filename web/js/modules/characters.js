@@ -687,6 +687,73 @@ export const charactersModule = {
       const draft = structuredClone(sheet);
       let pendingPortraitB64 = null;
 
+      function buildDraftPayload() {
+        const clampedAc = Math.max(1, Math.min(10, Number(draft.armor_class) || 10));
+        draft.armor_class = clampedAc;
+        const payload = {
+          name: draft.name,
+          current_hp: Number(draft.current_hp),
+          max_hp: Number(draft.max_hp),
+          armor_class: clampedAc,
+          xp: Number(draft.xp),
+          domars: Number(draft.domars),
+          gold: Number(draft.gold),
+          stage_id:
+            draft.stage_id === "" || draft.stage_id === null
+              ? null
+              : Number(draft.stage_id),
+          inventory: draft.inventory,
+          notes: draft.notes,
+          backstory: draft.backstory,
+        };
+        if (pendingPortraitB64) {
+          payload.portrait_base64 = pendingPortraitB64;
+        }
+        return payload;
+      }
+
+      function hasUnsavedDraftChanges() {
+        if (pendingPortraitB64) {
+          return true;
+        }
+        const scalarKeys = [
+          "name",
+          "current_hp",
+          "max_hp",
+          "armor_class",
+          "xp",
+          "domars",
+          "gold",
+          "stage_id",
+          "notes",
+          "backstory",
+        ];
+        for (const key of scalarKeys) {
+          const prevVal = sheet[key] ?? null;
+          const nextVal = draft[key] === "" ? null : (draft[key] ?? null);
+          if (String(prevVal) !== String(nextVal)) {
+            return true;
+          }
+        }
+        return JSON.stringify(sheet.inventory || []) !== JSON.stringify(draft.inventory || []);
+      }
+
+      async function flushDraftIfDirty() {
+        if (!hasUnsavedDraftChanges()) {
+          return sheet;
+        }
+        const updated = await apiJson(
+          `/api/characters/${encodeURIComponent(sheet.id)}`,
+          {
+            method: "PUT",
+            body: JSON.stringify(buildDraftPayload()),
+          }
+        );
+        state.selectedSheet = updated;
+        pendingPortraitB64 = null;
+        return updated;
+      }
+
       const backBtn = el(
         "button",
         {
@@ -713,30 +780,11 @@ export const charactersModule = {
             state.statusBanner = "";
             saveChangesBtn.disabled = true;
             try {
-              const payload = {
-                name: draft.name,
-                current_hp: Number(draft.current_hp),
-                max_hp: Number(draft.max_hp),
-                armor_class: Number(draft.armor_class),
-                xp: Number(draft.xp),
-                domars: Number(draft.domars),
-                gold: Number(draft.gold),
-                stage_id:
-                  draft.stage_id === "" || draft.stage_id === null
-                    ? null
-                    : Number(draft.stage_id),
-                inventory: draft.inventory,
-                notes: draft.notes,
-                backstory: draft.backstory,
-              };
-              if (pendingPortraitB64) {
-                payload.portrait_base64 = pendingPortraitB64;
-              }
               const updated = await apiJson(
                 `/api/characters/${encodeURIComponent(sheet.id)}`,
                 {
                   method: "PUT",
-                  body: JSON.stringify(payload),
+                  body: JSON.stringify(buildDraftPayload()),
                 }
               );
               state.selectedSheet = updated;
@@ -859,15 +907,19 @@ export const charactersModule = {
       );
 
       // Editable play-sheet fields
-      function numField(label, key, min = 0) {
-        const input = el("input", {
+      function numField(label, key, min = 0, max = null) {
+        const attrs = {
           type: "number",
           min: String(min),
           value: draft[key] ?? "",
           onInput: () => {
             draft[key] = input.value === "" ? null : Number(input.value);
           },
-        });
+        };
+        if (max !== null && max !== undefined) {
+          attrs.max = String(max);
+        }
+        const input = el("input", attrs);
         return el("div", { className: "char-field" }, el("label", {}, label), input);
       }
 
@@ -918,17 +970,16 @@ export const charactersModule = {
         { className: "char-play-grid" },
         hpControl,
         numField("Max HP", "max_hp", 1),
-        numField("Armor Class", "armor_class", -10),
+        numField("Armor Class (1-10)", "armor_class", 1, 10),
         numField("Experience (XP)", "xp", 0),
         numField("Domars", "domars", 0),
         numField("Gold", "gold", 0),
         numField("Stage ID", "stage_id", 0)
       );
 
-      // Rest & Healing Bar
+      // Rest & Healing Bar (1978 1E HP recovery; Stim Dose boosts combat stats in the Arena)
       const healModes = [
         { mode: "rest_day", label: "Rest 1 Day (1d6)" },
-        { mode: "stim_dose", label: "Stim Dose (2d6)" },
         { mode: "medi_kit", label: "Medi-Kit (3d6)" },
       ];
       const healButtons = [];
@@ -945,6 +996,7 @@ export const charactersModule = {
                 b.disabled = true;
               });
               try {
+                await flushDraftIfDirty();
                 const res = await apiJson("/api/combat/heal", {
                   method: "POST",
                   body: JSON.stringify({ char_id: sheet.id, mode: h.mode }),
@@ -987,6 +1039,7 @@ export const charactersModule = {
         state.errorBanner = "";
         state.statusBanner = "";
         try {
+          await flushDraftIfDirty();
           const updated = await apiJson("/api/combat/equip", {
             method: "POST",
             body: JSON.stringify({ char_id: sheet.id, ...payload }),

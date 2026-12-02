@@ -106,6 +106,7 @@ function renderEncounterResult(host, data, ctx) {
                 ctx.launchCombat({
                   creatureSlug: c.slug,
                   wild: Boolean(roll.wild),
+                  individuals: Array.isArray(roll.individuals) ? roll.individuals : null,
                 }),
             },
             "Fight in Combat Arena"
@@ -854,7 +855,10 @@ function buildMatricesTab(reference, ctx, registerCleanup) {
         poisonResultHost.append(el("p", { className: "muted" }, `Antidote: ${res.antidote_rule}`));
       }
       const activeForPoison = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
-      if (activeForPoison && res.damage_total > 0 && ctx.updateActiveCharacter) {
+      const updateChar = ctx.updateCharacterById || ctx.updateActiveCharacter;
+      if (activeForPoison && activeForPoison.id && res.damage_total > 0 && updateChar) {
+        const targetId = activeForPoison.id;
+        const targetName = activeForPoison.name;
         const applyBtn = el(
           "button",
           {
@@ -862,12 +866,20 @@ function buildMatricesTab(reference, ctx, registerCleanup) {
             className: "btn btn-secondary",
             onClick: async () => {
               applyBtn.disabled = true;
-              const nextHp = Math.max(0, activeForPoison.current_hp - res.damage_total);
-              await ctx.updateActiveCharacter({ current_hp: nextHp });
-              applyBtn.textContent = `Applied! ${activeForPoison.name} HP is now ${nextHp}/${activeForPoison.max_hp}`;
+              try {
+                const latest = await apiJson(`/api/characters/${encodeURIComponent(targetId)}`);
+                const nextHp = Math.max(0, latest.current_hp - res.damage_total);
+                const saved = ctx.updateCharacterById
+                  ? await ctx.updateCharacterById(targetId, { current_hp: nextHp })
+                  : await ctx.updateActiveCharacter({ current_hp: nextHp });
+                applyBtn.textContent = `Applied! ${saved.name} HP is now ${saved.current_hp}/${saved.max_hp}`;
+              } catch (err) {
+                applyBtn.disabled = false;
+                poisonResultHost.append(el("p", { className: "dice-error" }, err.message));
+              }
             },
           },
-          `Apply -${res.damage_total} HP to ${activeForPoison.name}`
+          `Apply -${res.damage_total} HP to ${targetName}`
         );
         poisonResultHost.append(el("div", { className: "char-form-actions" }, applyBtn));
       }
@@ -957,7 +969,10 @@ function buildMatricesTab(reference, ctx, registerCleanup) {
       );
 
       const activeForRad = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
-      if (activeForRad && res.damage_total > 0 && ctx.updateActiveCharacter) {
+      const updateChar = ctx.updateCharacterById || ctx.updateActiveCharacter;
+      const radTargetId = activeForRad ? activeForRad.id : null;
+      const radTargetName = activeForRad ? activeForRad.name : "";
+      if (radTargetId && res.damage_total > 0 && updateChar) {
         const applyRadBtn = el(
           "button",
           {
@@ -965,12 +980,20 @@ function buildMatricesTab(reference, ctx, registerCleanup) {
             className: "btn btn-secondary",
             onClick: async () => {
               applyRadBtn.disabled = true;
-              const nextHp = Math.max(0, activeForRad.current_hp - res.damage_total);
-              await ctx.updateActiveCharacter({ current_hp: nextHp });
-              applyRadBtn.textContent = `Applied! ${activeForRad.name} HP is now ${nextHp}/${activeForRad.max_hp}`;
+              try {
+                const latest = await apiJson(`/api/characters/${encodeURIComponent(radTargetId)}`);
+                const nextHp = Math.max(0, latest.current_hp - res.damage_total);
+                const saved = ctx.updateCharacterById
+                  ? await ctx.updateCharacterById(radTargetId, { current_hp: nextHp })
+                  : await ctx.updateActiveCharacter({ current_hp: nextHp });
+                applyRadBtn.textContent = `Applied! ${saved.name} HP is now ${saved.current_hp}/${saved.max_hp}`;
+              } catch (err) {
+                applyRadBtn.disabled = false;
+                radResultHost.append(el("p", { className: "dice-error" }, err.message));
+              }
             },
           },
-          `Apply -${res.damage_total} HP to ${activeForRad.name}`
+          `Apply -${res.damage_total} HP to ${radTargetName}`
         );
         radResultHost.append(el("div", { className: "char-form-actions" }, applyRadBtn));
       }
@@ -991,7 +1014,7 @@ function buildMatricesTab(reference, ctx, registerCleanup) {
             )
           )
         );
-        if (activeForRad && ctx.updateActiveCharacter) {
+        if (radTargetId && updateChar) {
           const logMutBtn = el(
             "button",
             {
@@ -1000,13 +1023,21 @@ function buildMatricesTab(reference, ctx, registerCleanup) {
               style: "margin-top: 10px;",
               onClick: async () => {
                 logMutBtn.disabled = true;
-                const stamp = `Radiation Mutation (Intensity ${res.intensity}): ${mut.name} (${mut.category})`;
-                const nextNotes = activeForRad.notes ? `${activeForRad.notes}\n${stamp}` : stamp;
-                await ctx.updateActiveCharacter({ notes: nextNotes });
-                logMutBtn.textContent = `Logged to ${activeForRad.name}'s Notes`;
+                try {
+                  const latest = await apiJson(`/api/characters/${encodeURIComponent(radTargetId)}`);
+                  const stamp = `Radiation Mutation (Intensity ${res.intensity}): ${mut.name} (${mut.category})`;
+                  const nextNotes = latest.notes ? `${latest.notes}\n${stamp}` : stamp;
+                  const saved = ctx.updateCharacterById
+                    ? await ctx.updateCharacterById(radTargetId, { notes: nextNotes })
+                    : await ctx.updateActiveCharacter({ notes: nextNotes });
+                  logMutBtn.textContent = `Logged to ${saved.name}'s Notes`;
+                } catch (err) {
+                  logMutBtn.disabled = false;
+                  mutBox.append(el("p", { className: "dice-error" }, err.message));
+                }
               },
             },
-            `Log Mutation to ${activeForRad.name}'s Notes`
+            `Log Mutation to ${radTargetName}'s Notes`
           );
           mutBox.append(logMutBtn);
         }

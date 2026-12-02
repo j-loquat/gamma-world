@@ -38,7 +38,7 @@ class CharacterUpdateRequest(BaseModel):
     base_animal_species: str | None = Field(default=None, max_length=120)
     current_hp: int | None = Field(default=None, ge=-999, le=9999)
     max_hp: int | None = Field(default=None, ge=1, le=9999)
-    armor_class: int | None = Field(default=None, ge=-10, le=20)
+    armor_class: int | None = Field(default=None, ge=1, le=10)
     xp: int | None = Field(default=None, ge=0, le=10_000_000)
     domars: int | None = Field(default=None, ge=0, le=10_000_000)
     gold: int | None = Field(default=None, ge=0, le=10_000_000)

@@ -30,10 +30,13 @@ from app.engine.characters import (
     CharacterSheet,
     CharacterType,
     EquippedWeapon,
+    FinalizeCharacterRequest,
     GenerateCharacterRequest,
     InventoryItem,
     MutationSelectionMethod,
+    finalize_character as engine_finalize_character,
     generate_character as engine_generate_character,
+    has_total_carapace,
 )
 from app.engine.combat import (
     resolve_combat_aftermath,
@@ -264,6 +267,22 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
         rng = random.Random(seed) if seed is not None else random.Random()
         result = engine_generate_character(req, game_data, rng=rng)
         return result.model_dump(mode="json")
+
+    @mcp.tool(
+        name="app_finalize_character",
+        title="Finalize Character Mutations",
+        description="App-only tool to finalize pending Method 1/2 mutation and defect choices into a playable CharacterSheet.",
+        meta=APP_ONLY_META,
+    )
+    def app_finalize_character(
+        intermediate: dict[str, Any],
+        selections: dict[str, str],
+    ) -> dict[str, Any]:
+        req = FinalizeCharacterRequest.model_validate(
+            {"intermediate": intermediate, "selections": selections}
+        )
+        sheet = engine_finalize_character(req, game_data)
+        return {"character": sheet.model_dump(mode="json")}
 
     @mcp.tool(
         name="list_characters",
@@ -772,6 +791,8 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 target_ac=int(payload["target_ac"]),
                 target_hp=int(payload["target_hp"]),
                 melee_round=int(payload.get("melee_round", 1)),
+                ps_bonus=int(payload.get("ps_bonus", 0)),
+                dx_bonus=int(payload.get("dx_bonus", 0)),
                 rng=rng,
             )
 
@@ -810,6 +831,12 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 mutation_name=str(payload["mutation_name"]),
                 target_ms=int(payload["target_ms"]),
                 target_hp=int(payload["target_hp"]),
+                melee_round=int(payload.get("melee_round", 1)),
+                last_mental_blast_round=(
+                    int(payload["last_mental_blast_round"])
+                    if payload.get("last_mental_blast_round") is not None
+                    else None
+                ),
                 rng=rng,
             )
 
@@ -843,6 +870,16 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 else (stored_sheet.current_hp if stored_sheet is not None else 20)
             )
 
+            carapace_defense = (
+                bool(payload["has_total_carapace"])
+                if payload.get("has_total_carapace") is not None
+                else (
+                    has_total_carapace(stored_sheet.physical_mutations)
+                    if stored_sheet is not None
+                    else False
+                )
+            )
+
             result = resolve_monster_turn(
                 game_data,
                 creature=creature,
@@ -851,6 +888,7 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 character_ac=char_ac,
                 character_cn=char_cn,
                 character_hp=char_hp,
+                has_total_carapace_defense=carapace_defense,
                 rng=rng,
             )
 

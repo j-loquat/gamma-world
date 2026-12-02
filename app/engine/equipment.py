@@ -11,6 +11,7 @@ from app.engine.characters import (
     EquippedArmor,
     EquippedWeapon,
     MutationEntry,
+    compute_carapace_ac,
 )
 from app.engine.data_store import GameData
 from app.engine.dice import roll_individual
@@ -34,7 +35,13 @@ _DICE_OR_HP_RE = re.compile(
     r"\b(\d+d\d+(?:\s*[+-]\s*\d+)?|\d+\s*(?:hit\s*points?|hp))\b",
     re.IGNORECASE,
 )
-_SHOTS_RE = re.compile(r"\b(\d+)\s*(?:shots?|uses?|clips?)\b", re.IGNORECASE)
+_SHOTS_RE = re.compile(r"\b(\d+)\s*(?:shots?|uses?)\b", re.IGNORECASE)
+_CLIPS_COUNT_RE = re.compile(r"\b(\d+)\s*clips?\b", re.IGNORECASE)
+_CLIPS_OF_RE = re.compile(r"\bclips?\s+of\s+(\d+)\b", re.IGNORECASE)
+_PER_CLIP_RE = re.compile(
+    r"\b(\d+)(?:\s*[-–]\s*\d+)?\s*(?:slugs?|darts?|rounds?)?\s*per\s+clip\b",
+    re.IGNORECASE,
+)
 
 # (id, display_name, matrices_table_key, weapon_class, cost_key, is_ranged, max_shots, fatigue_key, notes)
 _PRIMITIVE_WEAPON_SPECS: tuple[
@@ -61,7 +68,6 @@ _PRIMITIVE_WEAPON_SPECS: tuple[
 _HEAL_MODES: dict[str, tuple[int, str, str]] = {
     "rest_day": (1, "Rest 1 Day", "1d6"),
     "medi_kit": (3, "Medi-Kit", "3d6"),
-    "stim_dose": (2, "Stim Dose", "2d6"),
 }
 
 
@@ -124,9 +130,23 @@ def _parse_artifact_damage_dice(damage_text: str | None) -> str:
     return damage_text.strip()
 
 
-def _parse_max_shots(shots_text: str | None) -> int | None:
+def _parse_max_shots(
+    shots_text: str | None,
+    description_text: str | None = None,
+) -> int | None:
     if not shots_text:
         return None
+    clips_match = _CLIPS_COUNT_RE.search(shots_text)
+    if clips_match:
+        num_clips = int(clips_match.group(1))
+        desc = str(description_text or "")
+        of_match = _CLIPS_OF_RE.search(desc)
+        if of_match:
+            return num_clips * int(of_match.group(1))
+        per_match = _PER_CLIP_RE.search(desc)
+        if per_match:
+            return num_clips * int(per_match.group(1))
+        return num_clips
     match = _SHOTS_RE.search(shots_text)
     if match:
         return int(match.group(1))
@@ -251,7 +271,7 @@ def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
             raw_damage = item.get("damage")
             raw_range = item.get("range")
             shots_raw = item.get("shots_or_duration")
-            max_shots = _parse_max_shots(shots_raw)
+            max_shots = _parse_max_shots(shots_raw, item.get("description"))
             is_ranged = cat in ("pistols", "rifles", "grenades", "bombs_and_missiles")
             artifact_weapons.append(
                 {
@@ -309,9 +329,15 @@ def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
             "id": "stim_dose",
             "name": "Stim Dose",
             "mode": "stim_dose",
-            "heal_dice": "2d6",
+            "heal_dice": None,
+            "ps_bonus": 3,
+            "dx_bonus": 1,
+            "duration": "1 hour",
             "domars_cost": 75,
-            "notes": "Ancient emergency stimulant injector. Restores 2d6 HP.",
+            "notes": (
+                "Temporarily adds +3 Physical Strength and +1 Dexterity for 1 hour "
+                "(does not heal HP). Must rest 4 hours afterward or permanently lose 1 PS."
+            ),
         },
         {
             "id": "rest_day",
@@ -340,18 +366,7 @@ def compute_armor_class(
 ) -> int:
     """Compute Gamma World 1E Armor Class with carapace mutations and shield."""
     base_ac = equipped_armor.base_ac if equipped_armor is not None else 10
-
-    carapace_ac: int | None = None
-    for mutation in physical_mutations:
-        name = (
-            mutation.name
-            if isinstance(mutation, MutationEntry)
-            else str(mutation.get("name", ""))
-        ).strip().lower()
-        if "total carapace" in name:
-            carapace_ac = 4 if carapace_ac is None else min(carapace_ac, 4)
-        elif "partial carapace" in name:
-            carapace_ac = 6 if carapace_ac is None else min(carapace_ac, 6)
+    carapace_ac = compute_carapace_ac(physical_mutations)
 
     effective_ac = min(base_ac, carapace_ac) if carapace_ac is not None else base_ac
     if equipped_shield:
@@ -497,10 +512,32 @@ def heal_character(
     mode: str,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
-    """Heal a character using 1E rest (1d6), Stim Dose (2d6), or Medi-Kit (3d6)."""
+    """Heal a character using 1E rest (1d6) or Medi-Kit (3d6), or report 1E Stim Dose effects."""
     normalized = mode.strip().lower()
+    if normalized == "stim_dose":
+        note = (
+            "Stim Dose (1978 1E rule): +3 Physical Strength and +1 Dexterity for 1 hour "
+            "(does not restore HP). Patient must rest 4 hours afterward or permanently lose 1 PS."
+        )
+        return {
+            "mode": "stim_dose",
+            "label": "Stim Dose",
+            "dice": "None",
+            "rolls": [],
+            "rolled_total": 0,
+            "healed": 0,
+            "previous_hp": sheet.current_hp,
+            "current_hp": sheet.current_hp,
+            "max_hp": sheet.max_hp,
+            "ps_bonus": 3,
+            "dx_bonus": 1,
+            "duration": "1 hour",
+            "rest_warning": "Must rest 4 hours afterward or permanently lose 1 point of Physical Strength.",
+            "note": note,
+        }
+
     if normalized not in _HEAL_MODES:
-        valid = ", ".join(sorted(_HEAL_MODES))
+        valid = ", ".join(sorted([*_HEAL_MODES, "stim_dose"]))
         raise ValueError(f"Unknown healing mode {mode!r}. Expected one of: {valid}")
 
     dice_count, label, dice_expr = _HEAL_MODES[normalized]

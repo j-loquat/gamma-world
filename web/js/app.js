@@ -236,20 +236,29 @@ async function setActiveCharacter(charId) {
   }
 }
 
-async function updateActiveCharacter(patch) {
-  if (!activeCharacterSheet || !activeCharacterSheet.id) {
-    throw new Error("No active character selected.");
+async function updateCharacterById(charId, patch) {
+  if (!charId) {
+    throw new Error("No target character ID provided.");
   }
   const updated = await apiJson(
-    `/api/characters/${encodeURIComponent(activeCharacterSheet.id)}`,
+    `/api/characters/${encodeURIComponent(charId)}`,
     {
       method: "PUT",
       body: JSON.stringify(patch),
     }
   );
-  activeCharacterSheet = updated;
+  if (activeCharacterSheet && activeCharacterSheet.id === charId) {
+    activeCharacterSheet = updated;
+  }
   await refreshRoster();
   return updated;
+}
+
+async function updateActiveCharacter(patch) {
+  if (!activeCharacterSheet || !activeCharacterSheet.id) {
+    throw new Error("No active character selected.");
+  }
+  return updateCharacterById(activeCharacterSheet.id, patch);
 }
 
 function onActiveCharacterChange(fn) {
@@ -266,13 +275,21 @@ if (activeCharSelectEl) {
 /* Pending Combat Arena Launch Handoff */
 let pendingCombatLaunch = null;
 
-function launchCombat({ creatureSlug, wild = false } = {}) {
+function launchCombat({ creatureSlug, wild = false, individuals = null } = {}) {
   if (!creatureSlug) {
     return;
   }
   pendingCombatLaunch = {
     creatureSlug: String(creatureSlug),
     wild: Boolean(wild),
+    individuals:
+      Array.isArray(individuals) && individuals.length > 0
+        ? individuals.map((ind, idx) => ({
+            index: Number(ind.index ?? idx + 1),
+            hp: Math.max(1, Number(ind.hp ?? ind.max_hp ?? 1)),
+            rolls: Array.isArray(ind.rolls) ? [...ind.rolls] : [],
+          }))
+        : null,
   };
   closeDialog();
   if (parseRouteFromHash() === "combat") {
@@ -299,6 +316,7 @@ const appContext = {
   getActiveCharacter: () => activeCharacterSheet,
   setActiveCharacter,
   updateActiveCharacter,
+  updateCharacterById,
   onActiveCharacterChange,
   launchCombat,
   consumePendingCombat,

@@ -13,7 +13,12 @@ from app.engine.character_store import (
     CharacterUpdateRequest,
     validate_char_id,
 )
-from app.engine.characters import CharacterSheet, EquippedWeapon, InventoryItem
+from app.engine.characters import (
+    CharacterSheet,
+    EquippedWeapon,
+    InventoryItem,
+    has_total_carapace,
+)
 from app.engine.combat import (
     resolve_combat_aftermath,
     resolve_monster_turn,
@@ -78,6 +83,7 @@ class StartCombatRequest(BaseModel):
     creature_slug: str = Field(..., min_length=1, max_length=120)
     char_id: str | None = Field(default=None, max_length=120)
     wild: bool = False
+    encounter_individuals: list[dict[str, Any]] | None = None
     seed: int | None = None
 
 
@@ -89,6 +95,8 @@ class PlayerAttackRequest(BaseModel):
     target_ac: int = Field(..., ge=1, le=10)
     target_hp: int = Field(..., ge=0, le=9999)
     melee_round: int = Field(default=1, ge=1, le=200)
+    ps_bonus: int = Field(default=0, ge=-10, le=20)
+    dx_bonus: int = Field(default=0, ge=-10, le=20)
     save_ammo: bool = True
     seed: int | None = None
 
@@ -99,6 +107,8 @@ class PlayerMentalRequest(BaseModel):
     mutation_name: str = Field(..., min_length=1, max_length=160)
     target_ms: int = Field(..., ge=3, le=18)
     target_hp: int = Field(..., ge=0, le=9999)
+    melee_round: int = Field(default=1, ge=1, le=200)
+    last_mental_blast_round: int | None = Field(default=None, ge=1, le=200)
     seed: int | None = None
 
 
@@ -107,9 +117,10 @@ class MonsterTurnRequest(BaseModel):
     living_monsters: list[dict[str, Any]] = Field(default_factory=list)
     total_initial_count: int = Field(..., ge=1, le=500)
     char_id: str | None = Field(default=None, max_length=120)
-    character_ac: int | None = Field(default=None, ge=1, le=10)
+    character_ac: int | None = Field(default=None, ge=-10, le=20)
     character_cn: int | None = Field(default=None, ge=3, le=18)
     character_hp: int | None = Field(default=None, ge=-999, le=9999)
+    has_total_carapace: bool | None = None
     save_hp: bool = False
     seed: int | None = None
 
@@ -197,6 +208,7 @@ async def api_start_combat(
             creature_slug=payload.creature_slug,
             character=character,
             wild=payload.wild,
+            encounter_individuals=payload.encounter_individuals,
             rng=_make_rng(payload.seed),
         )
     except ValueError as exc:
@@ -244,6 +256,8 @@ async def api_player_attack(
         target_ac=payload.target_ac,
         target_hp=payload.target_hp,
         melee_round=payload.melee_round,
+        ps_bonus=payload.ps_bonus,
+        dx_bonus=payload.dx_bonus,
         rng=_make_rng(payload.seed),
     )
 
@@ -291,6 +305,8 @@ async def api_player_mental(
         mutation_name=payload.mutation_name,
         target_ms=payload.target_ms,
         target_hp=payload.target_hp,
+        melee_round=payload.melee_round,
+        last_mental_blast_round=payload.last_mental_blast_round,
         rng=_make_rng(payload.seed),
     )
 
@@ -337,6 +353,12 @@ async def api_monster_turn(
             detail="Provide char_id or explicit character_ac, character_cn, and character_hp.",
         )
 
+    carapace_defense = (
+        payload.has_total_carapace
+        if payload.has_total_carapace is not None
+        else (has_total_carapace(stored_sheet.physical_mutations) if stored_sheet is not None else False)
+    )
+
     result = resolve_monster_turn(
         data,
         creature=creature,
@@ -345,6 +367,7 @@ async def api_monster_turn(
         character_ac=char_ac,
         character_cn=char_cn,
         character_hp=char_hp,
+        has_total_carapace_defense=carapace_defense,
         rng=_make_rng(payload.seed),
     )
 

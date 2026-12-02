@@ -28,6 +28,7 @@ function buildEncounterSection(creature, ctx) {
     creature.stats.number_appearing || ""
   );
   let lastRolledWild = false;
+  let lastRolledIndividuals = null;
   const resultHost = el("div", {
     className: "encounter-result",
     hidden: true,
@@ -37,6 +38,7 @@ function buildEncounterSection(creature, ctx) {
 
   async function rollEncounter(wild) {
     lastRolledWild = Boolean(wild);
+    lastRolledIndividuals = null;
     resultHost.hidden = false;
     clearEl(resultHost);
     resultHost.append(el("p", { className: "muted" }, "Rolling encounter…"));
@@ -45,6 +47,7 @@ function buildEncounterSection(creature, ctx) {
         method: "POST",
         body: JSON.stringify({ wild }),
       });
+      lastRolledIndividuals = Array.isArray(data.individuals) ? data.individuals : null;
       clearEl(resultHost);
 
       const modeLabel = data.wild ? " (wild)" : "";
@@ -117,6 +120,7 @@ function buildEncounterSection(creature, ctx) {
             ctx.launchCombat({
               creatureSlug: creature.slug,
               wild: lastRolledWild,
+              individuals: lastRolledIndividuals,
             }),
         },
         "Fight in Combat Arena"

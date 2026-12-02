@@ -471,7 +471,7 @@ export async function mountArtifactLab(container, ctx) {
             state.salvageResult = res;
             if (res.matched_item) {
               selectArtifactForLab(res.matched_item, res.condition, state.cloakedMystery);
-            } else {
+            } else if (!state.selectedItem) {
               state.condition = res.condition;
             }
             renderView();
@@ -603,15 +603,34 @@ export async function mountArtifactLab(container, ctx) {
         promptBtn
       ),
       state.salvageResult
-        ? el(
-            "div",
-            { className: "char-banner", style: "margin-top: 14px;" },
-            el("strong", {}, `1d100 Salvage Roll #${state.salvageResult.roll}: `),
-            state.salvageResult.description,
-            state.salvageResult.matched_item
-              ? ` · Matched Catalog Item: ${state.salvageResult.matched_item.name}`
-              : ""
-          )
+        ? (() => {
+            const sr = state.salvageResult;
+            const cloakSalvage =
+              Boolean(state.cloakedMystery) &&
+              Boolean(sr.matched_item) &&
+              state.lastOutcome !== "figured_out";
+            const condSummary = sr.condition
+              ? ` · Condition: ${sr.condition.condition} (${sr.condition.chance_of_functioning}% works)`
+              : "";
+            if (cloakSalvage) {
+              return el(
+                "div",
+                { className: "char-banner", style: "margin-top: 14px;" },
+                el("strong", {}, `1d100 Salvage Roll #${sr.roll}: `),
+                `Unidentified Ancient Relic loaded into Examination Lab (Cloaked Mode active)${condSummary}`
+              );
+            }
+            return el(
+              "div",
+              { className: "char-banner", style: "margin-top: 14px;" },
+              el("strong", {}, `1d100 Salvage Roll #${sr.roll}: `),
+              sr.description,
+              condSummary,
+              sr.matched_item
+                ? ` · Matched Catalog Item: ${sr.matched_item.name}`
+                : ""
+            );
+          })()
         : null,
       state.promptFeedback
         ? el("p", { className: "char-ai-feedback muted", style: "margin-top: 10px;" }, state.promptFeedback)
@@ -706,7 +725,12 @@ export async function mountArtifactLab(container, ctx) {
           ? `${explorerPrefix} mastered the ${state.selectedItem.name}. Roll ${state.condition.chance_of_functioning}% condition check when activating it. XP is awarded even if it is inoperative.`
           : `${explorerPrefix} determined how to operate this artifact!`,
       ];
-      if (activeChar && state.selectedItem && ctx.updateActiveCharacter) {
+      const updateChar = ctx.updateCharacterById || ctx.updateActiveCharacter;
+      if (activeChar && activeChar.id && state.selectedItem && updateChar) {
+        const targetCharId = activeChar.id;
+        const targetCharName = activeChar.name;
+        const relicName = state.selectedItem.name;
+        const relicNotes = `Chart ${state.chartId} · ${state.condition.condition} (${state.condition.chance_of_functioning}%)`;
         const addInvBtn = el(
           "button",
           {
@@ -715,20 +739,29 @@ export async function mountArtifactLab(container, ctx) {
             style: "margin-left: 12px;",
             onClick: async () => {
               addInvBtn.disabled = true;
-              const currentInv = Array.isArray(activeChar.inventory) ? activeChar.inventory : [];
-              const nextInv = [
-                ...currentInv,
-                {
-                  name: state.selectedItem.name,
-                  quantity: 1,
-                  notes: `Chart ${state.chartId} · ${state.condition.condition} (${state.condition.chance_of_functioning}%)`,
-                },
-              ];
-              await ctx.updateActiveCharacter({ inventory: nextInv });
-              addInvBtn.textContent = `Added to ${activeChar.name}'s Inventory`;
+              try {
+                const latest = await apiJson(`/api/characters/${encodeURIComponent(targetCharId)}`);
+                const currentInv = Array.isArray(latest.inventory) ? latest.inventory : [];
+                const nextInv = [
+                  ...currentInv,
+                  {
+                    name: relicName,
+                    quantity: 1,
+                    notes: relicNotes,
+                  },
+                ];
+                const saved = ctx.updateCharacterById
+                  ? await ctx.updateCharacterById(targetCharId, { inventory: nextInv })
+                  : await ctx.updateActiveCharacter({ inventory: nextInv });
+                addInvBtn.textContent = `Added to ${saved.name}'s Inventory`;
+              } catch (err) {
+                addInvBtn.disabled = false;
+                state.labError = err.message;
+                renderView();
+              }
             },
           },
-          `Add to ${activeChar.name}'s Inventory`
+          `Add to ${targetCharName}'s Inventory`
         );
         bannerChildren.push(addInvBtn);
       }
