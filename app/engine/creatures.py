@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import random
 import re
 from typing import Any
@@ -16,7 +17,7 @@ _WILD_RANGE_RE = re.compile(r"\((\d+\s*[-–]\s*\d+)[^)]*\)")
 
 def _format_creature(creature: dict[str, Any]) -> dict[str, Any]:
     slug = creature["slug"]
-    return {
+    formatted: dict[str, Any] = {
         "slug": slug,
         "name": creature["name"],
         "base_species": creature["base_species"],
@@ -25,6 +26,9 @@ def _format_creature(creature: dict[str, Any]) -> dict[str, Any]:
         "special_abilities": [dict(a) for a in creature.get("special_abilities", [])],
         "description": creature.get("description", ""),
     }
+    if isinstance(creature.get("combat_profile"), dict):
+        formatted["combat_profile"] = copy.deepcopy(creature["combat_profile"])
+    return formatted
 
 
 def list_species(data: GameData) -> list[str]:

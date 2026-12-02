@@ -21,7 +21,9 @@ from app.engine.characters import (
 )
 from app.engine.combat import (
     resolve_combat_aftermath,
+    resolve_inventory_item_use,
     resolve_monster_turn,
+    resolve_paralysis_recovery,
     resolve_player_mental_attack,
     resolve_player_weapon_attack,
     start_combat,
@@ -97,6 +99,8 @@ class PlayerAttackRequest(BaseModel):
     melee_round: int = Field(default=1, ge=1, le=200)
     ps_bonus: int = Field(default=0, ge=-10, le=20)
     dx_bonus: int = Field(default=0, ge=-10, le=20)
+    target_immunities: list[str] | None = None
+    target_name: str | None = Field(default=None, max_length=120)
     save_ammo: bool = True
     seed: int | None = None
 
@@ -109,6 +113,8 @@ class PlayerMentalRequest(BaseModel):
     target_hp: int = Field(..., ge=0, le=9999)
     melee_round: int = Field(default=1, ge=1, le=200)
     last_mental_blast_round: int | None = Field(default=None, ge=1, le=200)
+    target_immunities: list[str] | None = None
+    target_name: str | None = Field(default=None, max_length=120)
     seed: int | None = None
 
 
@@ -117,11 +123,38 @@ class MonsterTurnRequest(BaseModel):
     living_monsters: list[dict[str, Any]] = Field(default_factory=list)
     total_initial_count: int = Field(..., ge=1, le=500)
     char_id: str | None = Field(default=None, max_length=120)
+    character_name: str | None = Field(default=None, max_length=120)
     character_ac: int | None = Field(default=None, ge=-10, le=20)
     character_cn: int | None = Field(default=None, ge=3, le=18)
     character_hp: int | None = Field(default=None, ge=-999, le=9999)
+    character_ms: int | None = Field(default=None, ge=3, le=18)
+    force_field_hp: int = Field(default=0, ge=0, le=9999)
     has_total_carapace: bool | None = None
     save_hp: bool = False
+    seed: int | None = None
+
+
+class UseInventoryRequest(BaseModel):
+    char_id: str | None = Field(default=None, max_length=120)
+    character: CharacterSheet | None = None
+    inventory_index: int = Field(..., ge=0, le=1000)
+    target_ac: int = Field(default=10, ge=1, le=10)
+    target_hp: int = Field(default=10, ge=0, le=9999)
+    melee_round: int = Field(default=1, ge=1, le=200)
+    ps_bonus: int = Field(default=0, ge=-10, le=20)
+    dx_bonus: int = Field(default=0, ge=-10, le=20)
+    target_immunities: list[str] | None = None
+    target_name: str | None = Field(default=None, max_length=120)
+    save_changes: bool = True
+    seed: int | None = None
+
+
+class ParalysisCheckRequest(BaseModel):
+    char_id: str | None = Field(default=None, max_length=120)
+    character_name: str | None = Field(default=None, max_length=120)
+    character_cn: int | None = Field(default=None, ge=3, le=18)
+    turns_remaining: int = Field(default=3, ge=1, le=50)
+    melee_round: int = Field(default=1, ge=1, le=200)
     seed: int | None = None
 
 
@@ -258,6 +291,8 @@ async def api_player_attack(
         melee_round=payload.melee_round,
         ps_bonus=payload.ps_bonus,
         dx_bonus=payload.dx_bonus,
+        target_immunities=payload.target_immunities,
+        target_name=payload.target_name or "the target",
         rng=_make_rng(payload.seed),
     )
 
@@ -307,6 +342,8 @@ async def api_player_mental(
         target_hp=payload.target_hp,
         melee_round=payload.melee_round,
         last_mental_blast_round=payload.last_mental_blast_round,
+        target_immunities=payload.target_immunities,
+        target_name=payload.target_name or "the target",
         rng=_make_rng(payload.seed),
     )
 
@@ -353,10 +390,21 @@ async def api_monster_turn(
             detail="Provide char_id or explicit character_ac, character_cn, and character_hp.",
         )
 
+    char_ms = (
+        payload.character_ms
+        if payload.character_ms is not None
+        else (stored_sheet.attributes.mental_strength if stored_sheet is not None else 10)
+    )
+
     carapace_defense = (
         payload.has_total_carapace
         if payload.has_total_carapace is not None
         else (has_total_carapace(stored_sheet.physical_mutations) if stored_sheet is not None else False)
+    )
+
+    char_name = (
+        payload.character_name
+        or (stored_sheet.name if stored_sheet is not None else "the explorer")
     )
 
     result = resolve_monster_turn(
@@ -368,6 +416,9 @@ async def api_monster_turn(
         character_cn=char_cn,
         character_hp=char_hp,
         has_total_carapace_defense=carapace_defense,
+        character_ms=char_ms,
+        force_field_hp=payload.force_field_hp,
+        character_name=char_name,
         rng=_make_rng(payload.seed),
     )
 
@@ -378,6 +429,80 @@ async def api_monster_turn(
         )
 
     return result
+
+
+@router.post("/use-inventory")
+async def api_use_inventory_item(
+    request: Request,
+    payload: UseInventoryRequest,
+) -> dict[str, Any]:
+    """Use a throwable, Medi-Kit, Stim Dose, weapon, or armor directly from character inventory."""
+    data = _get_game_data(request)
+    store = _get_store(request)
+
+    stored_sheet: CharacterSheet | None = None
+    if payload.char_id:
+        stored_sheet = _load_character_or_404(store, payload.char_id)
+        character = stored_sheet
+    elif payload.character is not None:
+        character = payload.character
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Either char_id or character must be provided.",
+        )
+
+    try:
+        result, updated_char = resolve_inventory_item_use(
+            data,
+            character=character,
+            inventory_index=payload.inventory_index,
+            target_ac=payload.target_ac,
+            target_hp=payload.target_hp,
+            melee_round=payload.melee_round,
+            ps_bonus=payload.ps_bonus,
+            dx_bonus=payload.dx_bonus,
+            target_immunities=payload.target_immunities,
+            target_name=payload.target_name or "the target",
+            rng=_make_rng(payload.seed),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if stored_sheet is not None and payload.save_changes:
+        saved = store.save_character(updated_char)
+        result["character"] = saved.model_dump(mode="json")
+
+    return result
+
+
+@router.post("/paralysis-check")
+async def api_paralysis_check(
+    request: Request,
+    payload: ParalysisCheckRequest,
+) -> dict[str, Any]:
+    """Roll a per-round Constitution recovery check (1d20 <= CN) for a paralyzed explorer."""
+    store = _get_store(request)
+    stored_sheet: CharacterSheet | None = None
+    if payload.char_id:
+        stored_sheet = _load_character_or_404(store, payload.char_id)
+
+    char_name = (
+        payload.character_name
+        or (stored_sheet.name if stored_sheet is not None else "Explorer")
+    )
+    char_cn = (
+        payload.character_cn
+        if payload.character_cn is not None
+        else (stored_sheet.attributes.constitution if stored_sheet is not None else 10)
+    )
+    return resolve_paralysis_recovery(
+        character_name=char_name,
+        character_cn=char_cn,
+        turns_remaining=payload.turns_remaining,
+        melee_round=payload.melee_round,
+        rng=_make_rng(payload.seed),
+    )
 
 
 @router.post("/aftermath")
@@ -403,13 +528,23 @@ async def api_combat_aftermath(
         salvage = aftermath.get("salvage")
         if salvage:
             matched = salvage.get("matched_item")
-            item_name = str(matched["name"]) if matched else str(salvage["description"])[:160]
             cond = salvage["condition"]["condition"]
+            if matched:
+                chart_label = matched.get("chart") or "A"
+                item_name = f"Unidentified Ancient Relic (Chart {chart_label}, d100={salvage['roll']})"
+                item_notes = (
+                    f"Combat salvage · Condition: {cond} "
+                    f"({salvage['condition']['chance_of_functioning']}% works). "
+                    f"Examine in Artifact Lab to identify."
+                )
+            else:
+                item_name = str(salvage["description"])[:160]
+                item_notes = f"Combat salvage (d100={salvage['roll']}, Condition: {cond})."
             inventory.append(
                 InventoryItem(
                     name=item_name,
                     quantity=1,
-                    notes=f"Combat salvage (d100={salvage['roll']}, Condition: {cond}).",
+                    notes=item_notes,
                 )
             )
         new_hp = (

@@ -570,6 +570,18 @@ select {
   color: var(--danger);
 }
 
+.badge-warn {
+  border-color: rgba(230, 169, 92, 0.5);
+  background: rgba(230, 169, 92, 0.12);
+  color: #f0b86e;
+}
+
+.badge-barrier {
+  border-color: rgba(122, 212, 226, 0.55);
+  background: rgba(122, 212, 226, 0.14);
+  color: #8ee0ec;
+}
+
 /* Panels & Tables (shared across future modules) */
 
 .panel {
@@ -1421,6 +1433,75 @@ dialog::backdrop {
   background: linear-gradient(135deg, rgba(215, 180, 120, 0.12), var(--panel));
 }
 
+.combat-defeat-banner {
+  border-color: var(--danger);
+  background: linear-gradient(135deg, rgba(217, 117, 108, 0.14), var(--panel));
+}
+
+.combat-defeat-banner .combat-aftermath-title {
+  color: var(--danger);
+}
+
+.combat-last-exchange {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid rgba(215, 180, 120, 0.38);
+  border-radius: 9px;
+  background: linear-gradient(135deg, rgba(215, 180, 120, 0.08), var(--panel));
+}
+
+.combat-exchange-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.combat-exchange-eyebrow {
+  color: var(--gold);
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.combat-exchange-more {
+  font-size: 0.78rem;
+  margin-left: auto;
+}
+
+.combat-exchange-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.combat-exchange-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 11px;
+  border-radius: 6px;
+  border-left: 3px solid var(--gold);
+  background: rgba(16, 25, 20, 0.72);
+}
+
+.combat-exchange-flavor {
+  color: var(--ink);
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+
+.combat-exchange-mechanics {
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
 .combat-aftermath-header {
   display: flex;
   align-items: center;
@@ -1582,6 +1663,144 @@ dialog::backdrop {
   background: var(--danger);
 }
 
+.combat-barrier-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(122, 212, 226, 0.45);
+  background: rgba(122, 212, 226, 0.08);
+}
+
+.combat-barrier-label {
+  color: #8ee0ec;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.combat-barrier-text {
+  color: #b4eff8;
+}
+
+.combat-barrier-track {
+  border-color: rgba(122, 212, 226, 0.35);
+}
+
+.combat-barrier-fill {
+  background: linear-gradient(90deg, #5cb8c9, #9ae6f2);
+}
+
+.combat-status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.combat-subhead-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.combat-subhead-row .combat-subhead {
+  margin-bottom: 0;
+}
+
+.combat-pack-section {
+  padding-top: 4px;
+}
+
+.combat-pack-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.combat-pack-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.combat-pack-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.combat-pack-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.combat-pack-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.88rem;
+}
+
+.combat-pack-summary {
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.combat-pack-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.combat-pack-throw {
+  border-color: rgba(230, 157, 92, 0.6);
+  color: #f4b77d;
+}
+
+.combat-pack-throw:hover:not(:disabled) {
+  border-color: #f4b77d;
+  background: rgba(230, 157, 92, 0.16);
+}
+
+.combat-pack-heal {
+  border-color: rgba(120, 196, 148, 0.55);
+  color: var(--ok);
+}
+
+.combat-pack-heal:hover:not(:disabled) {
+  border-color: var(--ok);
+  background: rgba(120, 196, 148, 0.14);
+}
+
+.combat-pack-stim {
+  border-color: rgba(215, 180, 120, 0.55);
+  color: var(--gold);
+}
+
+.combat-pack-stim:hover:not(:disabled) {
+  border-color: var(--gold);
+  background: rgba(215, 180, 120, 0.15);
+}
+
+.combat-pack-equip {
+  border-color: rgba(122, 212, 226, 0.5);
+  color: #8ee0ec;
+}
+
+.combat-pack-equip:hover:not(:disabled) {
+  border-color: #8ee0ec;
+  background: rgba(122, 212, 226, 0.14);
+}
+
 .combat-stat-pills {
   margin: 0;
 }
@@ -1669,6 +1888,61 @@ dialog::backdrop {
 .combat-attack-summary {
   margin: 0;
   font-size: 0.88rem;
+}
+
+.combat-monster-profile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.combat-routine-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+
+.combat-routine-label {
+  color: var(--gold);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.combat-routine-value {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.combat-attack-notes {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.combat-profile-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.combat-tactics-note {
+  margin: 0;
+  padding-top: 6px;
+  border-top: 1px solid rgba(53, 68, 53, 0.75);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.combat-tactics-note strong {
+  color: var(--gold);
 }
 
 .combat-target-grid {
@@ -1778,6 +2052,55 @@ dialog::backdrop {
   background: rgba(120, 196, 148, 0.14);
 }
 
+.combat-auto-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.84rem;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: border-color 0.16s, color 0.16s, background-color 0.16s;
+}
+
+.combat-auto-toggle:hover {
+  border-color: var(--gold);
+  color: var(--ink);
+}
+
+.combat-auto-toggle.is-on {
+  border-color: rgba(215, 180, 120, 0.55);
+  background: rgba(215, 180, 120, 0.1);
+  color: var(--gold);
+}
+
+.combat-auto-toggle input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--gold);
+  cursor: pointer;
+}
+
+.combat-manual-monster-btn {
+  color: var(--muted);
+}
+
+.combat-barrier-btn {
+  border-color: rgba(122, 212, 226, 0.55);
+  color: #8ee0ec;
+}
+
+.combat-barrier-btn:hover:not(:disabled) {
+  border-color: #8ee0ec;
+  background: rgba(122, 212, 226, 0.14);
+}
+
 .combat-log-header {
   display: flex;
   align-items: baseline;
@@ -1792,29 +2115,76 @@ dialog::backdrop {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  max-height: 360px;
+  gap: 7px;
+  max-height: 400px;
   overflow-y: auto;
 }
 
 .combat-log-entry {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 10px;
-  padding: 8px 10px;
+  padding: 9px 11px;
   border-radius: 6px;
+  border: 1px solid transparent;
   border-left: 3px solid var(--line);
   background: var(--bg);
   font-size: 0.88rem;
   line-height: 1.45;
+  transition: border-color 0.16s, background-color 0.16s;
+}
+
+.combat-log-entry.is-latest {
+  border-color: rgba(215, 180, 120, 0.28);
+  background: rgba(33, 48, 38, 0.88);
+  box-shadow: inset 0 0 0 1px rgba(215, 180, 120, 0.1);
 }
 
 .combat-log-round {
   flex-shrink: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   color: var(--muted);
-  min-width: 40px;
+  min-width: 48px;
+  padding-top: 2px;
+}
+
+.combat-log-entry.is-latest .combat-log-round {
+  color: var(--gold);
+  font-weight: 600;
+}
+
+.combat-log-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.combat-log-flavor {
+  color: var(--ink);
+  font-size: 0.92rem;
+  font-weight: 500;
+  line-height: 1.42;
+}
+
+.combat-log-text {
+  color: var(--ink);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.combat-log-mechanics {
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.38;
+}
+
+.combat-log-info {
+  border-left-color: var(--line);
 }
 
 .combat-log-hit {
@@ -1832,6 +2202,11 @@ dialog::backdrop {
 .combat-log-hazard {
   border-left-color: #e69d5c;
   background: rgba(230, 157, 92, 0.08);
+}
+
+.combat-log-barrier {
+  border-left-color: #7ad4e2;
+  background: rgba(122, 212, 226, 0.09);
 }
 
 .combat-log-morale {
@@ -1856,6 +2231,15 @@ dialog::backdrop {
 
   .combat-arena-grid {
     grid-template-columns: 1fr;
+  }
+
+  .combat-pack-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .combat-pack-btn {
+    width: 100%;
   }
 }
 

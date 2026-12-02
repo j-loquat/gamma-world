@@ -16,11 +16,55 @@ const FALLBACK_WEAPON = {
   image_url: "/assets/images/items/club.webp",
 };
 
+const WEAPON_FATIGUE_START_ROUND = {
+  "Any Axe": 14,
+  "Any Bow": 15,
+  Club: 15,
+  Dagger: 18,
+  Flail: 12,
+  Javelin: 16,
+  "Lance, Mounted": 14,
+  Mace: 14,
+  "Morning Star": 13,
+  "Pole Arms": 12,
+  Sling: 18,
+  Spear: 16,
+  "Sword, Long or Short": 14,
+  "Sword, Two-handed": 11,
+};
+
+function deepClone(value) {
+  if (typeof structuredClone === "function") {
+    return structuredClone(value);
+  }
+  return JSON.parse(JSON.stringify(value));
+}
+
+function computeWeaponFatiguePenalty(weapon, meleeRound, effectivePs) {
+  if (!weapon || weapon.is_powered || !weapon.fatigue_key || meleeRound < 1) {
+    return 0;
+  }
+  const startRound = WEAPON_FATIGUE_START_ROUND[weapon.fatigue_key];
+  if (!startRound || meleeRound < startRound) {
+    return 0;
+  }
+  const rawPenalty = meleeRound - startRound + 1;
+  const psRelief = Math.max(0, Number(effectivePs ?? 10) - 15);
+  return Math.max(0, rawPenalty - psRelief);
+}
+
 function resolveWeaponIconUrl(weapon) {
   if (!weapon) return "/assets/images/items/club.webp";
   if (weapon.image_url) return weapon.image_url;
   if (weapon.id === "improvised-club") return "/assets/images/items/club.webp";
   return `/assets/images/items/${weapon.id}.webp`;
+}
+
+function resolvePackIconUrl(item) {
+  if (item && item.image_url) return item.image_url;
+  if (item && item.weapon && item.weapon.image_url) return item.weapon.image_url;
+  if (item && item.catalog_id) return `/assets/images/items/${item.catalog_id}.webp`;
+  return "/assets/images/items/club.webp";
 }
 
 function buildItemIcon(el, src, alt, className = "item-icon item-icon-sm") {
@@ -82,6 +126,9 @@ function cloneExplorerSheet(sheet) {
     ...sheet,
     attributes: { ...sheet.attributes },
     modifiers: sheet.modifiers ? { ...sheet.modifiers } : createManualExplorer().modifiers,
+    inventory: Array.isArray(sheet.inventory)
+      ? sheet.inventory.map((item) => ({ ...item }))
+      : [],
     equipped_weapons: Array.isArray(sheet.equipped_weapons)
       ? sheet.equipped_weapons.map((w) => ({ ...w }))
       : [],
@@ -142,6 +189,38 @@ function buildHpBar(el, current, max) {
   );
 }
 
+function buildForceFieldBar(el, currentHp, maxHp) {
+  const safeCurrent = Math.max(0, Number(currentHp || 0));
+  const safeMax = Math.max(safeCurrent, Number(maxHp || safeCurrent || 30));
+  const pct = Math.max(0, Math.min(100, Math.round((safeCurrent / safeMax) * 100)));
+
+  return el(
+    "div",
+    { className: "combat-barrier-block" },
+    el(
+      "div",
+      { className: "combat-hp-header" },
+      el("span", { className: "combat-barrier-label" }, "Force Field Barrier"),
+      el("strong", { className: "combat-barrier-text" }, `${safeCurrent} HP`)
+    ),
+    el(
+      "div",
+      {
+        className: "combat-hp-track combat-barrier-track",
+        role: "progressbar",
+        "aria-label": "Force Field barrier hit points",
+        "aria-valuenow": String(safeCurrent),
+        "aria-valuemin": "0",
+        "aria-valuemax": String(safeMax),
+      },
+      el("div", {
+        className: "combat-hp-fill combat-barrier-fill",
+        style: `width: ${pct}%;`,
+      })
+    )
+  );
+}
+
 function makeStatPill(el, label, value) {
   return el(
     "span",
@@ -149,6 +228,107 @@ function makeStatPill(el, label, value) {
     el("span", { className: "char-mod-label" }, label),
     el("strong", { className: "char-mod-val" }, String(value))
   );
+}
+
+function inferToneFromText(line) {
+  const text = String(line || "");
+  if (text.includes("RETREATS") || text.includes("HOLDS") || text.includes("morale")) {
+    return "morale";
+  }
+  if (text.includes("Force Field") || text.includes("force field") || text.includes("barrier")) {
+    return "barrier";
+  }
+  if (
+    text.includes("Poison") ||
+    text.includes("Radiation") ||
+    text.includes("PARALYZED") ||
+    text.includes("paralytic") ||
+    text.includes("Ambush")
+  ) {
+    return "hazard";
+  }
+  if (text.includes("HITS") || text.includes("hits") || text.includes("fallen")) {
+    return "danger";
+  }
+  if (text.includes("MISSES") || text.includes("misses")) {
+    return "miss";
+  }
+  return "info";
+}
+
+function formatSingleAttackLabel(attack, fallbackMs) {
+  const count = Number(attack.count || 1);
+  const countPrefix = count > 1 ? `${count}x ` : "";
+  const name = attack.name || "Attack";
+  const dice = attack.damage_dice && String(attack.damage_dice) !== "0" ? String(attack.damage_dice) : "";
+  const isMental = String(attack.attack_type || "").toLowerCase() === "mental";
+  let detail = "";
+  if (dice && isMental) {
+    detail = ` (${dice}, MS ${attack.mental_attack_ms || fallbackMs || 10})`;
+  } else if (dice) {
+    detail = ` (${dice})`;
+  } else if (isMental) {
+    detail = ` (Mental MS ${attack.mental_attack_ms || fallbackMs || 10})`;
+  } else if (attack.special_note) {
+    detail = ` (${attack.special_note})`;
+  }
+  return `${countPrefix}${name}${detail}`;
+}
+
+function formatAttackRoutineSummary(profile) {
+  const attacks = Array.isArray(profile?.attacks) ? profile.attacks : [];
+  if (attacks.length === 0) {
+    return profile?.attacks_summary || `HD ${profile?.hit_dice ?? 1}, ${profile?.damage_dice || "1d6"} damage`;
+  }
+  const parts = attacks.map((atk) => formatSingleAttackLabel(atk, profile.mental_strength));
+  if (profile.attack_mode === "choose" && parts.length > 1) {
+    return `Choice: ${parts.join(" / ")}`;
+  }
+  return parts.join(", ");
+}
+
+function formatImmunityLabel(tag) {
+  const cleaned = String(tag || "").trim();
+  if (!cleaned) return "";
+  return `Immune: ${cleaned.charAt(0).toUpperCase()}${cleaned.slice(1)}`;
+}
+
+function collectMonsterTraits(profile) {
+  const items = [];
+  const seenLower = new Set();
+
+  const resistances = Array.isArray(profile?.resistances) ? profile.resistances : [];
+  for (const raw of resistances) {
+    const label = String(raw || "").trim();
+    if (!label) continue;
+    const key = label.toLowerCase();
+    if (seenLower.has(key)) continue;
+    seenLower.add(key);
+    const isImmune = key.includes("immun");
+    items.push({ label, kind: isImmune ? "immune" : "resist" });
+  }
+
+  const immunities = Array.isArray(profile?.immunities) ? profile.immunities : [];
+  for (const rawTag of immunities) {
+    const tag = String(rawTag || "").trim().toLowerCase();
+    if (!tag) continue;
+    const alreadyCovered = Array.from(seenLower).some((existing) => existing.includes(tag));
+    if (alreadyCovered) continue;
+    seenLower.add(tag);
+    items.push({ label: formatImmunityLabel(tag), kind: "immune" });
+  }
+
+  const hazards = Array.isArray(profile?.hazards) ? profile.hazards : [];
+  for (const rawHaz of hazards) {
+    const label = String(rawHaz || "").trim();
+    if (!label) continue;
+    const key = label.toLowerCase();
+    if (seenLower.has(key)) continue;
+    seenLower.add(key);
+    items.push({ label, kind: "hazard" });
+  }
+
+  return items;
 }
 
 let activeUnsubscribe = null;
@@ -178,14 +358,23 @@ export const combatModule = {
       selectedCreatureSlug: "",
       wild: false,
       active: false,
+      autoCounterAttack: true,
+      openingAmbushPending: false,
       outcome: null, // null | "victory" | "retreated" | "defeat"
       explorerDefeated: false,
       explorerParalyzed: false,
+      paralysisTurnsRemaining: 0,
       stimDoseActive: false,
+      forceFieldHp: 0,
+      forceFieldMaxHp: 0,
       lastMentalBlastRound: null,
       initialExplorerHp: null,
       initialWeaponSnapshot: null,
+      initialInventorySnapshot: null,
+      initialArmorSnapshot: undefined,
+      initialArmorClass: null,
       meleeRound: 1,
+      exchangeSeq: 0,
       creature: null,
       profile: null,
       encounter: null,
@@ -194,11 +383,12 @@ export const combatModule = {
       monsters: [],
       targetIndex: null,
       explorer: cloneExplorerSheet(ctx.getActiveCharacter ? ctx.getActiveCharacter() : null),
+      usableInventory: [],
       selectedWeaponId: null,
       selectedMutationName: "",
       abilitiesOpen: false,
       aftermath: null,
-      log: [], // { roundLabel, tone, text }
+      log: [], // { roundLabel, tone, flavor, mechanics, text, exchangeId }
     };
 
     function explorerHasTotalCarapace() {
@@ -269,8 +459,30 @@ export const combatModule = {
       return living[0];
     }
 
-    function pushLog(roundLabel, text, tone = "info") {
-      state.log.push({ roundLabel, text, tone });
+    function pushLogEntry({
+      roundLabel,
+      tone = "info",
+      flavor = "",
+      mechanics = "",
+      text = "",
+      exchangeId = state.exchangeSeq,
+    }) {
+      const cleanFlavor = String(flavor || "").trim();
+      const cleanMechanics = String(mechanics || "").trim();
+      const cleanText = String(text || cleanFlavor || cleanMechanics || "").trim();
+      if (!cleanText) return;
+      state.log.push({
+        roundLabel: String(roundLabel || ""),
+        tone: String(tone || "info"),
+        flavor: cleanFlavor,
+        mechanics: cleanMechanics,
+        text: cleanText,
+        exchangeId: Number(exchangeId || 0),
+      });
+    }
+
+    function pushLog(roundLabel, text, tone = "info", exchangeId = state.exchangeSeq) {
+      pushLogEntry({ roundLabel, tone, text, exchangeId });
     }
 
     /* --- Top-level stable DOM structure (no scroll jump on updates) --- */
@@ -340,6 +552,11 @@ export const combatModule = {
     );
 
     const bannerHostEl = el("div", { className: "combat-banner-host" });
+    const lastExchangeEl = el("section", {
+      className: "combat-last-exchange",
+      hidden: true,
+      "aria-live": "polite",
+    });
     const explorerPanelEl = el("section", { className: "panel combat-panel combat-explorer-panel" });
     const monstersPanelEl = el("section", { className: "panel combat-panel combat-monsters-panel" });
     const arenaGridEl = el(
@@ -355,6 +572,7 @@ export const combatModule = {
       "div",
       { className: "combat-arena-region", hidden: true },
       bannerHostEl,
+      lastExchangeEl,
       arenaGridEl,
       actionBarEl,
       logPanelEl
@@ -475,8 +693,39 @@ export const combatModule = {
 
           if (salvage) {
             const matched = salvage.matched_item;
-            const salvageTitle = matched ? matched.name : salvage.description;
             const condLabel = salvage.condition ? salvage.condition.condition : "Unknown";
+            const condPct = salvage.condition?.chance_of_functioning;
+            const condText =
+              condPct !== undefined && condPct !== null
+                ? `Condition: ${condLabel} (${condPct}% works)`
+                : `Condition: ${condLabel}`;
+            const salvageTitle = matched
+              ? `Unidentified Ancient Relic (Chart ${matched.chart || "A"})`
+              : salvage.description;
+            const salvageNote = matched
+              ? `${condText} · Identity cloaked until examined in Artifact Lab`
+              : condText;
+            const openLabBtn = el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-secondary btn-chip",
+                onClick: () => {
+                  if (typeof ctx.launchArtifactLab === "function") {
+                    ctx.launchArtifactLab({
+                      item: matched || null,
+                      salvage,
+                      condition: salvage.condition || null,
+                      cloaked: Boolean(matched),
+                      examinerCharId: state.explorer?.id || null,
+                    });
+                  } else {
+                    window.location.hash = "#artifact-lab";
+                  }
+                },
+              },
+              matched ? "Examine in Artifact Lab →" : "Open Artifact Lab →"
+            );
             bannerChildren.push(
               el(
                 "div",
@@ -486,13 +735,9 @@ export const combatModule = {
                   { className: "combat-salvage-copy" },
                   el("span", { className: "badge badge-gold" }, `Salvage · d100 = ${salvage.roll}`),
                   el("strong", {}, salvageTitle),
-                  el("span", { className: "muted" }, `Condition: ${condLabel}`)
+                  el("span", { className: "muted" }, salvageNote)
                 ),
-                el(
-                  "a",
-                  { className: "btn btn-secondary btn-chip", href: "#artifact-lab" },
-                  "Inspect in Artifact Lab →"
-                )
+                openLabBtn
               )
             );
           }
@@ -530,7 +775,7 @@ export const combatModule = {
         bannerHostEl.append(
           el(
             "section",
-            { className: "panel combat-aftermath-banner" },
+            { className: "panel combat-aftermath-banner combat-defeat-banner" },
             el(
               "div",
               { className: "combat-aftermath-header" },
@@ -553,12 +798,20 @@ export const combatModule = {
       }
 
       if (state.explorerParalyzed) {
+        const turnsText =
+          state.paralysisTurnsRemaining > 0
+            ? `${state.paralysisTurnsRemaining} turn(s) left`
+            : "active";
         bannerHostEl.append(
           el(
             "div",
             { className: "char-banner char-banner-error combat-status-banner" },
-            el("strong", {}, `${state.explorer.name} is paralyzed by venom! `),
-            el("span", {}, "Non-lethal paralytic poison active (see creature paralysis rules). "),
+            el("strong", {}, `${state.explorer.name} is paralyzed (${turnsText})! `),
+            el(
+              "span",
+              {},
+              "Attacks are locked while immobilized. Use Struggle Against Paralysis below to roll a CN recovery check each round while monsters press their attack. "
+            ),
             el(
               "button",
               {
@@ -567,6 +820,8 @@ export const combatModule = {
                 style: "margin-left: 8px;",
                 onClick: () => {
                   state.explorerParalyzed = false;
+                  state.paralysisTurnsRemaining = 0;
+                  state.exchangeSeq += 1;
                   pushLog(`R${state.meleeRound}`, "Referee cleared paralysis status.", "info");
                   renderAll();
                 },
@@ -587,11 +842,62 @@ export const combatModule = {
             "div",
             { className: "combat-init-strip" },
             el("span", { className: "badge badge-gold" }, `Round ${state.meleeRound}`),
-            el("span", { className: "badge" }, firstLabel),
+            el(
+              "span",
+              {
+                className: `badge${state.openingAmbushPending ? " badge-danger" : ""}`,
+              },
+              state.openingAmbushPending ? "Monsters Act First (Ambush Ready)" : firstLabel
+            ),
             el("span", { className: "muted" }, state.initiative.note)
           )
         );
       }
+    }
+
+    function renderLastExchange() {
+      clearEl(lastExchangeEl);
+      if (!state.active || state.log.length === 0) {
+        lastExchangeEl.hidden = true;
+        return;
+      }
+
+      const latestEntries = state.log.filter((entry) => entry.exchangeId === state.exchangeSeq);
+      const displaySource = latestEntries.length > 0 ? latestEntries : [state.log[state.log.length - 1]];
+      const visibleItems = displaySource.slice(-3).reverse();
+      const hiddenCount = Math.max(0, displaySource.length - visibleItems.length);
+      const roundBadge = visibleItems[0]?.roundLabel || `R${state.meleeRound}`;
+
+      const itemNodes = visibleItems.map((entry) => {
+        const primaryText = entry.flavor || entry.text;
+        const secondaryText = entry.flavor
+          ? entry.mechanics
+          : entry.mechanics && entry.mechanics !== entry.text
+            ? entry.mechanics
+            : "";
+        return el(
+          "div",
+          { className: `combat-exchange-item combat-log-${entry.tone}` },
+          el("span", { className: "combat-exchange-flavor" }, primaryText),
+          secondaryText
+            ? el("span", { className: "combat-exchange-mechanics" }, secondaryText)
+            : null
+        );
+      });
+
+      lastExchangeEl.hidden = false;
+      lastExchangeEl.append(
+        el(
+          "div",
+          { className: "combat-exchange-head" },
+          el("span", { className: "combat-exchange-eyebrow" }, "Last Exchange"),
+          el("span", { className: "badge badge-gold" }, roundBadge),
+          hiddenCount > 0
+            ? el("span", { className: "muted combat-exchange-more" }, `+${hiddenCount} more in log below`)
+            : null
+        ),
+        el("div", { className: "combat-exchange-list" }, ...itemNodes)
+      );
     }
 
     function renderExplorerPanel() {
@@ -605,6 +911,16 @@ export const combatModule = {
       const selectedWeapon = ensureSelectedWeapon();
       const hasEquippedWeapons = (ex.equipped_weapons || []).length > 0;
       const weapons = getWeaponsList();
+      const baseDx = attrs.dexterity ?? 10;
+      const basePs = attrs.physical_strength ?? 10;
+      const effectivePs = basePs + (state.stimDoseActive ? 3 : 0);
+      const fatiguePenalty = computeWeaponFatiguePenalty(
+        selectedWeapon,
+        state.meleeRound,
+        effectivePs
+      );
+      const fatiguedExhausted =
+        fatiguePenalty > 0 && fatiguePenalty >= Number(selectedWeapon.weapon_class || 1);
 
       const portraitNode = ex.portrait_url
         ? el("img", {
@@ -632,19 +948,57 @@ export const combatModule = {
             { className: "combat-badges-row" },
             el("span", { className: "badge badge-gold" }, `AC ${ex.armor_class}`),
             el("span", { className: "badge" }, `Round ${state.meleeRound}`),
-            ex.id ? el("span", { className: "badge" }, `XP ${ex.xp || 0}`) : el("span", { className: "badge" }, "Manual"),
-            state.stimDoseActive
-              ? el("span", { className: "badge badge-gold" }, "Stim Dose (+3 PS, +1 DX)")
-              : null,
-            explorerHasTotalCarapace()
-              ? el("span", { className: "badge" }, "Total Carapace (1/2 Phys Dmg)")
-              : null
+            ex.id
+              ? el("span", { className: "badge" }, `XP ${ex.xp || 0}`)
+              : el("span", { className: "badge" }, "Manual")
           )
         )
       );
 
-      const baseDx = attrs.dexterity ?? 10;
-      const basePs = attrs.physical_strength ?? 10;
+      /* Active Combat Status Badges */
+      const statusBadges = [];
+      if (state.forceFieldHp > 0) {
+        statusBadges.push(
+          el("span", { className: "badge badge-barrier" }, `Force Field: ${state.forceFieldHp} HP`)
+        );
+      }
+      if (state.stimDoseActive) {
+        statusBadges.push(
+          el("span", { className: "badge badge-gold" }, "Stim Dose (+3 PS, +1 DX)")
+        );
+      }
+      if (explorerHasTotalCarapace()) {
+        statusBadges.push(
+          el("span", { className: "badge badge-ok" }, "Total Carapace (1/2 Phys Dmg)")
+        );
+      }
+      if (state.explorerParalyzed) {
+        const pBadge =
+          state.paralysisTurnsRemaining > 0
+            ? `Paralyzed (${state.paralysisTurnsRemaining}t)`
+            : "Paralyzed";
+        statusBadges.push(el("span", { className: "badge badge-danger" }, pBadge));
+      }
+      if (fatiguePenalty > 0) {
+        statusBadges.push(
+          el(
+            "span",
+            {
+              className: `badge ${fatiguedExhausted ? "badge-danger" : "badge-warn"}`,
+              title: "1978 1E Weapon Fatigue reduces Weapon Class in extended melee combat.",
+            },
+            fatiguedExhausted
+              ? `Fatigue: Exhausted (WC 0 on ${selectedWeapon.name})`
+              : `Fatigue: -${fatiguePenalty} WC (${selectedWeapon.name})`
+          )
+        );
+      }
+
+      const statusRow =
+        statusBadges.length > 0
+          ? el("div", { className: "combat-status-pills" }, ...statusBadges)
+          : null;
+
       const dxDisplay = state.stimDoseActive ? `${baseDx + 1} (+1)` : baseDx;
       const psDisplay = state.stimDoseActive ? `${basePs + 3} (+3)` : basePs;
 
@@ -667,11 +1021,17 @@ export const combatModule = {
         const isSelected = w.id === selectedWeapon.id;
         const hasAmmoTrack = w.shots_remaining !== null && w.shots_remaining !== undefined;
         const outOfAmmo = hasAmmoTrack && w.shots_remaining <= 0;
+        const wFatigue = computeWeaponFatiguePenalty(w, state.meleeRound, effectivePs);
         const ammoText = hasAmmoTrack
           ? `Shots: ${w.shots_remaining}${w.max_shots ? `/${w.max_shots}` : ""}`
           : w.is_ranged
             ? "Ranged"
             : "Melee";
+
+        const metaText =
+          wFatigue > 0
+            ? `WC ${w.weapon_class} (${Math.max(0, w.weapon_class - wFatigue)} eff.) · ${w.damage_dice}`
+            : `WC ${w.weapon_class} · ${w.damage_dice}`;
 
         const btn = el(
           "button",
@@ -694,7 +1054,7 @@ export const combatModule = {
               "span",
               { className: "combat-weapon-main" },
               el("strong", {}, w.name),
-              el("span", { className: "muted" }, `WC ${w.weapon_class} · ${w.damage_dice}`)
+              el("span", { className: "muted" }, metaText)
             )
           ),
           el(
@@ -722,6 +1082,103 @@ export const combatModule = {
         );
       }
 
+      /* Combat Pack (Usable Inventory) */
+      let packSection = null;
+      if (Array.isArray(state.usableInventory) && state.usableInventory.length > 0) {
+        const combatEnded = Boolean(state.outcome);
+        const explorerFallen = isExplorerFallen();
+        const explorerParalyzed = Boolean(state.explorerParalyzed);
+        const target = ensureTargetSelected();
+        const packList = el("div", { className: "combat-pack-list" });
+
+        for (const item of state.usableInventory) {
+          const type = item.usable_type;
+          let btnLabel = "Use";
+          let btnClass = "btn btn-chip combat-pack-btn";
+          let btnDisabled = state.busy || combatEnded || explorerFallen || explorerParalyzed;
+
+          if (type === "throwable") {
+            btnLabel = explorerParalyzed
+              ? "Paralyzed"
+              : target
+                ? `Throw at #${target.index}`
+                : "Throw";
+            btnClass += " combat-pack-throw";
+            btnDisabled = state.busy || combatEnded || explorerFallen || explorerParalyzed || !target;
+          } else if (type === "medi_kit") {
+            btnLabel = "Use Pack Medi-Kit";
+            btnClass += " combat-pack-heal";
+            const atFullHp = Number(ex.current_hp) >= Number(ex.max_hp);
+            btnDisabled =
+              state.busy || (combatEnded && state.outcome !== "defeat") || atFullHp;
+          } else if (type === "stim_dose") {
+            btnLabel = state.stimDoseActive ? "Stim Active" : "Inject Pack Stim";
+            btnClass += " combat-pack-stim";
+            btnDisabled =
+              state.busy || combatEnded || explorerFallen || explorerParalyzed || state.stimDoseActive;
+          } else if (type === "equip_weapon" || type === "equip_armor") {
+            btnLabel = "Quick-Equip";
+            btnClass += " combat-pack-equip";
+            btnDisabled = state.busy || combatEnded || explorerFallen || explorerParalyzed;
+          }
+
+          const itemTitle = item.display_name || item.inventory_name || "Pack Item";
+          const itemSummary = item.summary || item.notes || "";
+
+          packList.append(
+            el(
+              "div",
+              { className: "combat-pack-row" },
+              el(
+                "div",
+                { className: "item-with-icon combat-pack-info" },
+                buildItemIcon(
+                  el,
+                  resolvePackIconUrl(item),
+                  itemTitle,
+                  "item-icon item-icon-sm"
+                ),
+                el(
+                  "div",
+                  { className: "combat-pack-copy" },
+                  el(
+                    "div",
+                    { className: "combat-pack-title-line" },
+                    el("strong", {}, itemTitle),
+                    el("span", { className: "badge badge-gold" }, `x${item.quantity ?? 1}`)
+                  ),
+                  itemSummary
+                    ? el("span", { className: "muted combat-pack-summary" }, itemSummary)
+                    : null
+                )
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: btnClass,
+                  disabled: btnDisabled,
+                  onClick: () => handleUseInventoryItem(item),
+                },
+                btnLabel
+              )
+            )
+          );
+        }
+
+        packSection = el(
+          "div",
+          { className: "combat-section-block combat-pack-section" },
+          el(
+            "div",
+            { className: "combat-subhead-row" },
+            el("h3", { className: "combat-subhead" }, "Combat Pack"),
+            el("span", { className: "badge" }, `${state.usableInventory.length} usable`)
+          ),
+          packList
+        );
+      }
+
       const armorText = ex.equipped_armor
         ? `${ex.equipped_armor.name} (Base AC ${ex.equipped_armor.base_ac})`
         : "Unarmored (Base AC 10)";
@@ -744,13 +1201,26 @@ export const combatModule = {
         )
       );
 
-      explorerPanelEl.append(
+      const explorerChildren = [
         header,
         buildHpBar(el, ex.current_hp, ex.max_hp),
+      ];
+      if (state.forceFieldHp > 0) {
+        explorerChildren.push(buildForceFieldBar(el, state.forceFieldHp, state.forceFieldMaxHp));
+      }
+      if (statusRow) {
+        explorerChildren.push(statusRow);
+      }
+      explorerChildren.push(
         statPills,
-        el("div", { className: "combat-section-block" }, ...weaponsSectionChildren),
-        defenseSummary
+        el("div", { className: "combat-section-block" }, ...weaponsSectionChildren)
       );
+      if (packSection) {
+        explorerChildren.push(packSection);
+      }
+      explorerChildren.push(defenseSummary);
+
+      explorerPanelEl.append(...explorerChildren);
     }
 
     function renderMonstersPanel() {
@@ -789,11 +1259,61 @@ export const combatModule = {
         )
       );
 
-      const attackSummary = el(
-        "p",
-        { className: "combat-attack-summary muted" },
-        p.attacks_summary || `HD ${p.hit_dice}, ${p.damage_dice} damage`
-      );
+      /* Structured Attack Routine, Traits & Tactics */
+      const routineSummaryText = formatAttackRoutineSummary(p);
+      const attacks = Array.isArray(p.attacks) ? p.attacks : [];
+      const traits = collectMonsterTraits(p);
+
+      const profileBoxChildren = [
+        el(
+          "div",
+          { className: "combat-routine-line" },
+          el("span", { className: "combat-routine-label" }, "Attacks"),
+          el("strong", { className: "combat-routine-value" }, routineSummaryText)
+        ),
+      ];
+
+      if (attacks.length > 0) {
+        const specialAttackNotes = attacks
+          .filter((atk) => atk.special_note)
+          .map((atk) => `${atk.name}: ${atk.special_note}`);
+        if (specialAttackNotes.length > 0) {
+          profileBoxChildren.push(
+            el("p", { className: "combat-attack-notes muted" }, specialAttackNotes.join(" · "))
+          );
+        }
+      }
+
+      if (traits.length > 0) {
+        profileBoxChildren.push(
+          el(
+            "div",
+            { className: "combat-profile-pills" },
+            ...traits.map((t) => {
+              const cls =
+                t.kind === "immune"
+                  ? "badge badge-barrier"
+                  : t.kind === "hazard"
+                    ? "badge badge-warn"
+                    : "badge badge-gold";
+              return el("span", { className: cls }, t.label);
+            })
+          )
+        );
+      }
+
+      if (p.special_tactics) {
+        profileBoxChildren.push(
+          el(
+            "p",
+            { className: "combat-tactics-note" },
+            el("strong", {}, "Tactics: "),
+            el("span", { className: "muted" }, p.special_tactics)
+          )
+        );
+      }
+
+      const monsterProfileBox = el("div", { className: "combat-monster-profile" }, ...profileBoxChildren);
 
       const targetsGrid = el("div", {
         className: "combat-target-grid",
@@ -823,6 +1343,7 @@ export const combatModule = {
               if (!isAlive) return;
               state.targetIndex = m.index;
               renderMonstersPanel();
+              renderExplorerPanel();
               renderActionBar();
             },
           },
@@ -843,7 +1364,7 @@ export const combatModule = {
 
       const panelChildren = [
         header,
-        attackSummary,
+        monsterProfileBox,
         el("h3", { className: "combat-subhead" }, "Select Target"),
         targetsGrid,
       ];
@@ -887,6 +1408,7 @@ export const combatModule = {
 
       const combatEnded = Boolean(state.outcome);
       const explorerFallen = isExplorerFallen();
+      const explorerParalyzed = Boolean(state.explorerParalyzed);
       const target = ensureTargetSelected();
       const selectedWeapon = ensureSelectedWeapon();
       const hasAmmoTrack =
@@ -895,40 +1417,95 @@ export const combatModule = {
       const outOfAmmo = hasAmmoTrack && selectedWeapon.shots_remaining <= 0;
 
       const canAttack =
-        !state.busy && !combatEnded && !explorerFallen && Boolean(target) && !outOfAmmo;
-      const attackLabel = explorerFallen
-        ? "Explorer Fallen"
-        : target
-          ? `Attack #${target.index} with ${selectedWeapon.name}`
-          : "Attack with Weapon";
+        !state.busy &&
+        !combatEnded &&
+        !explorerFallen &&
+        !explorerParalyzed &&
+        Boolean(target) &&
+        !outOfAmmo;
+      const cnScore = state.explorer.attributes?.constitution ?? 10;
+      const primaryActionBtn =
+        explorerParalyzed && !combatEnded && !explorerFallen
+          ? el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-primary",
+                disabled: state.busy,
+                onClick: handleParalysisTurn,
+              },
+              `Struggle Against Paralysis (1d20 <= CN ${cnScore} · ${state.paralysisTurnsRemaining || 1}t)`
+            )
+          : el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-primary",
+                disabled: !canAttack,
+                onClick: handleWeaponAttack,
+              },
+              explorerFallen
+                ? "Explorer Fallen"
+                : outOfAmmo
+                  ? `${selectedWeapon.name} (Empty)`
+                  : target
+                    ? `Attack #${target.index} with ${selectedWeapon.name}`
+                    : "Attack with Weapon"
+            );
 
       const endLabel =
         state.explorer.id && !state.aftermath
           ? "Flee / End (Save Wounds)"
           : "End Combat";
 
+      const autoToggleInput = el("input", {
+        id: "combat-auto-counter-toggle",
+        type: "checkbox",
+        disabled: state.busy,
+      });
+      autoToggleInput.checked = Boolean(state.autoCounterAttack);
+      autoToggleInput.addEventListener("change", () => {
+        state.autoCounterAttack = autoToggleInput.checked;
+        renderActionBar();
+      });
+
+      const autoToggleEl = el(
+        "label",
+        {
+          className: `combat-auto-toggle${state.autoCounterAttack ? " is-on" : ""}`,
+          for: "combat-auto-counter-toggle",
+          title:
+            "When enabled, living monsters automatically counter-attack right after each explorer attack, throw, paralysis check, or mental power.",
+        },
+        autoToggleInput,
+        el("span", {}, "Auto Counter-Attack")
+      );
+
+      const showProminentMonsterBtn = !state.autoCounterAttack || state.openingAmbushPending;
+      const monsterTurnBtnLabel = state.openingAmbushPending
+        ? "Resolve Opening Ambush"
+        : "Resolve Monster Turn";
+
       const primaryRow = el(
         "div",
         { className: "combat-action-row" },
+        primaryActionBtn,
+        autoToggleEl,
         el(
           "button",
           {
             type: "button",
-            className: "btn btn-primary",
-            disabled: !canAttack,
-            onClick: handleWeaponAttack,
-          },
-          attackLabel
-        ),
-        el(
-          "button",
-          {
-            type: "button",
-            className: "btn btn-danger-outline",
-            disabled: state.busy || combatEnded || explorerFallen || getLivingMonsters().length === 0,
+            className: showProminentMonsterBtn
+              ? "btn btn-danger-outline"
+              : "btn btn-secondary btn-chip combat-manual-monster-btn",
+            disabled:
+              state.busy || combatEnded || explorerFallen || getLivingMonsters().length === 0,
+            title: state.autoCounterAttack
+              ? "Manual override: trigger an immediate monster turn."
+              : "Resolve living monsters' attacks, hazards, and morale check.",
             onClick: handleMonsterTurn,
           },
-          "Resolve Monster Turn"
+          monsterTurnBtnLabel
         ),
         el(
           "button",
@@ -947,7 +1524,8 @@ export const combatModule = {
                 type: "button",
                 className: "btn btn-secondary",
                 disabled: state.busy,
-                title: "Referee scenario reset: closes combat without saving HP or ammo changes.",
+                title:
+                  "Referee scenario reset: closes combat without saving HP, ammo, armor, or inventory changes.",
                 onClick: () => handleEndCombat({ saveWounds: false, discardChanges: true }),
               },
               "Discard Encounter"
@@ -961,12 +1539,13 @@ export const combatModule = {
       if (mentalMutations.length > 0) {
         const chosen = ensureSelectedMutation();
         const blastRecharging = isMentalBlastOnCooldown(chosen);
+        const isForceField = String(chosen || "").toLowerCase().includes("force field");
         const mutSelect = el(
           "select",
           {
             id: "combat-mental-select",
             className: "combat-mental-select",
-            disabled: state.busy || combatEnded || explorerFallen,
+            disabled: state.busy || combatEnded || explorerFallen || explorerParalyzed,
           },
           ...mentalMutations.map((m) =>
             el(
@@ -981,6 +1560,14 @@ export const combatModule = {
           renderActionBar();
         });
 
+        const mentalBtnLabel = explorerParalyzed
+          ? "Paralyzed"
+          : blastRecharging
+            ? "Mental Blast (Recharging)"
+            : isForceField
+              ? "Raise Force Field"
+              : "Mental Attack";
+
         secondaryRowItems.push(
           el(
             "div",
@@ -991,12 +1578,18 @@ export const combatModule = {
               "button",
               {
                 type: "button",
-                className: "btn btn-secondary",
+                className: isForceField ? "btn btn-secondary combat-barrier-btn" : "btn btn-secondary",
                 disabled:
-                  state.busy || combatEnded || explorerFallen || !target || !chosen || blastRecharging,
+                  state.busy ||
+                  combatEnded ||
+                  explorerFallen ||
+                  explorerParalyzed ||
+                  !target ||
+                  !chosen ||
+                  blastRecharging,
                 onClick: handleMentalAttack,
               },
-              blastRecharging ? "Mental Blast (Recharging)" : "Mental Attack"
+              mentalBtnLabel
             )
           )
         );
@@ -1006,7 +1599,8 @@ export const combatModule = {
         Boolean(state.explorer.id) &&
         Number(state.explorer.current_hp) < Number(state.explorer.max_hp);
       const canUseMediKit = isWoundedRoster && (!combatEnded || state.outcome === "defeat");
-      const canUseStimDose = !combatEnded && !explorerFallen && !state.stimDoseActive;
+      const canUseStimDose =
+        !combatEnded && !explorerFallen && !explorerParalyzed && !state.stimDoseActive;
 
       if (canUseMediKit || canUseStimDose || state.stimDoseActive) {
         const fieldItems = [];
@@ -1032,7 +1626,8 @@ export const combatModule = {
                 type: "button",
                 className: "btn btn-chip combat-heal-btn",
                 disabled: state.busy,
-                title: "1978 1E Stim Dose: +3 PS and +1 DX for 1 hour; must rest 4 hours afterward or lose 1 PS permanently.",
+                title:
+                  "1978 1E Stim Dose: +3 PS and +1 DX for 1 hour; must rest 4 hours afterward or lose 1 PS permanently.",
                 onClick: handleUseStimDose,
               },
               "Use Stim Dose (+3 PS, +1 DX)"
@@ -1044,9 +1639,7 @@ export const combatModule = {
           );
         }
         if (fieldItems.length > 0) {
-          secondaryRowItems.push(
-            el("div", { className: "combat-heal-group" }, ...fieldItems)
-          );
+          secondaryRowItems.push(el("div", { className: "combat-heal-group" }, ...fieldItems));
         }
       }
 
@@ -1065,13 +1658,32 @@ export const combatModule = {
       }
 
       const list = el("ol", { className: "combat-log-list", "aria-live": "polite" });
-      for (const entry of state.log) {
+      const reversedEntries = [...state.log].reverse();
+
+      for (const entry of reversedEntries) {
+        const isLatest =
+          state.exchangeSeq > 0 && Number(entry.exchangeId) === Number(state.exchangeSeq);
+        const bodyChildren = [];
+        if (entry.flavor) {
+          bodyChildren.push(el("div", { className: "combat-log-flavor" }, entry.flavor));
+          if (entry.mechanics) {
+            bodyChildren.push(el("div", { className: "combat-log-mechanics" }, entry.mechanics));
+          }
+        } else {
+          bodyChildren.push(el("div", { className: "combat-log-text" }, entry.text));
+          if (entry.mechanics && entry.mechanics !== entry.text) {
+            bodyChildren.push(el("div", { className: "combat-log-mechanics" }, entry.mechanics));
+          }
+        }
+
         list.append(
           el(
             "li",
-            { className: `combat-log-entry combat-log-${entry.tone}` },
+            {
+              className: `combat-log-entry combat-log-${entry.tone}${isLatest ? " is-latest" : ""}`,
+            },
             el("span", { className: "combat-log-round" }, entry.roundLabel),
-            el("span", { className: "combat-log-text" }, entry.text)
+            el("div", { className: "combat-log-body" }, ...bodyChildren)
           )
         );
       }
@@ -1081,7 +1693,7 @@ export const combatModule = {
           "div",
           { className: "combat-log-header" },
           el("h3", { className: "combat-subhead" }, "Combat Log"),
-          el("span", { className: "muted" }, `${state.log.length} entries`)
+          el("span", { className: "muted" }, `Newest first · ${state.log.length} entries`)
         ),
         list
       );
@@ -1090,10 +1702,135 @@ export const combatModule = {
     function renderAll() {
       renderSetupState();
       renderBanner();
+      renderLastExchange();
       renderExplorerPanel();
       renderMonstersPanel();
       renderActionBar();
       renderLog();
+    }
+
+    /* --- Shared Monster Turn Resolver (caller manages state.busy) --- */
+    async function executeMonsterTurn({
+      roundLabel,
+      isOpeningAmbush = false,
+      exchangeId = state.exchangeSeq,
+    } = {}) {
+      const living = getLivingMonsters();
+      if (living.length === 0 || state.outcome || isExplorerFallen()) {
+        state.openingAmbushPending = false;
+        return;
+      }
+
+      const tag = roundLabel || `R${state.meleeRound}`;
+
+      const payload = {
+        creature_slug: state.creature.slug,
+        living_monsters: living.map((m) => ({
+          index: m.index,
+          label: m.label,
+          max_hp: m.max_hp,
+          current_hp: m.current_hp,
+          alive: m.alive,
+          ac: m.ac,
+        })),
+        total_initial_count: state.totalInitialCount,
+        character_name: state.explorer.name || "the explorer",
+        character_ac: state.explorer.armor_class,
+        character_cn: state.explorer.attributes?.constitution ?? 10,
+        character_ms: state.explorer.attributes?.mental_strength ?? 10,
+        character_hp: state.explorer.current_hp,
+        force_field_hp: state.forceFieldHp || 0,
+        has_total_carapace: explorerHasTotalCarapace(),
+        save_hp: false,
+      };
+      if (state.explorer.id) {
+        payload.char_id = state.explorer.id;
+      }
+
+      const res = await apiJson("/api/combat/monster-turn", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+
+      state.openingAmbushPending = false;
+      state.explorer.current_hp = res.new_character_hp;
+      if (res.remaining_force_field_hp !== undefined && res.remaining_force_field_hp !== null) {
+        state.forceFieldHp = Math.max(0, Number(res.remaining_force_field_hp));
+        if (state.forceFieldHp === 0) {
+          state.forceFieldMaxHp = 0;
+        }
+      }
+      let newlyParalyzedTurns = 0;
+      if (res.character_paralyzed) {
+        const rolledTurns = Math.max(1, Number(res.paralysis_turns || 3));
+        if (!state.explorerParalyzed) {
+          newlyParalyzedTurns = rolledTurns;
+          state.explorerParalyzed = true;
+          state.paralysisTurnsRemaining = rolledTurns;
+        }
+      }
+      if (res.character_defeated || res.hazard_death) {
+        state.explorerDefeated = true;
+        state.outcome = "defeat";
+      }
+
+      if (isOpeningAmbush) {
+        pushLogEntry({
+          roundLabel: "Ambush",
+          tone: "hazard",
+          flavor: `Opening Ambush! The ${state.creature.name} seized initiative and lunge first!`,
+          mechanics: state.initiative?.note || "Monsters won Round 1 initiative",
+          text: `Opening Ambush: ${state.creature.name} won initiative and strike first!`,
+          exchangeId,
+        });
+      }
+
+      if (Array.isArray(res.log_entries) && res.log_entries.length > 0) {
+        for (const entry of res.log_entries) {
+          const fallbackText = entry.text || entry.flavor || entry.mechanics || "";
+          pushLogEntry({
+            roundLabel: tag,
+            tone: entry.tone || inferToneFromText(fallbackText),
+            flavor: entry.flavor || "",
+            mechanics: entry.mechanics || "",
+            text: fallbackText,
+            exchangeId,
+          });
+        }
+      } else {
+        for (const line of res.log_lines || []) {
+          pushLogEntry({
+            roundLabel: tag,
+            tone: inferToneFromText(line),
+            text: line,
+            exchangeId,
+          });
+        }
+      }
+
+      if (newlyParalyzedTurns > 0 && !state.outcome) {
+        pushLogEntry({
+          roundLabel: tag,
+          tone: "hazard",
+          flavor: `Paralytic venom locks ${state.explorer.name}'s limbs rigid for ${state.paralysisTurnsRemaining} round(s)!`,
+          mechanics: `Paralyzed (${state.paralysisTurnsRemaining}t) · Cannot attack; roll 1d20 <= CN ${state.explorer.attributes?.constitution ?? 10} each round to recover`,
+          text: `${state.explorer.name} is paralyzed for ${state.paralysisTurnsRemaining} round(s) and cannot attack.`,
+          exchangeId,
+        });
+      }
+
+      if (state.outcome === "defeat") {
+        pushLogEntry({
+          roundLabel: tag,
+          tone: "danger",
+          flavor: `${state.explorer.name} collapses in the dust!`,
+          mechanics: "HP <= 0 · Attacks locked until stabilized or encounter closed",
+          text: `${state.explorer.name} has fallen! Save wounds or discard the encounter above.`,
+          exchangeId,
+        });
+      } else if (res.morale && res.morale.retreated) {
+        state.outcome = "retreated";
+      }
     }
 
     /* --- Action handlers --- */
@@ -1125,10 +1862,14 @@ export const combatModule = {
         state.outcome = null;
         state.explorerDefeated = false;
         state.explorerParalyzed = false;
+        state.paralysisTurnsRemaining = 0;
         state.stimDoseActive = false;
+        state.forceFieldHp = 0;
+        state.forceFieldMaxHp = 0;
         state.lastMentalBlastRound = null;
         state.aftermath = null;
         state.meleeRound = res.melee_round || 1;
+        state.exchangeSeq = 1;
         state.creature = res.creature;
         state.profile = res.profile;
         state.encounter = res.encounter;
@@ -1144,9 +1885,32 @@ export const combatModule = {
           if (Array.isArray(res.character.equipped_weapons)) {
             state.explorer.equipped_weapons = res.character.equipped_weapons.map((w) => ({ ...w }));
           }
+          if ("equipped_armor" in res.character) {
+            state.explorer.equipped_armor = res.character.equipped_armor
+              ? { ...res.character.equipped_armor }
+              : null;
+          }
+          if ("equipped_shield" in res.character) {
+            state.explorer.equipped_shield = Boolean(res.character.equipped_shield);
+          }
+          if (Array.isArray(res.character.inventory)) {
+            state.explorer.inventory = deepClone(res.character.inventory);
+          }
         }
+        state.usableInventory = Array.isArray(res.usable_inventory)
+          ? res.usable_inventory
+          : Array.isArray(res.character?.usable_inventory)
+            ? res.character.usable_inventory
+            : [];
+
         state.initialExplorerHp = state.explorer.current_hp;
-        state.initialWeaponSnapshot = (state.explorer.equipped_weapons || []).map((w) => ({ ...w }));
+        state.initialWeaponSnapshot = deepClone(state.explorer.equipped_weapons || []);
+        state.initialInventorySnapshot = deepClone(state.explorer.inventory || []);
+        state.initialArmorSnapshot = state.explorer.equipped_armor
+          ? deepClone(state.explorer.equipped_armor)
+          : null;
+        state.initialArmorClass = state.explorer.armor_class;
+
         if (Number(state.explorer.current_hp) <= 0) {
           state.explorerDefeated = true;
           state.outcome = "defeat";
@@ -1155,11 +1919,43 @@ export const combatModule = {
         ensureSelectedWeapon();
         ensureSelectedMutation();
         state.abilitiesOpen = false;
-        state.log = (res.log || []).map((line) => ({
-          roundLabel: "Setup",
-          text: line,
-          tone: "info",
-        }));
+        state.log = [];
+
+        if (Array.isArray(res.log_entries) && res.log_entries.length > 0) {
+          for (const entry of res.log_entries) {
+            pushLogEntry({
+              roundLabel: "Setup",
+              tone: entry.tone || "info",
+              flavor: entry.flavor || "",
+              mechanics: entry.mechanics || "",
+              text: entry.text || entry.flavor || entry.mechanics || "",
+              exchangeId: state.exchangeSeq,
+            });
+          }
+        } else {
+          for (const line of res.log || []) {
+            pushLogEntry({
+              roundLabel: "Setup",
+              tone: "info",
+              text: line,
+              exchangeId: state.exchangeSeq,
+            });
+          }
+        }
+
+        const monstersWonInit = res.initiative?.first_actor === "monster";
+        state.openingAmbushPending = Boolean(
+          monstersWonInit && !state.outcome && !isExplorerFallen() && getLivingMonsters().length > 0
+        );
+
+        if (state.openingAmbushPending && state.autoCounterAttack) {
+          state.exchangeSeq += 1;
+          await executeMonsterTurn({
+            roundLabel: "Ambush",
+            isOpeningAmbush: true,
+            exchangeId: state.exchangeSeq,
+          });
+        }
       } catch (err) {
         state.error = err.message || "Failed to start combat.";
       } finally {
@@ -1168,9 +1964,69 @@ export const combatModule = {
       }
     }
 
+    async function handleParalysisTurn() {
+      if (state.busy || state.outcome || isExplorerFallen() || !state.explorerParalyzed) return;
+
+      const roundTag = `R${state.meleeRound}`;
+      state.busy = true;
+      state.error = "";
+      renderActionBar();
+
+      try {
+        const exchangeId = ++state.exchangeSeq;
+        const payload = {
+          character_name: state.explorer.name || "Explorer",
+          character_cn: state.explorer.attributes?.constitution ?? 10,
+          turns_remaining: Math.max(1, Number(state.paralysisTurnsRemaining || 1)),
+          melee_round: state.meleeRound,
+        };
+        if (state.explorer.id) {
+          payload.char_id = state.explorer.id;
+        }
+
+        const res = await apiJson("/api/combat/paralysis-check", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+
+        pushLogEntry({
+          roundLabel: roundTag,
+          tone: res.recovered ? "heal" : "hazard",
+          flavor: res.flavor_line || "",
+          mechanics: res.mechanics_line || "",
+          text: res.log_line || "",
+          exchangeId,
+        });
+
+        state.meleeRound += 1;
+
+        if (res.recovered) {
+          state.explorerParalyzed = false;
+          state.paralysisTurnsRemaining = 0;
+        } else {
+          state.paralysisTurnsRemaining = Math.max(1, Number(res.turns_remaining || 1));
+          if (
+            state.autoCounterAttack &&
+            !state.outcome &&
+            !isExplorerFallen() &&
+            getLivingMonsters().length > 0
+          ) {
+            await executeMonsterTurn({ roundLabel: roundTag, exchangeId });
+          }
+        }
+      } catch (err) {
+        state.error = err.message || "Paralysis recovery check failed.";
+      } finally {
+        state.busy = false;
+        renderAll();
+      }
+    }
+
     async function handleWeaponAttack() {
       const target = ensureTargetSelected();
-      if (!target || state.busy || state.outcome || isExplorerFallen()) return;
+      if (!target || state.busy || state.outcome || isExplorerFallen() || state.explorerParalyzed) {
+        return;
+      }
 
       const weapon = ensureSelectedWeapon();
       const usingFallback = (state.explorer.equipped_weapons || []).length === 0;
@@ -1181,12 +2037,15 @@ export const combatModule = {
       renderActionBar();
 
       try {
+        const exchangeId = ++state.exchangeSeq;
         const payload = {
           target_ac: target.ac,
           target_hp: target.current_hp,
           melee_round: state.meleeRound,
           ps_bonus: state.stimDoseActive ? 3 : 0,
           dx_bonus: state.stimDoseActive ? 1 : 0,
+          target_immunities: state.profile?.immunities || [],
+          target_name: target.label || state.creature?.name || "the target",
           save_ammo: Boolean(state.explorer.id && !usingFallback),
         };
         if (state.explorer.id) {
@@ -1221,18 +2080,41 @@ export const combatModule = {
           }
         }
 
-        pushLog(roundTag, res.log_line, res.hit ? "hit" : "miss");
-        state.meleeRound += 1;
+        const atkTone = res.can_attack === false ? "hazard" : res.hit ? "hit" : "miss";
+        pushLogEntry({
+          roundLabel: roundTag,
+          tone: atkTone,
+          flavor: res.flavor_line || "",
+          mechanics: res.mechanics_line || "",
+          text: res.log_line || "",
+          exchangeId,
+        });
+
+        if (!res.out_of_ammo) {
+          state.meleeRound += 1;
+        }
 
         if (getLivingMonsters().length === 0) {
           state.outcome = "victory";
-          pushLog(
-            `R${state.meleeRound - 1}`,
-            `All ${state.creature.name} defeated! Claim XP and roll salvage above.`,
-            "victory"
-          );
+          pushLogEntry({
+            roundLabel: roundTag,
+            tone: "victory",
+            flavor: `All ${state.creature.name} lie defeated across the wasteland!`,
+            mechanics: "Victory · Claim 1E XP, save HP, and roll salvage above",
+            text: `All ${state.creature.name} defeated! Claim XP and roll salvage above.`,
+            exchangeId,
+          });
         } else {
           ensureTargetSelected();
+          if (
+            state.autoCounterAttack &&
+            !state.outcome &&
+            !isExplorerFallen() &&
+            res.can_attack !== false &&
+            !res.out_of_ammo
+          ) {
+            await executeMonsterTurn({ roundLabel: roundTag, exchangeId });
+          }
         }
       } catch (err) {
         state.error = err.message || "Weapon attack failed.";
@@ -1251,6 +2133,7 @@ export const combatModule = {
         state.busy ||
         state.outcome ||
         isExplorerFallen() ||
+        state.explorerParalyzed ||
         isMentalBlastOnCooldown(mutationName)
       ) {
         return;
@@ -1262,12 +2145,15 @@ export const combatModule = {
       renderActionBar();
 
       try {
+        const exchangeId = ++state.exchangeSeq;
         const payload = {
           mutation_name: mutationName,
           target_ms: state.profile.mental_strength,
           target_hp: target.current_hp,
           melee_round: state.meleeRound,
           last_mental_blast_round: state.lastMentalBlastRound,
+          target_immunities: state.profile?.immunities || [],
+          target_name: target.label || state.creature?.name || "the target",
         };
         if (state.explorer.id) {
           payload.char_id = state.explorer.id;
@@ -1285,6 +2171,11 @@ export const combatModule = {
           target.alive = false;
         }
 
+        if (res.force_field_hp && Number(res.force_field_hp) > 0) {
+          state.forceFieldHp = Number(res.force_field_hp);
+          state.forceFieldMaxHp = Number(res.force_field_hp);
+        }
+
         if (
           String(mutationName).toLowerCase().includes("mental blast") &&
           res.can_attack !== false
@@ -1292,20 +2183,46 @@ export const combatModule = {
           state.lastMentalBlastRound = state.meleeRound;
         }
 
-        pushLog(roundTag, res.log_line, res.hit ? "hit" : "miss");
+        let mentalTone = res.hit ? "hit" : "miss";
+        if (res.force_field_hp && Number(res.force_field_hp) > 0) {
+          mentalTone = "barrier";
+        } else if (res.on_cooldown || res.can_attack === false) {
+          mentalTone = "hazard";
+        }
+
+        pushLogEntry({
+          roundLabel: roundTag,
+          tone: mentalTone,
+          flavor: res.flavor_line || "",
+          mechanics: res.mechanics_line || "",
+          text: res.log_line || "",
+          exchangeId,
+        });
+
         if (res.can_attack !== false) {
           state.meleeRound += 1;
         }
 
         if (getLivingMonsters().length === 0) {
           state.outcome = "victory";
-          pushLog(
-            `R${state.meleeRound - 1}`,
-            `All ${state.creature.name} defeated! Claim XP and roll salvage above.`,
-            "victory"
-          );
+          pushLogEntry({
+            roundLabel: roundTag,
+            tone: "victory",
+            flavor: `All ${state.creature.name} lie defeated across the wasteland!`,
+            mechanics: "Victory · Claim 1E XP, save HP, and roll salvage above",
+            text: `All ${state.creature.name} defeated! Claim XP and roll salvage above.`,
+            exchangeId,
+          });
         } else {
           ensureTargetSelected();
+          if (
+            state.autoCounterAttack &&
+            !state.outcome &&
+            !isExplorerFallen() &&
+            res.can_attack !== false
+          ) {
+            await executeMonsterTurn({ roundLabel: roundTag, exchangeId });
+          }
         }
       } catch (err) {
         state.error = err.message || "Mental attack failed.";
@@ -1315,14 +2232,224 @@ export const combatModule = {
       }
     }
 
+    async function handleUseInventoryItem(item) {
+      if (!item || state.busy) return;
+      const type = item.usable_type;
+      const target = ensureTargetSelected();
+
+      if (type === "throwable") {
+        if (state.outcome || isExplorerFallen() || state.explorerParalyzed || !target) return;
+      } else if (type === "medi_kit") {
+        if (state.outcome && state.outcome !== "defeat") return;
+      } else if (type === "stim_dose") {
+        if (state.outcome || isExplorerFallen() || state.explorerParalyzed || state.stimDoseActive) return;
+      } else {
+        if (state.outcome || isExplorerFallen() || state.explorerParalyzed) return;
+      }
+
+      const roundTag = `R${state.meleeRound}`;
+      state.busy = true;
+      state.error = "";
+      renderExplorerPanel();
+      renderActionBar();
+
+      try {
+        const exchangeId = ++state.exchangeSeq;
+
+        // Sync wounded combat HP to disk before a pack Medi-Kit heal rolls from disk state
+        if (type === "medi_kit" && state.explorer.id) {
+          await apiJson(`/api/characters/${encodeURIComponent(state.explorer.id)}`, {
+            method: "PUT",
+            body: JSON.stringify({ current_hp: state.explorer.current_hp }),
+          });
+        }
+
+        const prevWeaponIds = new Set(
+          (state.explorer.equipped_weapons || []).map((w) => w.id)
+        );
+        const preservedCombatHp = state.explorer.current_hp;
+
+        const payload = {
+          inventory_index: item.inventory_index,
+          target_ac: target ? target.ac : state.profile?.armor_class ?? 10,
+          target_hp: target ? target.current_hp : 10,
+          melee_round: state.meleeRound,
+          ps_bonus: state.stimDoseActive ? 3 : 0,
+          dx_bonus: state.stimDoseActive ? 1 : 0,
+          target_immunities: state.profile?.immunities || [],
+          target_name: target?.label || state.creature?.name || "the target",
+          save_changes: Boolean(state.explorer.id),
+        };
+        if (state.explorer.id) {
+          payload.char_id = state.explorer.id;
+        } else {
+          payload.character = state.explorer;
+        }
+
+        const res = await apiJson("/api/combat/use-inventory", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+
+        const resolvedType = res.usable_type || type;
+        const actionRes = res.action_result || {};
+
+        if (Array.isArray(res.usable_inventory)) {
+          state.usableInventory = res.usable_inventory;
+        }
+
+        if (res.character) {
+          if (Array.isArray(res.character.inventory)) {
+            state.explorer.inventory = deepClone(res.character.inventory);
+          }
+          if (Array.isArray(res.character.equipped_weapons)) {
+            state.explorer.equipped_weapons = res.character.equipped_weapons.map((w) => ({ ...w }));
+          }
+          if ("equipped_armor" in res.character) {
+            state.explorer.equipped_armor = res.character.equipped_armor
+              ? { ...res.character.equipped_armor }
+              : null;
+          }
+          if ("equipped_shield" in res.character) {
+            state.explorer.equipped_shield = Boolean(res.character.equipped_shield);
+          }
+          if (res.character.armor_class !== undefined && res.character.armor_class !== null) {
+            state.explorer.armor_class = res.character.armor_class;
+          }
+          if (res.character.max_hp !== undefined && res.character.max_hp !== null) {
+            state.explorer.max_hp = res.character.max_hp;
+          }
+          // Preserve wounded in-arena HP for non-healing pack uses
+          if (resolvedType !== "medi_kit") {
+            state.explorer.current_hp = preservedCombatHp;
+          }
+        }
+
+        if (resolvedType === "throwable") {
+          if (
+            target &&
+            actionRes.new_target_hp !== undefined &&
+            actionRes.new_target_hp !== null
+          ) {
+            target.current_hp = actionRes.new_target_hp;
+            if (actionRes.target_defeated || target.current_hp <= 0) {
+              target.alive = false;
+            }
+          }
+
+          const throwTone =
+            actionRes.can_attack === false ? "hazard" : actionRes.hit ? "hit" : "miss";
+          pushLogEntry({
+            roundLabel: roundTag,
+            tone: throwTone,
+            flavor: res.flavor_line || actionRes.flavor_line || "",
+            mechanics: res.mechanics_line || actionRes.mechanics_line || "",
+            text: res.log_line || actionRes.log_line || `${state.explorer.name} used ${res.item_name}.`,
+            exchangeId,
+          });
+
+          state.meleeRound += 1;
+
+          if (getLivingMonsters().length === 0) {
+            state.outcome = "victory";
+            pushLogEntry({
+              roundLabel: roundTag,
+              tone: "victory",
+              flavor: `All ${state.creature.name} lie defeated across the wasteland!`,
+              mechanics: "Victory · Claim 1E XP, save HP, and roll salvage above",
+              text: `All ${state.creature.name} defeated! Claim XP and roll salvage above.`,
+              exchangeId,
+            });
+          } else {
+            ensureTargetSelected();
+            if (state.autoCounterAttack && !state.outcome && !isExplorerFallen()) {
+              await executeMonsterTurn({ roundLabel: roundTag, exchangeId });
+            }
+          }
+        } else if (resolvedType === "medi_kit") {
+          const nextHp =
+            actionRes.current_hp ?? res.character?.current_hp ?? state.explorer.current_hp;
+          const nextMax = actionRes.max_hp ?? res.character?.max_hp ?? state.explorer.max_hp;
+          state.explorer.current_hp = nextHp;
+          state.explorer.max_hp = nextMax;
+          if (state.explorer.current_hp > 0) {
+            state.explorerDefeated = false;
+            if (state.outcome === "defeat") {
+              state.outcome = null;
+            }
+          }
+          pushLogEntry({
+            roundLabel: roundTag,
+            tone: "heal",
+            flavor: res.flavor_line || "",
+            mechanics: res.mechanics_line || "",
+            text: res.log_line || actionRes.note || `Used ${res.item_name}.`,
+            exchangeId,
+          });
+        } else if (resolvedType === "stim_dose") {
+          state.stimDoseActive = true;
+          pushLogEntry({
+            roundLabel: roundTag,
+            tone: "heal",
+            flavor: res.flavor_line || "",
+            mechanics: res.mechanics_line || "+3 PS, +1 DX for 1 hour (must rest 4 hours afterward)",
+            text: res.log_line || `${state.explorer.name} injected ${res.item_name} (+3 PS, +1 DX).`,
+            exchangeId,
+          });
+        } else {
+          if (resolvedType === "equip_weapon") {
+            const newlyEquipped = (state.explorer.equipped_weapons || []).find(
+              (w) =>
+                !prevWeaponIds.has(w.id) ||
+                (item.catalog_id && w.id === item.catalog_id) ||
+                (item.weapon && w.id === item.weapon.id)
+            );
+            if (newlyEquipped) {
+              state.selectedWeaponId = newlyEquipped.id;
+            }
+            ensureSelectedWeapon();
+          }
+          pushLogEntry({
+            roundLabel: roundTag,
+            tone: "info",
+            flavor: res.flavor_line || "",
+            mechanics: res.mechanics_line || "",
+            text: res.log_line || `Equipped ${res.item_name}.`,
+            exchangeId,
+          });
+        }
+
+        if (state.explorer.id && ctx.refreshRoster) {
+          await ctx.refreshRoster();
+        }
+      } catch (err) {
+        state.error = err.message || "Failed to use Combat Pack item.";
+      } finally {
+        state.busy = false;
+        renderAll();
+      }
+    }
+
     function handleUseStimDose() {
-      if (state.busy || state.outcome || isExplorerFallen() || state.stimDoseActive) return;
+      if (
+        state.busy ||
+        state.outcome ||
+        isExplorerFallen() ||
+        state.explorerParalyzed ||
+        state.stimDoseActive
+      ) {
+        return;
+      }
       state.stimDoseActive = true;
-      pushLog(
-        `R${state.meleeRound}`,
-        `${state.explorer.name} injects a Stim Dose (+3 Physical Strength, +1 Dexterity for this combat session / 1 hour). Reminder: must rest 4 hours afterward or permanently lose 1 PS.`,
-        "heal"
-      );
+      const exchangeId = ++state.exchangeSeq;
+      pushLogEntry({
+        roundLabel: `R${state.meleeRound}`,
+        tone: "heal",
+        flavor: `${state.explorer.name} slams a Stim Dose auto-injector—adrenaline surges through mutated muscle!`,
+        mechanics: "+3 PS, +1 DX for this encounter / 1 hour (rest 4 hrs afterward or -1 PS permanently)",
+        text: `${state.explorer.name} injects a Stim Dose (+3 Physical Strength, +1 Dexterity for this combat session / 1 hour). Reminder: must rest 4 hours afterward or permanently lose 1 PS.`,
+        exchangeId,
+      });
       renderAll();
     }
 
@@ -1341,6 +2468,7 @@ export const combatModule = {
       renderActionBar();
 
       try {
+        const exchangeId = ++state.exchangeSeq;
         // Sync current combat HP to disk first so the heal rolls from wounded combat HP
         await apiJson(`/api/characters/${encodeURIComponent(state.explorer.id)}`, {
           method: "PUT",
@@ -1364,7 +2492,14 @@ export const combatModule = {
           }
         }
 
-        pushLog(roundTag, res.note, "heal");
+        pushLogEntry({
+          roundLabel: roundTag,
+          tone: "heal",
+          flavor: res.flavor_line || "",
+          mechanics: res.mechanics_line || "",
+          text: res.note,
+          exchangeId,
+        });
 
         if (ctx.refreshRoster) {
           await ctx.refreshRoster();
@@ -1381,70 +2516,19 @@ export const combatModule = {
       const living = getLivingMonsters();
       if (living.length === 0 || state.busy || state.outcome || isExplorerFallen()) return;
 
-      const roundTag = `R${state.meleeRound}`;
+      const isAmbush = state.openingAmbushPending;
+      const roundTag = isAmbush ? "Ambush" : `R${state.meleeRound}`;
       state.busy = true;
       state.error = "";
       renderActionBar();
 
       try {
-        const payload = {
-          creature_slug: state.creature.slug,
-          living_monsters: living.map((m) => ({
-            index: m.index,
-            label: m.label,
-            max_hp: m.max_hp,
-            current_hp: m.current_hp,
-            alive: m.alive,
-            ac: m.ac,
-          })),
-          total_initial_count: state.totalInitialCount,
-          character_ac: state.explorer.armor_class,
-          character_cn: state.explorer.attributes?.constitution ?? 10,
-          character_hp: state.explorer.current_hp,
-          has_total_carapace: explorerHasTotalCarapace(),
-          save_hp: false,
-        };
-        if (state.explorer.id) {
-          payload.char_id = state.explorer.id;
-        }
-
-        const res = await apiJson("/api/combat/monster-turn", {
-          method: "POST",
-          body: JSON.stringify(payload),
+        const exchangeId = ++state.exchangeSeq;
+        await executeMonsterTurn({
+          roundLabel: roundTag,
+          isOpeningAmbush: isAmbush,
+          exchangeId,
         });
-
-        state.explorer.current_hp = res.new_character_hp;
-        if (res.character_paralyzed) {
-          state.explorerParalyzed = true;
-        }
-        if (res.character_defeated || res.hazard_death) {
-          state.explorerDefeated = true;
-          state.outcome = "defeat";
-        }
-
-        for (const line of res.log_lines || []) {
-          let tone = "info";
-          if (line.includes("RETREATS") || line.includes("HOLDS")) {
-            tone = "morale";
-          } else if (line.includes("Poison") || line.includes("Radiation") || line.includes("PARALYZED")) {
-            tone = "hazard";
-          } else if (line.includes("HITS")) {
-            tone = "danger";
-          } else if (line.includes("MISSES")) {
-            tone = "miss";
-          }
-          pushLog(roundTag, line, tone);
-        }
-
-        if (state.outcome === "defeat") {
-          pushLog(
-            roundTag,
-            `${state.explorer.name} has fallen! Save wounds or discard the encounter above.`,
-            "danger"
-          );
-        } else if (res.morale && res.morale.retreated) {
-          state.outcome = "retreated";
-        }
       } catch (err) {
         state.error = err.message || "Monster turn failed.";
       } finally {
@@ -1460,6 +2544,7 @@ export const combatModule = {
       renderBanner();
 
       try {
+        const exchangeId = ++state.exchangeSeq;
         const defeatedMaxHps = state.monsters
           .filter((m) => !m.alive || m.current_hp <= 0)
           .map((m) => m.max_hp);
@@ -1491,7 +2576,12 @@ export const combatModule = {
           }
         }
 
-        pushLog("End", res.log_line, "victory");
+        pushLogEntry({
+          roundLabel: "End",
+          tone: "victory",
+          text: res.log_line,
+          exchangeId,
+        });
       } catch (err) {
         state.error = err.message || "Failed to claim combat aftermath.";
       } finally {
@@ -1516,6 +2606,15 @@ export const combatModule = {
             }
             if (Array.isArray(state.initialWeaponSnapshot)) {
               revertPatch.equipped_weapons = state.initialWeaponSnapshot;
+            }
+            if (Array.isArray(state.initialInventorySnapshot)) {
+              revertPatch.inventory = state.initialInventorySnapshot;
+            }
+            if (state.initialArmorSnapshot !== undefined) {
+              revertPatch.equipped_armor = state.initialArmorSnapshot;
+            }
+            if (state.initialArmorClass !== null && state.initialArmorClass !== undefined) {
+              revertPatch.armor_class = Number(state.initialArmorClass);
             }
             if (Object.keys(revertPatch).length > 0) {
               if (ctx.updateCharacterById) {
@@ -1550,13 +2649,22 @@ export const combatModule = {
         }
 
         state.active = false;
+        state.openingAmbushPending = false;
         state.outcome = null;
         state.explorerDefeated = false;
         state.explorerParalyzed = false;
+        state.paralysisTurnsRemaining = 0;
         state.stimDoseActive = false;
+        state.forceFieldHp = 0;
+        state.forceFieldMaxHp = 0;
         state.lastMentalBlastRound = null;
         state.initialExplorerHp = null;
         state.initialWeaponSnapshot = null;
+        state.initialInventorySnapshot = null;
+        state.initialArmorSnapshot = undefined;
+        state.initialArmorClass = null;
+        state.usableInventory = [];
+        state.exchangeSeq = 0;
         state.aftermath = null;
         state.creature = null;
         state.profile = null;

@@ -40,6 +40,7 @@ from app.engine.characters import (
 )
 from app.engine.combat import (
     resolve_combat_aftermath,
+    resolve_inventory_item_use,
     resolve_monster_turn,
     resolve_player_mental_attack,
     resolve_player_weapon_attack,
@@ -793,6 +794,8 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 melee_round=int(payload.get("melee_round", 1)),
                 ps_bonus=int(payload.get("ps_bonus", 0)),
                 dx_bonus=int(payload.get("dx_bonus", 0)),
+                target_immunities=payload.get("target_immunities"),
+                target_name=str(payload.get("target_name") or "the target"),
                 rng=rng,
             )
 
@@ -837,6 +840,8 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                     if payload.get("last_mental_blast_round") is not None
                     else None
                 ),
+                target_immunities=payload.get("target_immunities"),
+                target_name=str(payload.get("target_name") or "the target"),
                 rng=rng,
             )
 
@@ -870,6 +875,13 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 else (stored_sheet.current_hp if stored_sheet is not None else 20)
             )
 
+            char_ms = (
+                int(payload["character_ms"])
+                if payload.get("character_ms") is not None
+                else (stored_sheet.attributes.mental_strength if stored_sheet is not None else 10)
+            )
+            force_field_hp = max(0, int(payload.get("force_field_hp", 0) or 0))
+
             carapace_defense = (
                 bool(payload["has_total_carapace"])
                 if payload.get("has_total_carapace") is not None
@@ -889,6 +901,8 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 character_cn=char_cn,
                 character_hp=char_hp,
                 has_total_carapace_defense=carapace_defense,
+                character_ms=char_ms,
+                force_field_hp=force_field_hp,
                 rng=rng,
             )
 
@@ -897,6 +911,38 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                     stored_sheet.id or str(char_id),
                     CharacterUpdateRequest(current_hp=result["new_character_hp"]),
                 )
+            return result
+
+        if normalized == "use_inventory":
+            char_id = payload.get("char_id")
+            stored_sheet = None
+            if char_id:
+                safe_id = validate_char_id(str(char_id))
+                stored_sheet = store.get_character(safe_id)
+                if stored_sheet is None:
+                    raise ValueError(f"Character '{safe_id}' not found.")
+                character = stored_sheet
+            elif payload.get("character"):
+                character = CharacterSheet.model_validate(payload["character"])
+            else:
+                raise ValueError("Either char_id or character must be provided.")
+
+            result, updated_char = resolve_inventory_item_use(
+                game_data,
+                character=character,
+                inventory_index=int(payload["inventory_index"]),
+                target_ac=int(payload.get("target_ac", 10)),
+                target_hp=int(payload.get("target_hp", 10)),
+                melee_round=int(payload.get("melee_round", 1)),
+                ps_bonus=int(payload.get("ps_bonus", 0)),
+                dx_bonus=int(payload.get("dx_bonus", 0)),
+                target_immunities=payload.get("target_immunities"),
+                target_name=str(payload.get("target_name") or "the target"),
+                rng=rng,
+            )
+            if stored_sheet is not None and payload.get("save_changes", True):
+                saved = store.save_character(updated_char)
+                result["character"] = saved.model_dump(mode="json")
             return result
 
         if normalized == "aftermath":

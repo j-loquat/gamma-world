@@ -271,6 +271,37 @@ export async function mountArtifactLab(container, ctx) {
     resetExamination(item.chart || "A");
   }
 
+  // Consume any pending handoff from Combat Arena salvage
+  const pendingLab = ctx.consumePendingArtifactLab ? ctx.consumePendingArtifactLab() : null;
+  if (pendingLab) {
+    state.activeTab = "lab";
+    if (pendingLab.examinerCharId && ctx.setActiveCharacter) {
+      const currentActive = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
+      if (!currentActive || currentActive.id !== pendingLab.examinerCharId) {
+        const loadedSheet = await ctx.setActiveCharacter(pendingLab.examinerCharId);
+        if (loadedSheet) {
+          applyActiveCharacterToLab(loadedSheet);
+        }
+      }
+    }
+    if (pendingLab.salvage) {
+      state.salvageResult = pendingLab.salvage;
+    }
+    const targetItem = pendingLab.item || pendingLab.salvage?.matched_item || null;
+    const targetCondition = pendingLab.condition || pendingLab.salvage?.condition || null;
+    if (targetItem) {
+      const catalogMatch =
+        cachedCatalog.items.find((i) => i.id === targetItem.id) ||
+        cachedCatalog.items.find(
+          (i) => String(i.name || "").toLowerCase() === String(targetItem.name || "").toLowerCase()
+        ) ||
+        targetItem;
+      selectArtifactForLab(catalogMatch, targetCondition, pendingLab.cloaked !== false);
+    } else if (targetCondition) {
+      state.condition = targetCondition;
+    }
+  }
+
   const tabs = [
     { id: "lab", label: "Interactive Examination Lab" },
     { id: "catalog", label: `Artifact Catalog (${cachedCatalog.items.length})` },

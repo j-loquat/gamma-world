@@ -305,6 +305,37 @@ function consumePendingCombat() {
   return next;
 }
 
+/* Pending Artifact Lab Launch Handoff (e.g. post-combat salvage) */
+let pendingArtifactLabLaunch = null;
+
+function launchArtifactLab({
+  item = null,
+  salvage = null,
+  condition = null,
+  cloaked = true,
+  examinerCharId = null,
+} = {}) {
+  pendingArtifactLabLaunch = {
+    item: item ? { ...item } : null,
+    salvage: salvage ? structuredClone(salvage) : null,
+    condition: condition ? { ...condition } : null,
+    cloaked: Boolean(cloaked),
+    examinerCharId: examinerCharId ? String(examinerCharId) : null,
+  };
+  closeDialog();
+  if (parseRouteFromHash() === "artifact-lab") {
+    renderRoute();
+  } else {
+    window.location.hash = "#artifact-lab";
+  }
+}
+
+function consumePendingArtifactLab() {
+  const next = pendingArtifactLabLaunch;
+  pendingArtifactLabLaunch = null;
+  return next;
+}
+
 const appContext = {
   el,
   clearEl,
@@ -320,6 +351,8 @@ const appContext = {
   onActiveCharacterChange,
   launchCombat,
   consumePendingCombat,
+  launchArtifactLab,
+  consumePendingArtifactLab,
 };
 
 const MODULE_HERO_ART = {

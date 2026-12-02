@@ -20,7 +20,48 @@
     ],
     "description": "Androids look like Pure Strain Humans. All have the basic attributes: mental strength, intelligence, dexterity, charisma, constitution, and physical strength...all to be determined by the referee randomly except for the following: The thinker has an 18 mental strength and intelligence. Androids consider humans to be a threat to their existence, travel heavily armed, and will always fight to the death.",
     "slug": "android-thinker",
-    "image": "/assets/images/creatures/android-thinker.png"
+    "image": "/assets/images/creatures/android-thinker.png",
+    "combat_profile": {
+      "armor_class": 6,
+      "hit_dice": 10,
+      "mental_strength": 18,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Laser Pistol",
+          "count": 1,
+          "damage_dice": "5d6",
+          "attack_type": "ranged",
+          "flavor_kind": "laser",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Heavily armed with Ancient weaponry; fights relentlessly to the death."
+        },
+        {
+          "name": "Slug Thrower",
+          "count": 1,
+          "damage_dice": "2d6",
+          "attack_type": "ranged",
+          "flavor_kind": "weapon",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Backup Ancient firearm; Thinkers possess 18 Intelligence and 18 Mental Strength."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "High Mental Strength (MS 18)"
+      ],
+      "special_tactics": "Commands android forces with 18 Intelligence and 18 Mental Strength, fighting to the death with Ancient ranged weaponry."
+    }
   },
   {
     "name": "Android - Worker",
@@ -43,7 +84,48 @@
     ],
     "description": "Androids look like Pure Strain Humans. All have the basic attributes: mental strength, intelligence, dexterity, charisma, constitution, and physical strength...all to be determined by the referee randomly except for the following: the worker has an 18 physical strength and constitution. Androids consider humans to be a threat to their existence, travel heavily armed, and will always fight to the death.",
     "slug": "android-worker",
-    "image": "/assets/images/creatures/android-worker.png"
+    "image": "/assets/images/creatures/android-worker.png",
+    "combat_profile": {
+      "armor_class": 5,
+      "hit_dice": 8,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Heavy Power Tool",
+          "count": 1,
+          "damage_dice": "1d6+3",
+          "attack_type": "melee",
+          "flavor_kind": "weapon",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Backed by 18 Physical Strength (+3 melee damage); fights to the death."
+        },
+        {
+          "name": "Laser Pistol",
+          "count": 1,
+          "damage_dice": "5d6",
+          "attack_type": "ranged",
+          "flavor_kind": "laser",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Androids travel heavily armed with Ancient weapons."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "High Constitution (CN 18)"
+      ],
+      "special_tactics": "Uses 18 Physical Strength and 18 Constitution to endure heavy fire, fighting humans to the death with heavy tools or Ancient sidearms."
+    }
   },
   {
     "name": "Android - Warrior",
@@ -62,7 +144,62 @@
     ],
     "description": "Androids look like Pure Strain Humans. All have the basic attributes: mental strength, intelligence, dexterity, charisma, constitution, and physical strength...all to be determined by the referee randomly except for the following: the warrior has an 18 in all categories save mental strength. Androids consider humans to be a threat to their existence, travel heavily armed, and will always fight to the death.",
     "slug": "android-warrior",
-    "image": "/assets/images/creatures/android-warrior.png"
+    "image": "/assets/images/creatures/android-warrior.png",
+    "combat_profile": {
+      "armor_class": 4,
+      "hit_dice": 15,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Laser Rifle",
+          "count": 1,
+          "damage_dice": "6d6",
+          "attack_type": "ranged",
+          "flavor_kind": "laser",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Heavily armed Ancient combat rifle wielded with 18 Dexterity."
+        },
+        {
+          "name": "Mark V Blaster",
+          "count": 1,
+          "damage_dice": "7d6",
+          "attack_type": "ranged",
+          "flavor_kind": "energy",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "High-powered Ancient blaster capable of burning 10 cm holes."
+        },
+        {
+          "name": "Vibro Dagger",
+          "count": 1,
+          "damage_dice": "10",
+          "attack_type": "melee",
+          "flavor_kind": "weapon",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Close-quarters Ancient energy blade (10 HP fixed damage) backed by 18 Physical Strength."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "High Constitution (CN 18)"
+      ],
+      "special_tactics": "Relentless synthetic shock trooper with 18 in all attributes except Mental Strength, engaging with heavy Ancient weaponry to the death."
+    }
   },
   {
     "name": "Ark",
@@ -105,7 +242,48 @@
     ],
     "description": "The intelligent dog man stands just short of 3 meters tall and always walks on its well-developed hind legs. It has a mental strength and radiation resistance of 10. All arks have the following mutations: telekinesis, weather manipulation, and life leech. Arks fear large winged creatures and carry wicker shields and large clubs as weapons. They consider human hands to be a great delicacy.",
     "slug": "ark",
-    "image": "/assets/images/creatures/ark.png"
+    "image": "/assets/images/creatures/ark.png",
+    "combat_profile": {
+      "armor_class": 4,
+      "hit_dice": 8,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Large Club",
+          "count": 1,
+          "damage_dice": "1d6",
+          "attack_type": "melee",
+          "flavor_kind": "weapon",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Fights with wicker shields and large clubs."
+        },
+        {
+          "name": "Life Leech",
+          "count": 1,
+          "damage_dice": "6",
+          "attack_type": "mental",
+          "flavor_kind": "psychic",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": 10,
+          "special_note": "Drains 6 HP from intelligent/semi-intelligent foes within 16m and adds temporary HP to the Ark."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Radiation resistance 10"
+      ],
+      "special_tactics": "Charges with wicker shield and large club or drains foes with Life Leech, but fears large winged creatures."
+    }
   },
   {
     "name": "Arn",
@@ -128,7 +306,32 @@
     ],
     "description": "This 1.3 meter long mutated insect is often domesticated by small humanoids and used as a riding mount or beast of burden. Arns cannot fly with more than 2 kilograms on their backs and must be caught and trained while young to be of any use. The arn has large mandibles which can bite, doing 2 dice of damage.",
     "slug": "arn",
-    "image": "/assets/images/creatures/arn.png"
+    "image": "/assets/images/creatures/arn.png",
+    "combat_profile": {
+      "armor_class": 9,
+      "hit_dice": 8,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Mandible Bite",
+          "count": 1,
+          "damage_dice": "2d6",
+          "attack_type": "melee",
+          "flavor_kind": "bite",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Large insect mandibles; cannot fly with more than 2 kg on its back."
+        }
+      ],
+      "immunities": [],
+      "resistances": [],
+      "special_tactics": "Strikes defensively with its 2d6 mandibles or takes flight when unburdened."
+    }
   },
   {
     "name": "Badder",
@@ -187,7 +390,48 @@
     ],
     "description": "This highly intelligent mutated badgeroid species inhabits cool temperate zones. They are approximately 1.5 meters tall. The badders are organized into a society approximately equal to that of the medieval period in human history. They are basically of evil disposition and will destroy other intelligent life forms if given the chance. Badders live in earth burrow complexes, although they will sometimes be found inhabiting a ruined town of the Ancients. They have manipulative forepaws and walk erect. Badders are exceptionally quick of movement in combat (18 dexterity), and they commonly employ simple armor, shields, and all sorts of weapons (each is only 10% likely to have an Artifact weapon). They can also deliver a vicious bite for 1 die (d6) of damage. Badders communicate in their own form of snarling/growling language but can approximate some limited trade speech. They are hard of hearing, but have a keen sense of smell. Badders have a mental strength of 16 and possess empathy. If a burrow is discovered, there will be females equal in number to the males, and young equal to 50% of the females. The burrow will be ruled by a very large male and 1-4 'nobles'.",
     "slug": "badder",
-    "image": "/assets/images/creatures/badder.png"
+    "image": "/assets/images/creatures/badder.png",
+    "combat_profile": {
+      "armor_class": 4,
+      "hit_dice": 6,
+      "mental_strength": 16,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Wasteland Weapon",
+          "count": 1,
+          "damage_dice": "1d8",
+          "attack_type": "melee",
+          "flavor_kind": "weapon",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Fights with 18 Dexterity using simple armor, shields, and weapons (10% chance of an Artifact weapon)."
+        },
+        {
+          "name": "Vicious Bite",
+          "count": 1,
+          "damage_dice": "1d6",
+          "attack_type": "melee",
+          "flavor_kind": "bite",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Close-quarters badgeroid bite attack."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "High Mental Strength (MS 16)"
+      ],
+      "special_tactics": "Aggressive medieval-tech pack raiders with 18 Dexterity who overwhelm foes with shields, weapons, and vicious bites."
+    }
   },
   {
     "name": "Barl Nep",
@@ -210,7 +454,36 @@
     ],
     "description": "The barl nep is a totally black fish that can attain a length of up to 1 meter. If attacked, it will secrete a radioactive oil (intensity 18) that covers an area 10 meters in diameter. This radioactive oil will last up to 10 minutes in calm lake or pond water. If caught and killed, enough oil to make a 10 minute radioactive oil slick (intensity 12) may be extracted from its body.",
     "slug": "barl-nep",
-    "image": "/assets/images/creatures/barl-nep.png"
+    "image": "/assets/images/creatures/barl-nep.png",
+    "combat_profile": {
+      "armor_class": 3,
+      "hit_dice": 20,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Radioactive Oil Slick",
+          "count": 1,
+          "damage_dice": "0",
+          "attack_type": "special",
+          "flavor_kind": "radiation",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": 18,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Secreted when attacked; blankets a 10m diameter area in intensity 18 radioactive oil for up to 10 minutes."
+        }
+      ],
+      "immunities": [
+        "radiation"
+      ],
+      "resistances": [
+        "Radiation immunity"
+      ],
+      "special_tactics": "Defensive black fish that secretes a 10-meter intensity 18 radioactive oil slick whenever attacked."
+    }
   },
   {
     "name": "Ber Lep",
@@ -233,7 +506,32 @@
     ],
     "description": "The ber lep is a large (two meters across) free-floating aquatic plant which grows (akin to the lily pad) as an enormous sheet on the surface of the water. A sweet smelling acid exuded by the plant serves to attract, kill, and then dissolve small animals and insects which land on it. The ber lep is thick enough to support the weight of a human and the acid is relatively slow acting. If injured, however, the plant will teleport itself to a point 5-30 meters distant.",
     "slug": "ber-lep",
-    "image": "/assets/images/creatures/ber-lep.png"
+    "image": "/assets/images/creatures/ber-lep.png",
+    "combat_profile": {
+      "armor_class": 6,
+      "hit_dice": 15,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Sweet-Smelling Acid",
+          "count": 1,
+          "damage_dice": "1d6",
+          "attack_type": "special",
+          "flavor_kind": "acid",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Slow-acting digestive acid across its 2m floating pad; teleports 5-30m away if injured."
+        }
+      ],
+      "immunities": [],
+      "resistances": [],
+      "special_tactics": "Lures victims onto its 2-meter floating leaf pad with sweet-smelling digestive acid, then teleports 5-30 meters away if injured."
+    }
   },
   {
     "name": "Blaash",
@@ -260,7 +558,36 @@
     ],
     "description": "This mutated moth-creature is often over 1 meter long with a wingspread of 2 meters. The blaash is fearless and quite carnivorous. It glows brightly when it attacks, because of the intensity 18 radiation it emits from its abdomen. This radiation is harmful within a 5 meter radius, but will not damage the blaash or others of its kind. Once the blaash has killed its prey, it stops and eats voraciously.",
     "slug": "blaash",
-    "image": "/assets/images/creatures/blaash.png"
+    "image": "/assets/images/creatures/blaash.png",
+    "combat_profile": {
+      "armor_class": 8,
+      "hit_dice": 15,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Abdominal Radiation Burst",
+          "count": 1,
+          "damage_dice": "1d6",
+          "attack_type": "special",
+          "flavor_kind": "radiation",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": 18,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Glows brightly and emits intensity 18 radiation in a 5m radius while attacking; does not harm blaashes."
+        }
+      ],
+      "immunities": [
+        "radiation"
+      ],
+      "resistances": [
+        "Radiation immunity"
+      ],
+      "special_tactics": "Fearless carnivorous moth that swoops within 5 meters, bathing prey in intensity 18 abdominal radiation before devouring it."
+    }
   },
   {
     "name": "Blight",
@@ -295,7 +622,54 @@
     ],
     "description": "This 3 meter long carnivorous winged worm can have a wing span of up to 10 meters. It may become invisible at will, and when it swoops down from the sky onto its prey, its first attack upon becoming visible will be a flash of light that will blind for 1-4 melee turns any creature who looked at it. Although it can bite, doing 3d6 of damage, its preferred mode of attack is constriction. When it is coiled around a victim it does 5d6 of damage per melee turn. The blight is completely resistant to radiation, heat, and sonic attacks.",
     "slug": "blight",
-    "image": "/assets/images/creatures/blight.png"
+    "image": "/assets/images/creatures/blight.png",
+    "combat_profile": {
+      "armor_class": 9,
+      "hit_dice": 12,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Constriction",
+          "count": 1,
+          "damage_dice": "5d6",
+          "attack_type": "melee",
+          "flavor_kind": "tentacle",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Preferred attack; coils around prey for 5d6 crushing damage each melee turn."
+        },
+        {
+          "name": "Bite",
+          "count": 1,
+          "damage_dice": "3d6",
+          "attack_type": "melee",
+          "flavor_kind": "bite",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Secondary jaw strike; opens ambushes from invisibility with a 1-4 turn blinding flash."
+        }
+      ],
+      "immunities": [
+        "radiation",
+        "heat",
+        "sonic"
+      ],
+      "resistances": [
+        "Radiation immunity",
+        "Heat immunity",
+        "Sonic immunity"
+      ],
+      "special_tactics": "Swoops invisibly from the sky, opens with a 1-4 turn blinding flash, and prefers to coil and constrict prey for 5d6 per round."
+    }
   },
   {
     "name": "Brutorz",
@@ -338,7 +712,48 @@
     ],
     "description": "Standing well over 2 meters high at the shoulder, a Brutorz is powerfully muscled and very broad. These neo-Percherons (mutated horses) are quite intelligent (with a mental strength of 12) and are particularly partial to PSH individuals. In addition to their great size, strength, and intelligence, the Brutorz species is remarkably agile for their bulk (1000 kilograms), and all have precognition. In combat, these creatures can deliver stunning kicks - 2 dice of damage (2d6) per forehoof - or a vicious bite for 3 dice (3d6) of damage. Well fed and treated with respect, the Brutorz is quite willing to serve as a mount for humans and humanoids.",
     "slug": "brutorz",
-    "image": "/assets/images/creatures/brutorz.png"
+    "image": "/assets/images/creatures/brutorz.png",
+    "combat_profile": {
+      "armor_class": 7,
+      "hit_dice": 14,
+      "mental_strength": 12,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Forehoof Kicks",
+          "count": 2,
+          "damage_dice": "2d6",
+          "attack_type": "melee",
+          "flavor_kind": "slam",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Delivers stunning kicks for 2d6 damage per forehoof."
+        },
+        {
+          "name": "Vicious Bite",
+          "count": 1,
+          "damage_dice": "3d6",
+          "attack_type": "melee",
+          "flavor_kind": "bite",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Powerful neo-Percheron bite guided by Precognition."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Precognition"
+      ],
+      "special_tactics": "Agile, precognitive war-horse that either rears to deliver two 2d6 forehoof kicks or lunges with a 3d6 bite."
+    }
   },
   {
     "name": "Cal Then",
@@ -369,7 +784,39 @@
     ],
     "description": "This intelligent (mental strength 18) flying insect can attain a length of 2.5 meters. It has huge mandibles that can do 10 dice of damage and, given time, crush even duralloy. It is attracted to bones, which are its favorite food. It carelessly rips the flesh off living creatures merely to devour their bones. The cal then is completely resistant to all heat and cold attacks.",
     "slug": "cal-then",
-    "image": "/assets/images/creatures/cal-then.png"
+    "image": "/assets/images/creatures/cal-then.png",
+    "combat_profile": {
+      "armor_class": 9,
+      "hit_dice": 6,
+      "mental_strength": 18,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Crushing Mandibles",
+          "count": 1,
+          "damage_dice": "10d6",
+          "attack_type": "melee",
+          "flavor_kind": "bite",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Enormous bone-crushing mandibles capable of shearing even duralloy."
+        }
+      ],
+      "immunities": [
+        "heat",
+        "cold"
+      ],
+      "resistances": [
+        "Heat immunity",
+        "Cold immunity",
+        "High Mental Strength (MS 18)"
+      ],
+      "special_tactics": "Flies straight at living creatures to tear away flesh and devour their bones with devastating 10d6 mandibles."
+    }
   },
   {
     "name": "Centisteed",
@@ -400,7 +847,37 @@
     ],
     "description": "This long-bodied mammal was once a horse, but the mutations it has undergone have given it an almost insect-like appearance. A centisteed can trot at full speed on its 16 legs carrying two human-sized riders. Although not intelligent by human standards, the centisteed is totally immune to all forms of mental attack and possesses force field generation. While they make desirable mounts, these beasts also require enormous quantities of fodder because of their increased metabolism. In a combat situation, the centisteed is almost more trouble than it is worth, as one of its riders must devote all of his efforts towards keeping the centisteed under control.",
     "slug": "centisteed",
-    "image": "/assets/images/creatures/centisteed.png"
+    "image": "/assets/images/creatures/centisteed.png",
+    "combat_profile": {
+      "armor_class": 9,
+      "hit_dice": 7,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Trampling Hooves",
+          "count": 1,
+          "damage_dice": "1d6",
+          "attack_type": "melee",
+          "flavor_kind": "slam",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Sixteen-legged panicked charge; possesses Force Field Generation (5d6 HP barrier, 1/day)."
+        }
+      ],
+      "immunities": [
+        "mental"
+      ],
+      "resistances": [
+        "Mental attack immunity",
+        "Force Field Generation"
+      ],
+      "special_tactics": "Skittish mount totally immune to mental attacks that raises a personal Force Field and bolts or tramples when cornered."
+    }
   },
   {
     "name": "Cren Tosh",
@@ -431,7 +908,48 @@
     ],
     "description": "This lizard/fish prefers to live as a 2 meter long fish. It can, however, transform itself into any type of lizard, complete with any mutations (see Sleeth), for up to 24 hours. In fish form, the cren tosh burrows long wide tunnels into the banks of rivers and lakes, where it makes its nest. It eats only plants, but loves to collect and line its nest with shiny objects.",
     "slug": "cren-tosh",
-    "image": "/assets/images/creatures/cren-tosh.png"
+    "image": "/assets/images/creatures/cren-tosh.png",
+    "combat_profile": {
+      "armor_class": 3,
+      "hit_dice": 16,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Defensive Tail Slam",
+          "count": 1,
+          "damage_dice": "2d6",
+          "attack_type": "melee",
+          "flavor_kind": "slam",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Peaceful plant-eater that fights defensively if its shiny-object nest is threatened."
+        },
+        {
+          "name": "Shapechanged Lizard Bite",
+          "count": 1,
+          "damage_dice": "2d6",
+          "attack_type": "melee",
+          "flavor_kind": "bite",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Can shapechange into any lizard, including a Sleeth with its mutations, for up to 24 hours."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Armored scales (AC 3)"
+      ],
+      "special_tactics": "Normally a peaceful herbivore that defends its riverbank nest or shapechanges into a powerful lizard such as a Sleeth when threatened."
+    }
   },
   {
     "name": "Crep Plant",
@@ -470,7 +988,62 @@
     ],
     "description": "There are two varieties of the crep plant. The water crep is pink, and lives completely submerged, in the bottoms of lakes and rivers. The land crep is red, and may be found in any area with a reasonable amount of rainfall. All crep plants, though unintelligent, have the following mental mutations, which are used when attacked: death field generation, molecular disruption, and life leech (which is how it feeds). Additionally, they have the following vegetable mutations: mobility, 1-4 manipulative vines, and parasitic attachment. The plant reproduces with large leaf-like structures that it uses to make parasitic attachments. After attaching, the structures drain victims' blood (at a rate of 10 hit points per melee round). Once the victim is dead, these structures drop off the crep, and burrow into the ground to start a new plant.",
     "slug": "crep-plant",
-    "image": "/assets/images/creatures/crep-plant.png"
+    "image": "/assets/images/creatures/crep-plant.png",
+    "combat_profile": {
+      "armor_class": 3,
+      "hit_dice": 15,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Parasitic Leaf Attachment",
+          "count": 1,
+          "damage_dice": "10",
+          "attack_type": "melee",
+          "flavor_kind": "tentacle",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Uses 1-4 manipulation vines to attach leaf structures draining 10 HP of blood per melee round."
+        },
+        {
+          "name": "Life Leech",
+          "count": 1,
+          "damage_dice": "6",
+          "attack_type": "mental",
+          "flavor_kind": "psychic",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": 10,
+          "special_note": "Mental feeding attack draining 6 HP from nearby intelligent or semi-intelligent targets."
+        },
+        {
+          "name": "Death Field Generation",
+          "count": 1,
+          "damage_dice": "5d6",
+          "attack_type": "mental",
+          "flavor_kind": "psychic",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": 10,
+          "special_note": "1E Death Field drains beings within 20m to 1 HP (incapacitating plant 1d20 turns); also possesses Molecular Disruption."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Tough plant rind (AC 3)"
+      ],
+      "special_tactics": "Entangles prey with manipulation vines to attach 10 HP/round blood-draining leaves while triggering Life Leech, Death Field, or Molecular Disruption when attacked."
+    }
   },
   {
     "name": "Ert",
@@ -489,7 +1062,32 @@
     ],
     "description": "This innocuous looking fish, which can be up to 1 meter long, lives in swift flowing mountain streams. It has an awesome defense mechanism. Any creature it manages to bite has a chance of being turned to granite-like rock. (Treat as a poison attack of Intensity 12. A 'D' result turns the victim to stone.)",
     "slug": "ert",
-    "image": "/assets/images/creatures/ert.png"
+    "image": "/assets/images/creatures/ert.png",
+    "combat_profile": {
+      "armor_class": 9,
+      "hit_dice": 3,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Petrifying Bite",
+          "count": 1,
+          "damage_dice": "1d4",
+          "attack_type": "melee",
+          "flavor_kind": "bite",
+          "poison_intensity": 12,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Intensity 12 petrifying poison; a 'D' result on the Poison Matrix turns the victim into granite-like rock."
+        }
+      ],
+      "immunities": [],
+      "resistances": [],
+      "special_tactics": "Innocuous stream fish that bites defensively, injecting an intensity 12 toxin that turns victims to stone on a lethal roll."
+    }
   },
   {
     "name": "Ert Telden",
@@ -512,7 +1110,46 @@
     ],
     "description": "The ert telden is a fish just over 1 meter long, which lives in backwaters, marshes and swamps. It has a unique self-destructive defense mechanism. When removed from water, it starts to burn with such intense heat that all creatures within 30 meters of the fish sustain 5 dice (d6) of heat damage on the first melee turn. On the second melee turn out of water, the ert telden explodes in flames, doing 10 dice of damage to all beings in range. It is sometimes captured and used as a weapon by certain tribes, who keep the ert telden in holding pools inside their walled village, and fling them over the walls with catapults at would-be attackers.",
     "slug": "ert-telden",
-    "image": "/assets/images/creatures/ert-telden.png"
+    "image": "/assets/images/creatures/ert-telden.png",
+    "combat_profile": {
+      "armor_class": 6,
+      "hit_dice": 12,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Immolation Heat Wave",
+          "count": 1,
+          "damage_dice": "5d6",
+          "attack_type": "special",
+          "flavor_kind": "energy",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Turn 1 out of water: burns intensely, dealing 5d6 heat damage to all creatures within 30m."
+        },
+        {
+          "name": "Fiery Explosion",
+          "count": 1,
+          "damage_dice": "10d6",
+          "attack_type": "special",
+          "flavor_kind": "energy",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Turn 2 out of water: self-destructs in flames for 10d6 damage to all beings within 30m."
+        }
+      ],
+      "immunities": [],
+      "resistances": [],
+      "special_tactics": "Marsh fish that ignites out of water for 5d6 heat damage within 30 meters on turn 1 before exploding for 10d6 on turn 2."
+    }
   },
   {
     "name": "Fen",
@@ -563,7 +1200,54 @@
     ],
     "description": "The fen is an intelligent, man-sized fish, which walks about on 2 stubby fins when on land. It has both lungs and gills and may remain out of water for up to 24 hours. Its translucent skin makes the fen invisible when under water. Fens collect and use all manner of weapons and may also use their tail as a club which does 6 dice (d6) of damage if it hits. They are completely resistant to radiation, have a poison resistance of 18, reflect heat and light (laser) attacks for 5 melee rounds before taking damage, and can shapechange into a large bird and fly away if the going gets rough.",
     "slug": "fen",
-    "image": "/assets/images/creatures/fen.png"
+    "image": "/assets/images/creatures/fen.png",
+    "combat_profile": {
+      "armor_class": 7,
+      "hit_dice": 10,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Tail Club",
+          "count": 1,
+          "damage_dice": "6d6",
+          "attack_type": "melee",
+          "flavor_kind": "slam",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Sweeps its heavy tail as a club for 6d6 damage."
+        },
+        {
+          "name": "Scavenged Weapon",
+          "count": 1,
+          "damage_dice": "1d8",
+          "attack_type": "melee",
+          "flavor_kind": "weapon",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Collects and wields all manner of weapons; translucent skin renders it invisible underwater."
+        }
+      ],
+      "immunities": [
+        "radiation",
+        "heat",
+        "laser"
+      ],
+      "resistances": [
+        "Radiation immunity",
+        "Poison resistance 18",
+        "Reflects heat and laser attacks (5 rounds)"
+      ],
+      "special_tactics": "Invisible underwater and heavily protected against radiation, heat, and lasers; fights with weapons or a 6d6 tail club and shapechanges into a bird to escape."
+    }
   },
   {
     "name": "Fleshin",
@@ -590,7 +1274,32 @@
     ],
     "description": "The fleshin is a 2 meter long fish that inhabits large lakes. It swims at high speed along the surface until it launches itself into the air, where its broad pectoral fins enable it to glide on wind currents for hours on end. It feeds on water birds and other small animals, but has been known to attack humans when hunting is bad. Its dorsal fin is covered with intensity 15 poison spines. If seriously threatened, it will shapechange and fight as a sleeth (with all that creature's powers).",
     "slug": "fleshin",
-    "image": "/assets/images/creatures/fleshin.png"
+    "image": "/assets/images/creatures/fleshin.png",
+    "combat_profile": {
+      "armor_class": 8,
+      "hit_dice": 8,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Poison Dorsal Spines",
+          "count": 1,
+          "damage_dice": "1d6",
+          "attack_type": "melee",
+          "flavor_kind": "sting",
+          "poison_intensity": 15,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Dorsal fin bears intensity 15 poison spines; shapechanges into a Sleeth if seriously threatened."
+        }
+      ],
+      "immunities": [],
+      "resistances": [],
+      "special_tactics": "Launches from lakes to glide and slash prey with intensity 15 poison dorsal spines, shapechanging into a Sleeth when seriously threatened."
+    }
   },
   {
     "name": "Grens",
@@ -625,7 +1334,48 @@
     ],
     "description": "Grens appear to be completely normal Pure Strain Humans... except for their deep green skin! They are intelligent and live secluded lives in harmony with nature. They inhabit only deep forests, where they cannot be seen or sensed by any creature until they reveal themselves. They will not use ancient technology and stubbornly refuse to learn any of the knowledge of the Ancients. Most tribes shun outsiders, although in some instances (30%), grens may cooperate with Pure Strain Humans if approached in a non-hostile manner.",
     "slug": "grens",
-    "image": "/assets/images/creatures/grens.png"
+    "image": "/assets/images/creatures/grens.png",
+    "combat_profile": {
+      "armor_class": 4,
+      "hit_dice": 20,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Forest Spear",
+          "count": 1,
+          "damage_dice": "1d6",
+          "attack_type": "melee",
+          "flavor_kind": "weapon",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Refuses all Ancient technology; fights strictly with primitive woodland weapons."
+        },
+        {
+          "name": "Woodland Bow",
+          "count": 1,
+          "damage_dice": "1d6",
+          "attack_type": "ranged",
+          "flavor_kind": "weapon",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Ambushes intruders from total forest concealment."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Total woodland stealth"
+      ],
+      "special_tactics": "Remains completely undetectable in deep forests until revealing itself, defending territory with primitive weapons and refusing all Ancient technology."
+    }
   },
   {
     "name": "Herkel",
@@ -652,7 +1402,32 @@
     ],
     "description": "These relatively small (.5 meters long) fish are every bit as vicious as the piranha, with a bite that inflicts 6 dice of damage per melee turn. Their scales are covered with a thin film of intensity 18 contact poison. The appetite of a herkel knows no bounds, and they will eat anything they can get into their jaws.",
     "slug": "herkel",
-    "image": "/assets/images/creatures/herkel.png"
+    "image": "/assets/images/creatures/herkel.png",
+    "combat_profile": {
+      "armor_class": 9,
+      "hit_dice": 4,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Piranha Bite",
+          "count": 1,
+          "damage_dice": "6d6",
+          "attack_type": "melee",
+          "flavor_kind": "bite",
+          "poison_intensity": 18,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Voracious 6d6 bite; scales are also coated in a film of intensity 18 contact poison."
+        }
+      ],
+      "immunities": [],
+      "resistances": [],
+      "special_tactics": "Swarms anything in the water in a feeding frenzy, inflicting 6d6 bites while coating victims in intensity 18 contact poison from its scales."
+    }
   },
   {
     "name": "Herp",
@@ -679,7 +1454,37 @@
     ],
     "description": "This is a 3.5 meter long, carnivorous mutated beetle, protected by a thick wing case (the herp is flightless) which reflects sonic attacks. To kill its prey, it squirts a stream of powerful acid up to 30 meters. This does 15 dice (15d6) of damage if it hits and will eat through 1/2 cm of duralloy in three melee turns. The herp is a diligent and skillful hunter, able to track its prey (small animals) in all kinds of weather.",
     "slug": "herp",
-    "image": "/assets/images/creatures/herp.png"
+    "image": "/assets/images/creatures/herp.png",
+    "combat_profile": {
+      "armor_class": 3,
+      "hit_dice": 20,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Acid Stream",
+          "count": 1,
+          "damage_dice": "15d6",
+          "attack_type": "ranged",
+          "flavor_kind": "acid",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Squirts corrosive acid up to 30m; eats through 0.5 cm of duralloy in 3 melee turns."
+        }
+      ],
+      "immunities": [
+        "sonic"
+      ],
+      "resistances": [
+        "Sonic reflection",
+        "Armored wing case (AC 3)"
+      ],
+      "special_tactics": "Tracks prey relentlessly in any weather and blasts targets up to 30 meters away with a 15d6 corrosive acid stream."
+    }
   },
   {
     "name": "Hisser",
@@ -730,7 +1535,66 @@
     ],
     "description": "This 3-meter long half-man-half-snake inhabits the more arid regions of GAMMA WORLD, often settling near an oasis or well. All hissers are telepathic, with a mental strength of 12 and mass mind, sonic attack ability, and one other (random) mental mutation. Their scaly skin is completely resistant to laser and sonic attacks. Their society is matriarchal, one female leading a group of 70 or so males and young. She, like a queen bee, lays all the eggs for each settlement, and all of them hatch as males. When a community grows to about 70 individuals, the matriarch will hatch another female. In a few years, the colony will divide and the new matriarch will lead an assortment of male hissers off to find a new place to live. Although intelligent, hissers do not have any written or spoken language, as all information is exchanged telepathically. They utilize selected items of Ancient technology which they uncover in search expeditions among the ruins of the Ancients.",
     "slug": "hisser",
-    "image": "/assets/images/creatures/hisser.png"
+    "image": "/assets/images/creatures/hisser.png",
+    "combat_profile": {
+      "armor_class": 3,
+      "hit_dice": 18,
+      "mental_strength": 12,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Sonic Attack",
+          "count": 1,
+          "damage_dice": "3d6",
+          "attack_type": "special",
+          "flavor_kind": "energy",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Emits a 10m radius 3d6 sonic shriek (every 4 turns; amplified by Mass Mind)."
+        },
+        {
+          "name": "Ancient Weapon",
+          "count": 1,
+          "damage_dice": "5d6",
+          "attack_type": "ranged",
+          "flavor_kind": "laser",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Wields scavenged Ancient weapons uncovered in ruin expeditions."
+        },
+        {
+          "name": "Serpentine Strike",
+          "count": 1,
+          "damage_dice": "1d8",
+          "attack_type": "melee",
+          "flavor_kind": "weapon",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Close-quarters strike backed by telepathy and one random mental mutation."
+        }
+      ],
+      "immunities": [
+        "laser",
+        "sonic"
+      ],
+      "resistances": [
+        "Laser immunity",
+        "Sonic immunity"
+      ],
+      "special_tactics": "Coordinates silently via telepathy and Mass Mind, unleashing 3d6 sonic shrieks and Ancient weaponry while shrugging off laser and sonic fire."
+    }
   },
   {
     "name": "Hoop",
@@ -773,7 +1637,48 @@
     ],
     "description": "Hoops are actually 2.6 meters tall, mutated rabbitoid creatures that stand erect on their hind legs, and are able to leap over objects as high as 8 meters. They are intelligent (mental strength 3-18), telepathic, and have mass mind. A mutation peculiar to the hoops is their ability to transmute metal objects into rubber. The hoop must touch the metal object to be transmuted. All metal within 1 meter of that point turns into rubber (must all be in contact). Hoops have manipulative forepaws. They appreciate the power of Ancient weapons, and seek to obtain and use them. The referee must determine what effect the change to rubber will have on various metal objects, such as armor, pistols, robots, etc.",
     "slug": "hoop",
-    "image": "/assets/images/creatures/hoop.png"
+    "image": "/assets/images/creatures/hoop.png",
+    "combat_profile": {
+      "armor_class": 9,
+      "hit_dice": 15,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Ancient Weapon",
+          "count": 1,
+          "damage_dice": "5d6",
+          "attack_type": "ranged",
+          "flavor_kind": "laser",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Hoops prize and wield scavenged Ancient weapons."
+        },
+        {
+          "name": "Rubberizing Touch",
+          "count": 1,
+          "damage_dice": "1d6",
+          "attack_type": "melee",
+          "flavor_kind": "slam",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "On contact, transmutes up to 1m of contiguous metal (armor, firearms, robots) into rubber."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Telepathic Mass Mind"
+      ],
+      "special_tactics": "Leaps up to 8 meters to flank foes, firing scavenged Ancient weapons or rushing in to touch and transmute metal gear into rubber."
+    }
   },
   {
     "name": "Hopper",
@@ -812,7 +1717,34 @@
     ],
     "description": "Resembling giant, weird-looking hares, hoppers are commonly used as riding beasts, as each is able to carry 100kg burdens with little or no effort. Riding a hopper, however, is no easy task. They require a special saddle and harness, for, while their route gait is a not-too-jerky series of lippity-lops, their full run consists of great leaps, interspersed with rapid hops. Any rider who is not properly fastened to the saddle will surely be dismounted. Those riding a hopper for the first time are 75% likely to sustain 1-6 dice of damage (and be thrown from the hopper's back). These creatures are rather stupid (hoops regard them as we do chimpanzees), but their speed and chameleon powers enable them to survive. An unburdened hopper can easily make 12 meter leaps, and clear objects 8 meters high.",
     "slug": "hopper",
-    "image": "/assets/images/creatures/hopper.png"
+    "image": "/assets/images/creatures/hopper.png",
+    "combat_profile": {
+      "armor_class": 9,
+      "hit_dice": 3,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Hind-Leg Kick",
+          "count": 1,
+          "damage_dice": "1d6",
+          "attack_type": "melee",
+          "flavor_kind": "slam",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Defensive kick when cornered; normally flees with 12m leaps and Chameleon Powers."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Chameleon concealment"
+      ],
+      "special_tactics": "Timid giant hare that relies on chameleon camouflage and 12-meter leaps to evade predators, kicking only if cornered."
+    }
   },
   {
     "name": "Horl Choo",
@@ -843,7 +1775,46 @@
     ],
     "description": "This is a strange black plant which, when viewed from a distance, looks like a lumpy porcupine with extremely long quills. The 'quills' are actually 3 meter long spear-like stems which it flings at any being that approaches within 90 meters. There are from 6-30 (5d6) of these and they are tipped with intensity 9 poison in addition to doing 3 dice of damage if they hit. The spear-stems are attached to the plant by strong vines. These retrieve any spear that misses its target, and drag impaled prey back to the base of the plant where dissolving juices break the victim's body down into food. The horl choo has a limited form of mobility, which it only uses to move to better hunting grounds.",
     "slug": "horl-choo",
-    "image": "/assets/images/creatures/horl-choo.png"
+    "image": "/assets/images/creatures/horl-choo.png",
+    "combat_profile": {
+      "armor_class": 5,
+      "hit_dice": 18,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Poisoned Spear-Quill",
+          "count": 1,
+          "damage_dice": "3d6",
+          "attack_type": "ranged",
+          "flavor_kind": "sting",
+          "poison_intensity": 9,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Flings 3m vine-tethered quills up to 90m (6-30 total) and reels impaled prey back to its base."
+        },
+        {
+          "name": "Dissolving Juices",
+          "count": 1,
+          "damage_dice": "5d6",
+          "attack_type": "melee",
+          "flavor_kind": "acid",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Breaks down reeled-in prey at the plant's base with digestive acid."
+        }
+      ],
+      "immunities": [],
+      "resistances": [],
+      "special_tactics": "Launches vine-tethered 3d6 spear-quills tipped with intensity 9 poison up to 90 meters and reels impaled victims into its dissolving juices."
+    }
   },
   {
     "name": "Kai Lin",
@@ -890,7 +1861,64 @@
     ],
     "description": "This deceptively reptilian-looking creature is actually a 3 to 4 meter long plant. It runs along the ground on two strong stalks that end in thorny pads (resembling clawed feet), trailing its long root structures behind like a tail. It is covered with radiation resistant green bark which resembles scales. Although the kai lin is a scavenger, it is not above attracting and killing fresh food. Kai lin wander about in small groups in search of carrion, which they assimilate by entwining their tail/roots around the dead animal. It has a limited intelligence (mental strength 5) and the following mutations: electrical generation, attraction odor, and radiated eyes.",
     "slug": "kai-lin",
-    "image": "/assets/images/creatures/kai-lin.png"
+    "image": "/assets/images/creatures/kai-lin.png",
+    "combat_profile": {
+      "armor_class": 6,
+      "hit_dice": 12,
+      "mental_strength": 5,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Electrical Shock",
+          "count": 1,
+          "damage_dice": "4d6",
+          "attack_type": "melee",
+          "flavor_kind": "energy",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Plant Electrical Generation discharges up to 4d6 shock on contact (recharges 1d6 per round)."
+        },
+        {
+          "name": "Radiated Eyes",
+          "count": 1,
+          "damage_dice": "0",
+          "attack_type": "ranged",
+          "flavor_kind": "radiation",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": true,
+          "mental_attack_ms": null,
+          "special_note": "Emits a random-intensity (3d6) radiation blast up to 10m once every 4 melee turns."
+        },
+        {
+          "name": "Thorny Stalk Slash",
+          "count": 1,
+          "damage_dice": "1d6",
+          "attack_type": "melee",
+          "flavor_kind": "claw",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Strikes with clawed thorny foot pads and trailing root-tail."
+        }
+      ],
+      "immunities": [
+        "radiation"
+      ],
+      "resistances": [
+        "Radiation-resistant bark"
+      ],
+      "special_tactics": "Reptilian scavenger-plant that blasts prey within 10 meters using Radiated Eyes or shocks close foes with 4d6 Electrical Generation."
+    }
   },
   {
     "name": "Keeshin",
@@ -953,7 +1981,50 @@
     ],
     "description": "This small white mutated amphibian lives in bodies of water. It is highly intelligent (intelligence 18, mental strength 16), possessing the following mental mutations: telekinetic flight, telekinesis, telekinetic arm, force field generation, life leech, de-evolution, mental blast, cryokinesis, and reflection. It may utilize any 2 of these mutations per melee turn. The ruthless keeshin is a solitary creature, who spends most of its life gathering devices of the Ancients. It is very greedy and will readily kill to obtain what it wants. It stores its treasures in an underwater stone dwelling, which it builds telekinetically and keeps filled with a pocket of fresh air.",
     "slug": "keeshin",
-    "image": "/assets/images/creatures/keeshin.png"
+    "image": "/assets/images/creatures/keeshin.png",
+    "combat_profile": {
+      "armor_class": 3,
+      "hit_dice": 7,
+      "mental_strength": 16,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Mental Blast",
+          "count": 1,
+          "damage_dice": "3d6",
+          "attack_type": "mental",
+          "flavor_kind": "psychic",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": 16,
+          "special_note": "MS 16 psychic assault (15m range, every other round); Keeshin uses 2 mental mutations per turn."
+        },
+        {
+          "name": "Life Leech / Cryokinesis",
+          "count": 1,
+          "damage_dice": "6",
+          "attack_type": "mental",
+          "flavor_kind": "psychic",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": 16,
+          "special_note": "Drains 6 HP via Life Leech, freezes via Cryokinesis (1d6-10d6), or strips powers with De-evolution."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Force Field Generation",
+        "Reflection",
+        "High Mental Strength (MS 16)"
+      ],
+      "special_tactics": "Ruthless floating psychic that fires two MS 16 mental mutations each round, pairing Mental Blast with Life Leech, Cryokinesis, De-evolution, or Force Field."
+    }
   },
   {
     "name": "Kep",
@@ -992,7 +2063,34 @@
     ],
     "description": "The kep is a hideous carnivorous plant which prefers sandy soil, grows completely underground, and permits no other plants to grow above it. Just beneath the surface, it builds an elaborate net of squeeze roots (some 30 meters in diameter) with pressure sensitive filaments. When a creature walks over this area, the network of squeeze roots springs out of the ground to ensnare it. The squeeze roots do 5 dice (5d6) of constrictive damage each melee turn to all creatures unfortunate enough to get caught. If a kep takes damage equal to more than half of its total hit points, it will release its captives and retreat below ground. If its prey ceases to struggle, the roots secrete dissolving juices which break it down into food for the kep. After each meal, the plant produces one mobile seed. It tunnels to the surface and scurries away in search of a home.",
     "slug": "kep",
-    "image": "/assets/images/creatures/kep.png"
+    "image": "/assets/images/creatures/kep.png",
+    "combat_profile": {
+      "armor_class": 2,
+      "hit_dice": 20,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Squeeze Root Net",
+          "count": 1,
+          "damage_dice": "5d6",
+          "attack_type": "melee",
+          "flavor_kind": "tentacle",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "30m subterranean root net crushes trapped prey for 5d6 per round; retreats underground below half HP."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Subterranean cover (AC 2)"
+      ],
+      "special_tactics": "Ambushes travelers crossing bare sandy ground with a 30-meter net of 5d6 squeeze roots, releasing captives and retreating underground if reduced below half HP."
+    }
   },
   {
     "name": "Menarl",
@@ -1039,7 +2137,46 @@
     ],
     "description": "The menarl is an impressive 10 meter long intelligent water snake. It has 10 very usable arms equipped with human-shaped hands. It has heightened strength (17) and a mental strength of 12. Its favorite food is birds, and it goes into a mad frenzy when any are near. The menarl is relatively friendly towards humanoids and, if shown how, will use ancient devices and weapons.",
     "slug": "menarl",
-    "image": "/assets/images/creatures/menarl.png"
+    "image": "/assets/images/creatures/menarl.png",
+    "combat_profile": {
+      "armor_class": 6,
+      "hit_dice": 7,
+      "mental_strength": 12,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Multi-Armed Slam",
+          "count": 2,
+          "damage_dice": "2d6",
+          "attack_type": "melee",
+          "flavor_kind": "slam",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Strikes with ten human-handed arms backed by Heightened Strength (PS 17)."
+        },
+        {
+          "name": "Wielded Weapon",
+          "count": 1,
+          "damage_dice": "3d6",
+          "attack_type": "melee",
+          "flavor_kind": "weapon",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Normally friendly to humanoids; uses Ancient devices and weapons if shown how."
+        }
+      ],
+      "immunities": [],
+      "resistances": [],
+      "special_tactics": "Normally friendly ten-armed water snake that fights with powerful multi-armed strikes or borrowed weapons, entering a mad frenzy around birds."
+    }
   },
   {
     "name": "Narl Ep",
@@ -1070,7 +2207,48 @@
     ],
     "description": "This enormous white mutated tree grows over 50 meters tall. It lives in bodies of water, projecting its pale green leafy top and its 5-30 squeeze vines above the surface of the water. The squeeze vines are used in defense, and, during spring, are covered with seed pods, which it flings to the winds when ripe. When these pods are cracked open (usually a sharp blow will do), 2-12 (2d6) seeds fly out, along with a sonic blast that will do 3 dice (3d6) of damage to all beings within 10 meters.",
     "slug": "narl-ep",
-    "image": "/assets/images/creatures/narl-ep.png"
+    "image": "/assets/images/creatures/narl-ep.png",
+    "combat_profile": {
+      "armor_class": 3,
+      "hit_dice": 20,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Squeeze Vines",
+          "count": 2,
+          "damage_dice": "2d6",
+          "attack_type": "melee",
+          "flavor_kind": "tentacle",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Defends itself with 5-30 crushing squeeze vines (2d6 damage each per round)."
+        },
+        {
+          "name": "Sonic Seed Pod",
+          "count": 1,
+          "damage_dice": "3d6",
+          "attack_type": "ranged",
+          "flavor_kind": "spore",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Flings ripe seed pods that crack with a 10m radius 3d6 sonic blast."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Massive aquatic trunk (AC 3)"
+      ],
+      "special_tactics": "Peaceful 50-meter aquatic tree that defends itself with crushing 2d6 squeeze vines and explosive 3d6 sonic seed pods."
+    }
   },
   {
     "name": "Obb",
@@ -1117,7 +2295,54 @@
     ],
     "description": "The obb is an intelligent (mental strength 12) mutated fungus which resembles a 1 meter long bat. Nearly immobile on the ground, it is as swift and deadly as a hawk when in the air. It swoops down from the sky using its one large black eye to deliver a blast of intensity 16 radiation. It then strikes stunning blows with its two clawed appendages doing 3 dice (3d6) of damage with each. Once its prey is killed, the obb devours half of the body and plants its spores in what remains. In just one day 1-6 (d6) young obbs will emerge and fly off. The obb is completely resistant to radiation, and all laser, light, and heat attacks. It has been known to associate peacefully and even team up with other intelligent beings, but only the referee knows exactly when or why. The obb has an intelligence of its own, and its logic is totally unrelated to anything generally known to man.",
     "slug": "obb",
-    "image": "/assets/images/creatures/obb.png"
+    "image": "/assets/images/creatures/obb.png",
+    "combat_profile": {
+      "armor_class": 10,
+      "hit_dice": 12,
+      "mental_strength": 12,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Black Eye Radiation",
+          "count": 1,
+          "damage_dice": "0",
+          "attack_type": "ranged",
+          "flavor_kind": "radiation",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": 16,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Swoops down delivering an intensity 16 radiation blast from its single large black eye."
+        },
+        {
+          "name": "Clawed Appendages",
+          "count": 2,
+          "damage_dice": "3d6",
+          "attack_type": "melee",
+          "flavor_kind": "claw",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Strikes stunning blows with two clawed appendages doing 3d6 damage each."
+        }
+      ],
+      "immunities": [
+        "radiation",
+        "laser",
+        "heat"
+      ],
+      "resistances": [
+        "Radiation immunity",
+        "Laser and light immunity",
+        "Heat immunity"
+      ],
+      "special_tactics": "Swoops swiftly from the air to blast prey with intensity 16 eye radiation before battering them with two 3d6 clawed appendages."
+    }
   },
   {
     "name": "Orlen",
@@ -1160,7 +2385,48 @@
     ],
     "description": "These two-headed, 2.5 meter tall, humanoid mutants have four arms... each 2 under the control of a separate brain. They are all telepathic, with telekinesis, and will force available in both brains. Some 25% of them also have 2 random mutations (one on each side), which usually include poison claws (random intensity) on two hands, and a mental mutation, de-evolution, on the other side. Orlens will barter peacefully to obtain technological devices, and have made many of their own - specially adapted for use with four arms.",
     "slug": "orlen",
-    "image": "/assets/images/creatures/orlen.png"
+    "image": "/assets/images/creatures/orlen.png",
+    "combat_profile": {
+      "armor_class": 7,
+      "hit_dice": 15,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Four-Arm Tech Weapons",
+          "count": 2,
+          "damage_dice": "2d6",
+          "attack_type": "ranged",
+          "flavor_kind": "weapon",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Each brain directs two arms with custom-adapted tech weapons; Will Force can boost hit rolls."
+        },
+        {
+          "name": "Poison Claws",
+          "count": 2,
+          "damage_dice": "1d6",
+          "attack_type": "melee",
+          "flavor_kind": "claw",
+          "poison_intensity": null,
+          "poison_random": true,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "25% of Orlens have random-intensity poison claws on two hands and De-evolution in the other brain."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Dual brains (two mental saves)"
+      ],
+      "special_tactics": "Prefers peaceful tech barter, but in combat each brain independently directs two arms with adapted weapons, Will Force, or rare poison claws."
+    }
   },
   {
     "name": "Parn",
@@ -1191,7 +2457,48 @@
     ],
     "description": "The parn is a 3 meter long mutated beetle. Its back is covered with 4-24 (4d6) 1.3 meter long barbed spines, which it uses defensively. These it may shoot, 2 per melee round, up to a distance of 50 meters and each will do 2 dice (d6) of damage if it hits. Although not particularly intelligent, the parn is a ruthless carnivore, and it kills its prey with 4 sharp sword-like structures at the ends of its 3 meter long antennae. Each of these does 3 dice of damage (d6) if they hit, and the parn uses them so effectively that the armor class of any opponent(s) is adversely affected by 3 classes when in close combat with the parn. Each antenna has an armor class of 5 and will take 18 points of damage (this is in addition to the basic 10 hit dice of the creature) before it is severed. The parn never retreats and fights tenaciously to the death.",
     "slug": "parn",
-    "image": "/assets/images/creatures/parn.png"
+    "image": "/assets/images/creatures/parn.png",
+    "combat_profile": {
+      "armor_class": 6,
+      "hit_dice": 10,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Sword Antennae",
+          "count": 4,
+          "damage_dice": "3d6",
+          "attack_type": "melee",
+          "flavor_kind": "claw",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Four 3m sword-like antennae (AC 5, 18 HP each to sever); worsens opponent's AC by 3 in melee."
+        },
+        {
+          "name": "Barbed Spine Volley",
+          "count": 2,
+          "damage_dice": "2d6",
+          "attack_type": "ranged",
+          "flavor_kind": "sting",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Shoots 2 barbed spines per melee round up to 50m (4-24 total spines)."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Severable antennae (AC 5, 18 HP each)"
+      ],
+      "special_tactics": "Fires pairs of 2d6 barbed spines up to 50 meters before closing to slash with four 3d6 sword-antennae, fighting tenaciously to the death."
+    }
   },
   {
     "name": "Perth",
@@ -1218,7 +2525,36 @@
     ],
     "description": "This mutated palm-like bush is topped with a large (1 meter tall) flower-like structure. If disturbed, the flower will begin to glow all shades of the rainbow and on the next melee round emit radiation of random intensity (3d6) that affects all beings within a 15 meter radius. Each melee round, it changes color and emits radiation of a different intensity (again random). If the perth is damaged, it will glow 1 to 4 colors at once (d4), emitting that many blasts of radiation of different intensities. The petals of the flower-structure can be sun-dried and crumbled into a powder, which, when ingested, will heal one lost hit point for each gram of powder consumed. One flower will yield 20 grams of powder and the drying process requires 3 full days of sunlight. If dried more rapidly by artificial means, the powder will be only half as effective.",
     "slug": "perth",
-    "image": "/assets/images/creatures/perth.png"
+    "image": "/assets/images/creatures/perth.png",
+    "combat_profile": {
+      "armor_class": 4,
+      "hit_dice": 8,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Rainbow Radiation Burst",
+          "count": 1,
+          "damage_dice": "0",
+          "attack_type": "special",
+          "flavor_kind": "radiation",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": true,
+          "mental_attack_ms": null,
+          "special_note": "Emits random-intensity (3d6) radiation within 15m; if damaged, glows 1d4 colors and emits that many simultaneous blasts."
+        }
+      ],
+      "immunities": [
+        "radiation"
+      ],
+      "resistances": [
+        "Radiation immunity"
+      ],
+      "special_tactics": "Stationary palm bush whose glowing flower emits random-intensity radiation within 15 meters, flaring into 1d4 simultaneous blasts when wounded."
+    }
   },
   {
     "name": "Pineto",
@@ -1261,7 +2597,34 @@
     ],
     "description": "These oddly mutated plants have a horizontal trunk and movable branches, adapted to rapid locomotion. A large clump of roots, and keen visual and olfactory appendages at the base of its trunk vaguely resembles a shaggy horse's head. It feeds on nutrimental matter, which its tendrils thrust into the trunk cavity where it is absorbed by thousands of tiny rootlets. The pineto takes on moisture much like an animal, by dipping its 'head' (root clump) into a stream or pond. Pinetos move about quickly in order to avoid predators. When captured, the pineto can be ridden or used as a beast of burden (carrying up to 800kg on their backs). Control is by means of a sharp goad which is jammed into the pineto, just behind the root clump. Using this device, the creature can be made to move, run, turn, and stop at a rider's command. Note, however, that the pineto is covered with a dense growth of sharp needles, and the tail (tree top) lashes for 1 die of damage (to armor class 8 or less) on command. Riders without saddles, or other proper protection, also take 1 point of damage per melee round while astride the pineto.",
     "slug": "pineto",
-    "image": "/assets/images/creatures/pineto.png"
+    "image": "/assets/images/creatures/pineto.png",
+    "combat_profile": {
+      "armor_class": 4,
+      "hit_dice": 2,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Needled Tail Lash",
+          "count": 1,
+          "damage_dice": "1d6",
+          "attack_type": "melee",
+          "flavor_kind": "slam",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Tree-top tail lashes for 1d6 damage (to AC 8 or worse); sharp needles deal 1 HP/round to unsaddled riders."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Dense needle bark (AC 4)"
+      ],
+      "special_tactics": "Fast-running mutated pine mount that flees predators or lashes behind itself with its needled tree-top tail for 1d6 damage."
+    }
   },
   {
     "name": "Podog",
@@ -1308,7 +2671,36 @@
     ],
     "description": "Podogs are fairly clever, very large, mutated mongrels. They understand simple commands and are large enough to ride and strong enough to carry most humans at a good pace all day. They are not friendly in their wild state. Podogs are carnivorous pack hunters, and only the young can be trained to serve as steeds. If a podog is attacked, it will bite and slash with its teeth causing 2 dice (d6) of damage. All podogs are totally immune to any form of poison. Prized podogs have dual brains and communicate with their masters via telepathy (such creatures are one in a hundred and are rarely for sale). When excited, a podog bays out a cry which perfectly imitates that of its prey/opponent, throwing it into confusion and giving the podog the initiative to attack or flee. Packs of podogs will normally consist of a mated pair and one or two of their full and partially grown litters.",
     "slug": "podog",
-    "image": "/assets/images/creatures/podog.png"
+    "image": "/assets/images/creatures/podog.png",
+    "combat_profile": {
+      "armor_class": 5,
+      "hit_dice": 4,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Tooth Slash & Bite",
+          "count": 1,
+          "damage_dice": "2d6",
+          "attack_type": "melee",
+          "flavor_kind": "bite",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Imitation bay confuses prey to seize initiative before biting for 2d6 damage."
+        }
+      ],
+      "immunities": [
+        "poison"
+      ],
+      "resistances": [
+        "Total poison immunity"
+      ],
+      "special_tactics": "Pack hunter totally immune to poison that bays an uncanny imitation of its target's cry to gain initiative before tearing in with 2d6 bites."
+    }
   },
   {
     "name": "Rakox",
@@ -1339,7 +2731,48 @@
     ],
     "description": "These rather slow but powerful oxen sport a partial carapace, surmounted by a forward pointing frill of 8 long horns. Any opponent gored by these weapons will suffer 1 die of damage (d6) per horn - typically, a man-sized opponent can be struck by 1-3 horns. They will have a tendency to charge when frightened, especially if encountered in the wild. A charging rakox does double damage. Although stupid, and very skittish, their tough hide, endurance, and great strength (able to carry up to 1000kg) make them desirable as beasts of burden and draft animals.",
     "slug": "rakox",
-    "image": "/assets/images/creatures/rakox.png"
+    "image": "/assets/images/creatures/rakox.png",
+    "combat_profile": {
+      "armor_class": 4,
+      "hit_dice": 20,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Horn Frill Gore",
+          "count": 2,
+          "damage_dice": "1d6",
+          "attack_type": "melee",
+          "flavor_kind": "slam",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Typically strikes a man-sized foe with 1-3 of its 8 forward horns for 1d6 damage each."
+        },
+        {
+          "name": "Frightened Charge",
+          "count": 1,
+          "damage_dice": "4d6",
+          "attack_type": "melee",
+          "flavor_kind": "slam",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Skittish oxen that charge when startled, inflicting double horn-gore damage."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Partial carapace (AC 4)"
+      ],
+      "special_tactics": "Skittish armored ox that charges when startled for double damage, goring foes with multiple horns from its eight-horn frill."
+    }
   },
   {
     "name": "Sep",
@@ -1378,7 +2811,32 @@
     ],
     "description": "The sep is actually a mutated version of the shark that has adapted to life on land. A powerful organ in its head (somewhat resembling a brain) enables the sep to force even packed sand out of its way telekinetically, as it plows along beneath the surface of deserts in search of prey. The sep is able to detect creatures up to 50 meters away. When it springs unexpectedly from the ground and attacks, its massive jaws (in an adult) bite for 9 dice (d6) of damage. It quickly burrows back under the sand after striking and maneuvers underground for one or two melee rounds before making its next attack from a different direction. Once killed, prey is dragged beneath the sand and eaten.",
     "slug": "sep",
-    "image": "/assets/images/creatures/sep.png"
+    "image": "/assets/images/creatures/sep.png",
+    "combat_profile": {
+      "armor_class": 5,
+      "hit_dice": 17,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Sand-Shark Jaws",
+          "count": 1,
+          "damage_dice": "9d6",
+          "attack_type": "melee",
+          "flavor_kind": "bite",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Erupts from beneath desert sand to bite for 9d6 damage, then burrows away for 1-2 rounds before attacking again."
+        }
+      ],
+      "immunities": [],
+      "resistances": [],
+      "special_tactics": "Detects prey up to 50 meters away, erupts from packed sand to deliver a 9d6 bite, and re-submerges for 1-2 rounds between ambush strikes."
+    }
   },
   {
     "name": "Serf",
@@ -1437,7 +2895,64 @@
     ],
     "description": "Serfs are mutated humanoids with heightened strength, a partial carapace, and poison claws (intensity 8) instead of fingernails. They are very intelligent (mental strength 15) and possess the following mental mutations: light wave manipulation, density control (others), life leech, death field generation, mental blast, and telepathy. Serfs are semi-nomadic and organize themselves into quasi-military 'brigades', dressing in old military or police uniforms recovered from the Tombs of the Ancients. The 'general' of each brigade holds his power by means of an ancient weapon, although serfs prefer to fight only with their mental mutations, and any given one is 90% likely to do so.",
     "slug": "serf",
-    "image": "/assets/images/creatures/serf.png"
+    "image": "/assets/images/creatures/serf.png",
+    "combat_profile": {
+      "armor_class": 6,
+      "hit_dice": 10,
+      "mental_strength": 15,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Mental Blast",
+          "count": 1,
+          "damage_dice": "3d6",
+          "attack_type": "mental",
+          "flavor_kind": "psychic",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": 15,
+          "special_note": "Preferred attack (90% likely to fight psionically); MS 15 psychic assault, every other round."
+        },
+        {
+          "name": "Life Leech",
+          "count": 1,
+          "damage_dice": "6",
+          "attack_type": "mental",
+          "flavor_kind": "psychic",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": 15,
+          "special_note": "Drains 6 HP from nearby intelligent foes; also wields Death Field, Density Control, and Light Wave Manipulation."
+        },
+        {
+          "name": "Poison Claws",
+          "count": 2,
+          "damage_dice": "1d6",
+          "attack_type": "melee",
+          "flavor_kind": "claw",
+          "poison_intensity": 8,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Fallback close-quarters strike with intensity 8 poison claws and Heightened Strength."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Partial carapace (AC 6)",
+        "Light Wave Manipulation (negates lasers)",
+        "High Mental Strength (MS 15)"
+      ],
+      "special_tactics": "Quasi-military mutant brigade that relies 90% on MS 15 mental mutations like Mental Blast and Life Leech, using intensity 8 poison claws only in melee."
+    }
   },
   {
     "name": "Seroon Lou",
@@ -1472,7 +2987,32 @@
     ],
     "description": "This deep green carnivorous aquatic plant can reach a length of up to 30 meters. It is semi-intelligent and the top of its stalk projects as much as 3 meters above the water, while its mobile roots allow it to walk slowly about the bottom. At the top of the stalk is a large eye, shaded by several leaves. The eye directs the use of its 11-20 manipulation vines. The seroon lou will attack just about anything, grasping rocks and clubs with its vines and bludgeoning its victims to death. It drags its prey to the bottom to be assimilated by its roots. The seroon lou often hides among the more peaceful narl ep, and, except for its darker color, looks much the same.",
     "slug": "seroon-lou",
-    "image": "/assets/images/creatures/seroon-lou.png"
+    "image": "/assets/images/creatures/seroon-lou.png",
+    "combat_profile": {
+      "armor_class": 8,
+      "hit_dice": 8,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Club-Wielding Vines",
+          "count": 3,
+          "damage_dice": "1d6",
+          "attack_type": "melee",
+          "flavor_kind": "tentacle",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Grasps rocks and clubs with its 11-20 manipulation vines to bludgeon prey and drag it underwater."
+        }
+      ],
+      "immunities": [],
+      "resistances": [],
+      "special_tactics": "Hides among peaceful narl ep trees and batters anything in reach using rocks and clubs gripped by its many manipulation vines."
+    }
   },
   {
     "name": "Sleeth",
@@ -1519,7 +3059,53 @@
     ],
     "description": "The sleeth is a 3 meter tall mutated lizard. It is very intelligent (intelligence and mental strength 17) with the following mental mutations: telepathy, precognition, and the special ability to negate any force field within 30 meters. They are completely resistant to illusions and have a poison resistance of 18. In any given group of 10, one will have an additional good mutation (choose randomly). Sleeths are a quiet, peaceful race, living in small communities or villages. They befriend all manner of mutants and delight in discussions of philosophy and religion. They can use all kinds of weapons.",
     "slug": "sleeth",
-    "image": "/assets/images/creatures/sleeth.png"
+    "image": "/assets/images/creatures/sleeth.png",
+    "combat_profile": {
+      "armor_class": 5,
+      "hit_dice": 18,
+      "mental_strength": 17,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Wasteland Blade",
+          "count": 1,
+          "damage_dice": "1d8",
+          "attack_type": "melee",
+          "flavor_kind": "weapon",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Peaceful philosopher-warriors able to wield any weapon; negates force fields within 30m."
+        },
+        {
+          "name": "Ancient Sidearm",
+          "count": 1,
+          "damage_dice": "5d6",
+          "attack_type": "ranged",
+          "flavor_kind": "laser",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Skilled with Ancient weapons and guided by Precognition."
+        }
+      ],
+      "immunities": [
+        "illusion"
+      ],
+      "resistances": [
+        "Illusion immunity",
+        "Poison resistance 18",
+        "Negates force fields (30m)",
+        "High Mental Strength (MS 17)"
+      ],
+      "special_tactics": "Peaceful MS 17 lizard scholars who negate any force field within 30 meters and defend themselves with Precognition and any available weapons."
+    }
   },
   {
     "name": "Soul Besh",
@@ -1558,7 +3144,48 @@
     ],
     "description": "This is a flightless, mutated mosquito with chameleon powers. It often attains a length of over 1.3 meters and inhabits swamps, marshes, grasslands, and forests, where its powers of concealment enable it to ambush prey. It has a 2 meter long coiled proboscis, which it inserts (preferably into a sleeping victim) causing an immediate die (d6) of damage, and, in the same melee round, injects intensity 18 paralytic poison. On the next melee round, the soul besh begins sucking blood at a rate of 12 hit points per melee turn. The exoskeleton of the soul besh, when boiled down in a large cauldron, will yield 150 cc of syrupy antidote to intensity 18 poison. 10 cc is the required dose for humans.",
     "slug": "soul-besh",
-    "image": "/assets/images/creatures/soul-besh.png"
+    "image": "/assets/images/creatures/soul-besh.png",
+    "combat_profile": {
+      "armor_class": 8,
+      "hit_dice": 10,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Proboscis Strike",
+          "count": 1,
+          "damage_dice": "1d6",
+          "attack_type": "melee",
+          "flavor_kind": "sting",
+          "poison_intensity": 18,
+          "poison_random": false,
+          "poison_paralytic": true,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Inserts 2m proboscis for 1d6 damage and injects intensity 18 paralytic poison in the same round."
+        },
+        {
+          "name": "Blood Drain",
+          "count": 1,
+          "damage_dice": "12",
+          "attack_type": "melee",
+          "flavor_kind": "sting",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Sucks blood at a rate of 12 HP per melee turn once its proboscis is embedded."
+        }
+      ],
+      "immunities": [],
+      "resistances": [
+        "Chameleon concealment"
+      ],
+      "special_tactics": "Ambushes from chameleon concealment with its 2-meter proboscis (1d6 + intensity 18 paralytic poison), then drains 12 HP of blood per turn."
+    }
   },
   {
     "name": "Terl",
@@ -1613,7 +3240,52 @@
     ],
     "description": "This 2 meter long mutated barracuda is covered with brightly colored feathers instead of scales. Consequently, it mates and hatches its young in water, but spends most of the rest of its life living in trees. It is able to breathe both in water and air and travels by means of telekinetic flight. It is not particularly intelligent, but is a dangerous predator, using both cryogenesis and its sonic attack ability simultaneously to kill its prey. If these two methods of attack fail, it can bite for 2 dice (d6) of damage, but will usually retreat to find an easier kill. Its feathers reflect heat and laser attacks, and it is able to detect and avoid areas of radiation.",
     "slug": "terl",
-    "image": "/assets/images/creatures/terl.png"
+    "image": "/assets/images/creatures/terl.png",
+    "combat_profile": {
+      "armor_class": 5,
+      "hit_dice": 9,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Cryokinesis",
+          "count": 1,
+          "damage_dice": "1d6",
+          "attack_type": "mental",
+          "flavor_kind": "psychic",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": 10,
+          "special_note": "Used simultaneously with Sonic Attack; deals 1d6 cold damage on turn 1 (up to 10d6 with sustained focus)."
+        },
+        {
+          "name": "Sonic Attack",
+          "count": 1,
+          "damage_dice": "3d6",
+          "attack_type": "special",
+          "flavor_kind": "energy",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Used simultaneously with Cryokinesis; 3d6 sonic shriek within 10m (every 4 turns). Fallback bite deals 2d6."
+        }
+      ],
+      "immunities": [
+        "heat",
+        "laser"
+      ],
+      "resistances": [
+        "Reflects heat and laser attacks",
+        "Radiation detection"
+      ],
+      "special_tactics": "Swoops via telekinetic flight to combine Cryokinesis and a 3d6 Sonic Attack simultaneously, falling back on a 2d6 bite or retreating if resisted."
+    }
   },
   {
     "name": "Win Seen",
@@ -1648,7 +3320,36 @@
     ],
     "description": "The win seen is a creeping tangle of vines whose runners can spread over a very large area (up to 20 meters in diameter). It is difficult to tell where one plant ends and the next one begins, as all plants in a colony are connected to one another. The yellow-green aquatic variety floats freely around the surface of lakes and ponds, emits a sonic attack whenever it is touched, and is covered with intensity 14 contact poison. The blue-green land win seen has the above defenses plus an attraction odor that encourages carnivores to live nearby (referee should pick a few likely ones). Although not intelligent, the land variety exhibits a crude form of magnetic control, forcing all ferrous objects (of up to 50 kg wt) within 50 meters of the plant to the ground for up to 25 melee turns. The plant must be damaged before it will utilize this power. A single win seen, chopped, and cooked down in a large pot for several days, will yield about 100ccs of antidote for intensity 14 poison, with 10 ccs being the required dose for a human.",
     "slug": "win-seen",
-    "image": "/assets/images/creatures/win-seen.png"
+    "image": "/assets/images/creatures/win-seen.png",
+    "combat_profile": {
+      "armor_class": 9,
+      "hit_dice": 13,
+      "mental_strength": 10,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Sonic Shriek & Poison Vines",
+          "count": 1,
+          "damage_dice": "3d6",
+          "attack_type": "special",
+          "flavor_kind": "spore",
+          "poison_intensity": 14,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Emits a 10m 3d6 sonic attack on touch with intensity 14 contact poison; wounded land colonies pin ferrous gear via Magnetic Control."
+        }
+      ],
+      "immunities": [
+        "sonic"
+      ],
+      "resistances": [
+        "Immune to own sonic shriek"
+      ],
+      "special_tactics": "Sprawling vine colony that unleashes a 3d6 sonic blast and intensity 14 contact poison on touch, pinning ferrous metal gear to the ground if wounded."
+    }
   },
   {
     "name": "Yexil",
@@ -1683,7 +3384,50 @@
     ],
     "description": "This flying creature, of indeterminate origin, has a wing span of 8 meters and stands 3 meters tall. It is a slow-witted but friendly beast which ambles around the ground on 2 long hairy legs, but is a magnificent sight in the air with its beautiful orange fur-lined wings outstretched. At the end of each wing is a well shaped hand. Atop its long neck rests a lion-like head with large eyes and large mandibles. In combat, the yexil can bite for 3 dice of damage, or shoot a laser beam through its eyes that does 5 dice (d6) of damage out to 25 meters. Its body is also covered with orange (and black) fur which is resistant to very little (but is resistant to cold attacks). The yexil is omnivorous, but its most favorite foods (it is a gourmet) are manufactured clothing - cotton, synthetics, leather, etc. The snappier the outfit, the better it tastes. The yexil will often trade what it considers worthless items of technology (such as pistols, bombs, or grenades) for good clothes to eat.",
     "slug": "yexil",
-    "image": "/assets/images/creatures/yexil.png"
+    "image": "/assets/images/creatures/yexil.png",
+    "combat_profile": {
+      "armor_class": 6,
+      "hit_dice": 10,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Mandible Bite",
+          "count": 1,
+          "damage_dice": "3d6",
+          "attack_type": "melee",
+          "flavor_kind": "bite",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Lion-like mandibles deliver a 3d6 bite in close quarters."
+        },
+        {
+          "name": "Eye Laser",
+          "count": 1,
+          "damage_dice": "5d6",
+          "attack_type": "ranged",
+          "flavor_kind": "laser",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Shoots a 5d6 laser beam from its eyes up to 25 meters."
+        }
+      ],
+      "immunities": [
+        "cold"
+      ],
+      "resistances": [
+        "Cold resistant"
+      ],
+      "special_tactics": "Friendly clothing-loving flyer that either slashes with a 3d6 bite in melee or fires a 5d6 eye laser up to 25 meters when provoked."
+    }
   },
   {
     "name": "Zarn",
@@ -1722,7 +3466,46 @@
     ],
     "description": "The zarn is a dangerous little orange parasitic beetle that, when full grown, attains a length of only 10 centimeters. It will attack any living creature, regardless of size. On one melee turn it spits intensity 16 paralytic contact poison, up to a maximum range of 5 meters. On the next melee turn, although only semi-intelligent, it teleports to a different location (maximum range 200 meters). After teleporting, it will spit poison again, continuing this routine until a victim has been paralyzed. Note: the spittle is so toxic that the saving throw for poison must be made each melee turn for each area of spittle that is not washed off the victim's skin. Once its victim is paralyzed the zarn bores through the skull and lays 4-24 eggs in its brain. Paralysis lasts one full week. The eggs will hatch in four days, consume the brain, and emerge on the fifth day as little zarn. Zarn eggs may only be removed surgically.",
     "slug": "zarn",
-    "image": "/assets/images/creatures/zarn.png"
+    "image": "/assets/images/creatures/zarn.png",
+    "combat_profile": {
+      "armor_class": 7,
+      "hit_dice": 4,
+      "mental_strength": 10,
+      "attack_mode": "choose",
+      "attacks": [
+        {
+          "name": "Paralytic Poison Spit",
+          "count": 1,
+          "damage_dice": "0",
+          "attack_type": "ranged",
+          "flavor_kind": "spit",
+          "poison_intensity": 16,
+          "poison_random": false,
+          "poison_paralytic": true,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Spits intensity 16 paralytic contact poison up to 5m; save repeats every round until washed off."
+        },
+        {
+          "name": "Teleport Blink",
+          "count": 1,
+          "damage_dice": "0",
+          "attack_type": "special",
+          "flavor_kind": "generic",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": null,
+          "special_note": "Teleports up to 200m to evade retaliation before spitting again on the next round."
+        }
+      ],
+      "immunities": [],
+      "resistances": [],
+      "special_tactics": "Alternates spitting intensity 16 paralytic contact poison from 5 meters with teleporting up to 200 meters away until its victim is paralyzed."
+    }
   },
   {
     "name": "Zeethh",
@@ -1765,6 +3548,31 @@
     ],
     "description": "Each Zeethh is a sturdy blade of mutated purple grass which grows to a height of 1.5 meters. Its tassles (which grow continuously all summer long) are filled with 1-6 spiked seeds. Each melee round that warm blooded creatures are within 20 meters of zeethhs, the plants will attempt to teleport one-quarter of their seeds into those creatures. Here's how to handle large scale zeethh combat:\n1. Multiply the number of zeethhs present by 3...this yields the total number of seeds available.\n2. One fourth of the original total of seeds will be teleported each melee turn.\n3. The number of seeds to be teleported is divided by the number of targets (warm-blooded creatures within 20 meters). The quotient is the number of seeds which attack each target.\n4. Treat the zeethhs as having a mental strength of 12. Roll a mental attack (see the MENTAL ATTACK MATRIX) for each seed.\nSeeds which do not get into a body simply vaporize. Each seed teleported into a body does 2 dice (d6) of damage to its new host. While inside a creature, these seeds secrete a dissolving juice that does an additional point of damage per day per seed for up to 7 days. If by then the creature is not dead, the seeds die. All damage caused by these seeds will not heal until the seeds die or are removed surgically (see Rejuv Chamber under ARTIFACTS & EQUIPMENT). If a host (full of viable seeds) dies, the seeds inside it will sprout in less than an hour, and grow large enough to have a tassel in three days. All adult zeethhs replace teleported seeds at a rate of one per day.",
     "slug": "zeethh",
-    "image": "/assets/images/creatures/zeethh.png"
+    "image": "/assets/images/creatures/zeethh.png",
+    "combat_profile": {
+      "armor_class": 10,
+      "hit_dice": 1,
+      "mental_strength": 12,
+      "attack_mode": "all",
+      "attacks": [
+        {
+          "name": "Teleporting Spiked Seed",
+          "count": 1,
+          "damage_dice": "2d6",
+          "attack_type": "mental",
+          "flavor_kind": "spore",
+          "poison_intensity": null,
+          "poison_random": false,
+          "poison_paralytic": false,
+          "radiation_intensity": null,
+          "radiation_random": false,
+          "mental_attack_ms": 12,
+          "special_note": "Teleports spiked seeds into warm-blooded prey within 20m via MS 12 Mental Attack; embedded seeds deal 2d6 plus 1 HP/day for 7 days."
+        }
+      ],
+      "immunities": [],
+      "resistances": [],
+      "special_tactics": "Stationary purple grass colony that teleports spiked seeds into warm-blooded targets within 20 meters using MS 12 mental attacks for 2d6 damage plus dissolving juice."
+    }
   }
 ]
