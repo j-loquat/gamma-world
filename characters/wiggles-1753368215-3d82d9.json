@@ -21,7 +21,7 @@
     "psh_robot_recognition": false
   },
   "max_hp": 24,
-  "current_hp": 24,
+  "current_hp": 15,
   "armor_class": 5,
   "xp": 171,
   "domars": 0,
@@ -73,6 +73,11 @@
       "name": "Polarizing sunglasses - perfect condition",
       "quantity": 1,
       "notes": "Combat salvage (d100=50, Condition: Fair)."
+    },
+    {
+      "name": "Vibro Blade",
+      "quantity": 1,
+      "notes": "Chart A · Fair (40%)"
     }
   ],
   "equipped_weapons": [
@@ -92,19 +97,19 @@
       "image_url": null
     },
     {
-      "id": "needler",
-      "name": "Needler",
-      "weapon_class": 11,
-      "damage_dice": "Paralysis (int. 12) or Poison (int. 17)",
+      "id": "vibro-blade",
+      "name": "Vibro Blade",
+      "weapon_class": 5,
+      "damage_dice": "25 HP",
       "damage_large": null,
-      "range_m": 50,
-      "is_ranged": true,
+      "range_m": null,
+      "is_ranged": false,
       "is_powered": true,
-      "shots_remaining": 3,
-      "max_shots": 3,
+      "shots_remaining": null,
+      "max_shots": null,
       "fatigue_key": null,
-      "notes": "Soundless weapon firing poison (intensity 17) or paralysis (intensity 12) darts in clips of 10. Paralysis immobilizes the victim (except involuntary muscles) for up to 20 minutes minus 1 minute per point of Constitution.",
-      "image_url": "/assets/images/items/needler.webp"
+      "notes": "A sword-shaped force field that cuts anything except another force field.",
+      "image_url": "/assets/images/items/vibro-blade.webp"
     }
   ],
   "equipped_armor": {
@@ -132,5 +137,5 @@
     "All mutation slots determined randomly or assigned. Finalizing character directly."
   ],
   "created_at": 1753368215,
-  "updated_at": 1796148368
+  "updated_at": 1796181548
 }

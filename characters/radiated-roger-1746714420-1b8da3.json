@@ -22,7 +22,7 @@
   },
   "max_hp": 42,
   "current_hp": 42,
-  "armor_class": 10,
+  "armor_class": 5,
   "xp": 0,
   "domars": 0,
   "gold": 0,
@@ -50,6 +50,32 @@
     }
   ],
   "inventory": [],
+  "equipped_weapons": [
+    {
+      "id": "pole-arms",
+      "name": "Pole Arms",
+      "weapon_class": 3,
+      "damage_dice": "1d8",
+      "damage_large": "1d12",
+      "range_m": null,
+      "is_ranged": false,
+      "is_powered": false,
+      "shots_remaining": null,
+      "max_shots": null,
+      "fatigue_key": "Pole Arms",
+      "notes": "Long reach halberd, glaive, or pike.",
+      "image_url": "/assets/images/items/pole-arms.webp"
+    }
+  ],
+  "equipped_armor": {
+    "id": "cured-hide-armor",
+    "name": "Cured Hide / Plant Fiber Armor",
+    "base_ac": 6,
+    "is_powered": false,
+    "notes": "Cured hide or plant fiber armor, partial carapace",
+    "image_url": "/assets/images/items/cured-hide-armor.webp"
+  },
+  "equipped_shield": true,
   "notes": "",
   "backstory": "Radiated Roger is a figure that dominates the landscape wherever he stands. Towering over the ravaged ruins and mutated flora of Gamma World, he reaches a staggering six meters (roughly twenty feet) in height, his frame lanky but powerfully muscled. His skin might show faint mottling or an unnatural pallor, perhaps a testament to the energies that birthed his colossal form and earned him his moniker. His features, though vaguely humanoid, are set high above most other beings, giving him a peculiar, distant gaze. He moves with a surprising, almost gangly agility given his immense size, a trait belied by the sheer, brute strength coiled within his massive limbs.\n\nDespite his intimidating stature and raw physical power – capable of delivering truly devastating blows with his sheer mass and strength (PS 18) – Roger isn't just a mindless giant. His eyes hold a keen intelligence (IN 14), constantly scanning his surroundings, calculating risks, and piecing together the mysteries of the Ancients' world. This sharp wit is paired with a notable quickness of hand and foot (DX 15), allowing him to react faster than many smaller creatures, though his enormous frame does present some difficulty when aiming precisely in close combat. He possesses a hardy constitution (CN 13), allowing him to endure wounds and resist the various toxins and radiations that permeate the post-apocalyptic environment better than most.\n\nSociable enough to interact without causing immediate alarm (CH 11), Radiated Roger is not a natural leader or charismatic figure; his presence is more awe-inspiring than persuasive. He is, however, notably lacking in mental fortitude (MS 7), making him vulnerable to psionic assaults and less adept at understanding or manipulating the strange mental energies that some mutants wield. In the brutal reality of 2471, Roger navigates the treacherous world relying on his incredible strength, surprising agility, resilience, and sharp mind, always aware that while he can crush most physical threats, some dangers strike at the very core of his being, a place his tremendous height and muscle cannot protect.",
   "portrait_url": "/assets/images/characters/radiated-roger-1746714420-1b8da3.png",
@@ -64,5 +90,5 @@
     "All mutation slots determined randomly or assigned. Finalizing character directly."
   ],
   "created_at": 1746714420,
-  "updated_at": 1746714420
+  "updated_at": 1796180942
 }
