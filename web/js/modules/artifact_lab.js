@@ -1025,7 +1025,7 @@ export async function mountArtifactLab(container, ctx) {
     const tableBody = el("tbody", {});
     const table = el(
       "table",
-      { className: "data-table" },
+      { className: "data-table catalog-table" },
       el(
         "thead",
         {},
@@ -1115,7 +1115,7 @@ export async function mountArtifactLab(container, ctx) {
                 )
               )
             ),
-            el("td", {}, el("span", { className: chartBadgeClass(item.chart) }, `Chart ${item.chart}`)),
+            el("td", { style: "white-space: nowrap;" }, el("span", { className: chartBadgeClass(item.chart) }, `Chart ${item.chart}`)),
             el("td", {}, wcAc.length > 0 ? wcAc.join(" · ") : "—"),
             el("td", {}, item.power_source || "—"),
             el("td", {}, item.range || "—"),

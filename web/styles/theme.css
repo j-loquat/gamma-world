@@ -1859,6 +1859,22 @@ dialog::backdrop {
   }
 }
 
+.catalog-table {
+  width: 100%;
+  table-layout: auto;
+}
+
+.catalog-table th,
+.catalog-table td {
+  padding: 9px 10px;
+  font-size: 0.88rem;
+  vertical-align: middle;
+}
+
+.catalog-table td:last-child {
+  white-space: nowrap;
+}
+
 /* Item & Artifact Artwork Icons */
 
 .item-icon {

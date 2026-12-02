@@ -15,14 +15,17 @@ _CACHED_ARTIFACTS: dict[str, Any] | None = None
 _CACHED_CHARTS: dict[str, Any] | None = None
 
 MYSTERY_ITEM_IMAGE_URL = "/assets/images/items/mystery-relic.webp"
+ROBOT_ITEM_IMAGE_URL = "/assets/images/ui/web/workshop-hero.webp"
 
 
 def _with_item_image(item: dict[str, Any]) -> dict[str, Any]:
     """Return a shallow copy of an artifact dict enriched with its WebP icon URL."""
     enriched = dict(item)
-    item_id = enriched.get("id")
-    if item_id and not enriched.get("image_url"):
-        enriched["image_url"] = f"/assets/images/items/{item_id}.webp"
+    if not enriched.get("image_url"):
+        if enriched.get("category") == "robotic_units":
+            enriched["image_url"] = ROBOT_ITEM_IMAGE_URL
+        elif enriched.get("id"):
+            enriched["image_url"] = f"/assets/images/items/{enriched['id']}.webp"
     return enriched
 
 # Known direct catalog matches on the 1d100 salvage table (excluding lookalikes
