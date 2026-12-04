@@ -21,12 +21,18 @@ from app.engine.characters import (
 )
 from app.engine.combat import (
     resolve_combat_aftermath,
+    resolve_incapacitated_turn,
     resolve_inventory_item_use,
     resolve_monster_turn,
     resolve_paralysis_recovery,
     resolve_player_mental_attack,
+    resolve_player_physical_power,
     resolve_player_weapon_attack,
     start_combat,
+)
+from app.engine.combat_catalog import (
+    compute_character_combat_modifiers,
+    get_artifact_combat_rule,
 )
 from app.engine.creatures import get_creature
 from app.engine.data_store import GameData
@@ -96,12 +102,31 @@ class PlayerAttackRequest(BaseModel):
     weapon: EquippedWeapon | None = None
     target_ac: int = Field(..., ge=1, le=10)
     target_hp: int = Field(..., ge=0, le=9999)
+    target_cn: int = Field(default=10, ge=3, le=18)
     melee_round: int = Field(default=1, ge=1, le=200)
     ps_bonus: int = Field(default=0, ge=-10, le=20)
     dx_bonus: int = Field(default=0, ge=-10, le=20)
     target_immunities: list[str] | None = None
     target_name: str | None = Field(default=None, max_length=120)
+    will_force_active: bool = False
+    mental_physical_double: bool = False
+    intuition_active: bool = True
     save_ammo: bool = True
+    seed: int | None = None
+
+
+class PlayerPhysicalRequest(BaseModel):
+    char_id: str | None = Field(default=None, max_length=120)
+    character: CharacterSheet | None = None
+    mutation_name: str = Field(..., min_length=1, max_length=160)
+    target_ac: int = Field(default=10, ge=1, le=10)
+    target_hp: int = Field(default=10, ge=0, le=9999)
+    target_cn: int = Field(default=10, ge=3, le=18)
+    target_name: str | None = Field(default=None, max_length=120)
+    target_immunities: list[str] | None = None
+    living_monsters: list[dict[str, Any]] | None = None
+    melee_round: int = Field(default=1, ge=1, le=200)
+    used_powers: list[str] | None = None
     seed: int | None = None
 
 
@@ -115,6 +140,12 @@ class PlayerMentalRequest(BaseModel):
     last_mental_blast_round: int | None = Field(default=None, ge=1, le=200)
     target_immunities: list[str] | None = None
     target_name: str | None = Field(default=None, max_length=120)
+    used_powers: list[str] | None = None
+    concentration_streak: int = Field(default=1, ge=1, le=20)
+    living_monsters: list[dict[str, Any]] | None = None
+    ms_bonus: int = Field(default=0, ge=-10, le=20)
+    character_hp: int | None = Field(default=None, ge=-999, le=9999)
+    character_max_hp: int | None = Field(default=None, ge=1, le=9999)
     seed: int | None = None
 
 
@@ -127,9 +158,25 @@ class MonsterTurnRequest(BaseModel):
     character_ac: int | None = Field(default=None, ge=-10, le=20)
     character_cn: int | None = Field(default=None, ge=3, le=18)
     character_hp: int | None = Field(default=None, ge=-999, le=9999)
+    character_max_hp: int | None = Field(default=None, ge=1, le=9999)
     character_ms: int | None = Field(default=None, ge=3, le=18)
     force_field_hp: int = Field(default=0, ge=0, le=9999)
+    absorption_hp: int = Field(default=0, ge=0, le=9999)
+    leeched_hp: int = Field(default=0, ge=0, le=9999)
+    character_bleeding: bool = False
+    evasion_penalty: int = Field(default=0, ge=0, le=20)
+    ac_buff_bonus: int = Field(default=0, ge=-10, le=10)
+    light_wave_active: bool = False
+    pain_reducer_active: bool = False
+    anti_radiation_active: bool = False
+    energy_cloak_active: bool = False
     has_total_carapace: bool | None = None
+    has_physical_reflection: bool | None = None
+    has_mental_reflection: bool | None = None
+    has_hemophilia: bool | None = None
+    has_no_poison_resistance: bool | None = None
+    regen_per_turn: int | None = Field(default=None, ge=0, le=50)
+    incoming_damage_mult: float | None = Field(default=None, gt=0.0, le=10.0)
     save_hp: bool = False
     seed: int | None = None
 
@@ -140,11 +187,14 @@ class UseInventoryRequest(BaseModel):
     inventory_index: int = Field(..., ge=0, le=1000)
     target_ac: int = Field(default=10, ge=1, le=10)
     target_hp: int = Field(default=10, ge=0, le=9999)
+    target_cn: int = Field(default=10, ge=3, le=18)
     melee_round: int = Field(default=1, ge=1, le=200)
     ps_bonus: int = Field(default=0, ge=-10, le=20)
     dx_bonus: int = Field(default=0, ge=-10, le=20)
     target_immunities: list[str] | None = None
     target_name: str | None = Field(default=None, max_length=120)
+    living_monsters: list[dict[str, Any]] | None = None
+    active_conditions: list[str] | None = None
     save_changes: bool = True
     seed: int | None = None
 
@@ -154,6 +204,14 @@ class ParalysisCheckRequest(BaseModel):
     character_name: str | None = Field(default=None, max_length=120)
     character_cn: int | None = Field(default=None, ge=3, le=18)
     turns_remaining: int = Field(default=3, ge=1, le=50)
+    melee_round: int = Field(default=1, ge=1, le=200)
+    seed: int | None = None
+
+
+class IncapacitatedTurnRequest(BaseModel):
+    char_id: str | None = Field(default=None, max_length=120)
+    character_name: str | None = Field(default=None, max_length=120)
+    turns_remaining: int = Field(default=1, ge=1, le=50)
     melee_round: int = Field(default=1, ge=1, le=200)
     seed: int | None = None
 
@@ -276,6 +334,14 @@ async def api_player_attack(
             (w for w in character.equipped_weapons if w.id.lower() == target_id),
             None,
         )
+        if weapon is None and character.equipped_armor is not None:
+            armor_rule = (
+                get_artifact_combat_rule(character.equipped_armor.id)
+                or get_artifact_combat_rule(character.equipped_armor.name)
+            )
+            built_in = armor_rule.get("built_in_weapon") if armor_rule else None
+            if isinstance(built_in, dict) and str(built_in.get("id", "")).strip().lower() == target_id:
+                weapon = EquippedWeapon.model_validate(built_in)
     if weapon is None:
         raise HTTPException(
             status_code=400,
@@ -288,11 +354,15 @@ async def api_player_attack(
         weapon=weapon,
         target_ac=payload.target_ac,
         target_hp=payload.target_hp,
+        target_cn=payload.target_cn,
         melee_round=payload.melee_round,
         ps_bonus=payload.ps_bonus,
         dx_bonus=payload.dx_bonus,
         target_immunities=payload.target_immunities,
         target_name=payload.target_name or "the target",
+        will_force_active=payload.will_force_active,
+        mental_physical_double=payload.mental_physical_double,
+        intuition_active=payload.intuition_active,
         rng=_make_rng(payload.seed),
     )
 
@@ -313,6 +383,41 @@ async def api_player_attack(
         )
 
     return result
+
+
+@router.post("/player-physical")
+async def api_player_physical(
+    request: Request,
+    payload: PlayerPhysicalRequest,
+) -> dict[str, Any]:
+    """Resolve an active 1978 Gamma World physical mutation power (attack or buff)."""
+    data = _get_game_data(request)
+    store = _get_store(request)
+
+    if payload.char_id:
+        character = _load_character_or_404(store, payload.char_id)
+    elif payload.character is not None:
+        character = payload.character
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Either char_id or character must be provided.",
+        )
+
+    return resolve_player_physical_power(
+        data,
+        character=character,
+        mutation_name=payload.mutation_name,
+        target_ac=payload.target_ac,
+        target_hp=payload.target_hp,
+        target_cn=payload.target_cn,
+        target_name=payload.target_name or "the target",
+        target_immunities=payload.target_immunities,
+        living_monsters=payload.living_monsters,
+        melee_round=payload.melee_round,
+        used_powers=payload.used_powers,
+        rng=_make_rng(payload.seed),
+    )
 
 
 @router.post("/player-mental")
@@ -344,6 +449,12 @@ async def api_player_mental(
         last_mental_blast_round=payload.last_mental_blast_round,
         target_immunities=payload.target_immunities,
         target_name=payload.target_name or "the target",
+        used_powers=payload.used_powers,
+        concentration_streak=payload.concentration_streak,
+        living_monsters=payload.living_monsters,
+        ms_bonus=payload.ms_bonus,
+        character_hp=payload.character_hp,
+        character_max_hp=payload.character_max_hp,
         rng=_make_rng(payload.seed),
     )
 
@@ -353,7 +464,7 @@ async def api_monster_turn(
     request: Request,
     payload: MonsterTurnRequest,
 ) -> dict[str, Any]:
-    """Resolve living monsters' attacks (Matrix II), hazards, and 1978 Morale."""
+    """Resolve living monsters' attacks (Matrix II), conditions, hazards, and 1978 Morale."""
     data = _get_game_data(request)
     store = _get_store(request)
 
@@ -365,8 +476,10 @@ async def api_monster_turn(
         )
 
     stored_sheet: CharacterSheet | None = None
+    stored_mods: dict[str, Any] | None = None
     if payload.char_id:
         stored_sheet = _load_character_or_404(store, payload.char_id)
+        stored_mods = compute_character_combat_modifiers(stored_sheet)
 
     char_ac = (
         payload.character_ac
@@ -390,16 +503,57 @@ async def api_monster_turn(
             detail="Provide char_id or explicit character_ac, character_cn, and character_hp.",
         )
 
+    char_max_hp = (
+        payload.character_max_hp
+        if payload.character_max_hp is not None
+        else (stored_sheet.max_hp if stored_sheet is not None else None)
+    )
+
     char_ms = (
         payload.character_ms
         if payload.character_ms is not None
-        else (stored_sheet.attributes.mental_strength if stored_sheet is not None else 10)
+        else (
+            int(stored_mods["effective_ms"])
+            if stored_mods is not None
+            else (stored_sheet.attributes.mental_strength if stored_sheet is not None else 10)
+        )
     )
 
     carapace_defense = (
         payload.has_total_carapace
         if payload.has_total_carapace is not None
         else (has_total_carapace(stored_sheet.physical_mutations) if stored_sheet is not None else False)
+    )
+
+    phys_refl = (
+        payload.has_physical_reflection
+        if payload.has_physical_reflection is not None
+        else (bool(stored_mods["has_physical_reflection"]) if stored_mods is not None else None)
+    )
+    ment_refl = (
+        payload.has_mental_reflection
+        if payload.has_mental_reflection is not None
+        else (bool(stored_mods["has_mental_reflection"]) if stored_mods is not None else None)
+    )
+    hemophilia = (
+        payload.has_hemophilia
+        if payload.has_hemophilia is not None
+        else (bool(stored_mods["has_hemophilia"]) if stored_mods is not None else None)
+    )
+    no_poison_res = (
+        payload.has_no_poison_resistance
+        if payload.has_no_poison_resistance is not None
+        else (bool(stored_mods["has_no_poison_resistance"]) if stored_mods is not None else None)
+    )
+    regen = (
+        payload.regen_per_turn
+        if payload.regen_per_turn is not None
+        else (int(stored_mods["regen_per_turn"]) if stored_mods is not None else None)
+    )
+    dmg_mult = (
+        payload.incoming_damage_mult
+        if payload.incoming_damage_mult is not None
+        else (float(stored_mods["incoming_damage_mult"]) if stored_mods is not None else None)
     )
 
     char_name = (
@@ -419,6 +573,22 @@ async def api_monster_turn(
         character_ms=char_ms,
         force_field_hp=payload.force_field_hp,
         character_name=char_name,
+        absorption_hp=payload.absorption_hp,
+        leeched_hp=payload.leeched_hp,
+        character_max_hp=char_max_hp,
+        character_bleeding=payload.character_bleeding,
+        evasion_penalty=payload.evasion_penalty,
+        ac_buff_bonus=payload.ac_buff_bonus,
+        light_wave_active=payload.light_wave_active,
+        pain_reducer_active=payload.pain_reducer_active,
+        anti_radiation_active=payload.anti_radiation_active,
+        energy_cloak_active=payload.energy_cloak_active,
+        has_physical_reflection=phys_refl,
+        has_mental_reflection=ment_refl,
+        has_hemophilia=hemophilia,
+        has_no_poison_resistance=no_poison_res,
+        regen_per_turn=regen,
+        incoming_damage_mult=dmg_mult,
         rng=_make_rng(payload.seed),
     )
 
@@ -436,7 +606,7 @@ async def api_use_inventory_item(
     request: Request,
     payload: UseInventoryRequest,
 ) -> dict[str, Any]:
-    """Use a throwable, Medi-Kit, Stim Dose, weapon, or armor directly from character inventory."""
+    """Use a throwable, medical item, defensive device, weapon, or armor directly from character inventory."""
     data = _get_game_data(request)
     store = _get_store(request)
 
@@ -459,11 +629,14 @@ async def api_use_inventory_item(
             inventory_index=payload.inventory_index,
             target_ac=payload.target_ac,
             target_hp=payload.target_hp,
+            target_cn=payload.target_cn,
             melee_round=payload.melee_round,
             ps_bonus=payload.ps_bonus,
             dx_bonus=payload.dx_bonus,
             target_immunities=payload.target_immunities,
             target_name=payload.target_name or "the target",
+            living_monsters=payload.living_monsters,
+            active_conditions=payload.active_conditions,
             rng=_make_rng(payload.seed),
         )
     except ValueError as exc:
@@ -499,6 +672,29 @@ async def api_paralysis_check(
     return resolve_paralysis_recovery(
         character_name=char_name,
         character_cn=char_cn,
+        turns_remaining=payload.turns_remaining,
+        melee_round=payload.melee_round,
+        rng=_make_rng(payload.seed),
+    )
+
+
+@router.post("/incapacitated-turn")
+async def api_incapacitated_turn(
+    request: Request,
+    payload: IncapacitatedTurnRequest,
+) -> dict[str, Any]:
+    """Advance one turn of Death Field / shock incapacitation and report recovery."""
+    store = _get_store(request)
+    stored_sheet: CharacterSheet | None = None
+    if payload.char_id:
+        stored_sheet = _load_character_or_404(store, payload.char_id)
+
+    char_name = (
+        payload.character_name
+        or (stored_sheet.name if stored_sheet is not None else "Explorer")
+    )
+    return resolve_incapacitated_turn(
+        character_name=char_name,
         turns_remaining=payload.turns_remaining,
         melee_round=payload.melee_round,
         rng=_make_rng(payload.seed),

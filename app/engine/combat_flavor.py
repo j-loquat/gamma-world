@@ -1,9 +1,10 @@
 """Prebuilt 1978 Gamma World (2471 AD) combat narration & flavor library.
 
 Pure Python, deterministic/seeded via injectable ``random.Random``.
-Provides punchy wasteland prose tailored to weapon kinds, psionic mutations,
-creature attack styles, Force Field barriers, Total Carapace deflection,
-morale swings, and combat pack item use.
+Provides punchy wasteland prose tailored to weapon kinds, physical and
+mental mutations, combat conditions and field effects, creature attack
+styles, Force Field barriers, Total Carapace deflection, morale swings,
+and combat pack item use.
 """
 
 from __future__ import annotations
@@ -42,6 +43,33 @@ MONSTER_FLAVOR_KINDS: tuple[str, ...] = (
     "acid",
     "radiation",
     "generic",
+)
+
+PHYSICAL_MUTATION_KINDS: tuple[str, ...] = (
+    "electrical",
+    "heat",
+    "radiation",
+    "sonic",
+    "quills",
+    "gas",
+    "light",
+    "chameleon",
+    "density",
+    "generic",
+)
+
+CONDITION_EVENT_KINDS: tuple[str, ...] = (
+    "stunned_skip",
+    "incapacitated_turn",
+    "incapacitated_recovered",
+    "bleeding_tick",
+    "regeneration_tick",
+    "absorption_block",
+    "leeched_hp_block",
+    "physical_reflection",
+    "mental_reflection",
+    "tear_gas_cloud",
+    "mutation_bomb",
 )
 
 
@@ -86,6 +114,30 @@ def classify_weapon_kind(
     return "generic"
 
 
+def classify_physical_power(mutation_name: str) -> str:
+    """Classify a physical mutation into its curated narration category."""
+    lowered = mutation_name.strip().lower()
+    if "electrical" in lowered:
+        return "electrical"
+    if "heat" in lowered:
+        return "heat"
+    if "radiated" in lowered or "radiation" in lowered:
+        return "radiation"
+    if "sonic" in lowered:
+        return "sonic"
+    if "quill" in lowered or "spine" in lowered:
+        return "quills"
+    if "gas" in lowered or "musk" in lowered:
+        return "gas"
+    if "light" in lowered:
+        return "light"
+    if "chameleon" in lowered:
+        return "chameleon"
+    if "density" in lowered:
+        return "density"
+    return "generic"
+
+
 def classify_mental_power(mutation_name: str) -> str:
     """Classify a mental mutation into its curated narration category."""
     lowered = mutation_name.strip().lower()
@@ -97,10 +149,36 @@ def classify_mental_power(mutation_name: str) -> str:
         return "life_leech"
     if "force field" in lowered:
         return "force_field"
+    if "repulsion field" in lowered:
+        return "repulsion_field"
     if "cryokinesis" in lowered:
         return "cryokinesis"
     if "pyrokinesis" in lowered:
         return "pyrokinesis"
+    if "molecular disruption" in lowered:
+        return "molecular_disruption"
+    if "absorption" in lowered:
+        return "absorption"
+    if "total healing" in lowered:
+        return "total_healing"
+    if "mental control over physical state" in lowered or (
+        "mental control" in lowered and "physical state" in lowered
+    ):
+        return "mental_physical_state"
+    if "mental control" in lowered:
+        return "mental_control"
+    if "will force" in lowered:
+        return "will_force"
+    if "telekinesis" in lowered or "telekinetic arm" in lowered:
+        return "telekinesis"
+    if "illusion" in lowered:
+        return "illusion"
+    if "light wave" in lowered:
+        return "light_wave"
+    if "teleportation" in lowered:
+        return "teleportation"
+    if "anti-reflection" in lowered or "anti reflection" in lowered or "backfire" in lowered:
+        return "backfire"
     return "utility"
 
 
@@ -479,6 +557,102 @@ PLAYER_MENTAL_TEMPLATES: dict[str, tuple[str, ...]] = {
         "{attacker} stokes the ambient thermal energy—{power} erupts across {target} in a crackling blaze!",
         "Flames bloom from nowhere across {target}'s frame as {attacker} drives {power} deeper!",
     ),
+    "molecular_disruption": (
+        "Reality shudders as {attacker} unleashes {power}—atomic bonds inside {target} rip apart in a blinding flash of ash!",
+        "{attacker} burns nearly every drop of vitality to trigger {power}, unraveling {target}'s matter into swirling dust!",
+        "A pale, terrifying distortion swallows {target} as {attacker}'s {power} shatters its molecular cohesion!",
+        "With staggering psychic strain, {attacker} focuses {power}—chunks of {target} dissolve into gray subatomic mist!",
+        "The air snaps like thunder when {attacker}'s {power} unmakes {target} from the inside out!",
+        "{attacker} channels forbidden mutant entropy through {power}, tearing {target}'s physical frame to ruin!",
+    ),
+    "absorption": (
+        "A shimmering amber aura coils around {attacker} as {power} attunes their cells to drink in incoming energy!",
+        "{attacker} centers their mind and raises {power}, fortifying their frame behind a hungry kinetic buffer!",
+        "Faint harmonic static hums across {attacker}'s skin while {power} primes a deep reservoir of protective absorption!",
+        "Air bends subtly over {attacker}'s shoulders as {power} locks in, ready to swallow punishing blasts!",
+        "{attacker} braces behind a translucent shell of {power}, turning mutated flesh into a living energy sink!",
+        "With grim focus, {attacker} awakens {power}, weaving a resilient buffer against the wasteland's worst hazards!",
+    ),
+    "total_healing": (
+        "Warm golden luminescence sweeps through {attacker}'s veins as {power} knits torn flesh and shattered bone back to full strength!",
+        "{attacker} draws a deep, steady breath—{power} surges through every cell, erasing every wound in seconds!",
+        "Bloodied scars seal shut before the enemy's eyes as {attacker}'s {power} restores full wasteland vitality!",
+        "A wave of psionic vigor floods {attacker}'s body, {power} mending lacerations, burns, and bruises completely!",
+        "{attacker} locks inward for a heartbeat—{power} surges from marrow to skin, leaving them whole and battle-ready!",
+        "Miraculous mutant biology answers {attacker}'s command as {power} banishes every trace of combat trauma!",
+    ),
+    "mental_physical_state": (
+        "{attacker} silences every pain nerve with {power}—sinew swells and wasteland reflexes surge to double speed and might!",
+        "Adrenaline and sheer mutant will ignite as {attacker} activates {power}, overriding fatigue to double strength and dexterity!",
+        "Eyes blazing with eerie calm, {attacker} masters their own physiology through {power}, moving with blinding lethal power!",
+        "{attacker} bends flesh to pure mind via {power}—muscles lock like coiled steel, twice as strong and twice as fast!",
+        "Blood loss and exhaustion mean nothing as {attacker}'s {power} pushes their body into superhuman overdrive!",
+        "A sharp tremor ripples across {attacker}'s frame—{power} unlocks terrifying bursts of doubled strength and agility!",
+    ),
+    "will_force": (
+        "Iron focus snaps into place—{attacker} channels {power}, charging their next strike with overwhelming mutant intensity!",
+        "Static prickles in the dry air as {attacker} summons {power}, doubling down with fierce wasteland resolve!",
+        "{attacker}'s gaze hardens to flint—{power} surges through mind and limb, priming a devastating follow-up!",
+        "Every stray thought burns away as {attacker} concentrates {power}, supercharging their combat precision!",
+        "A quiet hum of raw determination radiates from {attacker} while {power} amplifies their upcoming assault!",
+        "{attacker} locks onto the fight with unbreakable grit, letting {power} double the fury of their next blow!",
+    ),
+    "telekinesis": (
+        "Shattered ferrocrete rips off the ruins under {attacker}'s {power} and slams squarely into {target}!",
+        "An unseen giant's grip seizes {target} as {attacker} lashes out with crushing {power}!",
+        "Rusted rebar and broken masonry whirl through the dust—{attacker} hurls a lethal barrage at {target} via {power}!",
+        "{attacker} gestures sharply—a spectral surge of {power} batters {target} backward across the rubble!",
+        "Air groans under invisible weight as {attacker}'s {power} hammers {target} with relentless kinetic force!",
+        "{target} scrambles wildly for footing while {attacker}'s {power} wrenches and slams it into ruined concrete!",
+    ),
+    "illusion": (
+        "Phantom wasteland nightmares bloom inside {target}'s skull as {attacker} weaves a vivid {power}!",
+        "{attacker} projects shimmering mirages and roaring decoys via {power}, leaving {target} snapping at empty shadows!",
+        "Sights, snarls, and acrid smells twist through {target}'s senses under {attacker}'s bewildering {power}!",
+        "{target} recoils in confusion, flailing at spectral attackers conjured by {attacker}'s {power}!",
+        "Reality fractures across the rubble—{attacker}'s {power} wraps {target} in disorienting sensory ghosts!",
+        "With wicked mental craft, {attacker} floods {target}'s mind with {power}, throwing its combat instincts into chaos!",
+    ),
+    "mental_control": (
+        "{attacker}'s consciousness crashes into {target}'s mind—{power} seizes its nervous system in an iron psychic grip!",
+        "{target}'s eyes glaze over as {attacker} overrides its feral instincts with commanding {power}!",
+        "An invisible leash snaps taut across the ruins—{attacker} hijacks {target}'s will through {power}!",
+        "{target} freezes mid-stride, its muscles answering {attacker}'s silent orders under {power}!",
+        "Psionic dominance surges from {attacker}—{power} bends {target} into an unwilling puppet!",
+        "{attacker} threads past {target}'s mental guard and locks down its motor cortex with {power}!",
+    ),
+    "repulsion_field": (
+        "A concussive wall of shimmering force erupts from {attacker}'s {power}, hurling {target} back across the dust!",
+        "Air buckles in a roaring ring—{attacker} projects {power}, slamming an invisible barrier against {target}'s charge!",
+        "{target} skids backward through the rubble as {attacker}'s {power} shoves the foe out of striking range!",
+        "Prismatic distortion snaps between combatants—{attacker}'s {power} pens {target} behind a wall of solid force!",
+        "With a sharp sweep of thought, {attacker} raises {power}, blasting {target} off balance in a spray of gravel!",
+        "Humming psionic pressure surges outward as {attacker}'s {power} drives {target} back from the line!",
+    ),
+    "light_wave": (
+        "Wasteland daylight bends smoothly around {attacker}'s frame—{power} erases them into ghostly invisibility!",
+        "A ripple of refracted glare washes over {attacker} as {power} turns them into nothing but empty air and drifting ash!",
+        "{attacker} warps every photon in reach through {power}, vanishing from sight and disrupting laser targeting!",
+        "Shadows fold and daylight curves away—{attacker}'s {power} hides them inside a shimmering optical void!",
+        "One blink and {attacker} is gone—{power} twists ambient radiation into a flawless cloak of invisibility!",
+        "{attacker} shifts the light spectrum with {power}, slipping unseen across the ruined battlefield!",
+    ),
+    "teleportation": (
+        "A sharp thunderclap of displaced air rings out—{attacker} triggers {power} and blinks clear out of harm's way!",
+        "Dust swirls into an empty silhouette as {attacker} uses {power}, reappearing yards away across the ruins!",
+        "{attacker} folds wasteland distance in a heartbeat—{power} snaps them instantaneously out of the kill zone!",
+        "A faint violet shimmer flashes where {attacker} stood—{power} warps them safely to fresh cover!",
+        "Air rushes inward with a hollow pop as {attacker} vanishes via {power}, leaving foes striking empty gravel!",
+        "{attacker} locks onto a clear patch of rubble and blinks away in a dizzying surge of {power}!",
+    ),
+    "backfire": (
+        "ANTI-REFLECTION BACKFIRE! {attacker}'s treacherous defect reverses {power} straight back into their own skull!",
+        "PSYCHIC REBOUND! Mutant Anti-Reflection twists {attacker}'s {power} inward, blasting their own nerves in searing static!",
+        "CATASTROPHIC REVERSAL! {attacker}'s {power} whips backward through their own mind—the Anti-Reflection defect strikes home!",
+        "Crimson agony explodes behind {attacker}'s eyes as Anti-Reflection turns their own {power} ruthlessly against them!",
+        "MUTANT BACKLASH! Instead of reaching the foe, {attacker}'s {power} reflects violently onto its caster!",
+        "Sparks of psionic feedback sear {attacker}'s temples—Anti-Reflection flips {power} right back onto the user!",
+    ),
     "utility": (
         "{attacker}'s mind reaches across the ruins—{power} locks onto {target} cleanly!",
         "A subtle ripple of mutant will washes over {target} as {attacker}'s {power} takes hold!",
@@ -528,6 +702,195 @@ PLAYER_MENTAL_TEMPLATES: dict[str, tuple[str, ...]] = {
         "{power} crashes against an unyielding wall; {target} cannot be touched by {immune_tag}!",
     ),
 }
+
+# ---------------------------------------------------------------------------
+# Player Physical Mutation Power Templates (6 distinct variants per category)
+# Placeholders: {attacker}, {power}, {target}, {damage}
+# ---------------------------------------------------------------------------
+
+PLAYER_PHYSICAL_MUTATION_HIT_TEMPLATES: dict[str, tuple[str, ...]] = {
+    "electrical": (
+        "Blue-white bio-lightning crackles across {attacker}'s palms—{power} delivers a ferocious eel-like shock straight through {target}!",
+        "Ozone snaps across the ruins as {attacker} discharges {power}, sending high-voltage arcs convulsing through {target}'s hide!",
+        "{attacker} lunges in and releases {power}—searing bio-electric current jolts {target}'s nerves with violent sparks!",
+        "Hair stands on end as {attacker} channels {power}, blasting {target} with a blinding whip of mutant voltage!",
+        "Crackling arcs leap off {attacker}'s fingertips as {power} cooks {target} in a jagged surge of living electricity!",
+        "{target} twitches and howls under {attacker}'s eel-like {power}, smoking from raw bio-electric shock!",
+    ),
+    "heat": (
+        "Blistering crimson beams lance from {attacker}'s outstretched hands—{power} sears deep across {target}'s flesh!",
+        "The wasteland air shimmers violently as {attacker} projects twin jets of {power}, scorching {target} in acrid smoke!",
+        "{attacker} thrusts both palms forward—{power} unleashes incandescent hand beams that blister straight into {target}!",
+        "Superheated radiance erupts from {attacker}'s grip as {power} burns a smoking trench right through {target}'s guard!",
+        "A wave of furnace-hot fury pours from {attacker}'s hands, {power} charring {target}'s hide on impact!",
+        "Glowing thermal lances snap out of {attacker}'s palms, hammering {target} with relentless mutant {power}!",
+    ),
+    "radiation": (
+        "{attacker}'s lenses flare sickly blue-green—{power} floods {target} in a scorching blast of hard wasteland fallout!",
+        "Invisible fire erupts from {attacker}'s gaze as {power} batters {target}'s cells with raw radioactive intensity!",
+        "An eerie isotope shimmer leaps from {attacker}'s eyes—{power} drenches {target} in lethal gamma heat!",
+        "{attacker} locks onto {target} and unleashes {power}, bathing the foe in crackling fallout radiation!",
+        "A hot metallic tang fills the ruins as {attacker}'s {power} drills straight into {target}'s mutated frame!",
+        "Blinding Cherenkov glare flashes from {attacker}'s eyes—{power} cooks {target} in a deadly surge of radiation!",
+    ),
+    "sonic": (
+        "{attacker} lets loose a bone-rattling shriek of {power}—high-frequency shockwaves shatter across {target}!",
+        "Dust blasts outward in concentric rings as {attacker}'s {power} hammers {target} with tissue-tearing sound!",
+        "Rusted glass shatters across the ruins when {attacker} unleashes {power}, staggering {target} in acoustic agony!",
+        "A devastating wall of discordant resonance tears from {attacker}, {power} rattling {target}'s skull and ribs!",
+        "The air warps with screaming ultrasonic pressure as {attacker}'s {power} slams brutally into {target}!",
+        "{target} reels wildly under {attacker}'s focused {power}, battered by a thunderous wave of mutant sound!",
+    ),
+    "quills": (
+        "{attacker} whips their limbs forward—a whistling storm of razor-sharp {power} pins and shreds {target}!",
+        "Barbed spines erupt from {attacker}'s hide in a deadly volley, {power} lacing {target} in jagged crimson punctures!",
+        "With a sharp snap of muscle, {attacker} flings a deadly spread of {power} straight into {target}'s flank!",
+        "Needle-keen shafts streak across the rubble as {attacker}'s {power} skewers {target} in a brutal mutant hail!",
+        "{attacker} unleashes a bristling fan of {power}, driving wicked biological darts deep beneath {target}'s hide!",
+        "Bone-hard needles hiss through the wasteland dust—{attacker}'s {power} tears fiercely into {target}!",
+    ),
+    "gas": (
+        "{attacker} vents a thick, choking plume of {power}, engulfing {target} in blinding, noxious mutant musk!",
+        "A foul amber cloud erupts from {attacker}'s glands—{power} wraps {target} in coughing, staggering haze!",
+        "Bitter chemical stench floods the ruins as {attacker} blasts {target} squarely with a cloud of {power}!",
+        "{target} gags and claws at its face while {attacker}'s {power} settles thickly over the battlefield!",
+        "With a sharp hiss of mutant glands, {attacker} sprays pungent {power}, choking {target} in stinging vapors!",
+        "Wasteland air turns sour in an instant—{attacker}'s billowing {power} overwhelms {target}'s senses!",
+    ),
+    "light": (
+        "Dazzling white glare detonates from {attacker}'s eyes—{power} erupts like an Ancient flashbulb, blinding {target}!",
+        "{attacker} unleashes searing high-candlepower beams through {power}, leaving {target} reeling in spots and panic!",
+        "Even full wasteland daylight fades beside {attacker}'s {power}—a blistering eye flash scrambles {target}'s vision!",
+        "A sudden supernova snap bursts from {attacker}'s lenses, {power} searing {target}'s retinas and shattering its aim!",
+        "{target} recoils blindly, pawing at its eyes under the scorching brilliance of {attacker}'s {power}!",
+        "Blinding arcs of pure optical fury erupt from {attacker}—{power} leaves {target} staggered and exposed!",
+    ),
+    "chameleon": (
+        "Pigment ripples like liquid ash across {attacker}'s skin—{power} melts their silhouette straight into the wasteland cover!",
+        "Within a heartbeat, {attacker}'s body shifts to match cracked concrete and scrub under {power}, vanishing from plain sight!",
+        "Mottled grays and rust-reds bloom across {attacker}'s hide as {power} erases their outline against the ruins!",
+        "{attacker} freezes beside shattered masonry—{power} renders them almost impossible to pick out from the rubble!",
+        "Wasteland camouflage snaps into place seamlessly as {attacker} activates {power}, throwing off enemy targeting!",
+        "Color drains and reforms across {attacker}'s frame—{power} blends them cleanly into the shadowed wreckage!",
+    ),
+    "density": (
+        "Atoms pack tight with a deep metallic groan—{attacker} engages {power}, hardening their body into living ferro-alloy!",
+        "{attacker}'s silhouette condenses into hyper-dense muscle and bone under {power}, ready to turn blades and claws aside!",
+        "Gravel crunches beneath sudden weight as {attacker} triggers {power}, fortifying their molecular structure against impact!",
+        "With eerie mutant poise, {attacker} shifts their mass via {power}, turning fragile flesh into anvil-hard armor!",
+        "A subtle shudder runs down {attacker}'s frame—{power} compresses their tissues to shrug off brutal wasteland blows!",
+        "{attacker} locks their molecular lattice tight through {power}, standing rock-solid against the coming storm!",
+    ),
+    "generic": (
+        "{attacker} channels raw mutant physiology—{power} lashes out cleanly across the ruins into {target}!",
+        "Bizarre 2471 biology surges through {attacker}'s frame as {power} catches {target} squarely!",
+        "{attacker} unleashes their innate {power}, staggering {target} in a burst of wasteland fury!",
+        "Mutated organs flare into action—{attacker} drives {power} straight past {target}'s guard!",
+        "With feral wasteland instinct, {attacker} triggers {power} and tags {target} flush!",
+        "Strange evolutionary might answers {attacker}'s call as {power} strikes {target} hard!",
+    ),
+}
+
+PLAYER_PHYSICAL_MUTATION_MISS_TEMPLATES: dict[str, tuple[str, ...]] = {
+    "electrical": (
+        "Blue bio-arcs crackle wildly off {attacker}'s hands, grounding into rusted scrap inches short of {target}!",
+        "{target} jerks back just in time as {attacker}'s eel-like {power} snaps harmlessly through empty dust!",
+        "Ozone stings the air, yet {attacker}'s discharge of {power} fails to bridge the gap to {target}!",
+        "{attacker} lunges with crackling {power}, but {target} twists clear of the live voltage!",
+        "Sparks dance uselessly across broken concrete as {attacker}'s {power} misses {target}!",
+        "{target} scrambles out of touch range before {attacker}'s surging {power} can shock home!",
+    ),
+    "heat": (
+        "Twin hand beams from {attacker}'s {power} fuse sand into glass inches wide of the darting {target}!",
+        "{target} dives behind ruined ferrocrete just as {attacker}'s blistering {power} sweeps overhead!",
+        "Shimmering crimson waves from {attacker}'s {power} scorch empty rubble where {target} stood a heartbeat ago!",
+        "{attacker}'s aim drifts in the dust—{power} chars the wall behind {target} without burning flesh!",
+        "Heat shimmer ripples past {target}'s flank as {attacker}'s {power} narrowly misses its mark!",
+        "{target} rolls clear of the searing hand beams unleashed by {attacker}'s {power}!",
+    ),
+    "radiation": (
+        "A hot blue-green flash from {attacker}'s {power} washes harmlessly past {target} into the ruins!",
+        "{target} ducks behind dense wreckage just before {attacker}'s {power} can lock onto it!",
+        "Eerie isotope glare from {attacker}'s lenses cuts wide, sparing {target} from fallout burns!",
+        "{attacker} blasts {power} across the dust, but {target} slips outside the narrow radiation cone!",
+        "Invisible rays from {attacker}'s {power} hiss across bare masonry instead of {target}!",
+        "{target} scrambles out of line-of-sight as {attacker}'s scorching {power} dissipates into thin air!",
+    ),
+    "sonic": (
+        "A shattering boom from {attacker}'s {power} kicks up ash, yet {target} braces and shrugs off the shockwave!",
+        "High-frequency screeching from {attacker}'s {power} echoes off crumbling walls without rattling {target}!",
+        "{target} flattens behind cover as {attacker}'s howling {power} roars harmlessly overhead!",
+        "Acoustic ripples scatter across the rubble—{attacker}'s {power} fails to break {target}'s stride!",
+        "Dust rains from ruined girders under {attacker}'s {power}, but {target} endures the blast unscathed!",
+        "{attacker} unleashes a fierce burst of {power}, yet {target} resists the jarring vibration!",
+    ),
+    "quills": (
+        "A whistling volley of {attacker}'s {power} clatters harmlessly off rusted steel beside {target}!",
+        "{target} weaves sideways as {attacker}'s barbed {power} buries itself in shattered masonry!",
+        "Sharp needles from {attacker}'s {power} hiss past {target}'s hide without drawing a drop of blood!",
+        "{attacker} flings a rapid spread of {power}, but {target} leaps clear of the razor barrage!",
+        "Bone-hard spines from {attacker}'s {power} scatter into the wasteland grit short of {target}!",
+        "{target} ducks cleanly under {attacker}'s flying volley of {power}!",
+    ),
+    "gas": (
+        "A sudden wasteland gust shreds {attacker}'s cloud of {power}, blowing the noxious musk clear of {target}!",
+        "{target} bounds upwind before {attacker}'s choking {power} can settle over its snout!",
+        "Foul vapors from {attacker}'s {power} drift harmlessly across empty rubble beside {target}!",
+        "{target} snorts fiercely and shakes off the stinging haze of {attacker}'s {power}!",
+        "The billowing plume of {attacker}'s {power} disperses too fast in the dry breeze to impair {target}!",
+        "{attacker} vents a sharp burst of {power}, yet {target} resists the foul mutant musk!",
+    ),
+    "light": (
+        "{target} averts its eyes at the last instant, escaping the blinding flash of {attacker}'s {power}!",
+        "Dazzling glare erupts from {attacker}'s {power}, yet {target} blinks through the brilliance unhindered!",
+        "{target} ducks behind jagged scrap just as {attacker}'s {power} explodes in searing white light!",
+        "Even the harsh snap of {attacker}'s {power} fails to dazzle the battle-hardened {target}!",
+        "Blinding beams from {attacker}'s lenses flare across the ruins, but {target} shields its gaze in time!",
+        "{attacker} triggers a fierce optical burst of {power}, only for {target} to shrug off the glare!",
+    ),
+    "chameleon": (
+        "Shifting dust betrays {attacker}'s footstep—{power} fails to fool {target}'s keen predator senses!",
+        "{attacker}'s skin ripples with {power}, but moving rubble gives away their position in the haze!",
+        "Before {attacker}'s pigment can settle under {power}, stray debris disrupts their camouflage!",
+        "{attacker} tries to melt into the wreckage with {power}, yet harsh shadows expose their outline!",
+        "Ash clings unevenly to {attacker}'s gear, spoiling the seamless blend of {power} for a moment!",
+        "{power} flickers across {attacker}'s hide without fully hiding them from watchful wasteland eyes!",
+    ),
+    "density": (
+        "{attacker} strains to compress their mass with {power}, but combat jolts break their molecular focus!",
+        "A brief tremor crosses {attacker}'s frame—{power} fails to lock their molecular structure in time!",
+        "{attacker} reaches for the iron resilience of {power}, yet the sudden shift slips away mid-turn!",
+        "Molecular cohesion falters for a heartbeat as {attacker}'s {power} refuses to stabilize!",
+        "{attacker} tries to harden through {power}, losing balance on loose gravel before the change completes!",
+        "The density shift of {power} ripples and fades before {attacker}'s frame can fully solidify!",
+    ),
+    "generic": (
+        "{attacker} unleashes {power}, but {target} darts aside and avoids the mutant surge!",
+        "{target} resists the brunt of {attacker}'s {power}, pressing forward through the dust!",
+        "{attacker}'s sudden burst of {power} goes wide across the ruined wasteland floor!",
+        "Timing slips by a fraction of a second—{attacker}'s {power} fails to connect with {target}!",
+        "{target} scrambles clear just as {attacker} fires off their {power}!",
+        "{attacker} triggers {power} fiercely, yet {target} shrugs off the attempt!",
+    ),
+}
+
+PLAYER_PHYSICAL_MUTATION_COOLDOWN_TEMPLATES: tuple[str, ...] = (
+    "{attacker}'s mutated glands still burn from the last surge—{power} needs more time to recharge!",
+    "Biological reserves run dry for the moment; {attacker} cannot fire {power} again just yet!",
+    "{attacker} reaches for {power}, feeling only exhausted tissue recovering between discharges!",
+    "Still spent from its previous blast, {attacker}'s {power} refuses to trigger this melee round!",
+    "A sharp biological cramp warns {attacker} off—{power} is still on cooldown!",
+    "{attacker} steadies their breathing while their body rebuilds the charge for {power}!",
+)
+
+PLAYER_PHYSICAL_MUTATION_IMMUNE_TEMPLATES: tuple[str, ...] = (
+    "NO EFFECT! {target} shrugs off {attacker}'s {power}—its mutated biology is utterly immune to {immune_tag}!",
+    "{attacker}'s {power} washes harmlessly across {target}, negated by total {immune_tag} immunity!",
+    "WASTED SURGE! {target} barely flinches as {power} fails against its natural immunity to {immune_tag}!",
+    "{power} strikes {target} cleanly, yet {target}'s {immune_tag} immunity turns the blast into nothing!",
+    "Energy scatters uselessly off {target}—it cannot be harmed by {immune_tag} from {power}!",
+    "{attacker} lands {power} dead-on, only to realize {target} is completely impervious to {immune_tag}!",
+)
 
 # ---------------------------------------------------------------------------
 # Monster Attack Hit Templates (6-8 distinct variants per flavor_kind)
@@ -886,6 +1249,174 @@ INVENTORY_USE_TEMPLATES: dict[str, tuple[str, ...]] = {
         "{actor} hauls {item} out of the pack and secures the protective plates!",
         "Straps lock shut as {actor} gears up with {item} from their travel satchel!",
     ),
+    "accelera_dose": (
+        "{actor} triggers {item} against their forearm—Ancient bio-accelerators knit torn flesh for {healed} HP!",
+        "A crisp pneumatic click from {item} floods {actor}'s blood with rapid repair agents (+{healed} HP)!",
+        "{actor} snaps open {item} mid-battle, surging cellular healing to recover {healed} HP!",
+        "Cold silver mist from {item} seals jagged wounds across {actor}'s frame (+{healed} HP)!",
+        "{actor} slams a pack {item} home—bruises fade and bleeding slows as {healed} HP returns!",
+        "Pre-Cataclysm pharmaceuticals roar to life as {actor} uses {item}, restoring {healed} HP!",
+    ),
+    "cur_in_dose": (
+        "{actor} fires {item} straight into their veins—miracle Ancient antitoxins purge every trace of venom and poison!",
+        "A cool rush sweeps through {actor}'s blood as {item} neutralizes lethal toxins and breaks chemical paralysis!",
+        "{actor} snaps open a pack {item}, flushing wasteland poison right out of their system in seconds!",
+        "Miraculous Shadow Years chemistry kicks in—{item} cleanses {actor}'s bloodstream of all active drugs and venoms!",
+        "Gasping with relief, {actor} injects {item} and watches the creeping toxin collapse harmlessly!",
+        "{actor} deploys {item} from their travel kit—universal counter-agents restore clean, unpoisoned vigor!",
+    ),
+    "pain_reducer": (
+        "{actor} presses {item} to their neck—searing nerve warnings vanish under a wave of numbing Ancient resilience!",
+        "A sharp hiss from {item} blanks out every ache and laceration, fortifying {actor} with temporary combat grit!",
+        "{actor} takes a pack {item}—agony dissolves into icy focus as temporary endurance bolsters their frame!",
+        "Pre-war analgesics surge from {item}, letting {actor} shrug off fresh trauma and keep fighting through the pain!",
+        "{actor} injects {item}, deadening pain receptors and pushing their wounded body past normal limits!",
+        "Warm numbness floods {actor}'s limbs from {item}—they lock their jaw and stand ready to soak punishment!",
+    ),
+    "mind_booster": (
+        "{actor} fires {item}—synapses blaze with crystalline clarity as Mental Strength surges by +3!",
+        "A sharp violet tingle races up {actor}'s spine from {item}, sharpening psionic power and mental resistance (+3 MS)!",
+        "{actor} injects a pack {item}—the wasteland slows into razor-sharp focus under heightened mental fortitude!",
+        "Pre-Cataclysm nootropics ignite behind {actor}'s eyes via {item}, supercharging psychic focus (+3 MS)!",
+        "Static hums around {actor}'s temples after taking {item}—their mind locks down like Ancient steel!",
+        "{actor} cracks open {item} mid-fight, unlocking fierce cognitive speed and +3 Mental Strength!",
+    ),
+    "anti_radiation_serum": (
+        "{actor} slams {item} home—chelating Ancient compounds scrub lethal fallout straight out of their cells!",
+        "Metallic sickness ebbs in seconds as {actor} injects {item}, reversing acute wasteland radiation damage!",
+        "{actor} cracks a pack {item} immediately after exposure, stabilizing irradiated tissue before necrosis sets in!",
+        "Cold pale fluid from {item} courses through {actor}'s veins, purging hot isotopes and restoring lost vigor!",
+        "Wasteland radiation burn cools rapidly as {actor} administers {item} from their survival satchel!",
+        "{actor} triggers {item}—pre-war anti-rad stabilizers flush gamma sickness clean out of their bloodstream!",
+    ),
+    "energy_cloak": (
+        "{actor} snaps the clasp on {item}—scintillating bands of Ancient light ripple across the cowl, defying every laser!",
+        "Prismatic energy shimmers to life around {actor}'s shoulders as {item} powers up into a laser-proof shroud!",
+        "{actor} pulls {item} from their pack and activates its cell—coherent beams will now slide harmlessly off its weave!",
+        "Humming colors cascade down {actor}'s body as {item} wraps them in radiant Ancient protection against lasers!",
+        "With a faint magnetic whine, {actor}'s {item} ignites in swirling hues, turning ruby fire into harmless glare!",
+        "{actor} drapes and powers up {item}, vanishing behind a dazzling refractive curtain of pre-war energy!",
+    ),
+    "portent": (
+        "{actor} flicks the switch on {item}—a translucent shelter dome hums into place, ready to absorb 5 HP of punishment!",
+        "Solar capacitors whine as {actor} deploys {item}, raising a shimmering Ancient energy bubble around their stance!",
+        "{actor} activates {item} from their combat pack—a glistening weather shield snaps up to soak incoming strikes!",
+        "Dust bounces off a crisp pale hemisphere as {actor} powers {item}, buying precious shelter under fire!",
+        "With a resonant thrum, {actor}'s {item} projects a compact pre-Cataclysm barrier across the rubble!",
+        "{actor} fires up {item} mid-battle, throwing a gleaming emergency energy dome between themselves and disaster!",
+    ),
+    "mutation_bomb": (
+        "{actor} arms {item} and hurls it straight at {target}—chaotic rainbow fallout detonates in a howling mutagenic storm!",
+        "Grabbing {item} from the pack, {actor} pitches forbidden Shadow Years madness into {target}'s ranks!",
+        "{actor} triggers {item} and dives low—an unstable sphere of flickering radiation erupts around {target}!",
+        "Sirens chirp once on {item} before {actor} flings it at {target}, flooding the ruins with wild genetic fire!",
+        "{actor} lobs {item} dead-center into {target}—warped violet light twists flesh and stone in an eerie blast!",
+        "With grim wasteland desperation, {actor} unleashes {item} upon {target} in a crackling surge of pure mutation!",
+    ),
+    "aoe_bomb": (
+        "{actor} arms {item} from the pack and pitches it into {target}'s pack—thunderous Ancient fire rocks the entire ruin!",
+        "A deafening blast erupts as {actor} hurls {item} toward {target}, engulfing every nearby foe in roaring shockwaves!",
+        "{actor} pulls the failsafe on {item} and flings it over the rubble—flames and concussive thunder sweep across {target}!",
+        "Shattered concrete rains from the sky as {actor}'s {item} detonates right in the middle of {target}'s formation!",
+        "No single target escapes—{actor} unleashes {item} straight at {target}, blanketing the battlefield in searing debris!",
+        "With steady wasteland nerve, {actor} primes and lobs {item} at {target}, shaking the ruins in a massive detonation!",
+    ),
+}
+
+# ---------------------------------------------------------------------------
+# Combat Conditions & Field Effects Templates (6 distinct variants per event)
+# Placeholders: {actor}, {target}, {source}, {amount}, {remaining}, {turns}
+# ---------------------------------------------------------------------------
+
+CONDITION_EVENT_TEMPLATES: dict[str, tuple[str, ...]] = {
+    "stunned_skip": (
+        "STUNNED! {actor} staggers blindly through the dust, nerve-locked and unable to strike this round!",
+        "{actor} reels in violent spasms, its neural pathways scrambled—it forfeits its attack!",
+        "Dazed and twitching, {actor} paws wildly at the air and misses its chance to retaliate!",
+        "Static still jolts {actor}'s frame—completely stunned, the creature skips its turn!",
+        "{actor} slumps to one knee in a stupor, too disoriented to mount an assault this round!",
+        "Eyes glassy and limbs locked, {actor} can only shudder helplessly while its turn slips away!",
+    ),
+    "incapacitated_turn": (
+        "INCAPACITATED! Drained hollow by the Death Field, {actor} lies nearly unconscious in the ash ({turns} turn(s) left)!",
+        "{actor} gasps shallowly against the cracked rubble, utterly spent from psychic recoil ({turns} turn(s) left)!",
+        "Darkness swims across {actor}'s vision—every muscle refuses to lift from the dust after the Death Field!",
+        "Nearly unconscious on the wasteland floor, {actor} can do nothing but cling to breath ({turns} turn(s) left)!",
+        "The brutal toll of the Death Field keeps {actor} pinned motionless in the grit this round!",
+        "Ears ringing in necrotic silence, {actor} lies helplessly incapacitated while the battle rages on!",
+    ),
+    "incapacitated_recovered": (
+        "BACK IN THE FIGHT! {actor} drags in a ragged breath, pushes off the ash, and climbs back to their boots!",
+        "Consciousness snaps back sharply—{actor} shakes off the Death Field blackout and regains full control!",
+        "With iron wasteland grit, {actor} rises from the dust, eyes clearing and ready to fight again!",
+        "The crushing stupor breaks at last—{actor} steadies their stance and rejoins the battle!",
+        "{actor} groans, grips their gear, and surges back upright as vitality floods their limbs!",
+        "No longer helpless, {actor} shakes the ash from their brow and snaps back into combat readiness!",
+    ),
+    "bleeding_tick": (
+        "HEMOPHILIA BLEED! Unclotted wounds seep crimson into the dust—{actor} loses {amount} HP!",
+        "Blood wells steadily from {actor}'s open cuts as Hemophilia drains another {amount} HP!",
+        "Without clotting agents, {actor}'s gashes refuse to seal, costing {amount} HP this round!",
+        "A dark trail stains the rubble beneath {actor}'s boots—active bleeding claims {amount} HP!",
+        "{actor} winces as relentless Hemophilia saps another {amount} HP of precious vitality!",
+        "Warm blood continues to pour from {actor}'s wounds, stripping away {amount} HP!",
+    ),
+    "regeneration_tick": (
+        "REGENERATION! Torn flesh ripples and knits closed across {actor}'s frame, restoring {amount} HP!",
+        "Mutant cells divide at furious speed—{actor} regenerates {amount} HP right in the thick of combat!",
+        "Jagged cuts seal into fresh pink skin as {actor}'s Regeneration mends {amount} HP!",
+        "Wasteland vitality surges through {actor}'s veins, knitting {amount} HP of battle damage!",
+        "Before the enemy's eyes, {actor}'s wounds draw shut—Regeneration recovers {amount} HP!",
+        "Living tissue weaves itself back together as {actor} heals {amount} HP through mutant Regeneration!",
+    ),
+    "absorption_block": (
+        "ABSORPTION SOAKS THE BLOW! {actor}'s shimmering buffer drinks {amount} damage from {source} ({remaining} HP left)!",
+        "An amber flare ripples across {actor}'s skin as Absorption swallows {amount} damage from {source}!",
+        "{source} crashes into {actor}, yet their Absorption matrix harmlessly soaks {amount} damage ({remaining} buffer left)!",
+        "Mutant biology turns fury into fuel—{actor}'s Absorption absorbs {amount} from {source}!",
+        "Sparks vanish inward as {actor}'s Absorption cushion catches {amount} damage from {source} ({remaining} HP left)!",
+        "{actor} stands firm while Absorption drinks up {amount} damage from {source}, protecting their flesh!",
+    ),
+    "leeched_hp_block": (
+        "LEECHED VITALITY ABSORBS THE HIT! {actor}'s stolen life buffer takes {amount} from {source} before real HP ({remaining} left)!",
+        "Pale wisps of drained essence flare and burn away—{actor}'s leeched HP soaks {amount} from {source}!",
+        "{source} slams into {actor}, stripping {amount} from their temporary Life Leech pool ({remaining} left)!",
+        "Stolen vigor shields {actor}'s own flesh, absorbing {amount} damage from {source} without touching real HP!",
+        "Parasitic vitality takes the brunt—{actor}'s leeched reserve cushions {amount} damage from {source}!",
+        "The ghostly buffer from Life Leech flickers down by {amount} against {source}, sparing {actor}'s true HP ({remaining} left)!",
+    ),
+    "physical_reflection": (
+        "PHYSICAL REFLECTION! {actor}'s mirror-sheen skin ricochets {source} straight back at {target} for {amount} damage!",
+        "Dazzling energy rebounds off {actor}'s mutant hide—Physical Reflection hurls {source} back into {target}!",
+        "With a crackling flash, {actor}'s Physical Reflection turns {source} right around onto {target} ({amount} damage)!",
+        "No burn touches {actor}—their reflective skin bounces {source} howling back across the ruins into {target}!",
+        "A blinding mirror-flare erupts from {actor}'s frame as Physical Reflection sends {source} slamming into {target}!",
+        "{target} gets a brutal taste of its own firepower when {actor}'s Physical Reflection rebounds {source} for {amount} damage!",
+    ),
+    "mental_reflection": (
+        "PSIONIC REFLECTION! {actor}'s mind mirrors {source} and snaps the psychic assault straight back into {target}'s skull ({amount} damage)!",
+        "THOUGHT REBOUND! {actor} turns {target}'s own {source} inside out, hammering the attacker for {amount} damage!",
+        "Invisible thunder boomerangs across the ruins—{actor}'s mental reflection bounces {source} squarely onto {target}!",
+        "{target} shrieks as its own {source} slams back through the psychic link from {actor}'s Reflection!",
+        "Like a diamond prism of pure will, {actor} reflects {source} right back into {target}'s reeling mind!",
+        "Mental static snaps violently in reverse—{actor} echoes {source} straight back at {target} for {amount} damage!",
+    ),
+    "tear_gas_cloud": (
+        "TEAR GAS CLOUD! Swirling chemical fog burns {target}'s eyes and lungs, ruining its aim ({turns} turn(s) left)!",
+        "Acrid white vapor clings to the ruins—{target} coughs and weeps blindly inside {actor}'s tear gas haze!",
+        "Choking pre-war riot gas blankets the battlefield, hampering {target}'s sight and balance ({turns} turn(s) left)!",
+        "{target} wheezes and lashes out half-blind as stinging tear gas coils thickly across the rubble!",
+        "Bitter chemical mist lingers over the fray, forcing {target} to fight through streaming eyes ({turns} turn(s) left)!",
+        "Wasteland dust mixes with biting tear gas—{target} staggers and struggles to track its quarry!",
+    ),
+    "mutation_bomb": (
+        "MUTATION BOMB DETONATES! Chaotic violet radiation washes over {target}, warping flesh in a howling mutagenic flash ({amount} damage)!",
+        "FORBIDDEN FALLOUT! {actor}'s Mutation Bomb erupts across the ruins, drenching {target} in unstable genetic lightning!",
+        "Prismatic shockwaves tear through {target} as the Mutation Bomb triggers wild Shadow Years cellular chaos!",
+        "Reality hums and twists—the Mutation Bomb floods {target}'s position with searing, bizarre mutagenic energy!",
+        "A blinding rainbow detonation engulfs {target}, battering its frame with unpredictable radioactive fury ({amount} damage)!",
+        "Unstable Ancient isotopes explode across the rubble, scorching {target} in a surreal storm of mutant fire!",
+    ),
 }
 
 
@@ -930,9 +1461,9 @@ def narrate_combat_start(
     }
     if first_actor == "player":
         template = _pick(COMBAT_START_PLAYER_FIRST_TEMPLATES, rng)
-        return template.format(**ctx)
+        return _sentence_case(template.format(**ctx))
     template = _pick(COMBAT_START_MONSTER_FIRST_TEMPLATES, rng)
-    return template.format(**ctx)
+    return _sentence_case(template.format(**ctx))
 
 
 def narrate_player_weapon_attack(
@@ -963,11 +1494,11 @@ def narrate_player_weapon_attack(
     }
 
     if out_of_ammo:
-        return _pick(PLAYER_WEAPON_AMMO_EMPTY_TEMPLATES, rng).format(**ctx)
+        return _sentence_case(_pick(PLAYER_WEAPON_AMMO_EMPTY_TEMPLATES, rng).format(**ctx))
     if not can_attack:
-        return _pick(PLAYER_WEAPON_FATIGUE_TEMPLATES, rng).format(**ctx)
+        return _sentence_case(_pick(PLAYER_WEAPON_FATIGUE_TEMPLATES, rng).format(**ctx))
     if immune_tag:
-        return _pick(PLAYER_WEAPON_IMMUNE_TEMPLATES, rng).format(**ctx)
+        return _sentence_case(_pick(PLAYER_WEAPON_IMMUNE_TEMPLATES, rng).format(**ctx))
     if not hit:
         templates = PLAYER_WEAPON_MISS_TEMPLATES.get(kind, PLAYER_WEAPON_MISS_TEMPLATES["generic"])
         return _sentence_case(_pick(templates, rng).format(**ctx))
@@ -997,6 +1528,7 @@ def narrate_player_mental_attack(
     on_cooldown: bool = False,
     is_defect: bool = False,
     immune_tag: str | None = None,
+    backfired: bool = False,
     rng: random.Random | None = None,
 ) -> str:
     """Return vivid 1978 Gamma World narration for a player mental power."""
@@ -1014,6 +1546,8 @@ def narrate_player_mental_attack(
         return _sentence_case(_pick(PLAYER_MENTAL_TEMPLATES["cooldown"], rng).format(**ctx))
     if is_defect:
         return _sentence_case(_pick(PLAYER_MENTAL_TEMPLATES["defect"], rng).format(**ctx))
+    if backfired:
+        return _sentence_case(_pick(PLAYER_MENTAL_TEMPLATES["backfire"], rng).format(**ctx))
     if category == "force_field" and force_field_hp is not None:
         return _sentence_case(_pick(PLAYER_MENTAL_TEMPLATES["force_field"], rng).format(**ctx))
     if immune_tag:
@@ -1032,6 +1566,108 @@ def narrate_player_mental_attack(
     if target_defeated and damage > 0:
         return f"{base} {_sentence_case(ctx['target'])} collapses defeated!"
     return base
+
+
+def narrate_physical_mutation_power(
+    *,
+    attacker: str,
+    mutation_name: str,
+    power_kind: str | None = None,
+    target: str = "the target",
+    hit: bool = True,
+    damage: int = 0,
+    target_defeated: bool = False,
+    on_cooldown: bool = False,
+    immune_tag: str | None = None,
+    rng: random.Random | None = None,
+) -> str:
+    """Return vivid 1978 Gamma World narration for a player physical mutation power."""
+    kind = (
+        power_kind.strip().lower()
+        if power_kind
+        else classify_physical_power(mutation_name)
+    )
+    if kind not in PLAYER_PHYSICAL_MUTATION_HIT_TEMPLATES:
+        kind = "generic"
+
+    ctx = {
+        "attacker": attacker or "Explorer",
+        "power": mutation_name or "physical mutation",
+        "target": target or "the target",
+        "damage": damage,
+        "immune_tag": immune_tag or "that attack",
+    }
+
+    if on_cooldown:
+        return _sentence_case(_pick(PLAYER_PHYSICAL_MUTATION_COOLDOWN_TEMPLATES, rng).format(**ctx))
+    if immune_tag:
+        return _sentence_case(_pick(PLAYER_PHYSICAL_MUTATION_IMMUNE_TEMPLATES, rng).format(**ctx))
+    if not hit:
+        templates = PLAYER_PHYSICAL_MUTATION_MISS_TEMPLATES.get(
+            kind,
+            PLAYER_PHYSICAL_MUTATION_MISS_TEMPLATES["generic"],
+        )
+        return _sentence_case(_pick(templates, rng).format(**ctx))
+
+    templates = PLAYER_PHYSICAL_MUTATION_HIT_TEMPLATES.get(
+        kind,
+        PLAYER_PHYSICAL_MUTATION_HIT_TEMPLATES["generic"],
+    )
+    base = _sentence_case(_pick(templates, rng).format(**ctx))
+    if target_defeated and damage > 0:
+        return f"{base} {_sentence_case(ctx['target'])} collapses defeated!"
+    return base
+
+
+def narrate_condition_event(
+    *,
+    event_kind: str,
+    actor: str = "Explorer",
+    target: str = "the foe",
+    source: str = "the attack",
+    amount: int = 1,
+    remaining: int = 0,
+    turns: int = 1,
+    rng: random.Random | None = None,
+) -> str:
+    """Return vivid 1978 Gamma World narration for a combat condition or field effect."""
+    key = event_kind.strip().lower() if event_kind else ""
+    ctx = {
+        "actor": actor or "Explorer",
+        "target": target or "the foe",
+        "source": source or "the attack",
+        "amount": max(0, amount),
+        "remaining": max(0, remaining),
+        "turns": max(0, turns),
+    }
+    templates = CONDITION_EVENT_TEMPLATES.get(key)
+    if not templates:
+        return _sentence_case(f"{ctx['actor']} endures {ctx['source']} amid the wasteland fray!")
+    return _sentence_case(_pick(templates, rng).format(**ctx))
+
+
+def narrate_condition_tick(
+    *,
+    event_kind: str,
+    actor: str = "Explorer",
+    target: str = "the foe",
+    source: str = "the attack",
+    amount: int = 1,
+    remaining: int = 0,
+    turns: int = 1,
+    rng: random.Random | None = None,
+) -> str:
+    """Return vivid 1978 Gamma World narration for a per-round condition tick."""
+    return narrate_condition_event(
+        event_kind=event_kind,
+        actor=actor,
+        target=target,
+        source=source,
+        amount=amount,
+        remaining=remaining,
+        turns=turns,
+        rng=rng,
+    )
 
 
 def narrate_monster_attack(
@@ -1090,7 +1726,7 @@ def narrate_monster_morale(
 ) -> str:
     """Return vivid narration for a 1978 Morale check outcome."""
     templates = MORALE_BREAK_TEMPLATES if retreated else MORALE_HOLD_TEMPLATES
-    return _pick(templates, rng).format(creature=creature_name)
+    return _sentence_case(_pick(templates, rng).format(creature=creature_name))
 
 
 PARALYSIS_STILL_LOCKED_TEMPLATES: tuple[str, ...] = (
@@ -1121,9 +1757,11 @@ def narrate_paralysis_recovery(
 ) -> str:
     """Return vivid narration for a per-round paralysis recovery attempt."""
     templates = PARALYSIS_RECOVERED_TEMPLATES if recovered else PARALYSIS_STILL_LOCKED_TEMPLATES
-    return _pick(templates, rng).format(
-        actor=actor or "Explorer",
-        turns=max(0, turns_remaining),
+    return _sentence_case(
+        _pick(templates, rng).format(
+            actor=actor or "Explorer",
+            turns=max(0, turns_remaining),
+        )
     )
 
 
@@ -1138,9 +1776,11 @@ def narrate_inventory_use(
 ) -> str:
     """Return vivid narration for using a combat pack inventory item."""
     templates = INVENTORY_USE_TEMPLATES.get(usable_type, INVENTORY_USE_TEMPLATES["equip_weapon"])
-    return _pick(templates, rng).format(
-        actor=actor or "Explorer",
-        item=item_name,
-        target=target or "the target",
-        healed=healed,
+    return _sentence_case(
+        _pick(templates, rng).format(
+            actor=actor or "Explorer",
+            item=item_name,
+            target=target or "the target",
+            healed=healed,
+        )
     )

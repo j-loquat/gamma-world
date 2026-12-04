@@ -14,6 +14,8 @@ from app.engine.data_store import GameData
 from app.engine.dice import roll_dice, roll_individual
 
 MAX_REROLL_ATTEMPTS = 25
+TIME_FIELD_MANIPULATION = "Time Field Manipulation"
+HEIGHTENED_INTELLIGENCE = "Heightened Intelligence"
 
 _PERCENT_RANGE_RE = re.compile(r"^\s*(\d+)\s*(?:[-–]\s*(\d+))?\s*%?\s*$")
 
@@ -233,6 +235,39 @@ def compute_carapace_ac(
     return carapace_ac
 
 
+def compute_initial_ac(
+    physical_mutations: list[MutationEntry] | list[dict[str, Any]],
+) -> int:
+    """Compute initial unarmored AC considering Carapace and Heightened Dexterity (1E AC 4)."""
+    natural_ac = compute_carapace_ac(physical_mutations)
+    for mutation in physical_mutations:
+        name = (
+            mutation.name
+            if isinstance(mutation, MutationEntry)
+            else str(mutation.get("name", ""))
+        ).strip().lower()
+        if name == "heightened dexterity":
+            natural_ac = 4 if natural_ac is None else min(natural_ac, 4)
+    return natural_ac if natural_ac is not None else 10
+
+
+def is_time_field_manipulation_eligible(
+    intelligence: int,
+    mental_mutations: set[str] | list[str] | list[MutationEntry],
+) -> bool:
+    """Return True iff the mutant meets 1E prerequisites for Time Field Manipulation.
+
+    1978 Gamma World 1st Edition requires IN 18 AND the Heightened Intelligence mutation.
+    """
+    if intelligence < 18:
+        return False
+    names = {
+        (m.name if isinstance(m, MutationEntry) else str(m)).strip().lower()
+        for m in mental_mutations
+    }
+    return HEIGHTENED_INTELLIGENCE.lower() in names
+
+
 def has_total_carapace(
     physical_mutations: list[MutationEntry] | list[dict[str, Any]],
 ) -> bool:
@@ -431,12 +466,18 @@ def _select_random_mutation(
     defects_only: bool = False,
     exclude_names: set[str],
     rng: random.Random,
+    intelligence: int = 10,
 ) -> MutationEntry | None:
+    can_pick_time_field = (
+        category != MutationCategory.MENTAL
+        or is_time_field_manipulation_eligible(intelligence, exclude_names)
+    )
     candidates = [
         raw
         for raw in mutations_pool
         if raw.get("number") is not None
         and raw.get("name") not in exclude_names
+        and (can_pick_time_field or raw.get("name") != TIME_FIELD_MANIPULATION)
         and (
             bool(raw.get("isDefect", False))
             if defects_only
@@ -457,11 +498,53 @@ def _process_method1_slot(
     acquired_names: set[str],
     log_list: list[str],
     rng: random.Random,
+    *,
+    intelligence: int = 10,
 ) -> MutationSlot:
     slot_id = f"{category.value}-{slot_index - 1}"
-    roll = roll_dice(1, 100, rng=rng)
-    raw = get_mutation_by_roll(roll, pool, character_type)
-    label = f"{category.value.title()} Slot {slot_index} (d100={roll}%): "
+    roll = 0
+    raw: dict[str, Any] | None = None
+    label = ""
+
+    for _attempt in range(MAX_REROLL_ATTEMPTS):
+        roll = roll_dice(1, 100, rng=rng)
+        raw = get_mutation_by_roll(roll, pool, character_type)
+        label = f"{category.value.title()} Slot {slot_index} (d100={roll}%): "
+        if (
+            category == MutationCategory.MENTAL
+            and raw is not None
+            and raw.get("name") == TIME_FIELD_MANIPULATION
+            and not is_time_field_manipulation_eligible(intelligence, acquired_names)
+        ):
+            log_list.append(
+                label
+                + "Time Field Manipulation requires IN 18 and Heightened Intelligence -> Rerolling."
+            )
+            continue
+        break
+    else:
+        fallback = _select_random_mutation(
+            pool,
+            category,
+            allow_defect=True,
+            exclude_names=acquired_names,
+            rng=rng,
+            intelligence=intelligence,
+        )
+        if fallback is not None:
+            acquired_names.add(fallback.name)
+            defect_note = " (Defect)" if fallback.is_defect else ""
+            log_list.append(label + f"Reroll fallback -> {fallback.name}{defect_note}.")
+            return MutationSlot(
+                slot_id=slot_id,
+                category=category,
+                slot_index=slot_index,
+                is_choice_required=False,
+                is_defect_slot=fallback.is_defect,
+                roll=roll,
+                assigned_mutation=fallback,
+            )
+        raw = None
 
     if raw is None:
         log_list.append(label + "No table match -> Player Choice.")
@@ -502,6 +585,7 @@ def _process_method1_slot(
                     allow_defect=False,
                     exclude_names=acquired_names,
                     rng=rng,
+                    intelligence=intelligence,
                 )
                 if picked is not None and picked.name not in acquired_names:
                     acquired_names.add(picked.name)
@@ -555,6 +639,8 @@ def _determine_method1_slots(
     game_data: GameData,
     log_list: list[str],
     rng: random.Random,
+    *,
+    intelligence: int = 10,
 ) -> tuple[list[MutationSlot], list[str]]:
     log_list.append("Mutation Method 1: Random d100 tables.")
     slots: list[MutationSlot] = []
@@ -571,6 +657,7 @@ def _determine_method1_slots(
             acquired_phys,
             log_list,
             rng,
+            intelligence=intelligence,
         )
         slots.append(slot)
         if slot.assigned_mutation:
@@ -585,6 +672,7 @@ def _determine_method1_slots(
             acquired_ment,
             log_list,
             rng,
+            intelligence=intelligence,
         )
         slots.append(slot)
         if slot.assigned_mutation:
@@ -791,7 +879,13 @@ def generate_character(
 
     if request.mutation_method == MutationSelectionMethod.RANDOM_ROLL:
         slots, assigned_names = _determine_method1_slots(
-            char_type, num_physical, num_mental, game_data, log_list, generator
+            char_type,
+            num_physical,
+            num_mental,
+            game_data,
+            log_list,
+            generator,
+            intelligence=attrs.intelligence,
         )
     else:
         slots, assigned_names = _determine_method2_slots(
@@ -811,10 +905,11 @@ def generate_character(
             if slot.category == MutationCategory.MENTAL and slot.assigned_mutation is not None
         ]
         log_list.append("All mutation slots resolved automatically.")
-        carapace_ac = compute_carapace_ac(phys)
-        initial_ac = carapace_ac if carapace_ac is not None else 10
-        if carapace_ac is not None:
-            log_list.append(f"Carapace mutation sets initial Armor Class to AC {initial_ac}.")
+        initial_ac = compute_initial_ac(phys)
+        if initial_ac < 10:
+            log_list.append(
+                f"Natural defense mutation sets initial Armor Class to AC {initial_ac}."
+            )
         sheet = CharacterSheet(
             name=request.name.strip(),
             character_type=char_type,
@@ -962,10 +1057,11 @@ def finalize_character(
     modifiers = compute_derived_modifiers(
         state.attributes, state.character_type, game_data.attributes
     )
-    carapace_ac = compute_carapace_ac(final_physical)
-    initial_ac = carapace_ac if carapace_ac is not None else 10
-    if carapace_ac is not None:
-        log_list.append(f"Carapace mutation sets initial Armor Class to AC {initial_ac}.")
+    initial_ac = compute_initial_ac(final_physical)
+    if initial_ac < 10:
+        log_list.append(
+            f"Natural defense mutation sets initial Armor Class to AC {initial_ac}."
+        )
     return CharacterSheet(
         name=state.name,
         character_type=state.character_type,

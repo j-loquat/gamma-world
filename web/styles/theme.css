@@ -582,6 +582,13 @@ select {
   color: #8ee0ec;
 }
 
+.badge-muted {
+  border-color: rgba(180, 187, 170, 0.25);
+  background: rgba(180, 187, 170, 0.06);
+  color: var(--muted);
+  cursor: help;
+}
+
 /* Panels & Tables (shared across future modules) */
 
 .panel {
@@ -1312,6 +1319,44 @@ dialog::backdrop {
 
 /* Combat Arena & Launch Handoffs */
 
+body.is-combat-active .site-header-inner {
+  padding: 6px 0;
+  gap: 8px 14px;
+}
+
+body.is-combat-active .brand .eyebrow {
+  display: none;
+}
+
+body.is-combat-active .brand-title {
+  font-size: 1.08rem;
+}
+
+body.is-combat-active .nav-tab {
+  padding: 5px 10px;
+  font-size: 0.82rem;
+}
+
+body.is-combat-active .header-actions {
+  gap: 6px;
+}
+
+body.is-combat-active .active-explorer-select {
+  padding: 4px 8px;
+  font-size: 0.8rem;
+  max-width: 175px;
+}
+
+body.is-combat-active .header-actions .btn {
+  padding: 4px 10px;
+  font-size: 0.8rem;
+}
+
+body.is-combat-active main.wrap {
+  padding-top: 8px;
+  padding-bottom: 24px;
+}
+
 .btn-combat-launch {
   background: rgba(215, 180, 120, 0.14);
   border-color: var(--gold);
@@ -1409,26 +1454,43 @@ dialog::backdrop {
 .combat-arena-region {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 9px;
 }
 
 .combat-init-strip {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: 8px;
+  padding: 6px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--panel);
-  font-size: 0.9rem;
+  font-size: 0.84rem;
+}
+
+.combat-init-note {
+  flex: 1 1 220px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.combat-setup-toggle-btn {
+  margin-left: auto;
+  padding: 3px 9px;
+  font-size: 0.78rem;
 }
 
 .combat-status-banner {
   margin: 0;
+  padding: 8px 12px;
+  font-size: 0.86rem;
 }
 
 .combat-aftermath-banner {
+  padding: 12px 14px;
   border-color: var(--gold);
   background: linear-gradient(135deg, rgba(215, 180, 120, 0.12), var(--panel));
 }
@@ -1445,10 +1507,10 @@ dialog::backdrop {
 .combat-last-exchange {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 16px;
+  gap: 5px;
+  padding: 7px 12px;
   border: 1px solid rgba(215, 180, 120, 0.38);
-  border-radius: 9px;
+  border-radius: 8px;
   background: linear-gradient(135deg, rgba(215, 180, 120, 0.08), var(--panel));
 }
 
@@ -1462,44 +1524,62 @@ dialog::backdrop {
 .combat-exchange-eyebrow {
   color: var(--gold);
   text-transform: uppercase;
-  letter-spacing: 0.16em;
-  font-size: 0.72rem;
+  letter-spacing: 0.15em;
+  font-size: 0.7rem;
   font-weight: 700;
 }
 
+.combat-log-jump-btn {
+  margin-left: auto;
+  padding: 2px 8px;
+  font-size: 0.74rem;
+}
+
 .combat-exchange-more {
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   margin-left: auto;
 }
 
 .combat-exchange-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 5px;
+}
+
+.combat-exchange-list.is-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .combat-exchange-item {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 7px 11px;
-  border-radius: 6px;
+  padding: 5px 9px;
+  border-radius: 5px;
   border-left: 3px solid var(--gold);
   background: rgba(16, 25, 20, 0.72);
+  min-width: 0;
 }
 
 .combat-exchange-flavor {
   color: var(--ink);
-  font-size: 0.92rem;
-  line-height: 1.4;
+  font-size: 0.83rem;
+  line-height: 1.28;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .combat-exchange-mechanics {
   color: var(--muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.76rem;
+  font-size: 0.71rem;
   font-variant-numeric: tabular-nums;
-  line-height: 1.35;
+  line-height: 1.22;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .combat-aftermath-header {
@@ -1543,38 +1623,39 @@ dialog::backdrop {
 .combat-arena-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
+  gap: 12px;
   align-items: start;
 }
 
 .combat-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 8px;
+  padding: 12px 14px;
 }
 
 .combat-panel-header {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
 }
 
 .combat-explorer-portrait,
 .combat-monster-portrait {
-  width: 84px;
-  height: 84px;
+  width: 52px;
+  height: 52px;
   aspect-ratio: 1 / 1;
   object-fit: cover;
-  border-radius: 8px;
+  border-radius: 7px;
   border: 1px solid var(--line);
   background: #0c120e;
   flex-shrink: 0;
 }
 
 .combat-monogram {
-  width: 84px;
-  height: 84px;
-  border-radius: 8px;
+  width: 52px;
+  height: 52px;
+  border-radius: 7px;
   border: 1px solid var(--gold);
   background: var(--panel-2);
   color: var(--gold);
@@ -1582,7 +1663,7 @@ dialog::backdrop {
   align-items: center;
   justify-content: center;
   font-family: Georgia, "Times New Roman", serif;
-  font-size: 1.75rem;
+  font-size: 1.25rem;
   letter-spacing: 0.04em;
   flex-shrink: 0;
 }
@@ -1592,29 +1673,46 @@ dialog::backdrop {
   flex: 1;
 }
 
+.combat-panel-title-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 4px;
+}
+
 .combat-panel-title {
-  margin: 0 0 6px;
-  font-size: 1.45rem;
-  line-height: 1.2;
+  margin: 0;
+  font-size: 1.18rem;
+  line-height: 1.15;
+}
+
+.combat-panel-sub {
+  font-size: 0.78rem;
 }
 
 .combat-badges-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
+}
+
+.combat-badges-row .badge {
+  font-size: 0.72rem;
+  padding: 2px 7px;
 }
 
 .combat-hp-block {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
 }
 
 .combat-hp-header {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
 }
 
 .combat-hp-label {
@@ -1666,9 +1764,9 @@ dialog::backdrop {
 .combat-barrier-block {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 8px 10px;
-  border-radius: 8px;
+  gap: 3px;
+  padding: 5px 8px;
+  border-radius: 7px;
   border: 1px solid rgba(122, 212, 226, 0.45);
   background: rgba(122, 212, 226, 0.08);
 }
@@ -1677,12 +1775,17 @@ dialog::backdrop {
   color: #8ee0ec;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  font-size: 0.72rem;
+  font-size: 0.69rem;
   font-weight: 600;
 }
 
 .combat-barrier-text {
   color: #b4eff8;
+  font-size: 0.78rem;
+}
+
+.combat-shield-track {
+  height: 7px;
 }
 
 .combat-barrier-track {
@@ -1693,10 +1796,67 @@ dialog::backdrop {
   background: linear-gradient(90deg, #5cb8c9, #9ae6f2);
 }
 
+.combat-absorption-block {
+  border-color: rgba(167, 139, 250, 0.48);
+  background: rgba(167, 139, 250, 0.09);
+}
+
+.combat-absorption-label {
+  color: #c4b5fd;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.69rem;
+  font-weight: 600;
+}
+
+.combat-absorption-text {
+  color: #ddd6fe;
+  font-size: 0.78rem;
+}
+
+.combat-absorption-track {
+  border-color: rgba(167, 139, 250, 0.36);
+}
+
+.combat-absorption-fill {
+  background: linear-gradient(90deg, #8b5cf6, #c4b5fd);
+}
+
+.combat-leeched-block {
+  border-color: rgba(224, 122, 148, 0.48);
+  background: rgba(224, 122, 148, 0.09);
+}
+
+.combat-leeched-label {
+  color: #f2a2b5;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.69rem;
+  font-weight: 600;
+}
+
+.combat-leeched-text {
+  color: #fbc4d1;
+  font-size: 0.78rem;
+}
+
+.combat-leeched-track {
+  border-color: rgba(224, 122, 148, 0.36);
+}
+
+.combat-leeched-fill {
+  background: linear-gradient(90deg, #c95d79, #f2a2b5);
+}
+
 .combat-status-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
+}
+
+.combat-status-pills .badge {
+  font-size: 0.7rem;
+  padding: 1px 6px;
 }
 
 .combat-subhead-row {
@@ -1711,23 +1871,25 @@ dialog::backdrop {
 }
 
 .combat-pack-section {
-  padding-top: 4px;
+  padding-top: 2px;
 }
 
 .combat-pack-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
+  max-height: 120px;
+  overflow-y: auto;
 }
 
 .combat-pack-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 8px;
+  padding: 5px 8px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--bg);
 }
 
@@ -1739,26 +1901,32 @@ dialog::backdrop {
 .combat-pack-copy {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .combat-pack-title-line {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  font-size: 0.88rem;
+  gap: 5px;
+  font-size: 0.84rem;
 }
 
 .combat-pack-summary {
-  font-size: 0.78rem;
-  line-height: 1.35;
+  font-size: 0.74rem;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .combat-pack-btn {
   flex-shrink: 0;
   white-space: nowrap;
+  padding: 4px 9px;
+  font-size: 0.78rem;
 }
 
 .combat-pack-throw {
@@ -1801,13 +1969,42 @@ dialog::backdrop {
   background: rgba(122, 212, 226, 0.14);
 }
 
+.combat-pack-cure {
+  border-color: rgba(120, 196, 148, 0.6);
+  color: #9ae0b3;
+}
+
+.combat-pack-cure:hover:not(:disabled) {
+  border-color: #9ae0b3;
+  background: rgba(120, 196, 148, 0.16);
+}
+
+.combat-pack-defensive {
+  border-color: rgba(122, 212, 226, 0.58);
+  color: #8ee0ec;
+}
+
+.combat-pack-defensive:hover:not(:disabled) {
+  border-color: #8ee0ec;
+  background: rgba(122, 212, 226, 0.16);
+}
+
 .combat-stat-pills {
   margin: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.combat-stat-pills .char-mod-pill {
+  padding: 4px 7px;
+  font-size: 0.78rem;
+  justify-content: space-between;
 }
 
 .combat-subhead {
-  margin: 0 0 8px;
-  font-size: 0.95rem;
+  margin: 0 0 4px;
+  font-size: 0.8rem;
   color: var(--gold);
   text-transform: uppercase;
   letter-spacing: 0.1em;
@@ -1816,24 +2013,26 @@ dialog::backdrop {
 .combat-section-block {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .combat-weapon-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
+  max-height: 140px;
+  overflow-y: auto;
 }
 
 .combat-weapon-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   width: 100%;
-  padding: 10px 12px;
+  padding: 6px 9px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--bg);
   color: var(--ink);
   text-align: left;
@@ -1893,10 +2092,10 @@ dialog::backdrop {
 .combat-monster-profile {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 5px;
+  padding: 7px 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--bg);
 }
 
@@ -1904,15 +2103,15 @@ dialog::backdrop {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 8px;
-  font-size: 0.9rem;
+  gap: 6px;
+  font-size: 0.84rem;
 }
 
 .combat-routine-label {
   color: var(--gold);
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 700;
 }
 
@@ -1923,22 +2122,26 @@ dialog::backdrop {
 
 .combat-attack-notes {
   margin: 0;
-  font-size: 0.8rem;
-  line-height: 1.4;
+  font-size: 0.76rem;
+  line-height: 1.35;
 }
 
 .combat-profile-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .combat-tactics-note {
   margin: 0;
-  padding-top: 6px;
+  padding-top: 4px;
   border-top: 1px solid rgba(53, 68, 53, 0.75);
-  font-size: 0.82rem;
-  line-height: 1.45;
+  font-size: 0.76rem;
+  line-height: 1.32;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .combat-tactics-note strong {
@@ -1947,18 +2150,20 @@ dialog::backdrop {
 
 .combat-target-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
+  max-height: 126px;
+  overflow-y: auto;
 }
 
 .combat-target-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
   width: 100%;
-  padding: 10px 12px;
+  padding: 7px 9px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--bg);
   color: var(--ink);
   text-align: left;
@@ -1986,60 +2191,110 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 0.9rem;
+  gap: 6px;
+  font-size: 0.82rem;
+}
+
+.combat-target-conditions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.combat-target-conditions .badge {
+  font-size: 0.67rem;
+  padding: 1px 5px;
 }
 
 .combat-abilities-details {
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--bg);
-  padding: 10px 12px;
+  padding: 6px 10px;
 }
 
 .combat-abilities-details summary {
   cursor: pointer;
   color: var(--gold);
   font-weight: 600;
-  font-size: 0.9rem;
+  font-size: 0.82rem;
 }
 
 .combat-abilities-list {
-  margin: 10px 0 0;
+  margin: 8px 0 0;
+  max-height: 160px;
+  overflow-y: auto;
 }
 
 .combat-action-bar {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 6px;
+  padding: 8px 11px;
   background: var(--panel-2);
+  border-color: rgba(215, 180, 120, 0.35);
+}
+
+.combat-action-bar .btn {
+  padding: 5px 10px;
+  font-size: 0.81rem;
 }
 
 .combat-action-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 6px;
+}
+
+.combat-end-btn {
+  margin-left: auto;
 }
 
 .combat-action-row-secondary {
-  padding-top: 10px;
+  padding-top: 6px;
   border-top: 1px solid var(--line);
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 6px 10px;
 }
 
+.combat-physical-group,
 .combat-mental-group,
 .combat-heal-group {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 
-.combat-mental-select {
-  min-width: 210px;
-  padding: 8px 12px;
-  font-size: 0.9rem;
+.combat-heal-group {
+  margin-left: auto;
+}
+
+.combat-mental-select,
+.combat-power-select {
+  min-width: 165px;
+  max-width: 230px;
+  padding: 5px 8px;
+  font-size: 0.81rem;
+}
+
+.btn-warn-primary {
+  background: #e0a14f;
+  border-color: #e0a14f;
+  color: #101914;
+  font-weight: 600;
+}
+
+.btn-warn-primary:hover:not(:disabled) {
+  background: #ebb36a;
+  border-color: #ebb36a;
+}
+
+.combat-banner-warn {
+  border-color: rgba(230, 169, 92, 0.55);
+  background: rgba(230, 169, 92, 0.12);
+  color: #f4c686;
 }
 
 .combat-heal-btn {
@@ -2055,13 +2310,13 @@ dialog::backdrop {
 .combat-auto-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 7px 11px;
+  gap: 6px;
+  padding: 4px 9px;
   border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--muted);
-  font-size: 0.84rem;
+  font-size: 0.8rem;
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
@@ -2227,6 +2482,17 @@ dialog::backdrop {
 @media (max-width: 900px) {
   .combat-setup-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 680px) {
+  .combat-exchange-list.is-pair {
+    grid-template-columns: 1fr;
+  }
+
+  .combat-end-btn,
+  .combat-heal-group {
+    margin-left: 0;
   }
 
   .combat-arena-grid {

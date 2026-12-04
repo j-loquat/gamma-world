@@ -40,11 +40,17 @@ from app.engine.characters import (
 )
 from app.engine.combat import (
     resolve_combat_aftermath,
+    resolve_incapacitated_turn,
     resolve_inventory_item_use,
     resolve_monster_turn,
     resolve_player_mental_attack,
+    resolve_player_physical_power,
     resolve_player_weapon_attack,
     start_combat as engine_start_combat,
+)
+from app.engine.combat_catalog import (
+    compute_character_combat_modifiers,
+    get_artifact_combat_rule,
 )
 from app.engine.creatures import (
     get_creature as engine_get_creature,
@@ -774,6 +780,14 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                     (w for w in character.equipped_weapons if w.id.lower() == target_id),
                     None,
                 )
+                if weapon is None and character.equipped_armor is not None:
+                    armor_rule = (
+                        get_artifact_combat_rule(character.equipped_armor.id)
+                        or get_artifact_combat_rule(character.equipped_armor.name)
+                    )
+                    built_in = armor_rule.get("built_in_weapon") if armor_rule else None
+                    if isinstance(built_in, dict) and str(built_in.get("id", "")).strip().lower() == target_id:
+                        weapon = EquippedWeapon.model_validate(built_in)
             if weapon is None:
                 weapon = EquippedWeapon(
                     id="improvised-club",
@@ -791,11 +805,15 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 weapon=weapon,
                 target_ac=int(payload["target_ac"]),
                 target_hp=int(payload["target_hp"]),
+                target_cn=int(payload.get("target_cn", 10)),
                 melee_round=int(payload.get("melee_round", 1)),
                 ps_bonus=int(payload.get("ps_bonus", 0)),
                 dx_bonus=int(payload.get("dx_bonus", 0)),
                 target_immunities=payload.get("target_immunities"),
                 target_name=str(payload.get("target_name") or "the target"),
+                will_force_active=bool(payload.get("will_force_active", False)),
+                mental_physical_double=bool(payload.get("mental_physical_double", False)),
+                intuition_active=bool(payload.get("intuition_active", True)),
                 rng=rng,
             )
 
@@ -815,6 +833,33 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                     CharacterUpdateRequest(equipped_weapons=updated_weapons),
                 )
             return result
+
+        if normalized == "player_physical":
+            char_id = payload.get("char_id")
+            if char_id:
+                safe_id = validate_char_id(str(char_id))
+                character = store.get_character(safe_id)
+                if character is None:
+                    raise ValueError(f"Character '{safe_id}' not found.")
+            elif payload.get("character"):
+                character = CharacterSheet.model_validate(payload["character"])
+            else:
+                raise ValueError("Either char_id or character must be provided.")
+
+            return resolve_player_physical_power(
+                game_data,
+                character=character,
+                mutation_name=str(payload["mutation_name"]),
+                target_ac=int(payload.get("target_ac", 10)),
+                target_hp=int(payload.get("target_hp", 10)),
+                target_cn=int(payload.get("target_cn", 10)),
+                target_name=str(payload.get("target_name") or "the target"),
+                target_immunities=payload.get("target_immunities"),
+                living_monsters=payload.get("living_monsters"),
+                melee_round=int(payload.get("melee_round", 1)),
+                used_powers=payload.get("used_powers"),
+                rng=rng,
+            )
 
         if normalized == "player_mental":
             char_id = payload.get("char_id")
@@ -842,6 +887,20 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 ),
                 target_immunities=payload.get("target_immunities"),
                 target_name=str(payload.get("target_name") or "the target"),
+                used_powers=payload.get("used_powers"),
+                concentration_streak=int(payload.get("concentration_streak", 1)),
+                living_monsters=payload.get("living_monsters"),
+                ms_bonus=int(payload.get("ms_bonus", 0)),
+                character_hp=(
+                    int(payload["character_hp"])
+                    if payload.get("character_hp") is not None
+                    else None
+                ),
+                character_max_hp=(
+                    int(payload["character_max_hp"])
+                    if payload.get("character_max_hp") is not None
+                    else None
+                ),
                 rng=rng,
             )
 
@@ -853,11 +912,13 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
 
             char_id = payload.get("char_id")
             stored_sheet = None
+            stored_mods: dict[str, Any] | None = None
             if char_id:
                 safe_id = validate_char_id(str(char_id))
                 stored_sheet = store.get_character(safe_id)
                 if stored_sheet is None:
                     raise ValueError(f"Character '{safe_id}' not found.")
+                stored_mods = compute_character_combat_modifiers(stored_sheet)
 
             char_ac = (
                 int(payload["character_ac"])
@@ -874,13 +935,24 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 if payload.get("character_hp") is not None
                 else (stored_sheet.current_hp if stored_sheet is not None else 20)
             )
+            char_max_hp = (
+                int(payload["character_max_hp"])
+                if payload.get("character_max_hp") is not None
+                else (stored_sheet.max_hp if stored_sheet is not None else None)
+            )
 
             char_ms = (
                 int(payload["character_ms"])
                 if payload.get("character_ms") is not None
-                else (stored_sheet.attributes.mental_strength if stored_sheet is not None else 10)
+                else (
+                    int(stored_mods["effective_ms"])
+                    if stored_mods is not None
+                    else (stored_sheet.attributes.mental_strength if stored_sheet is not None else 10)
+                )
             )
             force_field_hp = max(0, int(payload.get("force_field_hp", 0) or 0))
+            absorption_hp = max(0, int(payload.get("absorption_hp", 0) or 0))
+            leeched_hp = max(0, int(payload.get("leeched_hp", 0) or 0))
 
             carapace_defense = (
                 bool(payload["has_total_carapace"])
@@ -890,6 +962,40 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                     if stored_sheet is not None
                     else False
                 )
+            )
+            phys_refl = (
+                bool(payload["has_physical_reflection"])
+                if payload.get("has_physical_reflection") is not None
+                else (bool(stored_mods["has_physical_reflection"]) if stored_mods is not None else None)
+            )
+            ment_refl = (
+                bool(payload["has_mental_reflection"])
+                if payload.get("has_mental_reflection") is not None
+                else (bool(stored_mods["has_mental_reflection"]) if stored_mods is not None else None)
+            )
+            hemophilia = (
+                bool(payload["has_hemophilia"])
+                if payload.get("has_hemophilia") is not None
+                else (bool(stored_mods["has_hemophilia"]) if stored_mods is not None else None)
+            )
+            no_poison_res = (
+                bool(payload["has_no_poison_resistance"])
+                if payload.get("has_no_poison_resistance") is not None
+                else (bool(stored_mods["has_no_poison_resistance"]) if stored_mods is not None else None)
+            )
+            regen = (
+                int(payload["regen_per_turn"])
+                if payload.get("regen_per_turn") is not None
+                else (int(stored_mods["regen_per_turn"]) if stored_mods is not None else None)
+            )
+            dmg_mult = (
+                float(payload["incoming_damage_mult"])
+                if payload.get("incoming_damage_mult") is not None
+                else (float(stored_mods["incoming_damage_mult"]) if stored_mods is not None else None)
+            )
+            char_name = str(
+                payload.get("character_name")
+                or (stored_sheet.name if stored_sheet is not None else "the explorer")
             )
 
             result = resolve_monster_turn(
@@ -903,6 +1009,23 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 has_total_carapace_defense=carapace_defense,
                 character_ms=char_ms,
                 force_field_hp=force_field_hp,
+                character_name=char_name,
+                absorption_hp=absorption_hp,
+                leeched_hp=leeched_hp,
+                character_max_hp=char_max_hp,
+                character_bleeding=bool(payload.get("character_bleeding", False)),
+                evasion_penalty=int(payload.get("evasion_penalty", 0) or 0),
+                ac_buff_bonus=int(payload.get("ac_buff_bonus", 0) or 0),
+                light_wave_active=bool(payload.get("light_wave_active", False)),
+                pain_reducer_active=bool(payload.get("pain_reducer_active", False)),
+                anti_radiation_active=bool(payload.get("anti_radiation_active", False)),
+                energy_cloak_active=bool(payload.get("energy_cloak_active", False)),
+                has_physical_reflection=phys_refl,
+                has_mental_reflection=ment_refl,
+                has_hemophilia=hemophilia,
+                has_no_poison_resistance=no_poison_res,
+                regen_per_turn=regen,
+                incoming_damage_mult=dmg_mult,
                 rng=rng,
             )
 
@@ -933,17 +1056,39 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 inventory_index=int(payload["inventory_index"]),
                 target_ac=int(payload.get("target_ac", 10)),
                 target_hp=int(payload.get("target_hp", 10)),
+                target_cn=int(payload.get("target_cn", 10)),
                 melee_round=int(payload.get("melee_round", 1)),
                 ps_bonus=int(payload.get("ps_bonus", 0)),
                 dx_bonus=int(payload.get("dx_bonus", 0)),
                 target_immunities=payload.get("target_immunities"),
                 target_name=str(payload.get("target_name") or "the target"),
+                living_monsters=payload.get("living_monsters"),
+                active_conditions=payload.get("active_conditions"),
                 rng=rng,
             )
             if stored_sheet is not None and payload.get("save_changes", True):
                 saved = store.save_character(updated_char)
                 result["character"] = saved.model_dump(mode="json")
             return result
+
+        if normalized == "incapacitated_turn":
+            char_id = payload.get("char_id")
+            stored_sheet = None
+            if char_id:
+                safe_id = validate_char_id(str(char_id))
+                stored_sheet = store.get_character(safe_id)
+                if stored_sheet is None:
+                    raise ValueError(f"Character '{safe_id}' not found.")
+            char_name = str(
+                payload.get("character_name")
+                or (stored_sheet.name if stored_sheet is not None else "Explorer")
+            )
+            return resolve_incapacitated_turn(
+                character_name=char_name,
+                turns_remaining=int(payload.get("turns_remaining", 1)),
+                melee_round=int(payload.get("melee_round", 1)),
+                rng=rng,
+            )
 
         if normalized == "aftermath":
             aftermath = resolve_combat_aftermath(
