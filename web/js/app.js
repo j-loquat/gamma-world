@@ -314,6 +314,8 @@ function launchArtifactLab({
   condition = null,
   cloaked = true,
   examinerCharId = null,
+  inventoryIndex = null,
+  relicName = null,
 } = {}) {
   pendingArtifactLabLaunch = {
     item: item ? { ...item } : null,
@@ -321,6 +323,11 @@ function launchArtifactLab({
     condition: condition ? { ...condition } : null,
     cloaked: Boolean(cloaked),
     examinerCharId: examinerCharId ? String(examinerCharId) : null,
+    inventoryIndex:
+      Number.isInteger(inventoryIndex) && inventoryIndex >= 0
+        ? inventoryIndex
+        : null,
+    relicName: relicName ? String(relicName) : null,
   };
   closeDialog();
   if (parseRouteFromHash() === "artifact-lab") {

@@ -6,6 +6,154 @@
 const CHARACTER_TYPES = ["Pure Strain Human", "Humanoid", "Mutated Animal"];
 
 let cachedOutfitter = null;
+let cachedArtifactNames = null;
+
+const CONDITION_CHANCE_MAP = {
+  "Obviously Broken": 0,
+  Poor: 20,
+  Fair: 40,
+  Good: 60,
+  Excellent: 80,
+  Perfect: 100,
+};
+
+const CONDITION_LOWER_MAP = {
+  "obviously broken": "Obviously Broken",
+  poor: "Poor",
+  fair: "Fair",
+  good: "Good",
+  excellent: "Excellent",
+  perfect: "Perfect",
+};
+
+const REPAIRABLE_CONDITIONS = new Set(["Obviously Broken", "Poor", "Fair", "Good"]);
+
+const BASE_XP_MILESTONES = [
+  3000, 6000, 12000, 25000, 50000, 100000, 200000, 500000, 1000000,
+];
+
+function formatXpNumber(value) {
+  return Math.max(0, Math.floor(Number(value || 0))).toLocaleString("en-US");
+}
+
+function computeLocalExperienceStatus(sheet) {
+  const xp = Math.max(0, Math.floor(Number(sheet?.xp || 0)));
+  const earned = [];
+  for (const m of BASE_XP_MILESTONES) {
+    if (xp >= m) {
+      earned.push(m);
+    }
+  }
+  let extraM = 2000000;
+  while (xp >= extraM) {
+    earned.push(extraM);
+    extraM += 1000000;
+  }
+
+  const rawClaimed = Array.isArray(sheet?.xp_milestones_claimed)
+    ? sheet.xp_milestones_claimed
+        .map((v) => Number(v))
+        .filter((v) => Number.isFinite(v) && v > 0)
+    : [];
+  const claimedSet = new Set(rawClaimed);
+  const claimed = Array.from(claimedSet).sort((a, b) => a - b);
+  const pending = earned.filter((m) => !claimedSet.has(m));
+
+  let prevMilestone = 0;
+  let nextMilestone = BASE_XP_MILESTONES[0];
+  let foundNext = false;
+  for (const m of BASE_XP_MILESTONES) {
+    if (xp < m) {
+      nextMilestone = m;
+      foundNext = true;
+      break;
+    }
+    prevMilestone = m;
+  }
+  if (!foundNext) {
+    const extraSteps = Math.floor((xp - 1000000) / 1000000);
+    prevMilestone = 1000000 + extraSteps * 1000000;
+    nextMilestone = prevMilestone + 1000000;
+  }
+
+  const span = Math.max(1, nextMilestone - prevMilestone);
+  const progressPct = Math.max(
+    0,
+    Math.min(100, Math.round(((xp - prevMilestone) / span) * 100))
+  );
+  const xpToNext = Math.max(0, nextMilestone - xp);
+
+  return {
+    xp,
+    earned_milestones: earned,
+    claimed_milestones: claimed,
+    pending_milestones: pending,
+    pending_count: pending.length,
+    prev_milestone: prevMilestone,
+    next_milestone: nextMilestone,
+    xp_to_next: xpToNext,
+    progress_pct: progressPct,
+    xp_to_hit_bonus: Math.max(0, Number(sheet?.xp_to_hit_bonus || 0)),
+    xp_non_energy_dmg_per_die: Math.max(0, Number(sheet?.xp_non_energy_dmg_per_die || 0)),
+    bonus_history: Array.isArray(sheet?.xp_bonus_history) ? sheet.xp_bonus_history : [],
+  };
+}
+
+function conditionFromPercent(pct) {
+  if (pct <= 0) return "Obviously Broken";
+  if (pct <= 20) return "Poor";
+  if (pct <= 40) return "Fair";
+  if (pct <= 60) return "Good";
+  if (pct <= 80) return "Excellent";
+  return "Perfect";
+}
+
+function parseConditionFromNotes(notes) {
+  if (!notes || typeof notes !== "string") return null;
+  const labelMatch = notes.match(/\b(obviously\s+broken|poor|fair|good|excellent|perfect)\b/i);
+  const pctMatch = notes.match(/(?:\(\s*(\d{1,3})\s*%\s*(?:works)?\s*\)|\b(\d{1,3})\s*%\s*works\b)/i);
+  let label = null;
+  if (labelMatch) {
+    const key = labelMatch[1].toLowerCase().replace(/\s+/g, " ");
+    label = CONDITION_LOWER_MAP[key] || null;
+  }
+  let pct = null;
+  if (pctMatch) {
+    const raw = pctMatch[1] ?? pctMatch[2];
+    const parsed = parseInt(raw, 10);
+    if (!Number.isNaN(parsed) && parsed >= 0 && parsed <= 100) {
+      pct = parsed;
+    }
+  }
+  if (label && pct !== null) {
+    return { condition: label, chance_of_functioning: pct };
+  }
+  if (label) {
+    return { condition: label, chance_of_functioning: CONDITION_CHANCE_MAP[label] };
+  }
+  if (pct !== null) {
+    return { condition: conditionFromPercent(pct), chance_of_functioning: pct };
+  }
+  return null;
+}
+
+function isUnidentifiedRelicName(name) {
+  return String(name || "").trim().toLowerCase().startsWith("unidentified ancient relic");
+}
+
+function clearanceBadgeMeta(status) {
+  const norm = String(status || "").toLowerCase();
+  if (norm === "authorized") {
+    return { label: "Authorized", className: "badge badge-ok" };
+  }
+  if (norm === "cautious") {
+    return { label: "Cautious", className: "badge badge-gold" };
+  }
+  if (norm === "hostile") {
+    return { label: "Hostile", className: "badge badge-danger" };
+  }
+  return { label: "Unverified", className: "badge" };
+}
 
 const OUTFITTER_CATEGORIES = [
   { key: "primitive_weapons", label: "Primitive Weapons", isArmor: false },
@@ -196,6 +344,7 @@ export const charactersModule = {
       slotSelections: {},
       outfitterOpen: false,
       outfitterCategory: "primitive_weapons",
+      xpBonusNotice: null, // { charId, bonus }
       statusBanner: "",
       errorBanner: "",
     };
@@ -268,6 +417,7 @@ export const charactersModule = {
     async function openCharacterSheet(charId) {
       state.errorBanner = "";
       state.statusBanner = "";
+      state.xpBonusNotice = null;
       try {
         state.selectedSheet = await apiJson(`/api/characters/${encodeURIComponent(charId)}`);
         state.activeTab = "roster";
@@ -761,6 +911,7 @@ export const charactersModule = {
           className: "btn btn-secondary",
           onClick: async () => {
             state.selectedSheet = null;
+            state.xpBonusNotice = null;
             state.statusBanner = "";
             state.errorBanner = "";
             await loadRoster();
@@ -1419,7 +1570,166 @@ export const charactersModule = {
         outfitterDetails
       );
 
+      // Companion Robots section
+      const companions = Array.isArray(sheet.companions) ? sheet.companions : [];
+      const companionsBody =
+        companions.length === 0
+          ? el(
+              "p",
+              { className: "muted", style: "margin: 0;" },
+              "No companion robots assigned yet. Build or recruit robotic units in the ",
+              el("a", { href: "#workshop" }, "Mutant & Robot Workshop"),
+              "."
+            )
+          : el(
+              "div",
+              { className: "char-slot-list" },
+              ...companions.map((comp) => {
+                const robotSlug = comp.slug || comp.id || "";
+                const clearance = comp.clearance || {};
+                const clearanceMeta = clearanceBadgeMeta(clearance.status);
+                const weaponsList =
+                  Array.isArray(comp.weapons) && comp.weapons.length > 0
+                    ? comp.weapons.join(", ")
+                    : "Standard manipulators";
+                const hpDisplay =
+                  comp.max_hp !== undefined &&
+                  comp.hit_points !== undefined &&
+                  comp.hit_points !== comp.max_hp
+                    ? `${comp.hit_points}/${comp.max_hp}`
+                    : String(comp.hit_points ?? comp.max_hp ?? "—");
+
+                const releaseBtn = el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-danger btn-chip btn-sm",
+                    disabled: !sheet.id || !robotSlug,
+                    onClick: async () => {
+                      releaseBtn.disabled = true;
+                      state.errorBanner = "";
+                      state.statusBanner = "";
+                      try {
+                        await flushDraftIfDirty();
+                        const updated = await apiJson(
+                          `/api/workshop/assign-robot/${encodeURIComponent(sheet.id)}/${encodeURIComponent(robotSlug)}`,
+                          { method: "DELETE" }
+                        );
+                        state.selectedSheet = updated;
+                        state.statusBanner = `Released companion robot "${comp.name}".`;
+                        await loadRoster();
+                        await syncGlobalRoster(sheet.id);
+                        renderBody();
+                      } catch (err) {
+                        state.errorBanner = err.message;
+                        renderBody();
+                      }
+                    },
+                  },
+                  "Release"
+                );
+
+                return el(
+                  "div",
+                  { className: "char-slot-card" },
+                  el(
+                    "div",
+                    { className: "char-sheet-header", style: "margin-bottom: 8px;" },
+                    el(
+                      "div",
+                      { className: "item-with-icon" },
+                      buildItemIcon(
+                        el,
+                        comp.image_url || "/assets/images/ui/web/workshop-hero.webp",
+                        comp.name || "Robotic Unit",
+                        "item-icon"
+                      ),
+                      el(
+                        "div",
+                        {},
+                        el("strong", {}, comp.name || "Robotic Unit"),
+                        el(
+                          "div",
+                          { className: "muted", style: "font-size: 0.82rem;" },
+                          comp.classification || "Robotic Unit"
+                        )
+                      )
+                    ),
+                    releaseBtn
+                  ),
+                  el(
+                    "div",
+                    { className: "card-meta", style: "margin-bottom: 6px;" },
+                    el("span", { className: "badge badge-gold" }, `AC ${comp.armor_class ?? "—"}`),
+                    el("span", { className: "badge" }, `HP ${hpDisplay}`),
+                    Number(comp.energy_screen_hp) > 0
+                      ? el(
+                          "span",
+                          { className: "badge badge-barrier" },
+                          `Energy Screen ${comp.energy_screen_hp} HP`
+                        )
+                      : null,
+                    el("span", { className: "badge badge-gold" }, `Stage ${comp.security_stage ?? 1} I.D.`),
+                    el("span", { className: clearanceMeta.className }, clearanceMeta.label)
+                  ),
+                  el(
+                    "p",
+                    { className: "muted char-mutation-desc", style: "margin: 0 0 4px;" },
+                    el("strong", {}, "Weapons: "),
+                    weaponsList
+                  ),
+                  clearance.summary
+                    ? el(
+                        "p",
+                        { className: "muted char-mutation-desc", style: "margin: 0; font-size: 0.8rem;" },
+                        clearance.summary
+                      )
+                    : null
+                );
+              })
+            );
+
+      const companionsPanel = el(
+        "section",
+        { className: "panel" },
+        el(
+          "div",
+          { className: "char-sheet-header", style: "margin-bottom: 12px;" },
+          el("h3", { style: "margin: 0;" }, "Companion Robots"),
+          companions.length > 0
+            ? el(
+                "span",
+                { className: "badge badge-gold" },
+                `${companions.length} assigned`
+              )
+            : null
+        ),
+        companionsBody
+      );
+
       // Inventory manager
+      async function runInventoryTrade(payload) {
+        state.errorBanner = "";
+        state.statusBanner = "";
+        try {
+          await flushDraftIfDirty();
+          const res = await apiJson("/api/artifacts/trade", {
+            method: "POST",
+            body: JSON.stringify({ char_id: sheet.id, ...payload }),
+          });
+          if (res.character) {
+            state.selectedSheet = res.character;
+          }
+          state.statusBanner = res.message || "Inventory updated.";
+          await loadRoster();
+          await syncGlobalRoster(sheet.id);
+          renderBody();
+        } catch (err) {
+          state.errorBanner = err.message;
+          renderBody();
+        }
+      }
+
       const invListEl = el("ul", { className: "char-inv-list" });
       function renderInventoryList() {
         clearEl(invListEl);
@@ -1428,29 +1738,116 @@ export const charactersModule = {
           return;
         }
         draft.inventory.forEach((item, idx) => {
-          invListEl.append(
-            el(
-              "li",
-              { className: "char-inv-item" },
-              el(
-                "span",
-                {},
-                el("strong", {}, `${item.name}`),
-                ` × ${item.quantity}`,
-                item.notes ? ` — ${item.notes}` : ""
-              ),
+          const isUnidentified = isUnidentifiedRelicName(item.name);
+          const parsedCond = parseConditionFromNotes(item.notes);
+          const isKnownArtifact =
+            !cachedArtifactNames ||
+            cachedArtifactNames.has(String(item.name || "").trim().toLowerCase());
+          const canRepair =
+            Boolean(sheet.id) &&
+            !isUnidentified &&
+            isKnownArtifact &&
+            parsedCond !== null &&
+            REPAIRABLE_CONDITIONS.has(parsedCond.condition);
+
+          const itemActions = [];
+
+          if (isUnidentified) {
+            itemActions.push(
               el(
                 "button",
                 {
                   type: "button",
-                  className: "btn btn-chip",
-                  onClick: () => {
-                    draft.inventory.splice(idx, 1);
-                    renderInventoryList();
+                  className: "btn btn-primary btn-chip btn-sm",
+                  onClick: async () => {
+                    const labCond = parsedCond || parseConditionFromNotes(item.name);
+                    try {
+                      await flushDraftIfDirty();
+                    } catch {
+                      // continue to lab
+                    }
+                    if (typeof ctx.launchArtifactLab === "function") {
+                      ctx.launchArtifactLab({
+                        cloaked: true,
+                        examinerCharId: sheet.id,
+                        inventoryIndex: idx,
+                        relicName: item.name,
+                        condition: labCond,
+                      });
+                    } else {
+                      window.location.hash = "#artifact-lab";
+                    }
                   },
                 },
-                "Remove"
+                "Lab"
               )
+            );
+          }
+
+          if (sheet.id) {
+            itemActions.push(
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary btn-chip btn-sm",
+                  onClick: () =>
+                    runInventoryTrade({
+                      action: "sell_inventory",
+                      inventory_index: idx,
+                      quantity: 1,
+                    }),
+                },
+                "Sell"
+              )
+            );
+          }
+
+          if (canRepair) {
+            itemActions.push(
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary btn-chip btn-sm",
+                  onClick: () =>
+                    runInventoryTrade({
+                      action: "repair_inventory",
+                      inventory_index: idx,
+                    }),
+                },
+                "Repair"
+              )
+            );
+          }
+
+          itemActions.push(
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-chip",
+                onClick: () => {
+                  draft.inventory.splice(idx, 1);
+                  renderInventoryList();
+                },
+              },
+              "Remove"
+            )
+          );
+
+          invListEl.append(
+            el(
+              "li",
+              { className: "char-inv-item", style: "flex-wrap: wrap;" },
+              el(
+                "span",
+                { style: "flex: 1 1 240px;" },
+                el("strong", {}, `${item.name}`),
+                ` × ${item.quantity}`,
+                item.notes ? ` — ${item.notes}` : ""
+              ),
+              el("div", { className: "card-meta", style: "gap: 6px;" }, ...itemActions)
             )
           );
         });
@@ -1678,6 +2075,238 @@ export const charactersModule = {
         )
       );
 
+      // Experience & 1978 Bonus Matrix Panel
+      const xpStatus = computeLocalExperienceStatus(sheet);
+      const xpPermanentBadges = [];
+      if (xpStatus.xp_to_hit_bonus > 0) {
+        xpPermanentBadges.push(
+          el(
+            "span",
+            { className: "badge badge-gold" },
+            `+${xpStatus.xp_to_hit_bonus} Physical To-Hit`
+          )
+        );
+      }
+      if (xpStatus.xp_non_energy_dmg_per_die > 0) {
+        xpPermanentBadges.push(
+          el(
+            "span",
+            { className: "badge badge-gold" },
+            `+${xpStatus.xp_non_energy_dmg_per_die}/Die Non-Energy Damage`
+          )
+        );
+      }
+
+      const xpProgressSummary = `${formatXpNumber(xpStatus.xp)} / ${formatXpNumber(xpStatus.next_milestone)} XP · ${formatXpNumber(xpStatus.xp_to_next)} XP to next Bonus Matrix roll`;
+      const xpProgressBlock = el(
+        "div",
+        { className: "xp-progress-block" },
+        el(
+          "div",
+          { className: "xp-progress-meta" },
+          el("span", {}, xpProgressSummary),
+          el("strong", { className: "xp-progress-pct" }, `${xpStatus.progress_pct}%`)
+        ),
+        el(
+          "div",
+          {
+            className: "xp-progress-track",
+            role: "progressbar",
+            "aria-label": "Progress to next 1978 Experience Bonus Matrix milestone",
+            "aria-valuenow": String(xpStatus.progress_pct),
+            "aria-valuemin": "0",
+            "aria-valuemax": "100",
+          },
+          el("div", {
+            className: "xp-progress-fill",
+            style: `width: ${xpStatus.progress_pct}%;`,
+          })
+        )
+      );
+
+      let xpMilestoneBanner = null;
+      if (xpStatus.pending_count > 0 && sheet.id) {
+        const nextUnclaimed = xpStatus.pending_milestones[0];
+        const rollBonusBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-primary",
+            onClick: async () => {
+              state.errorBanner = "";
+              state.statusBanner = "";
+              rollBonusBtn.disabled = true;
+              try {
+                await flushDraftIfDirty();
+                const res = await apiJson(
+                  `/api/characters/${encodeURIComponent(sheet.id)}/experience/roll-bonus`,
+                  {
+                    method: "POST",
+                    body: JSON.stringify({}),
+                  }
+                );
+                if (res.character) {
+                  state.selectedSheet = res.character;
+                }
+                if (res.bonus) {
+                  state.xpBonusNotice = { charId: sheet.id, bonus: res.bonus };
+                }
+                await loadRoster();
+                await syncGlobalRoster(sheet.id);
+                renderBody();
+              } catch (err) {
+                state.errorBanner = err.message;
+                renderBody();
+              }
+            },
+          },
+          `Roll 1978 Experience Bonus (1d10) · ${xpStatus.pending_count} Pending`
+        );
+        xpMilestoneBanner = el(
+          "div",
+          { className: "xp-milestone-alert", role: "status" },
+          el(
+            "div",
+            { className: "xp-milestone-copy" },
+            el("strong", {}, "Experience Milestone Reached!"),
+            el(
+              "span",
+              { className: "muted" },
+              `Unclaimed milestone: ${formatXpNumber(nextUnclaimed)} XP (${xpStatus.pending_count} Bonus Matrix roll${xpStatus.pending_count === 1 ? "" : "s"} ready).`
+            )
+          ),
+          rollBonusBtn
+        );
+      }
+
+      let xpBonusNoticeEl = null;
+      if (
+        state.xpBonusNotice &&
+        state.xpBonusNotice.charId === sheet.id &&
+        state.xpBonusNotice.bonus
+      ) {
+        const b = state.xpBonusNotice.bonus;
+        xpBonusNoticeEl = el(
+          "div",
+          { className: "xp-bonus-result", role: "status" },
+          el("span", { className: "badge badge-gold" }, `1d10 = ${b.roll}`),
+          el("span", { className: "badge" }, `${formatXpNumber(b.milestone)} XP Milestone`),
+          el("strong", {}, b.summary || b.effect || "Experience bonus applied.")
+        );
+      }
+
+      const awardAmountInput = el("input", {
+        type: "number",
+        min: "1",
+        step: "1",
+        placeholder: "XP amount (e.g. 500)",
+        "aria-label": "Referee XP award amount",
+      });
+      const awardReasonInput = el("input", {
+        type: "text",
+        placeholder: "Reason (optional, e.g. Ruins exploration)",
+        "aria-label": "Referee XP award reason",
+      });
+      const awardSubmitBtn = el(
+        "button",
+        { type: "submit", className: "btn btn-secondary" },
+        "Award XP"
+      );
+      const xpAwardForm = el(
+        "form",
+        {
+          className: "xp-award-row",
+          onSubmit: async (event) => {
+            event.preventDefault();
+            const amount = Math.floor(Number(awardAmountInput.value));
+            if (!Number.isFinite(amount) || amount < 1) {
+              state.errorBanner = "Enter a positive XP amount to award.";
+              renderBody();
+              return;
+            }
+            const reason = awardReasonInput.value.trim();
+            state.errorBanner = "";
+            state.statusBanner = "";
+            awardSubmitBtn.disabled = true;
+            try {
+              await flushDraftIfDirty();
+              const res = await apiJson(
+                `/api/characters/${encodeURIComponent(sheet.id)}/experience/award`,
+                {
+                  method: "POST",
+                  body: JSON.stringify({ amount, reason }),
+                }
+              );
+              if (res.character) {
+                state.selectedSheet = res.character;
+              }
+              const reasonSuffix = res.reason ? ` (${res.reason})` : "";
+              state.statusBanner = `Awarded +${formatXpNumber(res.xp_awarded)} XP${reasonSuffix} — Total: ${formatXpNumber(res.new_xp)} XP.`;
+              await loadRoster();
+              await syncGlobalRoster(sheet.id);
+              renderBody();
+            } catch (err) {
+              state.errorBanner = err.message;
+              renderBody();
+            } finally {
+              awardSubmitBtn.disabled = false;
+            }
+          },
+        },
+        el("span", { className: "xp-award-label" }, "Referee XP Award"),
+        awardAmountInput,
+        awardReasonInput,
+        awardSubmitBtn
+      );
+
+      let xpHistoryBlock = null;
+      if (xpStatus.bonus_history.length > 0) {
+        const historyItems = xpStatus.bonus_history.map((entry) =>
+          el(
+            "li",
+            { className: "xp-history-item" },
+            el("span", { className: "badge badge-gold" }, `${formatXpNumber(entry.milestone)} XP`),
+            el("span", { className: "badge" }, `1d10 = ${entry.roll}`),
+            entry.applied === false
+              ? el("span", { className: "badge badge-warn" }, "Cap 18")
+              : null,
+            el("span", { className: "xp-history-summary" }, entry.summary || entry.effect || "")
+          )
+        );
+        xpHistoryBlock = el(
+          "div",
+          { className: "xp-history-section" },
+          el(
+            "h4",
+            { className: "xp-history-heading" },
+            `Bonus Matrix History (${xpStatus.bonus_history.length})`
+          ),
+          el("ul", { className: "xp-history-list" }, ...historyItems)
+        );
+      }
+
+      const experiencePanel = el(
+        "section",
+        { className: "panel xp-panel" },
+        el(
+          "div",
+          { className: "char-sheet-header xp-panel-header" },
+          el("h3", { style: "margin: 0;" }, "Experience & 1978 Bonus Matrix"),
+          xpPermanentBadges.length > 0
+            ? el("div", { className: "card-meta" }, ...xpPermanentBadges)
+            : el(
+                "span",
+                { className: "badge" },
+                `${xpStatus.claimed_milestones.length} Bonus${xpStatus.claimed_milestones.length === 1 ? "" : "es"} Claimed`
+              )
+        ),
+        xpProgressBlock,
+        xpMilestoneBanner,
+        xpBonusNoticeEl,
+        sheet.id ? xpAwardForm : null,
+        xpHistoryBlock
+      );
+
       const mutationsPanel = el(
         "section",
         { className: "panel" },
@@ -1704,16 +2333,20 @@ export const charactersModule = {
         el("div", { className: "char-field" }, el("label", {}, "Campaign Notes"), notesTextarea)
       );
 
-      target.append(
+      const genLogEl = renderGenerationLog(el, draft.generation_log);
+      const sheetNodes = [
         topBar,
         el("section", { className: "panel" }, sheetMain),
+        experiencePanel,
         gearPanel,
+        companionsPanel,
         mutationsPanel,
         invPanel,
         narrativePanel,
         aiPanel,
-        renderGenerationLog(el, draft.generation_log)
-      );
+        genLogEl,
+      ].filter(Boolean);
+      target.append(...sheetNodes);
     }
 
     function renderRosterTab(target) {
@@ -1844,7 +2477,21 @@ export const charactersModule = {
     }
 
     try {
-      await loadRoster();
+      const loadTasks = [loadRoster()];
+      if (!cachedArtifactNames) {
+        loadTasks.push(
+          apiJson("/api/artifacts")
+            .then((res) => {
+              if (res && Array.isArray(res.items)) {
+                cachedArtifactNames = new Set(
+                  res.items.map((i) => String(i.name || "").trim().toLowerCase())
+                );
+              }
+            })
+            .catch(() => {})
+        );
+      }
+      await Promise.all(loadTasks);
     } catch (err) {
       state.errorBanner = err.message;
     }

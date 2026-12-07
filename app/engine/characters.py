@@ -143,6 +143,10 @@ class CharacterSheet(BaseModel):
     current_hp: int = Field(..., ge=-999, le=9999)
     armor_class: int = Field(default=10, ge=1, le=10)
     xp: int = Field(default=0, ge=0, le=10_000_000)
+    xp_milestones_claimed: list[int] = Field(default_factory=list)
+    xp_to_hit_bonus: int = Field(default=0, ge=0, le=50)
+    xp_non_energy_dmg_per_die: int = Field(default=0, ge=0, le=50)
+    xp_bonus_history: list[dict[str, Any]] = Field(default_factory=list)
     domars: int = Field(default=0, ge=0, le=10_000_000)
     gold: int = Field(default=0, ge=0, le=10_000_000)
     stage_id: int | None = Field(default=None, ge=0, le=100)
@@ -152,6 +156,7 @@ class CharacterSheet(BaseModel):
     equipped_weapons: list[EquippedWeapon] = Field(default_factory=list)
     equipped_armor: EquippedArmor | None = None
     equipped_shield: bool = False
+    companions: list[dict[str, Any]] = Field(default_factory=list)
     notes: str = Field(default="", max_length=10000)
     backstory: str = Field(default="", max_length=20000)
     portrait_url: str | None = None

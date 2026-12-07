@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import random
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -13,13 +13,17 @@ from app.engine.artifacts import (
     get_artifact_by_name_or_id,
     get_charts_metadata,
     get_currency_exchange,
+    get_trading_post_catalog,
     list_artifact_categories,
     list_artifacts,
     list_common_items,
+    resolve_identified_relic_on_character,
     roll_random_artifact,
     roll_salvage,
     step_examination,
+    trade_item_on_character,
 )
+from app.engine.character_store import CharacterStore, validate_char_id
 from app.engine.data_store import GameData
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
@@ -130,8 +134,69 @@ class MysteryPromptResponse(BaseModel):
     prompt: str
 
 
+class TradingPostCatalogResponse(BaseModel):
+    common_items: list[CommonItemEntry]
+    artifacts: list[dict[str, Any]]
+    currency_exchange: CurrencyExchangeInfo
+
+
+class ClaimIdentifiedRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=96)
+    item_id_or_name: str = Field(..., min_length=1, max_length=160)
+    condition: str = Field(default="Fair", max_length=80)
+    action: Literal["stash", "equip", "sell"] = "stash"
+    inventory_index: int | None = Field(default=None, ge=0)
+    relic_name: str | None = Field(default=None, max_length=160)
+
+
+class ClaimIdentifiedResponse(BaseModel):
+    action: str
+    resolved_action: str
+    item: dict[str, Any]
+    condition: str
+    condition_chance: int
+    domars_earned: int
+    new_domars: int
+    xp_awarded: int = 0
+    new_xp: int = 0
+    experience_status: dict[str, Any] = Field(default_factory=dict)
+    replaced_relic: str | None = None
+    fallback_stashed: bool
+    message: str
+    character: dict[str, Any]
+
+
+class TradeRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=96)
+    action: Literal[
+        "buy_common",
+        "buy_artifact",
+        "sell_inventory",
+        "repair_inventory",
+        "convert_gold",
+    ]
+    item_name: str | None = Field(default=None, max_length=160)
+    inventory_index: int | None = Field(default=None, ge=0)
+    quantity: int = Field(default=1, ge=1, le=999)
+
+
+class TradeResponse(BaseModel):
+    action: str
+    message: str
+    domars_delta: int
+    new_domars: int
+    new_gold: int
+    item_name: str | None = None
+    new_condition: str | None = None
+    character: dict[str, Any]
+
+
 def _get_game_data(request: Request) -> GameData:
     return request.app.state.game_data
+
+
+def _get_character_store(request: Request) -> CharacterStore:
+    return request.app.state.character_store
 
 
 @router.get("", response_model=ArtifactsCatalogResponse)
@@ -250,3 +315,74 @@ async def api_mystery_prompt(
         "condition": condition_label,
         "prompt": prompt,
     }
+
+
+@router.get("/market", response_model=TradingPostCatalogResponse)
+async def api_get_trading_post_market(request: Request) -> dict[str, Any]:
+    data = _get_game_data(request)
+    return get_trading_post_catalog(data)
+
+
+@router.post("/claim-identified", response_model=ClaimIdentifiedResponse)
+async def api_claim_identified_artifact(
+    request: Request,
+    payload: ClaimIdentifiedRequest,
+) -> dict[str, Any]:
+    try:
+        safe_id = validate_char_id(payload.char_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Character not found") from exc
+
+    data = _get_game_data(request)
+    store = _get_character_store(request)
+    character = store.get_character(safe_id)
+    if character is None:
+        raise HTTPException(status_code=404, detail=f"Character '{safe_id}' not found")
+
+    try:
+        result, updated_character = resolve_identified_relic_on_character(
+            character=character,
+            data=data,
+            item_id_or_name=payload.item_id_or_name,
+            condition=payload.condition,
+            action=payload.action,
+            inventory_index=payload.inventory_index,
+            relic_name=payload.relic_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated_character)
+    return {**result, "character": saved.model_dump(mode="json")}
+
+
+@router.post("/trade", response_model=TradeResponse)
+async def api_trade_artifact_economy(
+    request: Request,
+    payload: TradeRequest,
+) -> dict[str, Any]:
+    try:
+        safe_id = validate_char_id(payload.char_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Character not found") from exc
+
+    data = _get_game_data(request)
+    store = _get_character_store(request)
+    character = store.get_character(safe_id)
+    if character is None:
+        raise HTTPException(status_code=404, detail=f"Character '{safe_id}' not found")
+
+    try:
+        result, updated_character = trade_item_on_character(
+            character=character,
+            data=data,
+            action=payload.action,
+            item_name=payload.item_name,
+            inventory_index=payload.inventory_index,
+            quantity=payload.quantity,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated_character)
+    return {**result, "character": saved.model_dump(mode="json")}

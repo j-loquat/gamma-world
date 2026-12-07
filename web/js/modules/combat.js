@@ -1,5 +1,12 @@
 let cachedCreatures = null;
 
+const STAGE_ROMAN = { 1: "I", 2: "II", 3: "III", 4: "IV", 5: "V" };
+
+function formatStageRoman(stage) {
+  const num = Number(stage);
+  return STAGE_ROMAN[num] || String(stage || "I");
+}
+
 const FALLBACK_WEAPON = {
   id: "improvised-club",
   name: "Improvised Club",
@@ -527,11 +534,15 @@ export const combatModule = {
       busy: false,
       error: "",
       creatures: [],
+      workshopCreations: [],
       selectedCreatureSlug: "",
       wild: false,
       active: false,
       setupDrawerOpen: false,
       autoCounterAttack: true,
+      checkArtifactCondition: false,
+      robotClearance: null,
+      stoodDownByClearance: false,
       openingAmbushPending: false,
       outcome: null, // null | "victory" | "retreated" | "defeat"
       explorerDefeated: false,
@@ -585,10 +596,14 @@ export const combatModule = {
       selectedMutationName: "",
       abilitiesOpen: false,
       aftermath: null,
+      aftermathBonusBusy: false,
+      aftermathRolledBonuses: [],
       log: [], // { roundLabel, tone, flavor, mechanics, text, exchangeId }
     };
 
     function resetCombatState() {
+      state.robotClearance = null;
+      state.stoodDownByClearance = false;
       state.openingAmbushPending = false;
       state.outcome = null;
       state.explorerDefeated = false;
@@ -624,6 +639,8 @@ export const combatModule = {
       state.selectedPhysicalPowerName = "";
       state.selectedMutationName = "";
       state.aftermath = null;
+      state.aftermathBonusBusy = false;
+      state.aftermathRolledBonuses = [];
     }
 
     function explorerHasTotalCarapace() {
@@ -923,7 +940,7 @@ export const combatModule = {
       el(
         "p",
         { className: "muted" },
-        "Choose an explorer from your roster (or fight in Manual mode), select any of the 48 Gamma World creatures above, and press Start Combat. You can also launch directly from the Bestiary or Referee Workbench."
+        "Choose an explorer from your roster (or fight in Manual mode), select any of the 48 Gamma World creatures or your saved Workshop creations above, and press Start Combat. You can also launch directly from the Bestiary, Workshop, or Referee Workbench."
       )
     );
 
@@ -974,10 +991,23 @@ export const combatModule = {
       }
     }
 
+    async function refreshWorkshopCreations() {
+      try {
+        const res = await apiJson("/api/workshop/saved");
+        state.workshopCreations = Array.isArray(res?.items) ? res.items : [];
+      } catch {
+        state.workshopCreations = [];
+      }
+    }
+
     function renderCreatureSelect() {
       clearEl(creatureSelectEl);
+
+      const bestiaryGroup = el("optgroup", {
+        label: `Official Bestiary (${state.creatures.length})`,
+      });
       for (const c of state.creatures) {
-        creatureSelectEl.append(
+        bestiaryGroup.append(
           el(
             "option",
             { value: c.slug, selected: c.slug === state.selectedCreatureSlug },
@@ -985,7 +1015,41 @@ export const combatModule = {
           )
         );
       }
-      if (state.selectedCreatureSlug) {
+      creatureSelectEl.append(bestiaryGroup);
+
+      if (Array.isArray(state.workshopCreations) && state.workshopCreations.length > 0) {
+        const wsGroup = el("optgroup", {
+          label: `Workshop Creations (${state.workshopCreations.length})`,
+        });
+        for (const item of state.workshopCreations) {
+          const isRobot = item.workshop_kind === "robot";
+          const acVal = item.combat_profile?.armor_class ?? item.stats?.armor_class ?? "?";
+          const hdVal = item.combat_profile?.hit_dice ?? item.stats?.hit_dice ?? "?";
+          const detailText = isRobot
+            ? `Robot · AC ${acVal} · Stage ${formatStageRoman(item.security_stage || 1)}`
+            : `Mutant · AC ${acVal} · HD ${hdVal}`;
+          wsGroup.append(
+            el(
+              "option",
+              { value: item.slug, selected: item.slug === state.selectedCreatureSlug },
+              `${item.name} (${detailText})`
+            )
+          );
+        }
+        creatureSelectEl.append(wsGroup);
+      }
+
+      const allSlugs = new Set([
+        ...state.creatures.map((c) => c.slug),
+        ...state.workshopCreations.map((c) => c.slug),
+      ]);
+      if (state.selectedCreatureSlug && allSlugs.has(state.selectedCreatureSlug)) {
+        creatureSelectEl.value = state.selectedCreatureSlug;
+      } else if (state.creatures.length > 0) {
+        state.selectedCreatureSlug = state.creatures[0].slug;
+        creatureSelectEl.value = state.selectedCreatureSlug;
+      } else if (state.workshopCreations.length > 0) {
+        state.selectedCreatureSlug = state.workshopCreations[0].slug;
         creatureSelectEl.value = state.selectedCreatureSlug;
       }
     }
@@ -1018,11 +1082,20 @@ export const combatModule = {
 
       if (state.outcome === "victory" || state.outcome === "retreated") {
         const isVictory = state.outcome === "victory";
+        const isStandDown = isVictory && Boolean(state.stoodDownByClearance);
         const defeatedCount = state.monsters.filter((m) => !m.alive || m.current_hp <= 0).length;
-        const heading = isVictory ? "Victory!" : "Monsters Retreated!";
-        const summary = isVictory
-          ? `All ${state.totalInitialCount} ${state.creature.name} defeated in ${state.meleeRound} round(s).`
-          : `Remaining ${state.creature.name} broke morale and fled (${defeatedCount} defeated).`;
+        const stageNum =
+          state.robotClearance?.explorer_stage_id || state.robotClearance?.robot_stage || 1;
+        const heading = isStandDown
+          ? "Robot Stood Down!"
+          : isVictory
+            ? "Victory!"
+            : "Monsters Retreated!";
+        const summary = isStandDown
+          ? `Stage ${stageNum} I.D. verified — ${state.creature.name} obeyed stand-down order without bloodshed.`
+          : isVictory
+            ? `All ${state.totalInitialCount} ${state.creature.name} defeated in ${state.meleeRound} round(s).`
+            : `Remaining ${state.creature.name} broke morale and fled (${defeatedCount} defeated).`;
 
         const bannerChildren = [
           el(
@@ -1031,7 +1104,11 @@ export const combatModule = {
             el(
               "div",
               {},
-              el("p", { className: "eyebrow" }, isVictory ? "Encounter Cleared" : "Morale Broken"),
+              el(
+                "p",
+                { className: "eyebrow" },
+                isStandDown ? "Security Override" : isVictory ? "Encounter Cleared" : "Morale Broken"
+              ),
               el("h2", { className: "combat-aftermath-title" }, heading),
               el("p", { className: "muted" }, summary)
             ),
@@ -1069,6 +1146,59 @@ export const combatModule = {
             )
           );
           bannerChildren.push(rewardPills);
+
+          const xpStatus = af.experience_status || null;
+          const pendingBonusCount = Number(xpStatus?.pending_count || 0);
+          if (xpStatus && pendingBonusCount > 0 && state.explorer?.id) {
+            bannerChildren.push(
+              el(
+                "div",
+                { className: "xp-milestone-alert", role: "status" },
+                el(
+                  "div",
+                  { className: "xp-milestone-copy" },
+                  el(
+                    "strong",
+                    {},
+                    `Experience Milestone Reached! (${pendingBonusCount} Bonus Roll${pendingBonusCount === 1 ? "" : "s"} Pending)`
+                  ),
+                  el(
+                    "span",
+                    { className: "muted" },
+                    `${state.explorer.name} reached ${Number(xpStatus.xp || 0).toLocaleString("en-US")} XP.`
+                  )
+                ),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-primary",
+                    disabled: state.busy || state.aftermathBonusBusy,
+                    onClick: handleRollAftermathBonus,
+                  },
+                  "Roll 1978 Experience Bonus (1d10)"
+                )
+              )
+            );
+          }
+
+          if (state.aftermathRolledBonuses.length > 0) {
+            for (const b of state.aftermathRolledBonuses) {
+              bannerChildren.push(
+                el(
+                  "div",
+                  { className: "xp-bonus-result", role: "status" },
+                  el("span", { className: "badge badge-gold" }, `1d10 = ${b.roll}`),
+                  el(
+                    "span",
+                    { className: "badge" },
+                    `${Number(b.milestone || 0).toLocaleString("en-US")} XP Milestone`
+                  ),
+                  el("strong", {}, b.summary || b.effect || "Experience bonus applied.")
+                )
+              );
+            }
+          }
 
           if (salvage) {
             const matched = salvage.matched_item;
@@ -1248,6 +1378,9 @@ export const combatModule = {
               state.setupDrawerOpen = !state.setupDrawerOpen;
               renderSetupState();
               renderBanner();
+              if (state.setupDrawerOpen) {
+                refreshWorkshopCreations().then(renderCreatureSelect);
+              }
             },
           },
           state.setupDrawerOpen ? "Hide Setup ▴" : "Setup / Switch ▾"
@@ -1756,6 +1889,14 @@ export const combatModule = {
 
           const itemTitle = item.display_name || item.inventory_name || "Pack Item";
           const itemSummary = item.summary || item.notes || "";
+          const condChance =
+            item.condition_chance !== null && item.condition_chance !== undefined
+              ? Number(item.condition_chance)
+              : null;
+          const showCondBadge = condChance !== null && Number.isFinite(condChance) && condChance < 100;
+          const condBadgeTitle = item.condition_label
+            ? `Condition: ${item.condition_label} (${condChance}% chance of functioning)`
+            : `${condChance}% chance of functioning`;
 
           packList.append(
             el(
@@ -1777,7 +1918,14 @@ export const combatModule = {
                     "div",
                     { className: "combat-pack-title-line" },
                     el("strong", {}, itemTitle),
-                    el("span", { className: "badge badge-gold" }, `x${item.quantity ?? 1}`)
+                    el("span", { className: "badge badge-gold" }, `x${item.quantity ?? 1}`),
+                    showCondBadge
+                      ? el(
+                          "span",
+                          { className: "badge badge-warn", title: condBadgeTitle },
+                          `${condChance}%`
+                        )
+                      : null
                   ),
                   itemSummary
                     ? el("span", { className: "muted combat-pack-summary", title: itemSummary }, itemSummary)
@@ -1798,6 +1946,28 @@ export const combatModule = {
           );
         }
 
+        const condToggleInput = el("input", {
+          id: "combat-pack-cond-toggle",
+          type: "checkbox",
+          disabled: state.busy,
+        });
+        condToggleInput.checked = Boolean(state.checkArtifactCondition);
+        condToggleInput.addEventListener("change", () => {
+          state.checkArtifactCondition = condToggleInput.checked;
+          renderExplorerPanel();
+        });
+
+        const condToggleEl = el(
+          "label",
+          {
+            className: `combat-pack-cond-toggle${state.checkArtifactCondition ? " is-on" : ""}`,
+            for: "combat-pack-cond-toggle",
+            title: "Roll 1d100 vs artifact condition % on use",
+          },
+          condToggleInput,
+          el("span", {}, "Check Condition")
+        );
+
         packSection = el(
           "div",
           { className: "combat-section-block combat-pack-section" },
@@ -1805,7 +1975,12 @@ export const combatModule = {
             "div",
             { className: "combat-subhead-row" },
             el("h3", { className: "combat-subhead" }, "Combat Pack"),
-            el("span", { className: "badge" }, `${state.usableInventory.length} usable`)
+            el(
+              "div",
+              { className: "combat-subhead-meta" },
+              condToggleEl,
+              el("span", { className: "badge" }, `${state.usableInventory.length} usable`)
+            )
           ),
           packList
         );
@@ -1857,6 +2032,9 @@ export const combatModule = {
           className: "combat-monster-portrait",
           src: portraitSrc,
           alt: c.name,
+          onError: (ev) => {
+            ev.currentTarget.hidden = true;
+          },
         }),
         el(
           "div",
@@ -1877,6 +2055,60 @@ export const combatModule = {
           )
         )
       );
+
+      let clearanceStrip = null;
+      const rc = state.robotClearance;
+      if (rc && rc.applicable) {
+        const rawStatus = String(rc.status || "hostile").toLowerCase();
+        const statusTone =
+          rawStatus === "authorized"
+            ? "authorized"
+            : rawStatus === "cautious"
+              ? "cautious"
+              : "hostile";
+        const stageLabel = formatStageRoman(rc.explorer_stage_id || rc.robot_stage || 1);
+        const statusText =
+          statusTone === "authorized"
+            ? `Authorized · Stage ${stageLabel}`
+            : statusTone === "cautious"
+              ? "Cautious · PSH"
+              : "Hostile · Unauthorized";
+        const canStandDownNow =
+          Boolean(rc.can_stand_down) &&
+          !state.outcome &&
+          !isExplorerFallen() &&
+          livingCount > 0;
+        const standDownBtn = canStandDownNow
+          ? el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-chip combat-clearance-btn",
+                disabled: state.busy,
+                title: rc.summary || "Transmit Stage I.D. security override to power down this unit peacefully.",
+                onClick: handleRobotStandDown,
+              },
+              "Issue Stand-Down Order (Stage I.D.)"
+            )
+          : null;
+
+        clearanceStrip = el(
+          "div",
+          {
+            className: `combat-clearance-strip clearance-${statusTone}`,
+            title: rc.summary || statusText,
+          },
+          el(
+            "div",
+            { className: "combat-clearance-copy" },
+            el("strong", { className: "combat-clearance-label" }, statusText),
+            rc.summary
+              ? el("span", { className: "combat-clearance-summary" }, rc.summary)
+              : null
+          ),
+          standDownBtn
+        );
+      }
 
       /* Structured Attack Routine, Traits & Tactics */
       const routineSummaryText = formatAttackRoutineSummary(p);
@@ -1972,8 +2204,18 @@ export const combatModule = {
             el("strong", {}, `#${m.index} ${m.label}`),
             el(
               "span",
-              { className: `badge${isTargeted ? " badge-gold" : !isAlive ? " badge-danger" : ""}` },
-              !isAlive ? "Defeated" : isTargeted ? "Target" : `AC ${m.ac}`
+              {
+                className: `badge${
+                  isTargeted
+                    ? " badge-gold"
+                    : m.stood_down
+                      ? " badge-ok"
+                      : !isAlive
+                        ? " badge-danger"
+                        : ""
+                }`,
+              },
+              m.stood_down ? "Stood Down" : !isAlive ? "Defeated" : isTargeted ? "Target" : `AC ${m.ac}`
             )
           ),
           buildHpBar(el, m.current_hp, m.max_hp),
@@ -1984,12 +2226,15 @@ export const combatModule = {
         targetsGrid.append(card);
       }
 
-      const panelChildren = [
-        header,
+      const panelChildren = [header];
+      if (clearanceStrip) {
+        panelChildren.push(clearanceStrip);
+      }
+      panelChildren.push(
         monsterProfileBox,
         el("h3", { className: "combat-subhead" }, "Select Target"),
-        targetsGrid,
-      ];
+        targetsGrid
+      );
 
       const abilities = c.special_abilities || [];
       if (abilities.length > 0) {
@@ -2747,6 +2992,8 @@ export const combatModule = {
         state.encounter = res.encounter;
         state.totalInitialCount = res.total_initial_count;
         state.initiative = res.initiative;
+        state.robotClearance =
+          res.robot_clearance && res.robot_clearance.applicable ? res.robot_clearance : null;
         state.combatModifiers = res.combat_modifiers || res.character?.combat_modifiers || null;
         state.monsters = (res.monsters || []).map((m) => ({
           ...m,
@@ -2826,7 +3073,11 @@ export const combatModule = {
           monstersWonInit && !state.outcome && !isExplorerFallen() && getLivingMonsters().length > 0
         );
 
-        if (state.openingAmbushPending && state.autoCounterAttack) {
+        if (
+          state.openingAmbushPending &&
+          state.autoCounterAttack &&
+          !state.robotClearance?.can_stand_down
+        ) {
           state.exchangeSeq += 1;
           await executeMonsterTurn({
             roundLabel: "Ambush",
@@ -2840,6 +3091,45 @@ export const combatModule = {
         state.busy = false;
         renderAll();
       }
+    }
+
+    function handleRobotStandDown() {
+      if (
+        state.busy ||
+        state.outcome ||
+        isExplorerFallen() ||
+        !state.robotClearance?.can_stand_down
+      ) {
+        return;
+      }
+
+      const rc = state.robotClearance;
+      const stageNum = rc.explorer_stage_id || rc.robot_stage || 1;
+      const stageRoman = formatStageRoman(stageNum);
+      const robotStageRoman = formatStageRoman(rc.robot_stage || 1);
+
+      for (const m of state.monsters) {
+        if (m.alive && m.current_hp > 0) {
+          m.stood_down = true;
+          m.alive = false;
+        }
+      }
+
+      state.stoodDownByClearance = true;
+      state.openingAmbushPending = false;
+      state.outcome = "victory";
+      const exchangeId = ++state.exchangeSeq;
+
+      pushLogEntry({
+        roundLabel: `R${state.meleeRound}`,
+        tone: "victory",
+        flavor: `${state.explorer.name} transmits Stage ${stageRoman} I.D. clearance — ${state.creature.name} disengages weapons and enters standby mode!`,
+        mechanics: `1978 Security Override · Stage ${stageRoman} I.D. >= Unit Stage ${robotStageRoman} · Encounter resolved without bloodshed`,
+        text: `Security Override: ${state.creature.name} obeyed Stage ${stageRoman} I.D. stand-down order. Claim aftermath rewards above.`,
+        exchangeId,
+      });
+
+      renderAll();
     }
 
     async function handleParalysisTurn() {
@@ -3561,6 +3851,7 @@ export const combatModule = {
           dx_bonus: state.stimDoseActive ? 1 : 0,
           target_immunities: state.profile?.immunities || [],
           target_name: target?.label || state.creature?.name || "the target",
+          check_malfunction: Boolean(state.checkArtifactCondition),
           save_changes: Boolean(state.explorer.id),
         };
         if (state.explorer.id) {
@@ -3585,7 +3876,7 @@ export const combatModule = {
         }
 
         const healedAmt = Number(res.healed_hp ?? actionRes.healed_hp ?? 0);
-        const isHealingOutcome = resolvedAction === "heal" || healedAmt > 0;
+        const isHealingOutcome = !res.malfunctioned && (resolvedAction === "heal" || healedAmt > 0);
 
         if (res.character) {
           if (Array.isArray(res.character.inventory)) {
@@ -3612,6 +3903,50 @@ export const combatModule = {
           if (!isHealingOutcome) {
             state.explorer.current_hp = preservedCombatHp;
           }
+        }
+
+        if (res.malfunctioned) {
+          resetCryoPyroStreak();
+          const malfRoll =
+            res.malfunction_roll !== undefined && res.malfunction_roll !== null
+              ? res.malfunction_roll
+              : null;
+          const condPct =
+            res.condition_chance !== undefined && res.condition_chance !== null
+              ? res.condition_chance
+              : null;
+          const fallbackMechanics =
+            malfRoll !== null && condPct !== null
+              ? `Artifact Malfunction · d100=${malfRoll} > ${condPct}% condition`
+              : res.summary || "Artifact failed condition check";
+
+          pushLogEntry({
+            roundLabel: roundTag,
+            tone: "hazard",
+            flavor: res.flavor_line || actionRes.flavor_line || "",
+            mechanics: res.mechanics_line || actionRes.mechanics_line || fallbackMechanics,
+            text:
+              res.log_line ||
+              res.log ||
+              `${res.item_name || item.display_name || "Artifact"} sputtered and malfunctioned!`,
+            exchangeId,
+          });
+
+          state.meleeRound += 1;
+
+          if (
+            state.autoCounterAttack &&
+            !state.outcome &&
+            !isExplorerFallen() &&
+            getLivingMonsters().length > 0
+          ) {
+            await executeMonsterTurn({ roundLabel: roundTag, exchangeId });
+          }
+
+          if (state.explorer.id && ctx.refreshRoster) {
+            await ctx.refreshRoster();
+          }
+          return;
         }
 
         // Apply cured conditions (Cur-In Dose, etc.)
@@ -3975,6 +4310,57 @@ export const combatModule = {
       }
     }
 
+    async function handleRollAftermathBonus() {
+      if (!state.explorer?.id || !state.aftermath || state.aftermathBonusBusy) return;
+      state.aftermathBonusBusy = true;
+      state.error = "";
+      renderBanner();
+
+      try {
+        const res = await apiJson(
+          `/api/characters/${encodeURIComponent(state.explorer.id)}/experience/roll-bonus`,
+          {
+            method: "POST",
+            body: JSON.stringify({}),
+          }
+        );
+        if (res.experience_status) {
+          state.aftermath = {
+            ...state.aftermath,
+            experience_status: res.experience_status,
+          };
+        }
+        if (res.bonus) {
+          state.aftermathRolledBonuses.push(res.bonus);
+        }
+        if (res.character) {
+          state.explorer = cloneExplorerSheet(res.character);
+          if (ctx.refreshRoster) {
+            await ctx.refreshRoster();
+          }
+          if (ctx.setActiveCharacter && res.character.id) {
+            await ctx.setActiveCharacter(res.character.id);
+          }
+        }
+        if (res.bonus) {
+          const exchangeId = ++state.exchangeSeq;
+          pushLogEntry({
+            roundLabel: "XP",
+            tone: "victory",
+            flavor: `1978 Experience Bonus Matrix (1d10 = ${res.bonus.roll}): ${res.bonus.summary}`,
+            mechanics: `${Number(res.bonus.milestone || 0).toLocaleString("en-US")} XP Milestone claimed`,
+            text: `Experience Bonus (d10=${res.bonus.roll}): ${res.bonus.summary}`,
+            exchangeId,
+          });
+        }
+      } catch (err) {
+        state.error = err.message || "Failed to roll experience bonus.";
+      } finally {
+        state.aftermathBonusBusy = false;
+        renderAll();
+      }
+    }
+
     async function handleEndCombat({ saveWounds = true, discardChanges = false } = {}) {
       if (state.busy) return;
       state.busy = true;
@@ -4048,6 +4434,8 @@ export const combatModule = {
         state.monsters = [];
         state.log = [];
         state.error = "";
+        await refreshWorkshopCreations();
+        renderCreatureSelect();
       } catch (err) {
         state.error = err.message || "Failed to close combat encounter.";
       } finally {
@@ -4098,22 +4486,27 @@ export const combatModule = {
       });
     }
 
-    /* --- Load creatures & consume any pending launch handoff --- */
+    /* --- Load creatures & Workshop creations, then consume any pending launch handoff --- */
     renderExplorerSelect();
 
+    const loadTasks = [refreshWorkshopCreations()];
     if (!cachedCreatures) {
-      try {
-        const list = await apiJson("/api/creatures");
-        cachedCreatures = Array.isArray(list)
-          ? [...list].sort((a, b) => a.name.localeCompare(b.name))
-          : [];
-      } catch (err) {
-        state.error = err.message || "Failed to load creatures.";
-        cachedCreatures = [];
-      }
+      loadTasks.push(
+        apiJson("/api/creatures")
+          .then((list) => {
+            cachedCreatures = Array.isArray(list)
+              ? [...list].sort((a, b) => a.name.localeCompare(b.name))
+              : [];
+          })
+          .catch((err) => {
+            state.error = err.message || "Failed to load creatures.";
+            cachedCreatures = [];
+          })
+      );
     }
+    await Promise.all(loadTasks);
 
-    state.creatures = cachedCreatures;
+    state.creatures = cachedCreatures || [];
     const pending = ctx.consumePendingCombat ? ctx.consumePendingCombat() : null;
 
     if (pending && pending.creatureSlug) {
@@ -4121,6 +4514,8 @@ export const combatModule = {
       state.wild = Boolean(pending.wild);
     } else if (state.creatures.length > 0) {
       state.selectedCreatureSlug = state.creatures[0].slug;
+    } else if (state.workshopCreations.length > 0) {
+      state.selectedCreatureSlug = state.workshopCreations[0].slug;
     }
 
     renderCreatureSelect();

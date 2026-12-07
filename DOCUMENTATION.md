@@ -4,7 +4,7 @@
 
 Gamma World v2.0 separates deterministic 1978 game rules (`app/engine/`), canonical data (`data/`), HTTP & MCP transport (`app/server/`), and the zero-build vanilla frontend (`web/`).
 
-- **Startup & State**: `app/server/app.py` uses a FastAPI `lifespan` context manager to load immutable `GameData` (`app/engine/data_store.py`) and `CharacterStore` (`app/engine/character_store.py`) onto `app.state`.
+- **Startup & State**: `app/server/app.py` uses a FastAPI `lifespan` context manager to load immutable `GameData` (`app/engine/data_store.py`), `CharacterStore` (`app/engine/character_store.py`), and `WorkshopStore` (`app/engine/workshop_store.py`) onto `app.state`.
 - **Static Mounts**: Only `/web` (`web/`), `/assets/images` (`assets/images/`), and `/assets/portraits` (`characters/portraits/`) are mounted. Repository source files and `.env` are never served.
 - **Asset Organization**:
   - `assets/images/creatures/<slug>.png` — 48 creature portraits (1254x1254 PNG).
@@ -31,22 +31,34 @@ Gamma World v2.0 separates deterministic 1978 game rules (`app/engine/`), canoni
 - `POST /api/characters` — Saves a character sheet and optional base64 PNG portrait (max 2 MiB).
 - `PUT /api/characters/{char_id}` — Updates live play-sheet fields (HP, AC, XP, Domars, Gold, Stage ID, equipment, inventory, notes, backstory).
 - `DELETE /api/characters/{char_id}` — Deletes a character (`{deleted: true}`).
+- `GET /api/characters/{char_id}/experience` — Returns 1978 Experience Bonus Matrix status (`earned_milestones`, `pending_milestones`, `next_milestone`, `progress_pct`, permanent combat bonuses, and `bonus_history`).
+- `POST /api/characters/{char_id}/experience/roll-bonus` — Rolls 1d10 on the 1978 Experience Bonus Matrix for the next pending milestone (3,000 through 1,000,000+ XP), applies attribute gains (with 18-cap no-reroll rule and derived modifier recalculation) or permanent combat bonuses, and persists the sheet.
+- `POST /api/characters/{char_id}/experience/award` — Awards Referee session or story XP (`amount`, `reason`), saves the character, and returns updated `experience_status`.
 - `POST /api/characters/prompt` — Builds ready-to-paste 1E backstory or portrait prompts.
 - `POST /api/characters/ai-backstory` — Optional BYOK Gemini (`gemini-2.5-flash`) backstory route; returns 503 with `{mode: "copy_prompt", prompt}` if `GOOGLE_API_KEY` is unset.
 
-### Artifact Lab (`app/server/routers/artifacts.py`)
+### Artifact Lab & Wasteland Trading Post (`app/server/routers/artifacts.py`)
 - `GET /api/artifacts` — Lists all 80 artifacts, categories, and Common Items Domars exchange.
+- `GET /api/artifacts/market` — Returns Trading Post catalog pricing (`buy_domars`, `sell_domars`, `repair_domars`) for common items and all 80 artifacts.
 - `GET /api/artifacts/charts` — Returns Examination Flowcharts A, B, and C.
 - `POST /api/artifacts/roll-salvage` — Rolls 1d100 salvage + 2d6 condition.
 - `POST /api/artifacts/roll-random` — Rolls a random artifact by category + 2d6 condition.
 - `POST /api/artifacts/examine/step` — Executes one Chart A/B/C step with 1E Intelligence and Genius Capability modifiers.
 - `POST /api/artifacts/mystery-prompt` — Builds a spoiler-free 2471 physical description prompt.
+- `POST /api/artifacts/claim-identified` — Replaces a cloaked `Unidentified Ancient Relic` (or adds cleanly) on a saved character via `stash`, `equip`, or `sell` for Domars, awards official 1978 page 42 Artifact Identification XP (`xp_awarded`), and returns updated `experience_status`.
+- `POST /api/artifacts/trade` — Executes Wasteland Trading Post transactions (`buy_common`, `buy_artifact`, `sell_inventory`, `repair_inventory`, `convert_gold` at canonical 1 Gold = 5 Domars) on a saved character.
 
 ### Workshop (`app/server/routers/workshop.py`)
 - `POST /api/workshop/mutant-creature` — Generates a 1–10 generation mutant animal, humanoid, or sentient plant + portrait prompt.
 - `GET /api/workshop/plant-mutations` — Lists all 44 vegetable mutations (`?q=`).
 - `GET /api/workshop/robots` — Lists all 18 robotic archetypes, Design Checklist, 5-Stage I.D. security tiers, and operational modes.
 - `POST /api/workshop/robots/build` — Builds a custom robot with 1978 `KPH * 2.8` meters/turn conversion.
+- `GET /api/workshop/saved` — Lists saved custom mutant creatures and custom robots from `WorkshopStore` (`?kind=mutant_creature|robot`).
+- `GET /api/workshop/saved/{slug}` — Fetches a single saved custom Workshop creation with combat-ready `combat_profile`.
+- `POST /api/workshop/saved` — Persists a generated mutant creature or custom robot to `WorkshopStore` with structured `combat_profile`.
+- `DELETE /api/workshop/saved/{slug}` — Removes a saved custom Workshop creation.
+- `POST /api/workshop/assign-robot` — Assigns a custom or archetype robot to a saved explorer's `companions` list with 5-Stage Robot I.D. clearance evaluation.
+- `DELETE /api/workshop/assign-robot/{char_id}/{robot_slug}` — Releases an assigned companion robot from a saved character sheet.
 
 ### Referee Workbench (`app/server/routers/referee.py`)
 - `GET /api/referee/reference` — Returns 7 terrains, 13 Cryptic Alliances, weapon/armor classes, and matrix metadata.
@@ -62,12 +74,12 @@ Gamma World v2.0 separates deterministic 1978 game rules (`app/engine/`), canoni
 - `GET /api/combat/outfitter` — Returns structured 1978 weapons, armors, shields, and medical items.
 - `POST /api/combat/equip` — Buys or equips weapons, armor, or shield onto a character sheet and recalculates AC.
 - `POST /api/combat/heal` — Rest 1 Day (`1d6`) or Medi-Kit (`3d6`) HP recovery; `stim_dose` returns 1E temporary `+3 PS` / `+1 DX` combat boost details without granting free HP.
-- `POST /api/combat/start` — Initializes an Explorer vs. Monsters encounter with 1E initiative (including `Increased Speed` bonuses), computes `combat_modifiers` via `app/engine/combat_catalog.py` (all 49 physical mutations, 49 mental mutations, and 80 artifacts), injects Powered Battle/Attack/Assault Armor built-in Hydraulic Punch weapons, and returns `combat_profile`, `usable_inventory`, and initial `log_entries`.
+- `POST /api/combat/start` — Initializes an Explorer vs. Monsters encounter with 1E initiative (including `Increased Speed` and Robot Stage I.D. clearance bonuses), resolves either official Bestiary creatures or saved `WorkshopStore` mutants/robots, computes `combat_modifiers` via `app/engine/combat_catalog.py`, evaluates `robot_clearance` for robotic units, injects Powered Battle/Attack/Assault Armor built-in Hydraulic Punch weapons, and returns `combat_profile`, stacked `usable_inventory` (with parsed `condition_chance`), and initial `log_entries`.
 - `POST /api/combat/player-attack` — Resolves weapon attack on Matrix I with fatigue, PS damage, ammo tracking, Stim Dose bonuses, passive mutation modifiers (`Taller`, `Heightened Strength`, `Intuition`, `Heightened Precision`, `Vision Defect`), active buffs (`Will Force`, `Mental Control over Physical State`), artifact riders (Stun Ray/Rifle/Whip, Slug Thrower, Needler, Fusion Rifle), immunity checks, and prebuilt 1978 narration.
 - `POST /api/combat/player-physical` — Resolves active physical mutations (`Heat Generation`, `Electrical Generation`, `Sonic Attack Ability`, `Quills/Spines`, `Radiated Eyes`, `Gas Generation - Musk`, `Light Generation`, `Chameleon Powers`, `Density Control`) with encounter-use limits, AoE monster targeting, and prebuilt narration.
 - `POST /api/combat/player-mental` — Resolves combat-usable mental mutations on the Mental Attack Matrix with encounter-use locks, `Anti-reflection` 25% backfire checks, `Mind Booster` MS bonus, `Force Field Generation` (`5d6`), `Absorption`, `Total Healing`, `Life Leech` AoE temp HP, `Death Field Generation` AoE + `1d20` caster incapacitation, `Cryokinesis`/`Pyrokinesis` escalating concentration streaks (`1d6` to `10d6`), `Molecular Disruption`, `Will Force`, `Mental Control over Physical State`, `Light Wave Manipulation`, `Teleportation`, and stun/control powers.
 - `POST /api/combat/monster-turn` — Resolves living monsters' structured `combat_profile` routines on Matrix II / Mental Matrix with monster `stunned_turns` skips, `tear_gas_turns` aim penalties, explorer evasion/AC buffs, `Light Wave` laser negation, `Physical`/`Mental Reflection`, `Anti-Radiation Serum`, `Energy Cloak`, `Pain Reducer`, `No Resistance to Poison`, strict `force_field_hp -> absorption_hp -> leeched_hp -> character_hp` absorption, `Hemophilia` bleeding ticks, `Regeneration` ticks, morale checks, and prebuilt narration.
-- `POST /api/combat/use-inventory` — Uses or equips matched Combat Pack items from `character.inventory` across all 80 artifacts and common gear (`Mutation Bomb` AoE, grenades/bombs/missiles, `Medi-Kit`, `Stim Dose`, `Accelera Dose`, `Cur-In Dose`, `Pain Reducer`, `Mind Booster`, `Anti-Radiation Serum`, `Energy Cloak`, `Portent`, weapons, armor), excluding `non_combat` items and returning updated `usable_inventory`.
+- `POST /api/combat/use-inventory` — Uses or equips matched Combat Pack items from `character.inventory` across all 80 artifacts and common gear (`Mutation Bomb` AoE, grenades/bombs/missiles, `Medi-Kit`, `Stim Dose`, `Accelera Dose`, `Cur-In Dose`, `Pain Reducer`, `Mind Booster`, `Anti-Radiation Serum`, `Energy Cloak`, `Portent`, weapons, armor), supports stacked duplicate entries and optional `check_malfunction` 1d100 condition rolls, excludes `non_combat` items, and returns updated `usable_inventory`.
 - `POST /api/combat/paralysis-check` — Resolves a per-round Constitution recovery check (`1d20 <= CN`) for a paralyzed explorer while attacks remain locked.
 - `POST /api/combat/incapacitated-turn` — Steps an explorer through a turn of `Death Field Generation` incapacitation while attacks remain locked and monsters auto-attack.
 - `POST /api/combat/aftermath` — Awards 1978 XP, saves remaining HP, and rolls 1d100 salvage (cloaking matched Ancient artifact identities until examined in the Artifact Lab).

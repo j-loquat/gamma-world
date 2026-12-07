@@ -6,7 +6,7 @@ import random
 import re
 from typing import Any
 
-from app.engine.artifacts import roll_salvage
+from app.engine.artifacts import parse_condition_from_notes, roll_salvage
 from app.engine.characters import (
     CharacterSheet,
     EquippedWeapon,
@@ -46,6 +46,7 @@ from app.engine.matrices import (
     resolve_poison,
     resolve_radiation,
 )
+from app.engine.workshop import evaluate_robot_clearance
 
 _LEADING_INT_RE = re.compile(r"^\s*(\d+)")
 _FIXED_HP_RE = re.compile(r"^\s*(\d+)\s*(?:hit\s*points?|hp)\b", re.IGNORECASE)
@@ -868,7 +869,28 @@ def get_usable_combat_inventory(
                 }
             )
 
-    return usable
+    stacked: list[dict[str, Any]] = []
+    stack_map: dict[tuple[str, str, str, str | None], dict[str, Any]] = {}
+    for entry in usable:
+        condition_label, condition_chance = parse_condition_from_notes(str(entry.get("notes") or ""))
+        entry["condition_label"] = condition_label
+        entry["condition_chance"] = condition_chance
+        stack_key = (
+            str(entry["catalog_id"]),
+            str(entry["inventory_name"]).strip().lower(),
+            str(entry["action_type"]),
+            condition_label,
+        )
+        existing = stack_map.get(stack_key)
+        if existing is not None:
+            existing["quantity"] = int(existing["quantity"]) + int(entry["quantity"])
+            existing["stacked_indices"].append(int(entry["inventory_index"]))
+        else:
+            entry["stacked_indices"] = [int(entry["inventory_index"])]
+            stack_map[stack_key] = entry
+            stacked.append(entry)
+
+    return stacked
 
 
 def start_combat(
@@ -878,9 +900,10 @@ def start_combat(
     wild: bool = False,
     encounter_individuals: list[dict[str, Any]] | None = None,
     rng: random.Random | None = None,
+    custom_creature: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Initialize a Gamma World 1E Combat Arena encounter."""
-    creature = get_creature(data, creature_slug)
+    creature = custom_creature if custom_creature is not None else get_creature(data, creature_slug)
     if creature is None:
         raise ValueError(f"Creature '{creature_slug}' not found")
 
@@ -888,6 +911,16 @@ def start_combat(
     profile = parse_creature_combat_profile(creature)
     combat_modifiers = (
         compute_character_combat_modifiers(character) if character is not None else None
+    )
+
+    is_robot = (
+        creature.get("workshop_kind") == "robot"
+        or creature.get("security_stage") is not None
+    )
+    robot_clearance = (
+        evaluate_robot_clearance(character, creature.get("security_stage"))
+        if is_robot
+        else None
     )
 
     if encounter_individuals:
@@ -936,6 +969,8 @@ def start_combat(
 
     player_dx = character.attributes.dexterity if character is not None else 10
     initiative_bonus = int(combat_modifiers["initiative_bonus"]) if combat_modifiers else 0
+    if robot_clearance is not None and robot_clearance.get("applicable"):
+        initiative_bonus += int(robot_clearance.get("initiative_bonus") or 0)
     effective_player_dx = player_dx + initiative_bonus
     monster_dx = 10
     player_tiebreaker = roll_dice(1, 6, rng=generator)
@@ -1046,8 +1081,46 @@ def start_combat(
         },
     ]
 
+    if robot_clearance is not None and robot_clearance.get("applicable"):
+        rc_status = str(robot_clearance.get("status") or "hostile")
+        rc_stage = robot_clearance.get("robot_stage")
+        rc_summary = str(robot_clearance.get("summary") or "")
+        rc_bonus = int(robot_clearance.get("initiative_bonus") or 0)
+        rc_mechanics = f"Stage {rc_stage} I.D. Security Check ({rc_status.upper()}): {rc_summary}"
+        if rc_status == "authorized":
+            rc_tone = "ok"
+            rc_flavor = (
+                f"{creature['name']} scans your Stage {robot_clearance.get('explorer_stage_id')} I.D. "
+                f"and shifts to standby authority (+{rc_bonus} initiative)."
+            )
+        elif rc_status == "cautious":
+            rc_tone = "warn"
+            rc_flavor = (
+                f"{creature['name']} registers a Pure Strain Human biometric signature and pauses "
+                f"to issue a security challenge (+{rc_bonus} initiative)."
+            )
+        else:
+            rc_tone = "danger"
+            rc_flavor = (
+                f"{creature['name']}'s optic sensors flare crimson as its Stage {rc_stage} security "
+                "protocol flags an unauthorized target!"
+            )
+        log.append(rc_mechanics)
+        log_entries.append(
+            {
+                "tone": rc_tone,
+                "flavor": rc_flavor,
+                "mechanics": rc_mechanics,
+                "text": rc_mechanics,
+            }
+        )
+
     return {
         "creature": creature,
+        "is_custom": bool(creature.get("is_custom", False)),
+        "workshop_kind": creature.get("workshop_kind"),
+        "security_stage": creature.get("security_stage"),
+        "robot_clearance": robot_clearance,
         "profile": profile,
         "encounter": {
             "count": count,
@@ -1384,9 +1457,15 @@ def resolve_player_weapon_attack(
     if not intuition_active and modifiers["has_intuition"]:
         mut_to_hit -= 1
 
+    xp_to_hit = int(modifiers.get("xp_to_hit_bonus", 0) or 0)
+    extra_to_hit = mut_to_hit + xp_to_hit
     if can_attack and mut_to_hit != 0:
         applied_modifiers.append(f"Mutation To-Hit ({mut_to_hit:+d})")
-        effective_to_hit_mod = int(m1["dx_modifier"]) + mut_to_hit
+    if can_attack and xp_to_hit != 0:
+        applied_modifiers.append(f"XP Veteran To-Hit ({xp_to_hit:+d})")
+
+    if can_attack and extra_to_hit != 0:
+        effective_to_hit_mod = int(m1["dx_modifier"]) + extra_to_hit
         modified_roll: int | None = int(m1["raw_roll"]) + effective_to_hit_mod
         hit = modified_roll >= int(m1["needed_roll"])
     else:
@@ -1453,6 +1532,15 @@ def resolve_player_weapon_attack(
                 per_die_total = per_die * total_dice_rolled
                 damage += per_die_total
                 applied_modifiers.append(f"Intuition (+{per_die}/die = +{per_die_total})")
+
+            # 1978 Experience Bonus Matrix: +N damage per die with non-energy weapons
+            xp_non_energy_per_die = int(modifiers.get("xp_non_energy_dmg_per_die", 0) or 0)
+            if not weapon.is_powered and xp_non_energy_per_die > 0 and total_dice_rolled > 0:
+                xp_per_die_total = xp_non_energy_per_die * total_dice_rolled
+                damage += xp_per_die_total
+                applied_modifiers.append(
+                    f"XP Veteran Non-Energy (+{xp_non_energy_per_die}/die = +{xp_per_die_total})"
+                )
 
         # Artifact-specific hit riders (Stun Ray/Rifle/Whip, Needler poison, Fusion Rifle radiation, Black Ray)
         if artifact_rule is not None:
@@ -3615,6 +3703,7 @@ def resolve_inventory_item_use(
     target_name: str = "the target",
     living_monsters: list[dict[str, Any]] | None = None,
     active_conditions: list[str] | None = None,
+    check_malfunction: bool = False,
     rng: random.Random | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
     """Use a combat-usable item from a character's inventory (throwables, medical items, devices, equip)."""
@@ -3622,17 +3711,87 @@ def resolve_inventory_item_use(
         raise ValueError(f"Invalid inventory_index {inventory_index}.")
 
     usable_list = get_usable_combat_inventory(character, data)
-    matched = next((u for u in usable_list if u["inventory_index"] == inventory_index), None)
+    matched = next(
+        (
+            u
+            for u in usable_list
+            if u["inventory_index"] == inventory_index
+            or inventory_index in (u.get("stacked_indices") or [])
+        ),
+        None,
+    )
     if matched is None:
         raw_name = character.inventory[inventory_index].name
         raise ValueError(f"Inventory item '{raw_name}' at index {inventory_index} is not usable in combat.")
 
     generator = rng if rng is not None else random.Random()
     actor_name = character.name or "Character"
+    inv_item = character.inventory[inventory_index]
     usable_type = str(matched["usable_type"])
+    action_type = str(matched.get("action_type", usable_type))
     display_name = str(matched["display_name"])
     catalog_id = str(matched["catalog_id"])
     safe_cn = _clamp(target_cn, 3, 18)
+
+    condition_label, condition_chance = parse_condition_from_notes(inv_item.notes)
+    mal_roll: int | None = None
+    if check_malfunction and condition_chance is not None and condition_chance < 100:
+        mal_roll = roll_dice(1, 100, rng=generator)
+        if mal_roll > condition_chance:
+            consumable_actions = {"throw", "throw_aoe", "heal", "cure", "buff"}
+            if action_type in consumable_actions:
+                updated_char = _decrement_inventory_index(character, inventory_index)
+                summary_detail = "Consumable dud expended."
+            else:
+                updated_char = character
+                summary_detail = "Device fizzles for this turn (not destroyed)."
+
+            mal_log = (
+                f"{actor_name}'s {inv_item.name} ({condition_label}, {condition_chance}%) "
+                f"sputters and malfunctions! (d100={mal_roll} > {condition_chance}%)"
+            )
+            mal_summary = (
+                f"Malfunction ({condition_label}, {condition_chance}%): "
+                f"d100={mal_roll} > {condition_chance}%. {summary_detail}"
+            )
+            recomputed_usable = get_usable_combat_inventory(updated_char, data)
+            mal_payload = {
+                "usable_type": usable_type,
+                "action_type": action_type,
+                "item_name": display_name,
+                "inventory_name": matched["inventory_name"],
+                "catalog_id": catalog_id,
+                "malfunctioned": True,
+                "malfunction_roll": mal_roll,
+                "condition_chance": condition_chance,
+                "condition_label": condition_label,
+                "hit": False,
+                "damage": 0,
+                "action_result": {
+                    "malfunctioned": True,
+                    "malfunction_roll": mal_roll,
+                    "condition_chance": condition_chance,
+                    "condition_label": condition_label,
+                    "hit": False,
+                    "damage": 0,
+                },
+                "affected_monsters": [],
+                "target_stunned_turns": 0,
+                "target_tear_gas_turns": 0,
+                "cured_conditions": [],
+                "buff_applied": {},
+                "force_field_hp_gained": 0,
+                "healed_hp": 0,
+                "new_character_hp": updated_char.current_hp,
+                "log": mal_log,
+                "summary": mal_summary,
+                "flavor_line": mal_log,
+                "mechanics_line": mal_summary,
+                "log_line": mal_log,
+                "character": updated_char.model_dump(mode="json"),
+                "usable_inventory": recomputed_usable,
+            }
+            return mal_payload, updated_char
 
     updated_char = _decrement_inventory_index(character, inventory_index)
     action_result: dict[str, Any] = {}
@@ -4078,10 +4237,14 @@ def resolve_inventory_item_use(
     recomputed_usable = get_usable_combat_inventory(updated_char, data)
     payload = {
         "usable_type": usable_type,
-        "action_type": matched.get("action_type", usable_type),
+        "action_type": action_type,
         "item_name": display_name,
         "inventory_name": matched["inventory_name"],
         "catalog_id": catalog_id,
+        "malfunctioned": False,
+        "malfunction_roll": mal_roll,
+        "condition_label": condition_label,
+        "condition_chance": condition_chance,
         "action_result": action_result,
         "affected_monsters": affected_monsters,
         "target_stunned_turns": target_stunned_turns,

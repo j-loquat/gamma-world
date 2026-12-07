@@ -19,6 +19,7 @@ from app.engine.character_store import CharacterStore
 from app.engine.creatures import get_creature, list_creatures, roll_creature_encounter
 from app.engine.data_store import GameData, load_game_data
 from app.engine.dice import parse_and_roll
+from app.engine.workshop_store import WorkshopStore
 from app.server.config import Settings, load_settings
 from app.server.routers.artifacts import router as artifacts_router
 from app.server.routers.characters import router as characters_router
@@ -133,6 +134,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             game_data=app.state.game_data,
             images_dir=resolved_settings.images_dir,
         )
+        app.state.workshop_store = WorkshopStore(resolved_settings.workshop_dir)
         yield
 
     app = FastAPI(

@@ -40,6 +40,10 @@ class CharacterUpdateRequest(BaseModel):
     max_hp: int | None = Field(default=None, ge=1, le=9999)
     armor_class: int | None = Field(default=None, ge=1, le=10)
     xp: int | None = Field(default=None, ge=0, le=10_000_000)
+    xp_milestones_claimed: list[int] | None = None
+    xp_to_hit_bonus: int | None = Field(default=None, ge=0, le=50)
+    xp_non_energy_dmg_per_die: int | None = Field(default=None, ge=0, le=50)
+    xp_bonus_history: list[dict[str, Any]] | None = None
     domars: int | None = Field(default=None, ge=0, le=10_000_000)
     gold: int | None = Field(default=None, ge=0, le=10_000_000)
     stage_id: int | None = Field(default=None, ge=0, le=100)
@@ -47,6 +51,7 @@ class CharacterUpdateRequest(BaseModel):
     equipped_weapons: list[EquippedWeapon] | None = None
     equipped_armor: EquippedArmor | None = None
     equipped_shield: bool | None = None
+    companions: list[dict[str, Any]] | None = None
     notes: str | None = Field(default=None, max_length=10000)
     backstory: str | None = Field(default=None, max_length=20000)
     portrait_url: str | None = None
@@ -374,11 +379,16 @@ class CharacterStore:
             "max_hp",
             "armor_class",
             "xp",
+            "xp_milestones_claimed",
+            "xp_to_hit_bonus",
+            "xp_non_energy_dmg_per_die",
+            "xp_bonus_history",
             "domars",
             "gold",
             "inventory",
             "equipped_weapons",
             "equipped_shield",
+            "companions",
             "notes",
             "backstory",
         }

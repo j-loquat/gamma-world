@@ -69,6 +69,11 @@ from app.engine.equipment import (
     get_outfitter_catalog,
     heal_character,
 )
+from app.engine.experience import (
+    award_experience,
+    get_experience_status,
+    roll_experience_bonus,
+)
 from app.engine.matrices import (
     resolve_mental_attack,
     resolve_physical_attack_m1,
@@ -82,6 +87,7 @@ from app.engine.workshop import (
     list_plant_mutations,
     list_robot_archetypes,
 )
+from app.engine.workshop_store import WorkshopStore
 from app.server.ai_bridge import build_backstory_prompt, build_portrait_prompt
 from app.server.config import Settings, load_settings
 
@@ -167,6 +173,19 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
         game_data=game_data,
         images_dir=resolved.images_dir,
     )
+    workshop_store = WorkshopStore(resolved.workshop_dir)
+
+    def _resolve_creature(slug: str) -> dict[str, Any]:
+        creature = engine_get_creature(game_data, slug)
+        if creature is not None:
+            return creature
+        try:
+            custom = workshop_store.get_creature(slug)
+        except ValueError:
+            custom = None
+        if custom is not None:
+            return custom
+        raise ValueError(f"Creature '{slug}' not found.")
 
     mcp = MCPServer(
         name="gamma-world",
@@ -486,12 +505,14 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
     ) -> dict[str, Any]:
         rng = random.Random(seed) if seed is not None else random.Random()
         sheet = store.get_character(char_id) if char_id else None
+        creature = _resolve_creature(creature_slug)
         return engine_start_combat(
             game_data,
             creature_slug=creature_slug,
             character=sheet,
             wild=wild,
             rng=rng,
+            custom_creature=creature,
         )
 
     # --- App-only UI helper tools (visibility: ["app"]) ---
@@ -507,7 +528,10 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
         sheet = store.get_character(safe_id)
         if sheet is None:
             raise ValueError(f"Character '{safe_id}' not found.")
-        return {"character": sheet.model_dump(mode="json")}
+        return {
+            "character": sheet.model_dump(mode="json"),
+            "experience_status": get_experience_status(sheet),
+        }
 
     @mcp.tool(
         name="app_get_image_thumb",
@@ -906,9 +930,7 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
 
         if normalized == "monster_turn":
             creature_slug = str(payload["creature_slug"])
-            creature = engine_get_creature(game_data, creature_slug)
-            if creature is None:
-                raise ValueError(f"Creature '{creature_slug}' not found.")
+            creature = _resolve_creature(creature_slug)
 
             char_id = payload.get("char_id")
             stored_sheet = None
@@ -1064,6 +1086,7 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 target_name=str(payload.get("target_name") or "the target"),
                 living_monsters=payload.get("living_monsters"),
                 active_conditions=payload.get("active_conditions"),
+                check_malfunction=bool(payload.get("check_malfunction", False)),
                 rng=rng,
             )
             if stored_sheet is not None and payload.get("save_changes", True):
@@ -1133,13 +1156,62 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 )
                 saved_sheet = store.save_character(updated)
 
-            return {
+            response: dict[str, Any] = {
                 **aftermath,
                 "saved": saved_sheet is not None,
                 "character": saved_sheet.model_dump(mode="json") if saved_sheet is not None else None,
             }
+            if saved_sheet is not None:
+                response["experience_status"] = get_experience_status(saved_sheet)
+            return response
 
         raise ValueError(f"Unsupported combat action {action!r}.")
+
+    @mcp.tool(
+        name="manage_character_experience",
+        title="Manage 1978 Character Experience",
+        description="Inspect 1978 XP milestones, award session XP, or roll 1d10 on the Experience Bonus Matrix for a saved character.",
+        meta=APP_AND_MODEL_META,
+    )
+    def manage_character_experience(
+        char_id: str,
+        action: str = "status",
+        amount: int | None = None,
+        reason: str = "",
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        safe_id = validate_char_id(char_id)
+        sheet = store.get_character(safe_id)
+        if sheet is None:
+            raise ValueError(f"Character '{safe_id}' not found.")
+
+        normalized = action.strip().lower()
+        if normalized == "status":
+            return get_experience_status(sheet)
+        if normalized == "award":
+            if amount is None:
+                raise ValueError("amount is required when action is 'award'.")
+            res, updated = award_experience(sheet, amount=amount, reason=reason)
+            saved = store.save_character(updated)
+            return {
+                "xp_awarded": res["xp_awarded"],
+                "new_xp": saved.xp,
+                "reason": res["reason"],
+                "experience_status": get_experience_status(saved),
+                "character": saved.model_dump(mode="json"),
+            }
+        if normalized == "roll_bonus":
+            rng = random.Random(seed) if seed is not None else random.Random()
+            bonus, updated = roll_experience_bonus(sheet, data=game_data, rng=rng)
+            saved = store.save_character(updated)
+            return {
+                "bonus": bonus,
+                "experience_status": get_experience_status(saved),
+                "character": saved.model_dump(mode="json"),
+            }
+        raise ValueError(
+            f"Unsupported experience action {action!r}. Expected 'status', 'award', or 'roll_bonus'."
+        )
 
     return mcp
 

@@ -1989,11 +1989,32 @@ def compute_character_combat_modifiers(character: CharacterSheet) -> dict[str, A
     effective_base_ms = ms_override if ms_override is not None else base_ms
     effective_ms = max(3, min(18, effective_base_ms + ms_bonus))
 
+    xp_to_hit_bonus = int(getattr(character, "xp_to_hit_bonus", 0) or 0)
+    xp_non_energy_dmg_per_die = int(getattr(character, "xp_non_energy_dmg_per_die", 0) or 0)
+    if xp_to_hit_bonus > 0:
+        passive_badges.append(
+            {
+                "label": f"XP Veteran (+{xp_to_hit_bonus} Hit)",
+                "tone": "gold",
+                "detail": "Permanent 1978 Experience Bonus Matrix combat to-hit bonus.",
+            }
+        )
+    if xp_non_energy_dmg_per_die > 0:
+        passive_badges.append(
+            {
+                "label": f"XP Veteran (+{xp_non_energy_dmg_per_die}/Die Non-Energy)",
+                "tone": "gold",
+                "detail": "Permanent 1978 Experience Bonus Matrix non-energy weapon damage bonus.",
+            }
+        )
+
     return {
         "effective_ms": effective_ms,
         "ac_bonus": ac_bonus,
         "to_hit_mod": to_hit_mod,
         "ranged_to_hit_mod": ranged_to_hit_mod,
+        "xp_to_hit_bonus": xp_to_hit_bonus,
+        "xp_non_energy_dmg_per_die": xp_non_energy_dmg_per_die,
         "melee_damage_bonus_dice": melee_damage_bonus_dice,
         "weapon_damage_bonus_dice": weapon_damage_bonus_dice,
         "melee_damage_flat": melee_damage_flat,

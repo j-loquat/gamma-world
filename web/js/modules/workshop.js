@@ -5,6 +5,30 @@
 
 let cachedRobotsData = null;
 let cachedPlantMutations = null;
+let activeWorkshopUnsubscribe = null;
+
+const STAGE_ROMAN = { 1: "I", 2: "II", 3: "III", 4: "IV", 5: "V" };
+
+function formatStageRoman(stage) {
+  const num = Number(stage);
+  return STAGE_ROMAN[num] || String(stage || "I");
+}
+
+function extractSavedHpLabel(item) {
+  const srcStats = item?.source_data?.stats;
+  if (srcStats && srcStats.hit_points !== undefined && srcStats.hit_points !== null) {
+    return `${srcStats.hit_points} HP`;
+  }
+  if (item?.source_data?.hit_points !== undefined && item?.source_data?.hit_points !== null) {
+    return `${item.source_data.hit_points} HP`;
+  }
+  const rawHd = String(item?.stats?.hit_dice || "");
+  if (/hit\s*points?|hp/i.test(rawHd)) {
+    return rawHd;
+  }
+  const hd = item?.combat_profile?.hit_dice ?? item?.stats?.hit_dice;
+  return hd ? `${hd}d6` : "—";
+}
 
 function isEmbeddedInMcpHost() {
   try {
@@ -215,7 +239,7 @@ function renderMutationGroup(el, heading, mutations) {
 }
 
 function openRobotArchetypeModal(robot, trigger, ctx) {
-  const { el, openDialog } = ctx;
+  const { el, openDialog, apiJson } = ctx;
 
   const statItems = [
     ["Category", robot.category || "—"],
@@ -243,10 +267,91 @@ function openRobotArchetypeModal(robot, trigger, ctx) {
     el("li", {}, el("strong", {}, "Movement"), document.createTextNode(robot.movement || "—"))
   );
 
+  const modalFeedback = el("p", {
+    className: "char-ai-feedback muted",
+    role: "status",
+    "aria-live": "polite",
+    hidden: true,
+  });
+
+  const activeChar = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
+
+  const fightBtn = el(
+    "button",
+    {
+      type: "button",
+      className: "btn btn-primary btn-chip",
+      onClick: async (ev) => {
+        const btn = ev.currentTarget;
+        btn.disabled = true;
+        modalFeedback.hidden = false;
+        modalFeedback.textContent = "Saving robotic unit for Combat Arena…";
+        try {
+          const saved = await apiJson("/api/workshop/saved", {
+            method: "POST",
+            body: JSON.stringify({ kind: "robot", data: robot }),
+          });
+          if (typeof ctx.launchCombat === "function") {
+            ctx.launchCombat({ creatureSlug: saved.slug });
+          }
+        } catch (err) {
+          modalFeedback.textContent = err.message || "Failed to launch combat.";
+          btn.disabled = false;
+        }
+      },
+    },
+    "Save & Fight in Arena"
+  );
+
+  const assignBtn =
+    activeChar && activeChar.id
+      ? el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-secondary btn-chip",
+            onClick: async (ev) => {
+              const btn = ev.currentTarget;
+              btn.disabled = true;
+              modalFeedback.hidden = false;
+              modalFeedback.textContent = `Assigning ${robot.name} to ${activeChar.name}…`;
+              try {
+                const res = await apiJson("/api/workshop/assign-robot", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    char_id: activeChar.id,
+                    robot_slug: robot.id,
+                  }),
+                });
+                if (ctx.setActiveCharacter) {
+                  await ctx.setActiveCharacter(activeChar.id);
+                }
+                if (ctx.refreshRoster) {
+                  await ctx.refreshRoster();
+                }
+                const clearanceNote = res?.companion?.clearance?.summary
+                  ? ` ${res.companion.clearance.summary}`
+                  : "";
+                modalFeedback.textContent = `Assigned ${res?.companion?.name || robot.name} to ${activeChar.name}.${clearanceNote}`;
+              } catch (err) {
+                modalFeedback.textContent = err.message || "Failed to assign robot.";
+              } finally {
+                btn.disabled = false;
+              }
+            },
+          },
+          `Assign to ${activeChar.name}`
+        )
+      : null;
+
+  const modalActions = el("div", { className: "char-form-actions" }, fightBtn, assignBtn);
+
   const content = el(
     "div",
     { className: "details" },
     statsList,
+    modalActions,
+    modalFeedback,
     el("h3", {}, "Technical Specifications"),
     specList,
     el("h3", {}, "Equipment & Armament"),
@@ -264,13 +369,22 @@ function openRobotArchetypeModal(robot, trigger, ctx) {
 export async function mountWorkshop(container, ctx) {
   const { el, clearEl, apiJson } = ctx;
 
+  if (typeof activeWorkshopUnsubscribe === "function") {
+    activeWorkshopUnsubscribe();
+    activeWorkshopUnsubscribe = null;
+  }
+
   const state = {
     activeTab: "mutants",
     lastCreature: null,
+    lastCreatureSavedSlug: null,
     lastRobot: null,
+    lastRobotSavedSlug: null,
     robotSearch: "",
     robotCategory: "",
     plantSearch: "",
+    savedFilter: "",
+    savedItems: [],
   };
 
   const hero = el(
@@ -281,7 +395,7 @@ export async function mountWorkshop(container, ctx) {
     el(
       "p",
       { className: "module-intro" },
-      "Generate 1–10 generation mutant animals, sentient plants, and humanoids using the official rulebook tables, design custom robotic units from the official Design Checklist, or browse all 44 vegetable mutations."
+      "Generate 1–10 generation mutant animals, sentient plants, and humanoids using the official rulebook tables, design custom robotic units from the official Design Checklist, save creations for the Combat Arena, or browse all 44 vegetable mutations."
     )
   );
 
@@ -289,6 +403,7 @@ export async function mountWorkshop(container, ctx) {
     { id: "mutants", label: "Mutant Creature & Plant Lab" },
     { id: "robots", label: "Robotic Unit Workshop" },
     { id: "plants", label: "Plant Mutations Reference" },
+    { id: "saved", label: "Saved Creations" },
   ];
 
   const tabButtons = new Map();
@@ -450,6 +565,101 @@ export async function mountWorkshop(container, ctx) {
           )
         : null;
 
+      const saveFeedbackEl = el("p", {
+        className: "char-ai-feedback muted",
+        role: "status",
+        "aria-live": "polite",
+        hidden: !state.lastCreatureSavedSlug,
+      });
+      if (state.lastCreatureSavedSlug) {
+        saveFeedbackEl.textContent = `Saved to Workshop Creations (${state.lastCreatureSavedSlug}).`;
+      }
+
+      let savingCreature = false;
+
+      async function ensureCreatureSaved() {
+        if (state.lastCreatureSavedSlug) {
+          return { slug: state.lastCreatureSavedSlug, name: creature.name };
+        }
+        const saved = await apiJson("/api/workshop/saved", {
+          method: "POST",
+          body: JSON.stringify({
+            kind: "mutant_creature",
+            data: creature,
+          }),
+        });
+        state.lastCreatureSavedSlug = saved.slug;
+        return saved;
+      }
+
+      const saveRosterBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-secondary",
+          onClick: async () => {
+            if (savingCreature) return;
+            savingCreature = true;
+            saveRosterBtn.disabled = true;
+            saveFightBtn.disabled = true;
+            saveFeedbackEl.hidden = false;
+            saveFeedbackEl.className = "char-ai-feedback muted";
+            saveFeedbackEl.textContent = "Saving mutant creature to Workshop Roster…";
+            try {
+              const saved = await ensureCreatureSaved();
+              saveFeedbackEl.className = "char-ai-feedback ws-feedback-ok";
+              saveFeedbackEl.textContent = `Saved "${saved.name}" to Workshop Creations (${saved.slug}).`;
+              saveRosterBtn.textContent = "Saved to Workshop Roster ✓";
+            } catch (err) {
+              saveFeedbackEl.className = "char-ai-feedback dice-error";
+              saveFeedbackEl.textContent = err.message || "Failed to save mutant creature.";
+            } finally {
+              savingCreature = false;
+              saveRosterBtn.disabled = false;
+              saveFightBtn.disabled = false;
+            }
+          },
+        },
+        state.lastCreatureSavedSlug ? "Saved to Workshop Roster ✓" : "Save to Workshop Roster"
+      );
+
+      const saveFightBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-primary",
+          onClick: async () => {
+            if (savingCreature) return;
+            savingCreature = true;
+            saveRosterBtn.disabled = true;
+            saveFightBtn.disabled = true;
+            saveFeedbackEl.hidden = false;
+            saveFeedbackEl.className = "char-ai-feedback muted";
+            saveFeedbackEl.textContent = "Preparing Combat Arena encounter…";
+            try {
+              const saved = await ensureCreatureSaved();
+              if (typeof ctx.launchCombat === "function") {
+                ctx.launchCombat({ creatureSlug: saved.slug });
+              }
+            } catch (err) {
+              saveFeedbackEl.className = "char-ai-feedback dice-error";
+              saveFeedbackEl.textContent = err.message || "Failed to save and launch combat.";
+              savingCreature = false;
+              saveRosterBtn.disabled = false;
+              saveFightBtn.disabled = false;
+            }
+          },
+        },
+        "Save & Fight in Arena"
+      );
+
+      const creatureActionRow = el(
+        "div",
+        { className: "char-form-actions ws-result-actions" },
+        saveRosterBtn,
+        saveFightBtn
+      );
+
       resultHost.append(
         el(
           "section",
@@ -466,6 +676,8 @@ export async function mountWorkshop(container, ctx) {
             el("div", { className: "card-meta" }, ...badges)
           ),
           statGrid,
+          creatureActionRow,
+          saveFeedbackEl,
           viabilityBanner,
           el("div", { className: "char-mutations-grid" }, ...mutationColumns),
           logDrawer
@@ -500,6 +712,7 @@ export async function mountWorkshop(container, ctx) {
           body: JSON.stringify(payload),
         });
         state.lastCreature = creature;
+        state.lastCreatureSavedSlug = null;
         paintCreatureResult(creature);
       } catch (err) {
         errorHost.hidden = false;
@@ -752,6 +965,164 @@ export async function mountWorkshop(container, ctx) {
         )
       );
 
+      const robotFeedbackEl = el("p", {
+        className: "char-ai-feedback muted",
+        role: "status",
+        "aria-live": "polite",
+        hidden: !state.lastRobotSavedSlug,
+      });
+      if (state.lastRobotSavedSlug) {
+        robotFeedbackEl.textContent = `Saved to Workshop Creations (${state.lastRobotSavedSlug}).`;
+      }
+
+      let robotBusy = false;
+
+      async function ensureRobotSaved() {
+        if (state.lastRobotSavedSlug) {
+          return { slug: state.lastRobotSavedSlug, name: robot.name };
+        }
+        const saved = await apiJson("/api/workshop/saved", {
+          method: "POST",
+          body: JSON.stringify({
+            kind: "robot",
+            data: robot,
+          }),
+        });
+        state.lastRobotSavedSlug = saved.slug;
+        return saved;
+      }
+
+      const activeChar = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
+
+      const saveRobotBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-secondary",
+          onClick: async () => {
+            if (robotBusy) return;
+            robotBusy = true;
+            saveRobotBtn.disabled = true;
+            fightRobotBtn.disabled = true;
+            assignRobotBtn.disabled = true;
+            robotFeedbackEl.hidden = false;
+            robotFeedbackEl.className = "char-ai-feedback muted";
+            robotFeedbackEl.textContent = "Saving robotic unit to Workshop Roster…";
+            try {
+              const saved = await ensureRobotSaved();
+              robotFeedbackEl.className = "char-ai-feedback ws-feedback-ok";
+              robotFeedbackEl.textContent = `Saved "${saved.name}" to Workshop Creations (${saved.slug}).`;
+              saveRobotBtn.textContent = "Saved to Roster ✓";
+            } catch (err) {
+              robotFeedbackEl.className = "char-ai-feedback dice-error";
+              robotFeedbackEl.textContent = err.message || "Failed to save robot.";
+            } finally {
+              robotBusy = false;
+              saveRobotBtn.disabled = false;
+              fightRobotBtn.disabled = false;
+              assignRobotBtn.disabled = !(activeChar && activeChar.id);
+            }
+          },
+        },
+        state.lastRobotSavedSlug ? "Saved to Roster ✓" : "Save Robot to Roster"
+      );
+
+      const fightRobotBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-primary",
+          onClick: async () => {
+            if (robotBusy) return;
+            robotBusy = true;
+            saveRobotBtn.disabled = true;
+            fightRobotBtn.disabled = true;
+            assignRobotBtn.disabled = true;
+            robotFeedbackEl.hidden = false;
+            robotFeedbackEl.className = "char-ai-feedback muted";
+            robotFeedbackEl.textContent = "Preparing Combat Arena encounter…";
+            try {
+              const saved = await ensureRobotSaved();
+              if (typeof ctx.launchCombat === "function") {
+                ctx.launchCombat({ creatureSlug: saved.slug });
+              }
+            } catch (err) {
+              robotFeedbackEl.className = "char-ai-feedback dice-error";
+              robotFeedbackEl.textContent = err.message || "Failed to launch Combat Arena.";
+              robotBusy = false;
+              saveRobotBtn.disabled = false;
+              fightRobotBtn.disabled = false;
+              assignRobotBtn.disabled = !(activeChar && activeChar.id);
+            }
+          },
+        },
+        "Save & Fight in Arena"
+      );
+
+      const assignRobotBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-secondary",
+          disabled: !(activeChar && activeChar.id),
+          title:
+            activeChar && activeChar.id
+              ? `Assign this robotic unit as a companion to ${activeChar.name}.`
+              : "Select an Active Explorer in the header to assign this robot.",
+          onClick: async () => {
+            const currentChar = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
+            if (!currentChar || !currentChar.id || robotBusy) return;
+            robotBusy = true;
+            saveRobotBtn.disabled = true;
+            fightRobotBtn.disabled = true;
+            assignRobotBtn.disabled = true;
+            robotFeedbackEl.hidden = false;
+            robotFeedbackEl.className = "char-ai-feedback muted";
+            robotFeedbackEl.textContent = `Assigning ${robot.name} to ${currentChar.name}…`;
+            try {
+              const bodyPayload = state.lastRobotSavedSlug
+                ? { char_id: currentChar.id, robot_slug: state.lastRobotSavedSlug }
+                : { char_id: currentChar.id, robot_data: robot };
+              const res = await apiJson("/api/workshop/assign-robot", {
+                method: "POST",
+                body: JSON.stringify(bodyPayload),
+              });
+              if (ctx.setActiveCharacter) {
+                await ctx.setActiveCharacter(currentChar.id);
+              }
+              if (ctx.refreshRoster) {
+                await ctx.refreshRoster();
+              }
+              const clearanceNote = res?.companion?.clearance?.summary
+                ? ` ${res.companion.clearance.summary}`
+                : "";
+              robotFeedbackEl.className = "char-ai-feedback ws-feedback-ok";
+              robotFeedbackEl.textContent = `Assigned "${res?.companion?.name || robot.name}" to ${currentChar.name}.${clearanceNote}`;
+            } catch (err) {
+              robotFeedbackEl.className = "char-ai-feedback dice-error";
+              robotFeedbackEl.textContent = err.message || "Failed to assign robot.";
+            } finally {
+              robotBusy = false;
+              saveRobotBtn.disabled = false;
+              fightRobotBtn.disabled = false;
+              const nowChar = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
+              assignRobotBtn.disabled = !(nowChar && nowChar.id);
+            }
+          },
+        },
+        activeChar && activeChar.id
+          ? `Assign to ${activeChar.name}`
+          : "Assign to Active Explorer"
+      );
+
+      const robotActionRow = el(
+        "div",
+        { className: "char-form-actions ws-result-actions" },
+        saveRobotBtn,
+        fightRobotBtn,
+        assignRobotBtn
+      );
+
       robotResultHost.append(
         el(
           "section",
@@ -773,6 +1144,8 @@ export async function mountWorkshop(container, ctx) {
             )
           ),
           statGrid,
+          robotActionRow,
+          robotFeedbackEl,
           specList
         ),
         el(
@@ -815,6 +1188,7 @@ export async function mountWorkshop(container, ctx) {
           body: JSON.stringify(payload),
         });
         state.lastRobot = built;
+        state.lastRobotSavedSlug = null;
         paintBuiltRobot(built);
       } catch (err) {
         builderError.hidden = false;
@@ -897,6 +1271,7 @@ export async function mountWorkshop(container, ctx) {
       });
 
       clearEl(archetypeGrid);
+      const activeChar = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
       for (const robot of filtered) {
         const acText =
           robot.armor_class !== null && robot.armor_class !== undefined
@@ -906,11 +1281,18 @@ export async function mountWorkshop(container, ctx) {
           robot.hit_points !== null && robot.hit_points !== undefined
             ? `${robot.hit_points} HP`
             : "Immobile";
-        const card = el(
+
+        const cardNote = el("p", {
+          className: "ws-card-note muted",
+          role: "status",
+          hidden: true,
+        });
+
+        const mainBtn = el(
           "button",
           {
             type: "button",
-            className: "card",
+            className: "ws-archetype-main",
             onClick: (ev) => openRobotArchetypeModal(robot, ev.currentTarget, ctx),
           },
           el(
@@ -928,6 +1310,82 @@ export async function mountWorkshop(container, ctx) {
                 : null
             )
           )
+        );
+
+        const buildFightBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-primary btn-chip",
+            onClick: async (ev) => {
+              const btn = ev.currentTarget;
+              btn.disabled = true;
+              try {
+                const saved = await apiJson("/api/workshop/saved", {
+                  method: "POST",
+                  body: JSON.stringify({ kind: "robot", data: robot }),
+                });
+                if (typeof ctx.launchCombat === "function") {
+                  ctx.launchCombat({ creatureSlug: saved.slug });
+                }
+              } catch (err) {
+                cardNote.hidden = false;
+                cardNote.className = "ws-card-note dice-error";
+                cardNote.textContent = err.message || "Launch failed.";
+                btn.disabled = false;
+              }
+            },
+          },
+          "Build & Fight"
+        );
+
+        const assignBtn =
+          activeChar && activeChar.id
+            ? el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary btn-chip",
+                  title: `Assign ${robot.name} to ${activeChar.name}`,
+                  onClick: async (ev) => {
+                    const btn = ev.currentTarget;
+                    btn.disabled = true;
+                    try {
+                      await apiJson("/api/workshop/assign-robot", {
+                        method: "POST",
+                        body: JSON.stringify({
+                          char_id: activeChar.id,
+                          robot_slug: robot.id,
+                        }),
+                      });
+                      if (ctx.setActiveCharacter) {
+                        await ctx.setActiveCharacter(activeChar.id);
+                      }
+                      if (ctx.refreshRoster) {
+                        await ctx.refreshRoster();
+                      }
+                      cardNote.hidden = false;
+                      cardNote.className = "ws-card-note ws-feedback-ok";
+                      cardNote.textContent = `Assigned to ${activeChar.name}.`;
+                    } catch (err) {
+                      cardNote.hidden = false;
+                      cardNote.className = "ws-card-note dice-error";
+                      cardNote.textContent = err.message || "Assign failed.";
+                    } finally {
+                      btn.disabled = false;
+                    }
+                  },
+                },
+                "Assign to Explorer"
+              )
+            : null;
+
+        const card = el(
+          "article",
+          { className: "card ws-archetype-card" },
+          mainBtn,
+          el("div", { className: "ws-card-actions" }, buildFightBtn, assignBtn),
+          cardNote
         );
         archetypeGrid.append(card);
       }
@@ -1153,6 +1611,337 @@ export async function mountWorkshop(container, ctx) {
     paintPlantList();
   }
 
+  /* ---------------- Sub-tab 4: Saved Creations ---------------- */
+  async function renderSavedCreationsTab(target) {
+    const filterSelect = el(
+      "select",
+      { id: "ws-saved-filter" },
+      el("option", { value: "" }, "All Saved Creations"),
+      el("option", { value: "mutant_creature" }, "Mutant Creatures"),
+      el("option", { value: "robot" }, "Robotic Units")
+    );
+    filterSelect.value = state.savedFilter;
+
+    const countEl = el("p", { className: "count", role: "status", "aria-live": "polite" });
+    const statusBanner = el("div", {
+      className: "char-banner",
+      role: "status",
+      hidden: true,
+    });
+    const listHost = el("div", { className: "ws-saved-host" });
+
+    async function loadSavedItems() {
+      clearEl(listHost);
+      listHost.append(el("p", { className: "muted" }, "Loading saved Workshop creations…"));
+      try {
+        const res = await apiJson("/api/workshop/saved");
+        state.savedItems = Array.isArray(res?.items) ? res.items : [];
+        paintSavedList();
+      } catch (err) {
+        clearEl(listHost);
+        listHost.append(
+          el("div", { className: "char-banner char-banner-error" }, err.message || "Failed to load saved creations.")
+        );
+      }
+    }
+
+    function paintSavedList() {
+      state.savedFilter = filterSelect.value;
+      const items = state.savedFilter
+        ? state.savedItems.filter((it) => it.workshop_kind === state.savedFilter)
+        : state.savedItems;
+
+      countEl.textContent =
+        state.savedFilter
+          ? `${items.length} of ${state.savedItems.length} saved creations`
+          : `${state.savedItems.length} saved creation${state.savedItems.length === 1 ? "" : "s"}`;
+
+      clearEl(listHost);
+      if (items.length === 0) {
+        listHost.append(
+          el(
+            "section",
+            { className: "panel" },
+            el("h2", {}, "No Saved Creations Yet"),
+            el(
+              "p",
+              { className: "muted" },
+              state.savedItems.length === 0
+                ? "Generate a mutant creature or design a robotic unit, then click Save to Workshop Roster or Save & Fight in Arena to store it here."
+                : "No saved creations match the current filter."
+            ),
+            el(
+              "div",
+              { className: "char-form-actions" },
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-primary",
+                  onClick: () => {
+                    state.activeTab = "mutants";
+                    renderActiveTab();
+                  },
+                },
+                "Open Mutant Lab"
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary",
+                  onClick: () => {
+                    state.activeTab = "robots";
+                    renderActiveTab();
+                  },
+                },
+                "Open Robot Workshop"
+              )
+            )
+          )
+        );
+        return;
+      }
+
+      const activeChar = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
+      const grid = el("div", { className: "ws-saved-grid" });
+
+      for (const item of items) {
+        const isRobot = item.workshop_kind === "robot";
+        const profile = item.combat_profile || {};
+        const stats = item.stats || {};
+        const acVal = profile.armor_class ?? stats.armor_class ?? "—";
+        const hdVal = profile.hit_dice ?? stats.hit_dice ?? "—";
+        const hpLabel = extractSavedHpLabel(item);
+
+        const statBadges = [
+          el("span", { className: "badge badge-gold" }, `AC ${acVal}`),
+          el("span", { className: "badge" }, `HD ${hdVal}`),
+          el("span", { className: "badge" }, hpLabel),
+        ];
+
+        if (isRobot) {
+          statBadges.push(
+            el(
+              "span",
+              { className: "badge badge-ok" },
+              `Stage ${formatStageRoman(item.security_stage || 1)} I.D.`
+            )
+          );
+          if (Number(item.energy_screen_hp || 0) > 0) {
+            statBadges.push(
+              el("span", { className: "badge badge-barrier" }, `Screen ${item.energy_screen_hp} HP`)
+            );
+          }
+        } else if (profile.mental_strength !== undefined && profile.mental_strength !== null) {
+          statBadges.push(el("span", { className: "badge" }, `MS ${profile.mental_strength}`));
+        }
+
+        let summaryLabel = "";
+        let summaryText = "";
+        if (isRobot) {
+          const weapons =
+            Array.isArray(item.source_data?.weapons) && item.source_data.weapons.length > 0
+              ? item.source_data.weapons
+              : (profile.attacks || []).map((a) => a.name).filter(Boolean);
+          summaryLabel = "Armament: ";
+          summaryText = weapons.length > 0 ? weapons.join(", ") : "Standard Manipulator";
+        } else {
+          const mutNames = (item.special_abilities || []).map((ab) => ab.name).filter(Boolean);
+          summaryLabel = "Mutations: ";
+          if (mutNames.length === 0) {
+            summaryText = "None recorded";
+          } else if (mutNames.length <= 4) {
+            summaryText = mutNames.join(", ");
+          } else {
+            summaryText = `${mutNames.slice(0, 4).join(", ")} (+${mutNames.length - 4} more)`;
+          }
+        }
+
+        const cardFeedback = el("p", {
+          className: "ws-card-note muted",
+          role: "status",
+          hidden: true,
+        });
+
+        const fightBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-primary btn-chip",
+            onClick: () => {
+              if (typeof ctx.launchCombat === "function") {
+                ctx.launchCombat({ creatureSlug: item.slug });
+              }
+            },
+          },
+          "Fight in Combat Arena"
+        );
+
+        const assignBtn =
+          isRobot && activeChar && activeChar.id
+            ? el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary btn-chip",
+                  onClick: async (ev) => {
+                    const btn = ev.currentTarget;
+                    btn.disabled = true;
+                    cardFeedback.hidden = false;
+                    cardFeedback.className = "ws-card-note muted";
+                    cardFeedback.textContent = `Assigning to ${activeChar.name}…`;
+                    try {
+                      const res = await apiJson("/api/workshop/assign-robot", {
+                        method: "POST",
+                        body: JSON.stringify({
+                          char_id: activeChar.id,
+                          robot_slug: item.slug,
+                        }),
+                      });
+                      if (ctx.setActiveCharacter) {
+                        await ctx.setActiveCharacter(activeChar.id);
+                      }
+                      if (ctx.refreshRoster) {
+                        await ctx.refreshRoster();
+                      }
+                      const clearanceSummary = res?.companion?.clearance?.summary
+                        ? ` ${res.companion.clearance.summary}`
+                        : "";
+                      cardFeedback.className = "ws-card-note ws-feedback-ok";
+                      cardFeedback.textContent = `Assigned to ${activeChar.name}.${clearanceSummary}`;
+                    } catch (err) {
+                      cardFeedback.className = "ws-card-note dice-error";
+                      cardFeedback.textContent = err.message || "Failed to assign robot.";
+                    } finally {
+                      btn.disabled = false;
+                    }
+                  },
+                },
+                "Assign to Explorer"
+              )
+            : null;
+
+        const deleteBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-danger btn-chip",
+            onClick: async (ev) => {
+              const btn = ev.currentTarget;
+              btn.disabled = true;
+              try {
+                await apiJson(`/api/workshop/saved/${encodeURIComponent(item.slug)}`, {
+                  method: "DELETE",
+                });
+                statusBanner.hidden = false;
+                statusBanner.className = "char-banner char-banner-ok";
+                statusBanner.textContent = `Deleted "${item.name}" from Saved Creations.`;
+                await loadSavedItems();
+              } catch (err) {
+                cardFeedback.hidden = false;
+                cardFeedback.className = "ws-card-note dice-error";
+                cardFeedback.textContent = err.message || "Delete failed.";
+                btn.disabled = false;
+              }
+            },
+          },
+          "Delete"
+        );
+
+        const thumbNode = item.image_url
+          ? el("img", {
+              className: "ws-saved-thumb",
+              src: item.image_url,
+              alt: item.name,
+              loading: "lazy",
+              onError: (ev) => {
+                ev.currentTarget.hidden = true;
+              },
+            })
+          : null;
+
+        grid.append(
+          el(
+            "article",
+            { className: "panel ws-saved-card" },
+            el(
+              "div",
+              { className: "ws-saved-head" },
+              thumbNode,
+              el(
+                "div",
+                { className: "ws-saved-title-wrap" },
+                el(
+                  "div",
+                  { className: "ws-saved-title-row" },
+                  el("h3", { className: "ws-saved-title" }, item.name),
+                  el(
+                    "span",
+                    { className: isRobot ? "badge badge-barrier" : "badge badge-gold" },
+                    isRobot ? "Robot" : "Mutant"
+                  )
+                ),
+                el(
+                  "p",
+                  { className: "muted ws-saved-sub" },
+                  `${item.base_species || (isRobot ? "Robotic Unit" : "Mutant Creature")} · ${item.slug}`
+                )
+              )
+            ),
+            el("div", { className: "ws-saved-stats" }, ...statBadges),
+            el(
+              "p",
+              { className: "ws-saved-summary muted" },
+              el("strong", {}, summaryLabel),
+              summaryText
+            ),
+            el("div", { className: "ws-saved-actions" }, fightBtn, assignBtn, deleteBtn),
+            cardFeedback
+          )
+        );
+      }
+
+      listHost.append(grid);
+    }
+
+    filterSelect.addEventListener("change", paintSavedList);
+
+    const refreshBtn = el(
+      "button",
+      {
+        type: "button",
+        className: "btn btn-secondary btn-chip",
+        onClick: loadSavedItems,
+      },
+      "Refresh"
+    );
+
+    const toolbar = el(
+      "div",
+      { className: "toolbar" },
+      el(
+        "div",
+        { className: "toolbar-inner" },
+        el(
+          "div",
+          { className: "toolbar-controls" },
+          el(
+            "div",
+            { className: "field-inline field-species" },
+            el("label", { for: "ws-saved-filter" }, "Type"),
+            filterSelect
+          ),
+          refreshBtn
+        ),
+        countEl
+      )
+    );
+
+    target.append(toolbar, statusBanner, listHost);
+    await loadSavedItems();
+  }
+
   async function renderActiveTab() {
     updateTabButtons();
     clearEl(bodyHost);
@@ -1160,9 +1949,27 @@ export async function mountWorkshop(container, ctx) {
       renderMutantLab(bodyHost);
     } else if (state.activeTab === "robots") {
       await renderRobotsTab(bodyHost);
+    } else if (state.activeTab === "saved") {
+      await renderSavedCreationsTab(bodyHost);
     } else {
       await renderPlantMutationsTab(bodyHost);
     }
+  }
+
+  let lastKnownActiveCharId = ctx.getActiveCharacter
+    ? (ctx.getActiveCharacter()?.id || null)
+    : null;
+
+  if (ctx.onActiveCharacterChange) {
+    activeWorkshopUnsubscribe = ctx.onActiveCharacterChange((sheet) => {
+      const nextId = sheet && sheet.id ? sheet.id : null;
+      if (nextId !== lastKnownActiveCharId) {
+        lastKnownActiveCharId = nextId;
+        if (state.activeTab === "saved" || state.activeTab === "robots") {
+          renderActiveTab();
+        }
+      }
+    });
   }
 
   await renderActiveTab();
@@ -1171,4 +1978,10 @@ export async function mountWorkshop(container, ctx) {
 export const workshopModule = {
   title: "Workshop",
   mount: mountWorkshop,
+  unmount() {
+    if (typeof activeWorkshopUnsubscribe === "function") {
+      activeWorkshopUnsubscribe();
+      activeWorkshopUnsubscribe = null;
+    }
+  },
 };

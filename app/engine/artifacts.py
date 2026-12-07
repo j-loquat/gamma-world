@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import json
 import random
+import re
 from pathlib import Path
 from typing import Any
 
+from app.engine.characters import CharacterSheet, InventoryItem
 from app.engine.data_store import GameData
 from app.engine.dice import parse_and_roll, roll_dice, roll_individual
+from app.engine.equipment import equip_item_on_character
+from app.engine.experience import get_artifact_identification_xp, get_experience_status
 
 _DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 _CACHED_ARTIFACTS: dict[str, Any] | None = None
@@ -19,13 +23,18 @@ ROBOT_ITEM_IMAGE_URL = "/assets/images/ui/web/workshop-hero.webp"
 
 
 def _with_item_image(item: dict[str, Any]) -> dict[str, Any]:
-    """Return a shallow copy of an artifact dict enriched with its WebP icon URL."""
+    """Return a shallow copy of an artifact dict enriched with WebP icon URL and 1978 p.42 XP."""
     enriched = dict(item)
     if not enriched.get("image_url"):
         if enriched.get("category") == "robotic_units":
             enriched["image_url"] = ROBOT_ITEM_IMAGE_URL
         elif enriched.get("id"):
             enriched["image_url"] = f"/assets/images/items/{enriched['id']}.webp"
+    if "identification_xp" not in enriched:
+        enriched["identification_xp"] = get_artifact_identification_xp(
+            str(enriched.get("id") or enriched.get("name") or ""),
+            enriched.get("category"),
+        )
     return enriched
 
 # Known direct catalog matches on the 1d100 salvage table (excluding lookalikes
@@ -80,6 +89,65 @@ _CHART_C_ROBOTS: frozenset[str] = frozenset(
         "permanent-cybernetic-installation",
         "think-tank",
     }
+)
+
+_CANONICAL_CONDITIONS: tuple[tuple[str, int, float], ...] = (
+    ("Obviously Broken", 0, 0.15),
+    ("Poor", 20, 0.40),
+    ("Fair", 40, 0.70),
+    ("Good", 60, 1.0),
+    ("Excellent", 80, 1.35),
+    ("Perfect", 100, 1.75),
+)
+
+_CONDITION_CHANCE_MAP: dict[str, int] = {
+    label: chance for label, chance, _ in _CANONICAL_CONDITIONS
+}
+_CONDITION_MULTIPLIER_MAP: dict[str, float] = {
+    label: mult for label, _, mult in _CANONICAL_CONDITIONS
+}
+_CONDITION_LOWER_MAP: dict[str, str] = {
+    label.lower(): label for label, _, _ in _CANONICAL_CONDITIONS
+}
+_REPAIR_NEXT_CONDITION: dict[str, str] = {
+    "Obviously Broken": "Poor",
+    "Poor": "Fair",
+    "Fair": "Good",
+    "Good": "Excellent",
+}
+
+_CATEGORY_BASE_DOMARS: dict[str, int] = {
+    "grenades": 35,
+    "medical_equipment": 55,
+    "misc_energy_devices": 75,
+    "energy_weapons": 110,
+    "pistols": 120,
+    "armor": 150,
+    "rifles": 180,
+    "bombs_and_missiles": 200,
+    "robotic_units": 400,
+    "vehicles": 600,
+}
+_DEFAULT_BASE_DOMARS = 60
+
+_CHART_VALUE_MULTIPLIERS: dict[str, float] = {
+    "A": 1.0,
+    "B": 1.35,
+    "C": 1.8,
+}
+
+_EQUIPPABLE_WEAPON_CATEGORIES: frozenset[str] = frozenset(
+    {"pistols", "rifles", "energy_weapons"}
+)
+_EQUIPPABLE_ARMOR_CATEGORIES: frozenset[str] = frozenset({"armor"})
+
+_CONDITION_LABEL_RE = re.compile(
+    r"\b(obviously\s+broken|poor|fair|good|excellent|perfect)\b",
+    re.IGNORECASE,
+)
+_PERCENT_WORKS_RE = re.compile(
+    r"(?:\(\s*(\d{1,3})\s*%\s*(?:works)?\s*\)|\b(\d{1,3})\s*%\s*works\b)",
+    re.IGNORECASE,
 )
 
 
@@ -653,3 +721,565 @@ def build_mystery_artifact_prompt(
         "3. End with a subtle tactile detail that invites a curious explorer to poke a stud, "
         "twist a dial, or test a latch."
     )
+
+
+def _condition_label_from_percentage(pct: int) -> str:
+    if pct <= 0:
+        return "Obviously Broken"
+    if pct <= 20:
+        return "Poor"
+    if pct <= 40:
+        return "Fair"
+    if pct <= 60:
+        return "Good"
+    if pct <= 80:
+        return "Excellent"
+    return "Perfect"
+
+
+def parse_condition_from_notes(notes: str) -> tuple[str | None, int | None]:
+    """Parse canonical 1978 condition label and functioning percentage from InventoryItem.notes."""
+    if not notes or not isinstance(notes, str):
+        return (None, None)
+
+    label: str | None = None
+    label_match = _CONDITION_LABEL_RE.search(notes)
+    if label_match:
+        normalized_key = " ".join(label_match.group(1).lower().split())
+        label = _CONDITION_LOWER_MAP.get(normalized_key)
+
+    pct: int | None = None
+    pct_match = _PERCENT_WORKS_RE.search(notes)
+    if pct_match:
+        raw_num = pct_match.group(1) or pct_match.group(2)
+        if raw_num is not None:
+            parsed_pct = int(raw_num)
+            if 0 <= parsed_pct <= 100:
+                pct = parsed_pct
+
+    if label is not None and pct is not None:
+        return (label, pct)
+    if label is not None:
+        return (label, _CONDITION_CHANCE_MAP[label])
+    if pct is not None:
+        return (_condition_label_from_percentage(pct), pct)
+    return (None, None)
+
+
+def _normalize_condition(condition: dict[str, Any] | str | None) -> tuple[str, int]:
+    if isinstance(condition, dict):
+        raw_label = condition.get("condition")
+        raw_chance = condition.get("chance_of_functioning")
+        norm_label, default_pct = _normalize_condition(
+            str(raw_label) if raw_label is not None else "Fair"
+        )
+        if isinstance(raw_chance, int) and 0 <= raw_chance <= 100:
+            return (norm_label, raw_chance)
+        return (norm_label, default_pct)
+
+    if isinstance(condition, str):
+        cleaned = " ".join(condition.strip().lower().split())
+        if cleaned in _CONDITION_LOWER_MAP:
+            canonical = _CONDITION_LOWER_MAP[cleaned]
+            return (canonical, _CONDITION_CHANCE_MAP[canonical])
+        if cleaned == "broken":
+            return ("Obviously Broken", 0)
+        parsed_label, parsed_pct = parse_condition_from_notes(condition)
+        if parsed_label is not None:
+            return (
+                parsed_label,
+                parsed_pct if parsed_pct is not None else _CONDITION_CHANCE_MAP[parsed_label],
+            )
+
+    return ("Fair", _CONDITION_CHANCE_MAP["Fair"])
+
+
+def estimate_artifact_domar_value(
+    item: dict[str, Any],
+    condition: str = "Fair",
+) -> dict[str, Any]:
+    """Estimate 1978 Gamma World Domar trade, purchase, and repair values for an artifact."""
+    norm_cond, pct = _normalize_condition(condition)
+    category = str(item.get("category") or "").strip().lower()
+    chart = str(item.get("chart") or "A").strip().upper()
+
+    cat_base = _CATEGORY_BASE_DOMARS.get(category, _DEFAULT_BASE_DOMARS)
+    chart_mult = _CHART_VALUE_MULTIPLIERS.get(chart, 1.0)
+    cond_mult = _CONDITION_MULTIPLIER_MAP.get(norm_cond, 0.70)
+
+    base = round(cat_base * chart_mult)
+    val = base * cond_mult
+
+    return {
+        "item_id": item.get("id"),
+        "name": item.get("name"),
+        "condition": norm_cond,
+        "condition_chance": pct,
+        "base_domars": base,
+        "sell_domars": max(5, round(val * 0.65)),
+        "buy_domars": max(10, round(val * 1.15)),
+        "repair_domars": max(10, round(base * 0.25)),
+    }
+
+
+def get_trading_post_catalog(
+    data: GameData | dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Return the Wasteland Trading Post catalog with common gear, priced artifacts, and exchange rates."""
+    enriched_artifacts: list[dict[str, Any]] = []
+    for item in list_artifacts(data):
+        pricing = estimate_artifact_domar_value(item, condition="Good")
+        enriched = dict(item)
+        enriched["condition"] = "Good"
+        enriched["condition_chance"] = pricing["condition_chance"]
+        enriched["base_domars"] = pricing["base_domars"]
+        enriched["sell_domars"] = pricing["sell_domars"]
+        enriched["buy_domars"] = pricing["buy_domars"]
+        enriched["repair_domars"] = pricing["repair_domars"]
+        enriched_artifacts.append(enriched)
+
+    return {
+        "common_items": list_common_items(data),
+        "artifacts": enriched_artifacts,
+        "currency_exchange": get_currency_exchange(data),
+    }
+
+
+def _build_identified_artifact_notes(
+    item: dict[str, Any],
+    condition: str,
+    condition_chance: int,
+    *,
+    include_shots: bool = True,
+) -> str:
+    chart = str(item.get("chart") or "A").strip().upper()
+    note = f"Chart {chart} · {condition} ({condition_chance}% works)"
+    if include_shots:
+        shots = item.get("shots_or_duration")
+        if shots:
+            note = f"{note} · {shots}"
+    return note[:500]
+
+
+def _decrement_inventory_slot(inventory: list[InventoryItem], index: int) -> str:
+    slot = inventory[index]
+    removed_name = slot.name
+    if slot.quantity > 1:
+        inventory[index] = slot.model_copy(update={"quantity": slot.quantity - 1})
+    else:
+        inventory.pop(index)
+    return removed_name
+
+
+def _stack_inventory_item(
+    inventory: list[InventoryItem],
+    name: str,
+    notes: str = "",
+    quantity: int = 1,
+) -> None:
+    norm_name = name.strip().lower()
+    norm_notes = notes.strip()
+    for idx, entry in enumerate(inventory):
+        if entry.name.strip().lower() == norm_name and entry.notes.strip() == norm_notes:
+            inventory[idx] = entry.model_copy(update={"quantity": entry.quantity + quantity})
+            return
+    inventory.append(InventoryItem(name=name, quantity=quantity, notes=notes[:500]))
+
+
+def _find_common_item(
+    data: GameData | dict[str, Any] | None,
+    item_name: str,
+) -> dict[str, Any] | None:
+    target = item_name.strip().lower()
+    if not target:
+        return None
+    for row in list_common_items(data):
+        if str(row.get("item", "")).strip().lower() == target:
+            return row
+    return None
+
+
+def _upgrade_condition_in_notes(
+    notes: str,
+    item: dict[str, Any],
+    new_cond: str,
+    new_pct: int,
+) -> str:
+    raw = (notes or "").strip()
+    if not raw:
+        return _build_identified_artifact_notes(item, new_cond, new_pct, include_shots=True)
+
+    has_label = _CONDITION_LABEL_RE.search(raw) is not None
+    has_pct = _PERCENT_WORKS_RE.search(raw) is not None
+
+    updated = raw
+    if has_label and has_pct:
+        updated = _CONDITION_LABEL_RE.sub(new_cond, updated, count=1)
+        updated = _PERCENT_WORKS_RE.sub(f"({new_pct}% works)", updated, count=1)
+    elif has_label:
+        updated = _CONDITION_LABEL_RE.sub(f"{new_cond} ({new_pct}% works)", updated, count=1)
+    elif has_pct:
+        updated = _PERCENT_WORKS_RE.sub(f"{new_cond} ({new_pct}% works)", updated, count=1)
+    else:
+        updated = f"{updated} · {new_cond} ({new_pct}% works)"
+
+    return updated[:500]
+
+
+def resolve_identified_relic_on_character(
+    character: CharacterSheet,
+    data: GameData,
+    item_id_or_name: str,
+    condition: str = "Fair",
+    action: str = "stash",
+    inventory_index: int | None = None,
+    relic_name: str | None = None,
+    award_xp: bool = True,
+) -> tuple[dict[str, Any], CharacterSheet]:
+    """Resolve an identified artifact on a character sheet via stash, equip, or sell."""
+    item = get_artifact_by_name_or_id(data, item_id_or_name)
+    if item is None:
+        raise ValueError(f"Unknown artifact: {item_id_or_name!r}")
+
+    norm_action = action.strip().lower()
+    if norm_action not in ("stash", "equip", "sell"):
+        raise ValueError(
+            f"Unsupported claim action {action!r}. Expected 'stash', 'equip', or 'sell'."
+        )
+
+    norm_cond, pct = _normalize_condition(condition)
+    inventory = [entry.model_copy() for entry in character.inventory]
+
+    replaced_relic: str | None = None
+    if inventory_index is not None and 0 <= inventory_index < len(inventory):
+        replaced_relic = _decrement_inventory_slot(inventory, inventory_index)
+    if replaced_relic is None and relic_name and relic_name.strip():
+        target_relic = relic_name.strip().lower()
+        for idx, entry in enumerate(inventory):
+            if entry.name.strip().lower() == target_relic:
+                replaced_relic = _decrement_inventory_slot(inventory, idx)
+                break
+    if replaced_relic is None:
+        for idx, entry in enumerate(inventory):
+            if entry.name.strip().lower().startswith("unidentified ancient relic"):
+                replaced_relic = _decrement_inventory_slot(inventory, idx)
+                break
+
+    resolved_action = norm_action
+    domars_earned = 0
+    fallback_stashed = False
+    updated_character = character.model_copy(update={"inventory": inventory})
+
+    if norm_action == "stash":
+        notes = _build_identified_artifact_notes(item, norm_cond, pct, include_shots=True)
+        _stack_inventory_item(inventory, str(item["name"]), notes=notes, quantity=1)
+        updated_character = character.model_copy(update={"inventory": inventory})
+        message = (
+            f"Identified and stashed {item['name']} ({norm_cond}, {pct}% works) "
+            f"into {character.name or 'explorer'}'s inventory."
+        )
+    elif norm_action == "equip":
+        category = str(item.get("category") or "").strip().lower()
+        equip_mode: str | None = None
+        if category in _EQUIPPABLE_WEAPON_CATEGORIES and item.get("weapon_class") is not None:
+            equip_mode = "equip_weapon"
+        elif category in _EQUIPPABLE_ARMOR_CATEGORIES and item.get("armor_class") is not None:
+            equip_mode = "equip_armor"
+
+        equipped_ok = False
+        if equip_mode is not None:
+            try:
+                updated_character = equip_item_on_character(
+                    updated_character,
+                    data,
+                    item_id=str(item["id"]),
+                    action=equip_mode,
+                    spend_domars=False,
+                )
+                equipped_ok = True
+            except ValueError:
+                equipped_ok = False
+
+        if equipped_ok:
+            message = (
+                f"Identified and equipped {item['name']} ({norm_cond}, {pct}% works) "
+                f"onto {character.name or 'explorer'}."
+            )
+        else:
+            notes = _build_identified_artifact_notes(item, norm_cond, pct, include_shots=True)
+            _stack_inventory_item(inventory, str(item["name"]), notes=notes, quantity=1)
+            updated_character = character.model_copy(update={"inventory": inventory})
+            resolved_action = "stash"
+            fallback_stashed = True
+            cat_label = _CATEGORY_LABELS.get(
+                category, category.replace("_", " ").title() or "artifact"
+            )
+            message = (
+                f"{item['name']} ({cat_label}) cannot be equipped directly; "
+                f"stashed into inventory instead ({norm_cond}, {pct}% works)."
+            )
+    else:
+        valuation = estimate_artifact_domar_value(item, condition=norm_cond)
+        domars_earned = int(valuation["sell_domars"])
+        updated_character = character.model_copy(
+            update={
+                "inventory": inventory,
+                "domars": character.domars + domars_earned,
+            }
+        )
+        message = (
+            f"Sold identified {item['name']} ({norm_cond}, {pct}% works) "
+            f"for {domars_earned} domars."
+        )
+
+    xp_awarded = (
+        get_artifact_identification_xp(str(item["id"]), item.get("category"))
+        if award_xp
+        else 0
+    )
+    if xp_awarded > 0:
+        updated_character = updated_character.model_copy(
+            update={"xp": min(10_000_000, updated_character.xp + xp_awarded)}
+        )
+
+    experience_status = get_experience_status(updated_character)
+
+    result: dict[str, Any] = {
+        "action": norm_action,
+        "resolved_action": resolved_action,
+        "item": item,
+        "condition": norm_cond,
+        "condition_chance": pct,
+        "domars_earned": domars_earned,
+        "new_domars": updated_character.domars,
+        "xp_awarded": xp_awarded,
+        "new_xp": updated_character.xp,
+        "experience_status": experience_status,
+        "replaced_relic": replaced_relic,
+        "fallback_stashed": fallback_stashed,
+        "message": message,
+    }
+    return result, updated_character
+
+
+def trade_item_on_character(
+    character: CharacterSheet,
+    data: GameData,
+    action: str,
+    item_name: str | None = None,
+    inventory_index: int | None = None,
+    quantity: int = 1,
+) -> tuple[dict[str, Any], CharacterSheet]:
+    """Execute a Wasteland Trading Post transaction on a character sheet."""
+    norm_action = action.strip().lower()
+    if norm_action not in (
+        "buy_common",
+        "buy_artifact",
+        "sell_inventory",
+        "repair_inventory",
+        "convert_gold",
+    ):
+        raise ValueError(
+            f"Unsupported trade action {action!r}. Expected one of: "
+            "buy_common, buy_artifact, sell_inventory, repair_inventory, convert_gold."
+        )
+
+    if quantity < 1:
+        raise ValueError(f"Quantity must be at least 1, got {quantity}.")
+
+    inventory = [entry.model_copy() for entry in character.inventory]
+    domars_delta = 0
+    new_condition: str | None = None
+    resolved_item_name: str | None = None
+
+    if norm_action == "buy_common":
+        if not item_name or not item_name.strip():
+            raise ValueError("item_name is required for buy_common.")
+        common = _find_common_item(data, item_name)
+        if common is None:
+            raise ValueError(f"Unknown common item: {item_name!r}")
+
+        unit_cost = int(common["domars"])
+        total_cost = unit_cost * quantity
+        if character.domars < total_cost:
+            raise ValueError(
+                f"Insufficient Domars: {quantity}x {common['item']} costs {total_cost} domars, "
+                f"character only has {character.domars}."
+            )
+
+        domars_delta = -total_cost
+        resolved_item_name = str(common["item"])
+        _stack_inventory_item(
+            inventory,
+            resolved_item_name,
+            notes=f"Trading post gear ({unit_cost} domars)",
+            quantity=quantity,
+        )
+        updated_character = character.model_copy(
+            update={"domars": character.domars - total_cost, "inventory": inventory}
+        )
+        message = f"Bought {quantity}x {resolved_item_name} for {total_cost} domars."
+
+    elif norm_action == "buy_artifact":
+        if not item_name or not item_name.strip():
+            raise ValueError("item_name is required for buy_artifact.")
+        artifact = get_artifact_by_name_or_id(data, item_name)
+        if artifact is None:
+            raise ValueError(f"Unknown artifact: {item_name!r}")
+
+        pricing = estimate_artifact_domar_value(artifact, condition="Good")
+        unit_cost = int(pricing["buy_domars"])
+        total_cost = unit_cost * quantity
+        if character.domars < total_cost:
+            raise ValueError(
+                f"Insufficient Domars: {quantity}x {artifact['name']} costs {total_cost} domars, "
+                f"character only has {character.domars}."
+            )
+
+        domars_delta = -total_cost
+        resolved_item_name = str(artifact["name"])
+        notes = _build_identified_artifact_notes(artifact, "Good", 60, include_shots=False)
+        _stack_inventory_item(inventory, resolved_item_name, notes=notes, quantity=quantity)
+        updated_character = character.model_copy(
+            update={"domars": character.domars - total_cost, "inventory": inventory}
+        )
+        message = (
+            f"Bought {quantity}x {resolved_item_name} (Good, 60% works) for {total_cost} domars."
+        )
+
+    elif norm_action == "sell_inventory":
+        if inventory_index is None or inventory_index < 0 or inventory_index >= len(inventory):
+            raise ValueError(f"Invalid inventory_index: {inventory_index!r}")
+        slot = inventory[inventory_index]
+        if slot.quantity <= 0:
+            raise ValueError(f"Inventory slot '{slot.name}' has no items to sell.")
+
+        sell_qty = max(1, min(quantity, slot.quantity))
+        resolved_item_name = slot.name
+
+        artifact = get_artifact_by_name_or_id(data, slot.name)
+        if artifact is not None:
+            parsed_cond, _ = parse_condition_from_notes(slot.notes)
+            cond = parsed_cond or "Fair"
+            unit_price = int(estimate_artifact_domar_value(artifact, condition=cond)["sell_domars"])
+        else:
+            common = _find_common_item(data, slot.name)
+            if common is not None:
+                unit_price = max(1, round(int(common["domars"]) * 0.5))
+            else:
+                unit_price = 5
+
+        earned = unit_price * sell_qty
+        if slot.quantity > sell_qty:
+            inventory[inventory_index] = slot.model_copy(
+                update={"quantity": slot.quantity - sell_qty}
+            )
+        else:
+            inventory.pop(inventory_index)
+
+        domars_delta = earned
+        updated_character = character.model_copy(
+            update={"domars": character.domars + earned, "inventory": inventory}
+        )
+        message = f"Sold {sell_qty}x {resolved_item_name} for {earned} domars."
+
+    elif norm_action == "repair_inventory":
+        if inventory_index is None or inventory_index < 0 or inventory_index >= len(inventory):
+            raise ValueError(f"Invalid inventory_index: {inventory_index!r}")
+        slot = inventory[inventory_index]
+        if slot.quantity <= 0:
+            raise ValueError(f"Inventory slot '{slot.name}' has no items to repair.")
+
+        artifact = get_artifact_by_name_or_id(data, slot.name)
+        if artifact is None:
+            raise ValueError(f"'{slot.name}' is not a repairable ancient artifact.")
+
+        parsed_cond, _ = parse_condition_from_notes(slot.notes)
+        current_cond = parsed_cond or "Fair"
+        if current_cond in ("Excellent", "Perfect"):
+            raise ValueError(
+                f"'{slot.name}' is already in {current_cond} condition and cannot be repaired further."
+            )
+
+        next_cond = _REPAIR_NEXT_CONDITION.get(current_cond)
+        if next_cond is None:
+            raise ValueError(f"'{slot.name}' in condition '{current_cond}' cannot be repaired.")
+
+        next_pct = _CONDITION_CHANCE_MAP[next_cond]
+        repair_cost = int(
+            estimate_artifact_domar_value(artifact, condition=current_cond)["repair_domars"]
+        )
+        if character.domars < repair_cost:
+            raise ValueError(
+                f"Insufficient Domars: repairing {slot.name} costs {repair_cost} domars, "
+                f"character only has {character.domars}."
+            )
+
+        updated_notes = _upgrade_condition_in_notes(slot.notes, artifact, next_cond, next_pct)
+        if slot.quantity > 1:
+            inventory[inventory_index] = slot.model_copy(update={"quantity": slot.quantity - 1})
+            _stack_inventory_item(inventory, slot.name, notes=updated_notes, quantity=1)
+        else:
+            merged_idx: int | None = None
+            norm_name = slot.name.strip().lower()
+            norm_notes = updated_notes.strip()
+            for idx, entry in enumerate(inventory):
+                if (
+                    idx != inventory_index
+                    and entry.name.strip().lower() == norm_name
+                    and entry.notes.strip() == norm_notes
+                ):
+                    merged_idx = idx
+                    break
+            if merged_idx is not None:
+                target_entry = inventory[merged_idx]
+                inventory[merged_idx] = target_entry.model_copy(
+                    update={"quantity": target_entry.quantity + 1}
+                )
+                inventory.pop(inventory_index)
+            else:
+                inventory[inventory_index] = slot.model_copy(update={"notes": updated_notes})
+
+        domars_delta = -repair_cost
+        resolved_item_name = slot.name
+        new_condition = next_cond
+        updated_character = character.model_copy(
+            update={"domars": character.domars - repair_cost, "inventory": inventory}
+        )
+        message = (
+            f"Repaired {slot.name} from {current_cond} to {next_cond} ({next_pct}% works) "
+            f"for {repair_cost} domars."
+        )
+
+    else:
+        if character.gold < quantity:
+            raise ValueError(
+                f"Insufficient Gold: cannot convert {quantity} gold, "
+                f"character only has {character.gold}."
+            )
+        exchange = get_currency_exchange(data)
+        rate = int(exchange.get("domars_per_gold", 5))
+        domars_gained = quantity * rate
+        domars_delta = domars_gained
+        resolved_item_name = "Gold"
+        updated_character = character.model_copy(
+            update={
+                "domars": character.domars + domars_gained,
+                "gold": character.gold - quantity,
+            }
+        )
+        message = (
+            f"Converted {quantity} gold into {domars_gained} domars "
+            f"(rate: {rate} domars per gold)."
+        )
+
+    result: dict[str, Any] = {
+        "action": norm_action,
+        "message": message,
+        "domars_delta": domars_delta,
+        "new_domars": updated_character.domars,
+        "new_gold": updated_character.gold,
+        "item_name": resolved_item_name,
+        "new_condition": new_condition,
+    }
+    return result, updated_character

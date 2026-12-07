@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import random
 import re
 from typing import Any
 
+from app.engine.characters import CharacterSheet
 from app.engine.data_store import GameData
 from app.engine.dice import roll_dice, roll_individual
 
@@ -775,4 +777,778 @@ def build_custom_robot(
             ),
         },
         "portrait_prompt": portrait_prompt,
+    }
+
+
+DEFAULT_MUTANT_IMAGE_URL = "/assets/images/ui/web/bestiary-hero.webp"
+DEFAULT_ROBOT_IMAGE_URL = "/assets/images/ui/web/workshop-hero.webp"
+
+_STAGE_ROMAN_MAP: dict[int, str] = {
+    1: "I",
+    2: "II",
+    3: "III",
+    4: "IV",
+    5: "V",
+}
+
+_STAGE_TEXT_PATTERNS: tuple[tuple[re.Pattern[str], int], ...] = (
+    (re.compile(r"\bstage\s*(?:v|5)\b", re.IGNORECASE), 5),
+    (re.compile(r"\bstage\s*(?:iv|4)\b", re.IGNORECASE), 4),
+    (re.compile(r"\bstage\s*(?:iii|3)\b", re.IGNORECASE), 3),
+    (re.compile(r"\bstage\s*(?:ii|2)\b", re.IGNORECASE), 2),
+    (re.compile(r"\bstage\s*(?:i|1)\b", re.IGNORECASE), 1),
+)
+
+
+def _clamp_int(value: int, low: int, high: int) -> int:
+    return max(low, min(high, value))
+
+
+def _make_structured_attack(
+    *,
+    name: str,
+    damage_dice: str,
+    attack_type: str = "melee",
+    flavor_kind: str = "generic",
+    count: int = 1,
+    poison_intensity: int | None = None,
+    poison_random: bool = False,
+    poison_paralytic: bool = False,
+    radiation_intensity: int | None = None,
+    radiation_random: bool = False,
+    mental_attack_ms: int | None = None,
+    special_note: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "count": max(1, int(count)),
+        "damage_dice": damage_dice,
+        "attack_type": attack_type,
+        "flavor_kind": flavor_kind,
+        "poison_intensity": _clamp_int(poison_intensity, 3, 18) if poison_intensity is not None else None,
+        "poison_random": poison_random,
+        "poison_paralytic": poison_paralytic,
+        "radiation_intensity": (
+            _clamp_int(radiation_intensity, 3, 18) if radiation_intensity is not None else None
+        ),
+        "radiation_random": radiation_random,
+        "mental_attack_ms": _clamp_int(mental_attack_ms, 3, 18) if mental_attack_ms is not None else None,
+        "special_note": special_note,
+    }
+
+
+def evaluate_robot_clearance(
+    character: CharacterSheet | None,
+    robot_security_stage: int | None,
+) -> dict[str, Any]:
+    """Evaluate 1978 Gamma World 5-Stage Robot I.D. clearance for an explorer."""
+    explorer_stage_id: int | None = (
+        int(character.stage_id)
+        if character is not None and character.stage_id is not None
+        else None
+    )
+    is_psh = bool(character.modifiers.psh_robot_recognition) if character is not None else False
+
+    if robot_security_stage is None:
+        return {
+            "applicable": False,
+            "status": "none",
+            "robot_stage": None,
+            "explorer_stage_id": explorer_stage_id,
+            "is_psh": is_psh,
+            "can_stand_down": False,
+            "initiative_bonus": 0,
+            "summary": "No robotic Stage I.D. security clearance applies.",
+        }
+
+    stage_int = _clamp_int(int(robot_security_stage), 1, 5)
+    if explorer_stage_id is not None and explorer_stage_id >= stage_int:
+        return {
+            "applicable": True,
+            "status": "authorized",
+            "robot_stage": stage_int,
+            "explorer_stage_id": explorer_stage_id,
+            "is_psh": is_psh,
+            "can_stand_down": True,
+            "initiative_bonus": 2,
+            "summary": (
+                f"Stage {explorer_stage_id} I.D. verified — unit recognizes command authority "
+                "and awaits stand-down order."
+            ),
+        }
+
+    if is_psh:
+        return {
+            "applicable": True,
+            "status": "cautious",
+            "robot_stage": stage_int,
+            "explorer_stage_id": explorer_stage_id,
+            "is_psh": True,
+            "can_stand_down": False,
+            "initiative_bonus": 1,
+            "summary": (
+                "Pure Strain Human biometric recognized — robot pauses to challenge before firing "
+                "(+1 initiative)."
+            ),
+        }
+
+    return {
+        "applicable": True,
+        "status": "hostile",
+        "robot_stage": stage_int,
+        "explorer_stage_id": explorer_stage_id,
+        "is_psh": False,
+        "can_stand_down": False,
+        "initiative_bonus": 0,
+        "summary": "Unauthorized mutant / insufficient Stage I.D. — robot engages security protocol!",
+    }
+
+
+def _extract_mutant_attacks(
+    base_type: str,
+    hit_dice: int,
+    mental_strength: int,
+    physical_mutations: list[dict[str, Any]],
+    plant_mutations: list[dict[str, Any]],
+    mental_mutations: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[str], list[str]]:
+    """Build structured Combat Arena attacks, immunities, and resistances from mutant traits."""
+    if hit_dice <= 3:
+        base_dmg = "1d6"
+    elif hit_dice <= 6:
+        base_dmg = "2d6"
+    else:
+        base_dmg = "3d6"
+
+    if base_type == "plant":
+        base_name, base_flavor = "Tendril Strike", "tentacle"
+    elif base_type == "animal":
+        base_name, base_flavor = "Bite / Claw Strike", "claw"
+    else:
+        base_name, base_flavor = "Melee Strike", "slam"
+
+    attacks: list[dict[str, Any]] = [
+        _make_structured_attack(
+            name=base_name,
+            damage_dice=base_dmg,
+            attack_type="melee",
+            flavor_kind=base_flavor,
+            special_note=f"Primary physical strike scaled to {hit_dice} Hit Dice.",
+        )
+    ]
+    immunities: list[str] = []
+    resistances: list[str] = []
+    seen_attack_names: set[str] = {base_name.lower()}
+
+    def _add_attack(atk: dict[str, Any]) -> None:
+        key = atk["name"].lower()
+        if key not in seen_attack_names:
+            seen_attack_names.add(key)
+            attacks.append(atk)
+
+    for mut in physical_mutations:
+        name = str(mut.get("name") or "").strip()
+        lower = name.lower()
+        if "heat generation" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name="Heat Generation",
+                    damage_dice="4d6",
+                    attack_type="ranged",
+                    flavor_kind="energy",
+                    special_note="Projects searing thermal energy from mutant biology.",
+                )
+            )
+        elif "electrical generation" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name="Electrical Generation",
+                    damage_dice="3d6",
+                    attack_type="ranged",
+                    flavor_kind="energy",
+                    special_note="Discharges high-voltage bio-electric arcs.",
+                )
+            )
+        elif "sonic" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name="Sonic Attack",
+                    damage_dice="3d6",
+                    attack_type="ranged",
+                    flavor_kind="energy",
+                    special_note="Emits concussive sonic blast.",
+                )
+            )
+        elif "radiated eyes" in lower or "radiation" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name=name or "Radiated Eyes",
+                    damage_dice="2d6",
+                    attack_type="ranged",
+                    flavor_kind="radiation",
+                    radiation_intensity=10,
+                    special_note="Emits focused Intensity 10 radiation beam.",
+                )
+            )
+        elif "quills" in lower or "spines" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name=name or "Quills/Spines",
+                    damage_dice="2d6",
+                    attack_type="ranged",
+                    flavor_kind="sting",
+                    special_note="Launches razor-sharp quills.",
+                )
+            )
+        elif "gas generation" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name="Noxious Gas Cloud",
+                    damage_dice="1d6",
+                    attack_type="ranged",
+                    flavor_kind="spore",
+                    poison_intensity=8,
+                    special_note="Releases toxic biological gas cloud.",
+                )
+            )
+        elif "total carapace" in lower:
+            resistances.append("Total Carapace (AC 4)")
+        elif "physical reflection" in lower:
+            resistances.append("Physical Reflection")
+        elif "regeneration" in lower:
+            resistances.append("Regeneration")
+
+    for mut in plant_mutations:
+        name = str(mut.get("name") or "").strip()
+        lower = name.lower()
+        if "heat generation" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name="Heat Generation",
+                    damage_dice="4d6",
+                    attack_type="ranged",
+                    flavor_kind="energy",
+                    special_note="Radiates intense thermal blast.",
+                )
+            )
+        elif "electrical generation" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name="Electrical Generation",
+                    damage_dice="3d6",
+                    attack_type="ranged",
+                    flavor_kind="energy",
+                    special_note="Discharges bio-electric shock.",
+                )
+            )
+        elif "sonic" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name="Sonic Attack",
+                    damage_dice="3d6",
+                    attack_type="ranged",
+                    flavor_kind="energy",
+                    special_note="Emits shattering acoustic waves.",
+                )
+            )
+        elif "contact poison" in lower or "poison vines" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name=name or "Poison Vines",
+                    damage_dice="2d6",
+                    attack_type="melee",
+                    flavor_kind="tentacle" if "vine" in lower else "acid",
+                    poison_intensity=12,
+                    special_note="Coated in lethal Intensity 12 botanical toxin.",
+                )
+            )
+        elif "poison" in lower and ("thorn" in lower or "spine" in lower):
+            _add_attack(
+                _make_structured_attack(
+                    name=name or "Poison Throwing Thorns",
+                    damage_dice="2d6",
+                    attack_type="ranged",
+                    flavor_kind="sting",
+                    poison_intensity=11,
+                    special_note="Fires barbed venomous thorns (Intensity 11 poison).",
+                )
+            )
+        elif "dissolving" in lower or "acid" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name=name or "Dissolving Juices",
+                    damage_dice="3d6",
+                    attack_type="melee",
+                    flavor_kind="acid",
+                    special_note="Secretes corrosive digestive acid.",
+                )
+            )
+        elif "thorn" in lower or "spine" in lower or "barbed" in lower or "razor" in lower or "saw-edged" in lower:
+            is_ranged = "throwing" in lower
+            _add_attack(
+                _make_structured_attack(
+                    name=name or "Barbed Thorns",
+                    damage_dice="2d6",
+                    attack_type="ranged" if is_ranged else "melee",
+                    flavor_kind="sting",
+                    poison_intensity=9 if "barbed" in lower else None,
+                    special_note="Lacerating floral spines and barbs.",
+                )
+            )
+        elif "carnivorous jaws" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name="Carnivorous Jaws",
+                    damage_dice="3d6",
+                    attack_type="melee",
+                    flavor_kind="bite",
+                    special_note="Snapping botanical maw.",
+                )
+            )
+        elif "boring tendrils" in lower or "squeeze" in lower or "tangle" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name=name or "Boring Tendrils",
+                    damage_dice="2d6",
+                    attack_type="melee",
+                    flavor_kind="tentacle",
+                    special_note="Crushing or armor-boring tendrils.",
+                )
+            )
+        elif "explosive" in lower or "radiated plant" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name=name or "Radiated Seed Burst",
+                    damage_dice="3d6" if "explosive" in lower else "1d6",
+                    attack_type="ranged" if "explosive" in lower else "melee",
+                    flavor_kind="radiation",
+                    radiation_intensity=10,
+                    special_note="Releases Intensity 10 radioactive blast.",
+                )
+            )
+        elif "spore cloud" in lower or "shooting seeds" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name="Spore Cloud",
+                    damage_dice="1d6",
+                    attack_type="ranged",
+                    flavor_kind="spore",
+                    poison_intensity=9,
+                    special_note="Disperses choking toxic spores.",
+                )
+            )
+        elif lower == "berries":
+            resolved = mut.get("resolved_table_entry") or {}
+            effect = str(resolved.get("effect") or "").lower()
+            if any(tok in effect for tok in ("poison", "death", "kill", "paraly", "damage")):
+                _add_attack(
+                    _make_structured_attack(
+                        name="Toxic Berries",
+                        damage_dice="1d6",
+                        attack_type="melee",
+                        flavor_kind="spore",
+                        poison_intensity=11,
+                        poison_paralytic="paraly" in effect,
+                        special_note=str(mut.get("resolved_table_summary") or "Toxic botanical fruit."),
+                    )
+                )
+        elif "physical reflection" in lower:
+            resistances.append("Physical Reflection")
+
+    for mut in mental_mutations:
+        name = str(mut.get("name") or "").strip()
+        lower = name.lower()
+        if "mental blast" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name="Mental Blast",
+                    damage_dice="3d6",
+                    attack_type="mental",
+                    flavor_kind="psychic",
+                    mental_attack_ms=mental_strength,
+                    special_note="Focused psychic shockwave resolved on the Mental Attack Matrix.",
+                )
+            )
+        elif "life leech" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name="Life Leech",
+                    damage_dice="2d6",
+                    attack_type="mental",
+                    flavor_kind="psychic",
+                    mental_attack_ms=mental_strength,
+                    special_note="Drains target life energy via psychic assault.",
+                )
+            )
+        elif "death field" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name="Death Field Generation",
+                    damage_dice="4d6",
+                    attack_type="mental",
+                    flavor_kind="psychic",
+                    mental_attack_ms=mental_strength,
+                    special_note="Lethal necrotic mental field.",
+                )
+            )
+        elif "will force" in lower or "mental control" in lower or "illusion generation" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name=name,
+                    damage_dice="2d6",
+                    attack_type="mental",
+                    flavor_kind="psychic",
+                    mental_attack_ms=mental_strength,
+                    special_note="Psychic attack resolved against defender Mental Strength.",
+                )
+            )
+        elif "pyrokinesis" in lower or "cryokinesis" in lower or "molecular disruption" in lower:
+            _add_attack(
+                _make_structured_attack(
+                    name=name,
+                    damage_dice="3d6",
+                    attack_type="ranged",
+                    flavor_kind="energy",
+                    mental_attack_ms=mental_strength,
+                    special_note="Psionic energy assault.",
+                )
+            )
+        elif "complete mental block" in lower:
+            if "mental" not in immunities:
+                immunities.append("mental")
+            resistances.append("Complete Mental Block")
+        elif "mental defense shield" in lower:
+            resistances.append("Mental Defense Shield")
+        elif "force field" in lower:
+            resistances.append("Force Field Generation")
+        elif lower == "reflection":
+            resistances.append("Mental Reflection")
+
+    return attacks, immunities, resistances
+
+
+def build_combat_creature_from_mutant(
+    mutant_data: dict[str, Any],
+    slug: str,
+) -> dict[str, Any]:
+    """Convert a generated mutant creature dict into a Combat-Arena-compatible creature dict."""
+    raw_stats = mutant_data.get("stats") if isinstance(mutant_data.get("stats"), dict) else {}
+    base_type = str(mutant_data.get("base_type") or "animal").strip().lower()
+    base_species = str(mutant_data.get("base_species") or base_type.title()).strip()
+    name = str(mutant_data.get("name") or f"Mutant {base_species}").strip()
+    generations = int(mutant_data.get("generations") or 1)
+    sentient = bool(mutant_data.get("sentient", base_type == "humanoid"))
+
+    hit_dice = max(1, int(raw_stats.get("hit_dice") or 3))
+    armor_class = _clamp_int(int(raw_stats.get("armor_class") or 6), 1, 10)
+    mental_strength = _clamp_int(int(raw_stats.get("mental_strength") or 10), 3, 18)
+    movement = str(raw_stats.get("movement") or "12m/turn").strip()
+    number_appearing = str(raw_stats.get("number_appearing") or "1").strip()
+
+    plant_mutations = [dict(m) for m in (mutant_data.get("plant_mutations") or []) if isinstance(m, dict)]
+    physical_mutations = [
+        dict(m) for m in (mutant_data.get("physical_mutations") or []) if isinstance(m, dict)
+    ]
+    mental_mutations = [
+        dict(m) for m in (mutant_data.get("mental_mutations") or []) if isinstance(m, dict)
+    ]
+
+    attacks, immunities, resistances = _extract_mutant_attacks(
+        base_type=base_type,
+        hit_dice=hit_dice,
+        mental_strength=mental_strength,
+        physical_mutations=physical_mutations,
+        plant_mutations=plant_mutations,
+        mental_mutations=mental_mutations,
+    )
+    if base_type == "plant" and not sentient and "mental" not in immunities:
+        immunities.append("mental")
+
+    all_muts = plant_mutations + physical_mutations + mental_mutations
+    special_abilities: list[dict[str, str]] = [
+        {
+            "name": str(m.get("name") or "Mutation"),
+            "description": str(m.get("description") or "").strip(),
+        }
+        for m in all_muts
+    ]
+
+    mut_names = ", ".join(m["name"] for m in special_abilities[:6]) or "wasteland adaptations"
+    description = str(mutant_data.get("description") or "").strip() or (
+        f"A {generations}-generation {'sentient ' if sentient else ''}mutant {base_species} "
+        f"({base_type}) exhibiting {mut_names}."
+    )
+    image_url = str(mutant_data.get("image_url") or DEFAULT_MUTANT_IMAGE_URL).strip()
+    morale = 10 if base_type == "plant" else 9
+    attack_mode = "choose" if len(attacks) > 1 else "all"
+
+    combat_profile: dict[str, Any] = {
+        "armor_class": armor_class,
+        "hit_dice": hit_dice,
+        "mental_strength": mental_strength,
+        "morale": morale,
+        "attack_mode": attack_mode,
+        "attacks": attacks,
+        "immunities": immunities,
+        "resistances": resistances,
+        "special_tactics": (
+            f"Custom {generations}-generation {base_type} combatant with {len(attacks)} attack option(s)."
+        ),
+    }
+
+    return {
+        "slug": slug,
+        "name": name,
+        "base_species": base_species,
+        "image_url": image_url,
+        "stats": {
+            "armor_class": str(armor_class),
+            "movement": movement,
+            "hit_dice": str(hit_dice),
+            "number_appearing": number_appearing,
+        },
+        "special_abilities": special_abilities,
+        "description": description,
+        "combat_profile": combat_profile,
+        "is_custom": True,
+        "workshop_kind": "mutant_creature",
+        "source_data": copy.deepcopy(mutant_data),
+    }
+
+
+def _infer_robot_security_stage(robot_data: dict[str, Any]) -> int:
+    if isinstance(robot_data.get("security_stage"), int):
+        return _clamp_int(int(robot_data["security_stage"]), 1, 5)
+    clearance = robot_data.get("security_clearance")
+    if isinstance(clearance, dict) and clearance.get("stage") is not None:
+        return _clamp_int(int(clearance["stage"]), 1, 5)
+
+    control_text = ""
+    if isinstance(robot_data.get("control"), str):
+        control_text = robot_data["control"]
+    elif isinstance(robot_data.get("control_mode"), dict):
+        control_text = str(robot_data["control_mode"].get("name") or "")
+
+    for pattern, stage_num in _STAGE_TEXT_PATTERNS:
+        if pattern.search(control_text):
+            return stage_num
+
+    category = str(robot_data.get("category") or robot_data.get("classification") or "").lower()
+    if "military" in category or "installation" in category or "cybernetic" in control_text.lower():
+        return 5
+    if "security" in category:
+        return 4
+    return 1
+
+
+def _extract_weapons_from_robot_data(robot_data: dict[str, Any]) -> list[str]:
+    raw_weapons = robot_data.get("weapons")
+    if isinstance(raw_weapons, list):
+        cleaned = [str(w).strip() for w in raw_weapons if isinstance(w, str) and w.strip()]
+        if cleaned:
+            return cleaned
+
+    desc = str(robot_data.get("description") or "").lower()
+    if not desc:
+        return []
+
+    inferred: list[str] = []
+    checks: tuple[tuple[str, str], ...] = (
+        ("blaster", "Blaster Battery"),
+        ("black ray", "Black Ray Cannon"),
+        ("laser", "Laser Battery"),
+        ("missile", "Micro-Missile Launcher"),
+        ("grenade", "Grenade Launcher"),
+        ("paralysis", "Paralysis Rod"),
+        ("stun", "Stun Emitter"),
+        ("slug projector", "Slug Projector"),
+        ("flame gun", "Flame Gun"),
+        ("vibrosaw", "Vibrosaw"),
+    )
+    for keyword, label in checks:
+        if keyword in desc and label not in inferred:
+            inferred.append(label)
+    return inferred
+
+
+def _map_robot_weapon_to_attack(weapon_name: str) -> dict[str, Any]:
+    lower = weapon_name.strip().lower()
+    if "blaster" in lower or "black ray" in lower or "fusion" in lower:
+        return _make_structured_attack(
+            name=weapon_name,
+            damage_dice="5d6",
+            attack_type="ranged",
+            flavor_kind="laser",
+            special_note="High-energy Ancient robotic blaster armament.",
+        )
+    if "laser" in lower:
+        return _make_structured_attack(
+            name=weapon_name,
+            damage_dice="4d6",
+            attack_type="ranged",
+            flavor_kind="laser",
+            special_note="Focused coherent laser fire.",
+        )
+    if "stun" in lower or "paralysis" in lower:
+        return _make_structured_attack(
+            name=weapon_name,
+            damage_dice="2d6",
+            attack_type="ranged",
+            flavor_kind="energy",
+            special_note="Stun / paralysis field discharge.",
+        )
+    if "missile" in lower or "grenade" in lower or "bomb" in lower or "rocket" in lower:
+        return _make_structured_attack(
+            name=weapon_name,
+            damage_dice="5d6",
+            attack_type="ranged",
+            flavor_kind="weapon",
+            special_note="Explosive ordnance payload.",
+        )
+    if any(tok in lower for tok in ("slug", "rifle", "pistol", "cannon", "gun")):
+        return _make_structured_attack(
+            name=weapon_name,
+            damage_dice="3d6",
+            attack_type="ranged",
+            flavor_kind="weapon",
+            special_note="Automated ballistic weapon system.",
+        )
+    return _make_structured_attack(
+        name=weapon_name,
+        damage_dice="2d6",
+        attack_type="melee",
+        flavor_kind="slam",
+        special_note="Mechanical close-quarters strike.",
+    )
+
+
+def build_combat_creature_from_robot(
+    robot_data: dict[str, Any],
+    slug: str,
+) -> dict[str, Any]:
+    """Convert a custom robot or official robot archetype dict into a Combat-Arena creature dict."""
+    raw_stats = robot_data.get("stats") if isinstance(robot_data.get("stats"), dict) else {}
+    name = str(robot_data.get("name") or "Robotic Unit").strip()
+
+    raw_ac = raw_stats.get("armor_class", robot_data.get("armor_class"))
+    armor_class = _clamp_int(int(raw_ac) if raw_ac is not None else 3, 1, 10)
+
+    raw_hp = raw_stats.get("hit_points", robot_data.get("hit_points"))
+    raw_hd = raw_stats.get("hit_dice", robot_data.get("hit_dice"))
+    if raw_hp is not None:
+        hit_points = max(1, int(raw_hp))
+    elif raw_hd is not None:
+        hit_points = max(1, int(raw_hd) * 5)
+    else:
+        hit_points = 100
+
+    if raw_hd is not None:
+        hit_dice = max(1, int(raw_hd))
+    else:
+        hit_dice = max(1, hit_points // 5)
+
+    raw_screen = raw_stats.get("energy_screen_hp", robot_data.get("energy_screen_hp"))
+    energy_screen_hp = max(0, int(raw_screen)) if raw_screen is not None else 0
+    security_stage = _infer_robot_security_stage(robot_data)
+
+    raw_movement = robot_data.get("movement")
+    if isinstance(raw_movement, dict):
+        m_turn = raw_movement.get("meters_per_turn")
+        kph = raw_movement.get("kph")
+        movement = f"{m_turn}m/turn ({kph} KPH)" if m_turn is not None else f"{kph} KPH"
+    elif isinstance(raw_movement, str) and raw_movement.strip():
+        movement = raw_movement.strip()
+    else:
+        movement = "12m/turn"
+
+    weapons = _extract_weapons_from_robot_data(robot_data)
+    attacks = [_map_robot_weapon_to_attack(w) for w in weapons]
+    if not attacks:
+        attacks = [
+            _make_structured_attack(
+                name="Manipulator Slam",
+                damage_dice="2d6",
+                attack_type="melee",
+                flavor_kind="slam",
+                special_note="Heavy mechanical manipulator impact.",
+            )
+        ]
+
+    stage_roman = _STAGE_ROMAN_MAP.get(security_stage, str(security_stage))
+    resistances = ["Immune to Mental Attacks & Poison"]
+    if energy_screen_hp > 0:
+        resistances.append(f"Energy Screen ({energy_screen_hp} HP)")
+
+    special_abilities: list[dict[str, str]] = [
+        {
+            "name": "Robotic Chassis Immunities",
+            "description": "Inorganic circuitry grants complete immunity to mental attacks and poison.",
+        },
+        {
+            "name": f"Stage {stage_roman} Security Protocol",
+            "description": (
+                f"Requires Stage {security_stage} I.D. for command authority; "
+                "Pure Strain Humans receive a brief biometric challenge pause."
+            ),
+        },
+    ]
+    if energy_screen_hp > 0:
+        special_abilities.append(
+            {
+                "name": "Energy Screen",
+                "description": f"Absorbs up to {energy_screen_hp} HP of incoming damage before hull breach.",
+            }
+        )
+    quarter_hp = raw_stats.get("quarter_hp_threshold") or max(1, hit_points // 4)
+    special_abilities.append(
+        {
+            "name": "Quarter-HP Degradation",
+            "description": f"Every {quarter_hp} HP lost disables one-fourth of unit systems.",
+        }
+    )
+
+    classification = str(
+        robot_data.get("classification") or robot_data.get("category") or "Robotic Unit"
+    ).strip()
+    description = str(robot_data.get("description") or "").strip() or (
+        f"{classification} chassis operating under Stage {stage_roman} I.D. security protocol "
+        f"with {hit_points} HP (AC {armor_class})"
+        + (f" and a {energy_screen_hp} HP energy screen." if energy_screen_hp > 0 else ".")
+    )
+    image_url = str(robot_data.get("image_url") or DEFAULT_ROBOT_IMAGE_URL).strip()
+
+    combat_profile: dict[str, Any] = {
+        "armor_class": armor_class,
+        "hit_dice": hit_dice,
+        "mental_strength": 18,
+        "morale": 12,
+        "attack_mode": "choose" if len(attacks) > 1 else "all",
+        "attacks": attacks,
+        "immunities": ["mental", "poison"],
+        "resistances": resistances,
+        "special_tactics": (
+            f"Fearless automated unit (Stage {stage_roman} security protocol); immune to mental "
+            "attacks and poison."
+        ),
+    }
+
+    return {
+        "slug": slug,
+        "name": name,
+        "base_species": "Robotic Unit",
+        "image_url": image_url,
+        "stats": {
+            "armor_class": str(armor_class),
+            "movement": movement,
+            "hit_dice": f"{hit_points} Hit Points",
+            "number_appearing": "1",
+        },
+        "special_abilities": special_abilities,
+        "description": description,
+        "combat_profile": combat_profile,
+        "is_custom": True,
+        "workshop_kind": "robot",
+        "security_stage": security_stage,
+        "energy_screen_hp": energy_screen_hp,
+        "source_data": copy.deepcopy(robot_data),
     }

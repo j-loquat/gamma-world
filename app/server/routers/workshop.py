@@ -8,12 +8,19 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from app.engine.character_store import CharacterStore, validate_char_id
 from app.engine.data_store import GameData
 from app.engine.workshop import (
+    build_combat_creature_from_robot,
     build_custom_robot,
     generate_mutant_creature,
     list_plant_mutations,
     list_robot_archetypes,
+)
+from app.engine.workshop_store import (
+    WorkshopStore,
+    assign_robot_to_character,
+    validate_workshop_slug,
 )
 
 router = APIRouter(prefix="/api/workshop", tags=["workshop"])
@@ -44,8 +51,34 @@ class BuildRobotRequest(BaseModel):
     seed: int | None = None
 
 
+class SaveWorkshopCreationRequest(BaseModel):
+    kind: Literal["mutant_creature", "robot"]
+    data: dict[str, Any]
+    name: str | None = Field(default=None, max_length=120)
+
+
+class AssignRobotRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=96)
+    robot_slug: str | None = Field(default=None, max_length=96)
+    robot_data: dict[str, Any] | None = None
+
+
 def _get_game_data(request: Request) -> GameData:
     return request.app.state.game_data
+
+
+def _get_workshop_store(request: Request) -> WorkshopStore:
+    store = getattr(request.app.state, "workshop_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="Workshop store is not initialized.")
+    return store
+
+
+def _get_character_store(request: Request) -> CharacterStore:
+    store = getattr(request.app.state, "character_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="Character store is not initialized.")
+    return store
 
 
 @router.post("/mutant-creature")
@@ -116,3 +149,170 @@ async def api_build_custom_robot(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/saved")
+async def api_list_saved_workshop_creations(
+    request: Request,
+    kind: Literal["mutant_creature", "robot"] | None = Query(default=None),
+) -> dict[str, Any]:
+    """List saved custom mutant creatures and/or robotic units."""
+    store = _get_workshop_store(request)
+    try:
+        items = store.list_creatures(kind=kind)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"count": len(items), "items": items}
+
+
+@router.get("/saved/{slug}")
+async def api_get_saved_workshop_creation(
+    request: Request,
+    slug: str,
+) -> dict[str, Any]:
+    """Return a single saved combat-ready workshop creation by slug."""
+    store = _get_workshop_store(request)
+    try:
+        safe_slug = validate_workshop_slug(slug)
+        item = store.get_creature(safe_slug)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Saved workshop creation not found") from exc
+    if item is None:
+        raise HTTPException(status_code=404, detail=f"Saved creation '{safe_slug}' not found")
+    return item
+
+
+@router.post("/saved")
+async def api_save_workshop_creation(
+    request: Request,
+    payload: SaveWorkshopCreationRequest,
+) -> dict[str, Any]:
+    """Persist a generated mutant creature or robotic unit for Combat Arena and roster use."""
+    store = _get_workshop_store(request)
+    try:
+        if payload.kind == "mutant_creature":
+            return store.save_mutant_creature(payload.data, custom_name=payload.name)
+        return store.save_robot(payload.data, custom_name=payload.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/saved/{slug}")
+async def api_delete_saved_workshop_creation(
+    request: Request,
+    slug: str,
+) -> dict[str, Any]:
+    """Delete a saved custom workshop creation by slug."""
+    store = _get_workshop_store(request)
+    try:
+        safe_slug = validate_workshop_slug(slug)
+        deleted = store.delete_creature(safe_slug)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Saved workshop creation not found") from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Saved creation '{safe_slug}' not found")
+    return {"deleted": True, "slug": safe_slug}
+
+
+@router.post("/assign-robot")
+async def api_assign_robot_companion(
+    request: Request,
+    payload: AssignRobotRequest,
+) -> dict[str, Any]:
+    """Assign a saved or custom robotic unit as a companion on a saved explorer."""
+    char_store = _get_character_store(request)
+    workshop_store = _get_workshop_store(request)
+    data = _get_game_data(request)
+
+    try:
+        safe_char_id = validate_char_id(payload.char_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    character = char_store.get_character(safe_char_id)
+    if character is None:
+        raise HTTPException(status_code=404, detail=f"Character '{safe_char_id}' not found")
+
+    robot_entry: dict[str, Any] | None = None
+    if payload.robot_slug:
+        try:
+            safe_robot_slug = validate_workshop_slug(payload.robot_slug)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        robot_entry = workshop_store.get_creature(safe_robot_slug)
+        if robot_entry is not None and robot_entry.get("workshop_kind") != "robot":
+            raise HTTPException(
+                status_code=400,
+                detail=f"Workshop entry '{safe_robot_slug}' is not a robotic unit.",
+            )
+        if robot_entry is None and isinstance(data.robots, dict):
+            archetype = next(
+                (
+                    arch
+                    for arch in data.robots.get("archetypes", [])
+                    if isinstance(arch, dict) and str(arch.get("id", "")).lower() == safe_robot_slug
+                ),
+                None,
+            )
+            if archetype is not None:
+                robot_entry = build_combat_creature_from_robot(archetype, slug=safe_robot_slug)
+        if robot_entry is None:
+            raise HTTPException(
+                status_code=404, detail=f"Robot '{safe_robot_slug}' not found"
+            )
+    elif payload.robot_data is not None:
+        robot_entry = payload.robot_data
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Either robot_slug or robot_data must be provided.",
+        )
+
+    try:
+        companion_rec, updated_char = assign_robot_to_character(character, robot_entry)
+        saved = char_store.save_character(updated_char)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return {
+        "companion": companion_rec,
+        "character": saved.model_dump(mode="json"),
+    }
+
+
+@router.delete("/assign-robot/{char_id}/{robot_slug}")
+async def api_remove_robot_companion(
+    request: Request,
+    char_id: str,
+    robot_slug: str,
+) -> dict[str, Any]:
+    """Remove an assigned companion robot from a saved explorer and persist the sheet."""
+    char_store = _get_character_store(request)
+    try:
+        safe_char_id = validate_char_id(char_id)
+        safe_robot_slug = validate_workshop_slug(robot_slug)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Character or robot not found") from exc
+
+    character = char_store.get_character(safe_char_id)
+    if character is None:
+        raise HTTPException(status_code=404, detail=f"Character '{safe_char_id}' not found")
+
+    remaining = [
+        comp
+        for comp in character.companions
+        if not (
+            isinstance(comp, dict)
+            and (comp.get("slug") == safe_robot_slug or comp.get("id") == safe_robot_slug)
+        )
+    ]
+    if len(remaining) == len(character.companions):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Companion robot '{safe_robot_slug}' not assigned to '{safe_char_id}'",
+        )
+
+    updated = character.model_copy(update={"companions": remaining})
+    saved = char_store.save_character(updated)
+    return saved.model_dump(mode="json")

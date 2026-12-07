@@ -19,6 +19,7 @@ class Settings:
     data_dir: Path = REPO_ROOT / "data"
     web_dir: Path = REPO_ROOT / "web"
     characters_dir: Path = REPO_ROOT / "characters"
+    workshop_dir: Path = REPO_ROOT / "workshop_creatures"
     legacy_characters_dir: Path | None = None
     images_dir: Path = REPO_ROOT / "assets" / "images"
 
@@ -31,12 +32,19 @@ def load_settings() -> Settings:
         if images_env
         else REPO_ROOT / "assets" / "images"
     )
+    workshop_env = os.environ.get("GW_WORKSHOP_DIR")
+    workshop_dir = (
+        Path(workshop_env).expanduser().resolve()
+        if workshop_env
+        else REPO_ROOT / "workshop_creatures"
+    )
     return Settings(
         app_root=APP_ROOT,
         repo_root=REPO_ROOT,
         data_dir=REPO_ROOT / "data",
         web_dir=REPO_ROOT / "web",
         characters_dir=REPO_ROOT / "characters",
+        workshop_dir=workshop_dir,
         legacy_characters_dir=None,
         images_dir=images_dir,
     )

@@ -41,6 +41,7 @@ from app.engine.equipment import (
     get_outfitter_catalog,
     heal_character,
 )
+from app.engine.experience import get_experience_status
 
 router = APIRouter(prefix="/api/combat", tags=["combat"])
 
@@ -66,6 +67,25 @@ def _load_character_or_404(store: CharacterStore, char_id: str) -> CharacterShee
     if sheet is None:
         raise HTTPException(status_code=404, detail=f"Character '{safe_id}' not found")
     return sheet
+
+
+def _resolve_creature_or_404(request: Request, slug: str) -> dict[str, Any]:
+    """Resolve a creature slug from the official Bestiary first, then saved Workshop creations."""
+    data = _get_game_data(request)
+    official = get_creature(data, slug)
+    if official is not None:
+        return official
+
+    workshop_store = getattr(request.app.state, "workshop_store", None)
+    if workshop_store is not None:
+        try:
+            custom = workshop_store.get_creature(slug)
+        except ValueError:
+            custom = None
+        if custom is not None:
+            return custom
+
+    raise HTTPException(status_code=404, detail=f"Creature '{slug}' not found")
 
 
 class EquipRequest(BaseModel):
@@ -195,6 +215,7 @@ class UseInventoryRequest(BaseModel):
     target_name: str | None = Field(default=None, max_length=120)
     living_monsters: list[dict[str, Any]] | None = None
     active_conditions: list[str] | None = None
+    check_malfunction: bool = False
     save_changes: bool = True
     seed: int | None = None
 
@@ -293,6 +314,8 @@ async def api_start_combat(
     if payload.char_id:
         character = _load_character_or_404(store, payload.char_id)
 
+    creature = _resolve_creature_or_404(request, payload.creature_slug)
+
     try:
         return start_combat(
             data,
@@ -301,6 +324,7 @@ async def api_start_combat(
             wild=payload.wild,
             encounter_individuals=payload.encounter_individuals,
             rng=_make_rng(payload.seed),
+            custom_creature=creature,
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -468,12 +492,7 @@ async def api_monster_turn(
     data = _get_game_data(request)
     store = _get_store(request)
 
-    creature = get_creature(data, payload.creature_slug)
-    if creature is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Creature '{payload.creature_slug}' not found",
-        )
+    creature = _resolve_creature_or_404(request, payload.creature_slug)
 
     stored_sheet: CharacterSheet | None = None
     stored_mods: dict[str, Any] | None = None
@@ -637,6 +656,7 @@ async def api_use_inventory_item(
             target_name=payload.target_name or "the target",
             living_monsters=payload.living_monsters,
             active_conditions=payload.active_conditions,
+            check_malfunction=payload.check_malfunction,
             rng=_make_rng(payload.seed),
         )
     except ValueError as exc:
@@ -757,8 +777,11 @@ async def api_combat_aftermath(
         )
         saved_sheet = store.save_character(updated)
 
-    return {
+    response: dict[str, Any] = {
         **aftermath,
         "saved": saved_sheet is not None,
         "character": saved_sheet.model_dump(mode="json") if saved_sheet is not None else None,
     }
+    if saved_sheet is not None:
+        response["experience_status"] = get_experience_status(saved_sheet)
+    return response

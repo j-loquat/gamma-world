@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.engine.character_store import (
     CharacterStore,
@@ -24,6 +24,11 @@ from app.engine.characters import (
     generate_character,
 )
 from app.engine.data_store import GameData
+from app.engine.experience import (
+    award_experience,
+    get_experience_status,
+    roll_experience_bonus,
+)
 from app.server.ai_bridge import build_character_prompt, generate_backstory_byok
 
 router = APIRouter(prefix="/api/characters", tags=["characters"])
@@ -52,6 +57,15 @@ class AiBackstoryRequest(BaseModel):
 class DeleteCharacterResponse(BaseModel):
     deleted: bool
     id: str
+
+
+class RollExperienceBonusRequest(BaseModel):
+    seed: int | None = None
+
+
+class AwardExperienceRequest(BaseModel):
+    amount: int = Field(..., ge=1, le=10_000_000)
+    reason: str = Field(default="", max_length=240)
 
 
 def _get_game_data(request: Request) -> GameData:
@@ -191,3 +205,84 @@ async def api_delete_character(request: Request, char_id: str) -> dict[str, Any]
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Character '{safe_id}' not found")
     return {"deleted": True, "id": safe_id}
+
+
+@router.get("/{char_id}/experience")
+async def api_get_character_experience(request: Request, char_id: str) -> dict[str, Any]:
+    """Return a saved character's 1978 XP milestone progress and pending bonus rolls."""
+    try:
+        safe_id = validate_char_id(char_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Character not found") from exc
+
+    store = _get_store(request)
+    sheet = store.get_character(safe_id)
+    if sheet is None:
+        raise HTTPException(status_code=404, detail=f"Character '{safe_id}' not found")
+    return get_experience_status(sheet)
+
+
+@router.post("/{char_id}/experience/roll-bonus")
+async def api_roll_experience_bonus(
+    request: Request,
+    char_id: str,
+    payload: RollExperienceBonusRequest | None = None,
+) -> dict[str, Any]:
+    """Roll 1d10 on the 1978 Experience Bonus Matrix for the next pending milestone."""
+    try:
+        safe_id = validate_char_id(char_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Character not found") from exc
+
+    store = _get_store(request)
+    sheet = store.get_character(safe_id)
+    if sheet is None:
+        raise HTTPException(status_code=404, detail=f"Character '{safe_id}' not found")
+
+    data = _get_game_data(request)
+    seed = payload.seed if payload is not None else None
+    rng = random.Random(seed) if seed is not None else random.Random()
+
+    try:
+        bonus, updated = roll_experience_bonus(sheet, data=data, rng=rng)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated)
+    return {
+        "bonus": bonus,
+        "experience_status": get_experience_status(saved),
+        "character": saved.model_dump(mode="json"),
+    }
+
+
+@router.post("/{char_id}/experience/award")
+async def api_award_experience(
+    request: Request,
+    char_id: str,
+    payload: AwardExperienceRequest,
+) -> dict[str, Any]:
+    """Award positive experience points to a saved character and persist the updated sheet."""
+    try:
+        safe_id = validate_char_id(char_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Character not found") from exc
+
+    store = _get_store(request)
+    sheet = store.get_character(safe_id)
+    if sheet is None:
+        raise HTTPException(status_code=404, detail=f"Character '{safe_id}' not found")
+
+    try:
+        result, updated = award_experience(sheet, amount=payload.amount, reason=payload.reason)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated)
+    return {
+        "xp_awarded": result["xp_awarded"],
+        "new_xp": saved.xp,
+        "reason": result["reason"],
+        "experience_status": get_experience_status(saved),
+        "character": saved.model_dump(mode="json"),
+    }
