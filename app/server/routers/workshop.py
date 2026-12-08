@@ -16,10 +16,12 @@ from app.engine.workshop import (
     generate_mutant_creature,
     list_plant_mutations,
     list_robot_archetypes,
+    roll_companion_robot,
 )
 from app.engine.workshop_store import (
     WorkshopStore,
     assign_robot_to_character,
+    repair_companion_on_character,
     validate_workshop_slug,
 )
 
@@ -61,6 +63,17 @@ class AssignRobotRequest(BaseModel):
     char_id: str = Field(..., min_length=1, max_length=96)
     robot_slug: str | None = Field(default=None, max_length=96)
     robot_data: dict[str, Any] | None = None
+
+
+class RollCompanionRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=96)
+    tier: Literal["random", "utility", "medical_recon", "security"] = "random"
+    name: str | None = Field(default=None, max_length=120)
+    seed: int | None = None
+
+
+class RepairCompanionRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=96)
 
 
 def _get_game_data(request: Request) -> GameData:
@@ -316,3 +329,71 @@ async def api_remove_robot_companion(
     updated = character.model_copy(update={"companions": remaining})
     saved = char_store.save_character(updated)
     return saved.model_dump(mode="json")
+
+
+@router.post("/roll-companion")
+async def api_roll_companion_robot(
+    request: Request,
+    payload: RollCompanionRequest,
+) -> dict[str, Any]:
+    """Roll a balanced 1978 Gamma World field companion robot and attach it to a saved explorer."""
+    char_store = _get_character_store(request)
+    data = _get_game_data(request)
+
+    try:
+        safe_char_id = validate_char_id(payload.char_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    character = char_store.get_character(safe_char_id)
+    if character is None:
+        raise HTTPException(status_code=404, detail=f"Character '{safe_char_id}' not found")
+
+    rng = random.Random(payload.seed) if payload.seed is not None else random.Random()
+    try:
+        rolled = roll_companion_robot(
+            data=data,
+            character=character,
+            tier=payload.tier,
+            name=payload.name,
+            rng=rng,
+        )
+        companion_rec, updated_char = assign_robot_to_character(character, rolled)
+        saved = char_store.save_character(updated_char)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return {
+        "companion": companion_rec,
+        "character": saved.model_dump(mode="json"),
+    }
+
+
+@router.post("/repair-companion")
+async def api_repair_companion_robot(
+    request: Request,
+    payload: RepairCompanionRequest,
+) -> dict[str, Any]:
+    """Field-repair a surviving damaged companion robot using Domars."""
+    char_store = _get_character_store(request)
+    data = _get_game_data(request)
+
+    try:
+        safe_char_id = validate_char_id(payload.char_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    character = char_store.get_character(safe_char_id)
+    if character is None:
+        raise HTTPException(status_code=404, detail=f"Character '{safe_char_id}' not found")
+
+    try:
+        result, updated_char = repair_companion_on_character(character, data)
+        saved = char_store.save_character(updated_char)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return {
+        **result,
+        "character": saved.model_dump(mode="json"),
+    }

@@ -544,8 +544,25 @@ def test_api_workshop_saved_and_assign_robot_lifecycle(
     assert reassign_resp.status_code == 200
     assert len(reassign_resp.json()["character"]["companions"]) == 1
 
-    # Assign an ad-hoc robot via robot_data (Stage 1 -> authorized for Stage 2 Vera)
+    # Assigning a 2nd DIFFERENT active robot while 1st is active is blocked (1-active-companion rule)
     archetype = next(a for a in game_data.robots["archetypes"] if a["id"] == "light-cargo-lifter")
+    blocked_second = isolated_client.post(
+        "/api/workshop/assign-robot",
+        json={"char_id": char_id, "robot_data": archetype},
+    )
+    assert blocked_second.status_code == 400
+    assert "active companion robot" in blocked_second.json()["detail"].lower()
+
+    # Release the 1st companion robot via DELETE
+    del_comp = isolated_client.delete(f"/api/workshop/assign-robot/{char_id}/{robot_slug}")
+    assert del_comp.status_code == 200
+    assert len(del_comp.json()["companions"]) == 0
+
+    # Removing again returns 404
+    del_comp_again = isolated_client.delete(f"/api/workshop/assign-robot/{char_id}/{robot_slug}")
+    assert del_comp_again.status_code == 404
+
+    # Now assigning the ad-hoc robot via robot_data succeeds (Stage 1 -> authorized for Stage 2 Vera)
     assign_raw_resp = isolated_client.post(
         "/api/workshop/assign-robot",
         json={"char_id": char_id, "robot_data": archetype},
@@ -553,22 +570,12 @@ def test_api_workshop_saved_and_assign_robot_lifecycle(
     assert assign_raw_resp.status_code == 200
     raw_body = assign_raw_resp.json()
     assert raw_body["companion"]["clearance"]["status"] == "authorized"
-    assert len(raw_body["character"]["companions"]) == 2
+    assert len(raw_body["character"]["companions"]) == 1
 
     # Confirm persisted on character GET
     char_get = isolated_client.get(f"/api/characters/{char_id}")
     assert char_get.status_code == 200
-    assert len(char_get.json()["companions"]) == 2
-
-    # Remove companion robot via DELETE
-    del_comp = isolated_client.delete(f"/api/workshop/assign-robot/{char_id}/{robot_slug}")
-    assert del_comp.status_code == 200
-    assert len(del_comp.json()["companions"]) == 1
-    assert all(c["slug"] != robot_slug for c in del_comp.json()["companions"])
-
-    # Removing again returns 404
-    del_comp_again = isolated_client.delete(f"/api/workshop/assign-robot/{char_id}/{robot_slug}")
-    assert del_comp_again.status_code == 404
+    assert len(char_get.json()["companions"]) == 1
 
     # Delete saved workshop creation
     del_saved = isolated_client.delete(f"/api/workshop/saved/{mutant_slug}")

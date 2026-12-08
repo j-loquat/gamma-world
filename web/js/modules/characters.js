@@ -28,6 +28,48 @@ const CONDITION_LOWER_MAP = {
 
 const REPAIRABLE_CONDITIONS = new Set(["Obviously Broken", "Poor", "Fair", "Good"]);
 
+const COMPANION_TIER_META = [
+  {
+    id: "utility",
+    label: "Field Utility",
+    hint: "AC 3 · Claw & Vibrosaw",
+    imageUrl: "/assets/images/robots/companion-utility.webp",
+  },
+  {
+    id: "medical_recon",
+    label: "Medical & Recon",
+    hint: "AC 3 · 1d6 Patch & Sensors",
+    imageUrl: "/assets/images/robots/companion-medical-recon.webp",
+  },
+  {
+    id: "security",
+    label: "Security Escort",
+    hint: "AC 2 · Energy Screen & Laser",
+    imageUrl: "/assets/images/robots/companion-security.webp",
+  },
+];
+
+function resolveCompanionImageUrl(comp) {
+  if (
+    comp &&
+    comp.image_url &&
+    comp.image_url !== "/assets/images/ui/web/workshop-hero.webp"
+  ) {
+    return comp.image_url;
+  }
+  const tier = String(comp?.tier || "").trim().toLowerCase();
+  const match = COMPANION_TIER_META.find((t) => t.id === tier);
+  if (match) return match.imageUrl;
+  const text = `${comp?.classification || ""} ${comp?.chassis_type || ""} ${comp?.name || ""}`.toLowerCase();
+  if (text.includes("security") || text.includes("military") || text.includes("escort")) {
+    return "/assets/images/robots/companion-security.webp";
+  }
+  if (text.includes("med") || text.includes("recon") || text.includes("ecology")) {
+    return "/assets/images/robots/companion-medical-recon.webp";
+  }
+  return "/assets/images/robots/companion-utility.webp";
+}
+
 const BASE_XP_MILESTONES = [
   3000, 6000, 12000, 25000, 50000, 100000, 200000, 500000, 1000000,
 ];
@@ -153,6 +195,116 @@ function clearanceBadgeMeta(status) {
     return { label: "Hostile", className: "badge badge-danger" };
   }
   return { label: "Unverified", className: "badge" };
+}
+
+const COMPANION_TIER_LABELS = {
+  utility: "Field Utility",
+  medical_recon: "Medical & Recon",
+  security: "Security Escort",
+};
+
+const COMPANION_FEATURE_LABELS = {
+  sensor_targeting: "Sensor Targeting (+1 Hit)",
+  medical_patch: "Medical Patch (1d6)",
+  frontline_guard: "Frontline Guard",
+  mental_poison_immune: "Mental/Poison Immune",
+  energy_screen: "Energy Screen",
+};
+
+function getCompanionMaxHp(comp) {
+  return Math.max(1, Number(comp?.max_hp ?? comp?.hit_points ?? 1));
+}
+
+function getCompanionCurrentHp(comp) {
+  if (comp?.current_hp !== undefined && comp?.current_hp !== null) {
+    return Math.max(0, Number(comp.current_hp));
+  }
+  if (comp?.hit_points !== undefined && comp?.hit_points !== null) {
+    return Math.max(0, Number(comp.hit_points));
+  }
+  return getCompanionMaxHp(comp);
+}
+
+function getCompanionScreenMaxHp(comp) {
+  const rawMax = Number(comp?.energy_screen_max_hp ?? 0);
+  const rawCur = Number(comp?.energy_screen_hp ?? 0);
+  return Math.max(0, rawMax || rawCur);
+}
+
+function getCompanionScreenHp(comp) {
+  return Math.max(0, Number(comp?.energy_screen_hp ?? 0));
+}
+
+function isCompanionDestroyed(comp) {
+  if (!comp) return true;
+  return (
+    String(comp.status || "active").toLowerCase() === "destroyed" ||
+    getCompanionCurrentHp(comp) <= 0
+  );
+}
+
+function getCompanionDegradationTier(comp) {
+  const maxHp = getCompanionMaxHp(comp);
+  const curHp = getCompanionCurrentHp(comp);
+  if (curHp <= 0 || isCompanionDestroyed(comp)) return 4;
+  const threshold = Math.max(
+    1,
+    Number(comp?.quarter_hp_threshold || Math.floor(maxHp / 4) || 1)
+  );
+  const lost = Math.max(0, maxHp - curHp);
+  return Math.min(3, Math.floor(lost / threshold));
+}
+
+function getCompanionFeatureLabels(comp) {
+  if (Array.isArray(comp?.feature_labels) && comp.feature_labels.length > 0) {
+    return comp.feature_labels.map((lbl) => String(lbl)).filter(Boolean);
+  }
+  if (Array.isArray(comp?.features) && comp.features.length > 0) {
+    return comp.features
+      .map((f) => COMPANION_FEATURE_LABELS[f] || String(f).replace(/_/g, " "))
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function buildCompanionMeter(el, { label, current, max, variant = "chassis" }) {
+  const safeMax = Math.max(1, Number(max || 1));
+  const safeCur = Math.max(0, Number(current || 0));
+  const pct = Math.max(0, Math.min(100, Math.round((safeCur / safeMax) * 100)));
+  let fillTone = "hp-ok";
+  if (variant === "screen") {
+    fillTone = "is-screen";
+  } else if (safeCur <= 0 || pct <= 25) {
+    fillTone = "hp-danger";
+  } else if (pct <= 50) {
+    fillTone = "hp-warn";
+  }
+
+  return el(
+    "div",
+    { className: "companion-meter-block" },
+    el(
+      "div",
+      { className: "companion-meter-head" },
+      el("span", { className: "companion-meter-label" }, label),
+      el("strong", { className: `companion-meter-val ${fillTone}` }, `${safeCur} / ${safeMax} HP`)
+    ),
+    el(
+      "div",
+      {
+        className: "companion-hp-track",
+        role: "progressbar",
+        "aria-label": label,
+        "aria-valuenow": String(safeCur),
+        "aria-valuemin": "0",
+        "aria-valuemax": String(safeMax),
+      },
+      el("div", {
+        className: `companion-hp-fill ${fillTone}`,
+        style: `width: ${pct}%;`,
+      })
+    )
+  );
 }
 
 const OUTFITTER_CATEGORIES = [
@@ -1570,124 +1722,431 @@ export const charactersModule = {
         outfitterDetails
       );
 
-      // Companion Robots section
+      // Companion Robot section (1 Active Ally + Wreck Recovery + Inline Roll-Up)
       const companions = Array.isArray(sheet.companions) ? sheet.companions : [];
-      const companionsBody =
-        companions.length === 0
-          ? el(
-              "p",
-              { className: "muted", style: "margin: 0;" },
-              "No companion robots assigned yet. Build or recruit robotic units in the ",
-              el("a", { href: "#workshop" }, "Mutant & Robot Workshop"),
-              "."
-            )
-          : el(
-              "div",
-              { className: "char-slot-list" },
-              ...companions.map((comp) => {
-                const robotSlug = comp.slug || comp.id || "";
-                const clearance = comp.clearance || {};
-                const clearanceMeta = clearanceBadgeMeta(clearance.status);
-                const weaponsList =
-                  Array.isArray(comp.weapons) && comp.weapons.length > 0
-                    ? comp.weapons.join(", ")
-                    : "Standard manipulators";
-                const hpDisplay =
-                  comp.max_hp !== undefined &&
-                  comp.hit_points !== undefined &&
-                  comp.hit_points !== comp.max_hp
-                    ? `${comp.hit_points}/${comp.max_hp}`
-                    : String(comp.hit_points ?? comp.max_hp ?? "—");
+      const activeCompanion = companions.find((comp) => !isCompanionDestroyed(comp)) || null;
+      const destroyedCompanions = companions.filter((comp) => isCompanionDestroyed(comp));
+      const destroyedWreck =
+        destroyedCompanions.length > 0
+          ? destroyedCompanions[destroyedCompanions.length - 1]
+          : null;
 
-                const releaseBtn = el(
+      let companionsBody = null;
+
+      if (activeCompanion) {
+        const comp = activeCompanion;
+        const robotSlug = comp.slug || comp.id || "";
+        const clearance = comp.clearance || {};
+        const clearanceMeta = clearanceBadgeMeta(clearance.status);
+        const curHp = getCompanionCurrentHp(comp);
+        const maxHp = getCompanionMaxHp(comp);
+        const screenHp = getCompanionScreenHp(comp);
+        const screenMax = getCompanionScreenMaxHp(comp);
+        const degradationTier = getCompanionDegradationTier(comp);
+        const killsCount = Math.max(0, Number(comp.kills || 0));
+        const isDamaged = curHp < maxHp || (screenMax > 0 && screenHp < screenMax);
+        const tierLabel = COMPANION_TIER_LABELS[comp.tier] || "";
+        const weaponsList =
+          Array.isArray(comp.weapons) && comp.weapons.length > 0
+            ? comp.weapons.join(", ")
+            : "Standard manipulators";
+        const sensorsList = Array.isArray(comp.sensors)
+          ? comp.sensors.filter(Boolean).join(", ")
+          : typeof comp.sensors === "string"
+            ? comp.sensors
+            : "";
+        const featureLabels = getCompanionFeatureLabels(comp);
+
+        const actionButtons = [];
+
+        if (isDamaged && sheet.id) {
+          const repairBtn = el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary btn-chip btn-sm",
+              onClick: async () => {
+                repairBtn.disabled = true;
+                state.errorBanner = "";
+                state.statusBanner = "";
+                try {
+                  await flushDraftIfDirty();
+                  const res = await apiJson("/api/workshop/repair-companion", {
+                    method: "POST",
+                    body: JSON.stringify({ char_id: sheet.id }),
+                  });
+                  if (res.character) {
+                    state.selectedSheet = res.character;
+                  }
+                  const parts = [];
+                  if (Number(res.repaired_hp || 0) > 0) {
+                    parts.push(`+${res.repaired_hp} Chassis HP`);
+                  }
+                  if (Number(res.repaired_screen || 0) > 0) {
+                    parts.push(`+${res.repaired_screen} Screen HP`);
+                  }
+                  const repairedSummary = parts.length > 0 ? parts.join(", ") : "restored";
+                  const costText =
+                    res.cost_domars !== undefined && res.cost_domars !== null
+                      ? ` for ${res.cost_domars} Domars (${res.new_domars ?? res.character?.domars ?? "?"} Domars left)`
+                      : "";
+                  state.statusBanner = `Field repaired "${res?.companion?.name || comp.name}": ${repairedSummary}${costText}.`;
+                  await loadRoster();
+                  await syncGlobalRoster(sheet.id);
+                  renderBody();
+                } catch (err) {
+                  state.errorBanner = err.message || "Field repair failed.";
+                  renderBody();
+                }
+              },
+            },
+            "Field Repair"
+          );
+          actionButtons.push(repairBtn);
+        }
+
+        const releaseBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-danger btn-chip btn-sm",
+            disabled: !sheet.id || !robotSlug,
+            onClick: async () => {
+              releaseBtn.disabled = true;
+              state.errorBanner = "";
+              state.statusBanner = "";
+              try {
+                await flushDraftIfDirty();
+                const updated = await apiJson(
+                  `/api/workshop/assign-robot/${encodeURIComponent(sheet.id)}/${encodeURIComponent(robotSlug)}`,
+                  { method: "DELETE" }
+                );
+                state.selectedSheet = updated;
+                state.statusBanner = `Released / decommissioned companion robot "${comp.name}". Slot unlocked for a new companion.`;
+                await loadRoster();
+                await syncGlobalRoster(sheet.id);
+                renderBody();
+              } catch (err) {
+                state.errorBanner = err.message || "Failed to release companion robot.";
+                renderBody();
+              }
+            },
+          },
+          "Release / Decommission"
+        );
+        actionButtons.push(releaseBtn);
+
+        const statBadges = [
+          el("span", { className: "badge badge-gold" }, `AC ${comp.armor_class ?? "—"}`),
+          comp.hit_dice !== undefined && comp.hit_dice !== null
+            ? el("span", { className: "badge" }, `HD ${comp.hit_dice}`)
+            : null,
+          el("span", { className: "badge badge-gold" }, `Stage ${comp.security_stage ?? 1} I.D.`),
+          el("span", { className: clearanceMeta.className }, clearanceMeta.label),
+          degradationTier > 0
+            ? el(
+                "span",
+                {
+                  className: "badge badge-warn",
+                  title: "1978 1E Robot Degradation: -1 combat penalty per 1/4 HP lost.",
+                },
+                `Degraded -${degradationTier}`
+              )
+            : null,
+          killsCount > 0
+            ? el("span", { className: "badge badge-gold" }, `Kills: ${killsCount}`)
+            : null,
+        ];
+
+        const metersGrid = el(
+          "div",
+          { className: "companion-meters-grid" },
+          buildCompanionMeter(el, {
+            label: "Chassis HP",
+            current: curHp,
+            max: maxHp,
+            variant: "chassis",
+          }),
+          screenMax > 0
+            ? buildCompanionMeter(el, {
+                label: "Energy Screen",
+                current: screenHp,
+                max: screenMax,
+                variant: "screen",
+              })
+            : null
+        );
+
+        const featureRow =
+          featureLabels.length > 0
+            ? el(
+                "div",
+                { className: "card-meta companion-feature-pills" },
+                ...featureLabels.map((lbl) =>
+                  el("span", { className: "badge badge-barrier" }, lbl)
+                )
+              )
+            : null;
+
+        companionsBody = el(
+          "div",
+          { className: "char-slot-card companion-active-card" },
+          el(
+            "div",
+            { className: "char-sheet-header", style: "margin-bottom: 8px;" },
+            el(
+              "div",
+              { className: "companion-active-id" },
+              buildItemIcon(
+                el,
+                resolveCompanionImageUrl(comp),
+                comp.name || "Companion Robot",
+                "companion-portrait-lg"
+              ),
+              el(
+                "div",
+                {},
+                el("strong", { className: "companion-active-name" }, comp.name || "Companion Robot"),
+                el(
+                  "div",
+                  { className: "muted", style: "font-size: 0.82rem;" },
+                  `${comp.classification || comp.chassis_type || "Robotic Unit"}${tierLabel ? ` · ${tierLabel}` : ""}`
+                )
+              )
+            ),
+            el("div", { className: "card-meta" }, ...actionButtons)
+          ),
+          el("div", { className: "card-meta", style: "margin-bottom: 8px;" }, ...statBadges),
+          metersGrid,
+          el(
+            "p",
+            { className: "muted char-mutation-desc", style: "margin: 8px 0 4px;" },
+            el("strong", {}, "Weapons: "),
+            weaponsList
+          ),
+          sensorsList
+            ? el(
+                "p",
+                { className: "muted char-mutation-desc", style: "margin: 0 0 6px;" },
+                el("strong", {}, "Sensors: "),
+                sensorsList
+              )
+            : null,
+          featureRow,
+          clearance.summary
+            ? el(
+                "p",
+                { className: "muted char-mutation-desc", style: "margin: 6px 0 0; font-size: 0.8rem;" },
+                clearance.summary
+              )
+            : null,
+          el(
+            "p",
+            { className: "muted companion-active-note" },
+            "Active companion fights automatically beside you in the Combat Arena until destroyed or released."
+          )
+        );
+      } else {
+        const emptyChildren = [];
+
+        if (destroyedWreck) {
+          const wreckSlug = destroyedWreck.slug || destroyedWreck.id || "";
+          const wreckMaxHp = getCompanionMaxHp(destroyedWreck);
+          const wreckKills = Math.max(0, Number(destroyedWreck.kills || 0));
+          const clearWreckBtn =
+            sheet.id && wreckSlug
+              ? el(
                   "button",
                   {
                     type: "button",
-                    className: "btn btn-danger btn-chip btn-sm",
-                    disabled: !sheet.id || !robotSlug,
+                    className: "btn btn-secondary btn-chip btn-sm",
                     onClick: async () => {
-                      releaseBtn.disabled = true;
+                      clearWreckBtn.disabled = true;
                       state.errorBanner = "";
                       state.statusBanner = "";
                       try {
                         await flushDraftIfDirty();
                         const updated = await apiJson(
-                          `/api/workshop/assign-robot/${encodeURIComponent(sheet.id)}/${encodeURIComponent(robotSlug)}`,
+                          `/api/workshop/assign-robot/${encodeURIComponent(sheet.id)}/${encodeURIComponent(wreckSlug)}`,
                           { method: "DELETE" }
                         );
                         state.selectedSheet = updated;
-                        state.statusBanner = `Released companion robot "${comp.name}".`;
+                        state.statusBanner = `Cleared wreckage of "${destroyedWreck.name}".`;
                         await loadRoster();
                         await syncGlobalRoster(sheet.id);
                         renderBody();
                       } catch (err) {
-                        state.errorBanner = err.message;
+                        state.errorBanner = err.message || "Failed to clear wreck.";
                         renderBody();
                       }
                     },
                   },
-                  "Release"
-                );
+                  "Clear Wreck"
+                )
+              : null;
 
-                return el(
-                  "div",
-                  { className: "char-slot-card" },
-                  el(
-                    "div",
-                    { className: "char-sheet-header", style: "margin-bottom: 8px;" },
-                    el(
-                      "div",
-                      { className: "item-with-icon" },
-                      buildItemIcon(
-                        el,
-                        comp.image_url || "/assets/images/ui/web/workshop-hero.webp",
-                        comp.name || "Robotic Unit",
-                        "item-icon"
-                      ),
-                      el(
-                        "div",
-                        {},
-                        el("strong", {}, comp.name || "Robotic Unit"),
-                        el(
-                          "div",
-                          { className: "muted", style: "font-size: 0.82rem;" },
-                          comp.classification || "Robotic Unit"
-                        )
-                      )
-                    ),
-                    releaseBtn
-                  ),
-                  el(
-                    "div",
-                    { className: "card-meta", style: "margin-bottom: 6px;" },
-                    el("span", { className: "badge badge-gold" }, `AC ${comp.armor_class ?? "—"}`),
-                    el("span", { className: "badge" }, `HP ${hpDisplay}`),
-                    Number(comp.energy_screen_hp) > 0
-                      ? el(
-                          "span",
-                          { className: "badge badge-barrier" },
-                          `Energy Screen ${comp.energy_screen_hp} HP`
-                        )
-                      : null,
-                    el("span", { className: "badge badge-gold" }, `Stage ${comp.security_stage ?? 1} I.D.`),
-                    el("span", { className: clearanceMeta.className }, clearanceMeta.label)
-                  ),
-                  el(
-                    "p",
-                    { className: "muted char-mutation-desc", style: "margin: 0 0 4px;" },
-                    el("strong", {}, "Weapons: "),
-                    weaponsList
-                  ),
-                  clearance.summary
-                    ? el(
-                        "p",
-                        { className: "muted char-mutation-desc", style: "margin: 0; font-size: 0.8rem;" },
-                        clearance.summary
-                      )
-                    : null
-                );
-              })
+          emptyChildren.push(
+            el(
+              "div",
+              { className: "companion-wreck-banner", role: "status" },
+              buildItemIcon(
+                el,
+                resolveCompanionImageUrl(destroyedWreck),
+                `${destroyedWreck.name || "Companion Robot"} wreckage`,
+                "companion-portrait-wreck"
+              ),
+              el(
+                "span",
+                { className: "companion-wreck-text" },
+                `Destroyed in Combat: ${destroyedWreck.name || "Companion Robot"} (0 / ${wreckMaxHp} HP · ${wreckKills} kills) — Slot unlocked for a new companion robot!`
+              ),
+              clearWreckBtn
+            )
+          );
+        }
+
+        const compNameInput = el("input", {
+          type: "text",
+          id: "char-companion-name",
+          placeholder: "Optional callsign (auto-named if blank)",
+          maxlength: "80",
+        });
+
+        const compTierSelect = el(
+          "select",
+          { id: "char-companion-tier", "aria-label": "Companion Robot Chassis Tier" },
+          el("option", { value: "random", selected: true }, "Random 1E Chassis"),
+          el("option", { value: "utility" }, "Field Utility"),
+          el("option", { value: "medical_recon" }, "Medical & Recon"),
+          el("option", { value: "security" }, "Security Escort")
+        );
+
+        const tierCards = new Map();
+        const updateTierCardHighlights = () => {
+          const selected = compTierSelect.value || "random";
+          for (const [tierId, cardEl] of tierCards.entries()) {
+            const isSelected = selected === tierId;
+            const isRandomPool = selected === "random";
+            cardEl.classList.toggle("is-selected", isSelected);
+            cardEl.classList.toggle("is-random-pool", isRandomPool);
+            cardEl.setAttribute("aria-pressed", String(isSelected));
+          }
+        };
+
+        const tierGallery = el(
+          "div",
+          { className: "companion-tier-gallery", role: "group", "aria-label": "Companion Robot Chassis Tiers" },
+          ...COMPANION_TIER_META.map((tierInfo) => {
+            const cardBtn = el(
+              "button",
+              {
+                type: "button",
+                className: "companion-tier-card is-random-pool",
+                "aria-pressed": "false",
+                onClick: () => {
+                  compTierSelect.value =
+                    compTierSelect.value === tierInfo.id ? "random" : tierInfo.id;
+                  updateTierCardHighlights();
+                },
+              },
+              buildItemIcon(el, tierInfo.imageUrl, tierInfo.label, "companion-tier-thumb"),
+              el(
+                "span",
+                { className: "companion-tier-meta" },
+                el("strong", {}, tierInfo.label),
+                el("span", { className: "muted" }, tierInfo.hint)
+              )
             );
+            tierCards.set(tierInfo.id, cardBtn);
+            return cardBtn;
+          })
+        );
+
+        compTierSelect.addEventListener("change", updateTierCardHighlights);
+        updateTierCardHighlights();
+
+        const rollCompanionBtn = el(
+          "button",
+          {
+            type: "submit",
+            className: "btn btn-primary",
+            disabled: !sheet.id,
+          },
+          "Roll & Save Companion Robot"
+        );
+
+        const rollForm = el(
+          "form",
+          {
+            className: "companion-roll-form",
+            onSubmit: async (event) => {
+              event.preventDefault();
+              if (!sheet.id) return;
+              rollCompanionBtn.disabled = true;
+              state.errorBanner = "";
+              state.statusBanner = "";
+              try {
+                await flushDraftIfDirty();
+                const payload = {
+                  char_id: sheet.id,
+                  tier: compTierSelect.value || "random",
+                };
+                const trimmedName = compNameInput.value.trim();
+                if (trimmedName) {
+                  payload.name = trimmedName;
+                }
+                const res = await apiJson("/api/workshop/roll-companion", {
+                  method: "POST",
+                  body: JSON.stringify(payload),
+                });
+                if (res.character) {
+                  state.selectedSheet = res.character;
+                }
+                const rolledName = res?.companion?.name || "Companion Robot";
+                const rolledClass = res?.companion?.classification || "Robotic Unit";
+                state.statusBanner = `Rolled & saved companion robot "${rolledName}" (${rolledClass}).`;
+                await loadRoster();
+                if (ctx.refreshRoster) {
+                  await ctx.refreshRoster();
+                }
+                if (ctx.setActiveCharacter) {
+                  await ctx.setActiveCharacter(sheet.id);
+                }
+                renderBody();
+              } catch (err) {
+                state.errorBanner = err.message || "Failed to roll companion robot.";
+                renderBody();
+              } finally {
+                rollCompanionBtn.disabled = false;
+              }
+            },
+          },
+          el("span", { className: "companion-roll-label" }, "Roll Up Companion Robot"),
+          compNameInput,
+          compTierSelect,
+          rollCompanionBtn
+        );
+
+        emptyChildren.push(
+          tierGallery,
+          rollForm,
+          el(
+            "p",
+            { className: "muted", style: "margin: 8px 0 0; font-size: 0.82rem;" },
+            "Click a chassis card above or pick Random 1E Chassis, or build & assign a custom robotic unit in the ",
+            el("a", { href: "#workshop" }, "Mutant & Robot Workshop"),
+            "."
+          )
+        );
+
+        companionsBody = el("div", { className: "companion-empty-wrap" }, ...emptyChildren);
+      }
+
+      const companionStatusBadge = activeCompanion
+        ? el("span", { className: "badge badge-ok" }, "Active Ally")
+        : destroyedWreck
+          ? el("span", { className: "badge badge-danger" }, "Destroyed · Slot Open")
+          : el("span", { className: "badge" }, "Slot Open");
 
       const companionsPanel = el(
         "section",
@@ -1695,14 +2154,8 @@ export const charactersModule = {
         el(
           "div",
           { className: "char-sheet-header", style: "margin-bottom: 12px;" },
-          el("h3", { style: "margin: 0;" }, "Companion Robots"),
-          companions.length > 0
-            ? el(
-                "span",
-                { className: "badge badge-gold" },
-                `${companions.length} assigned`
-              )
-            : null
+          el("h3", { style: "margin: 0;" }, "Companion Robot"),
+          companionStatusBadge
         ),
         companionsBody
       );

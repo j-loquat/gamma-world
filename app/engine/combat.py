@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import re
+import time
 from typing import Any
 
 from app.engine.artifacts import parse_condition_from_notes, roll_salvage
@@ -22,6 +23,11 @@ from app.engine.combat_catalog import (
 from app.engine.combat_flavor import (
     classify_weapon_kind,
     narrate_combat_start,
+    narrate_companion_attack,
+    narrate_companion_damaged,
+    narrate_companion_immunity,
+    narrate_companion_medical_patch,
+    narrate_companion_start,
     narrate_condition_event,
     narrate_inventory_use,
     narrate_monster_attack,
@@ -29,6 +35,7 @@ from app.engine.combat_flavor import (
     narrate_paralysis_recovery,
     narrate_physical_mutation_power,
     narrate_player_mental_attack,
+    narrate_player_rest_turn,
     narrate_player_weapon_attack,
 )
 from app.engine.creatures import get_creature, roll_creature_encounter
@@ -46,7 +53,11 @@ from app.engine.matrices import (
     resolve_poison,
     resolve_radiation,
 )
-from app.engine.workshop import evaluate_robot_clearance
+from app.engine.workshop import (
+    evaluate_robot_clearance,
+    get_active_companion_robot,
+    normalize_companion_robot,
+)
 
 _LEADING_INT_RE = re.compile(r"^\s*(\d+)")
 _FIXED_HP_RE = re.compile(r"^\s*(\d+)\s*(?:hit\s*points?|hp)\b", re.IGNORECASE)
@@ -1004,6 +1015,7 @@ def start_combat(
     usable_inventory = (
         get_usable_combat_inventory(character, data) if character is not None else []
     )
+    companion_robot = get_active_companion_robot(character) if character is not None else None
 
     character_snapshot: dict[str, Any] | None = None
     if character is not None:
@@ -1115,12 +1127,40 @@ def start_combat(
             }
         )
 
+    if companion_robot is not None:
+        explorer_label = (character.name if character is not None else None) or "Explorer"
+        screen_note = (
+            f", Screen {companion_robot['energy_screen_hp']}/{companion_robot['energy_screen_max_hp']} HP"
+            if int(companion_robot.get("energy_screen_max_hp") or 0) > 0
+            else ""
+        )
+        comp_mechanics = (
+            f"Companion Robot {companion_robot['name']} deployed "
+            f"(AC {companion_robot['armor_class']}, HD {companion_robot['hit_dice']}, "
+            f"{companion_robot['current_hp']}/{companion_robot['max_hp']} HP{screen_note})."
+        )
+        comp_flavor = narrate_companion_start(
+            companion_robot["name"],
+            explorer_label,
+            rng=flavor_rng,
+        )
+        log.append(comp_mechanics)
+        log_entries.append(
+            {
+                "tone": "ok",
+                "flavor": comp_flavor,
+                "mechanics": comp_mechanics,
+                "text": comp_mechanics,
+            }
+        )
+
     return {
         "creature": creature,
         "is_custom": bool(creature.get("is_custom", False)),
         "workshop_kind": creature.get("workshop_kind"),
         "security_stage": creature.get("security_stage"),
         "robot_clearance": robot_clearance,
+        "companion_robot": companion_robot,
         "profile": profile,
         "encounter": {
             "count": count,
@@ -1157,9 +1197,12 @@ def compute_weapon_fatigue_penalty(
     weapon: EquippedWeapon,
     melee_round: int,
     physical_strength: int,
+    *,
+    fatigue_relief: int = 0,
+    ignore_fatigue: bool = False,
 ) -> int:
     """Compute positive fatigue penalty magnitude for a weapon on a given melee round."""
-    if weapon.is_powered or not weapon.fatigue_key or melee_round < 1:
+    if ignore_fatigue or weapon.is_powered or not weapon.fatigue_key or melee_round < 1:
         return 0
     matrices = data.matrices if isinstance(data.matrices, dict) else {}
     weapon_fatigue = matrices.get("fatigue_factors", {}).get("weapons", {})
@@ -1179,7 +1222,8 @@ def compute_weapon_fatigue_penalty(
         raw_penalty = parsed_rounds[max_round] + (melee_round - max_round)
 
     ps_relief = max(0, physical_strength - 15)
-    return max(0, raw_penalty - ps_relief)
+    rest_relief = max(0, int(fatigue_relief or 0))
+    return max(0, raw_penalty - ps_relief - rest_relief)
 
 
 def _ps_damage_modifier(ps_score: int) -> int:
@@ -1302,6 +1346,8 @@ def resolve_player_weapon_attack(
     mental_physical_double: bool = False,
     intuition_active: bool = True,
     target_cn: int = 10,
+    fatigue_round: int | None = None,
+    fatigue_relief: int = 0,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
     """Resolve a player weapon attack using Physical Attack Matrix I, mutations, fatigue, ammo, and immunities."""
@@ -1309,6 +1355,7 @@ def resolve_player_weapon_attack(
     safe_ac = _clamp(target_ac, 1, 10)
     safe_cn = _clamp(target_cn, 3, 18)
     safe_round = max(1, melee_round)
+    effective_fatigue_round = max(1, int(fatigue_round)) if fatigue_round is not None else safe_round
     modifiers = compute_character_combat_modifiers(character)
     artifact_rule = get_artifact_combat_rule(weapon.id) or get_artifact_combat_rule(weapon.name)
     is_stunning_damage = bool(artifact_rule.get("is_stunning_damage", False)) if artifact_rule else False
@@ -1325,7 +1372,7 @@ def resolve_player_weapon_attack(
     attacker_name = character.name or "Character"
     applied_modifiers: list[str] = []
     if mental_physical_double:
-        applied_modifiers.append("Mental Control over Physical State (2x PS/DX)")
+        applied_modifiers.append("Mental Control over Physical State (2x PS/DX, No Fatigue)")
 
     if weapon.shots_remaining is not None and weapon.shots_remaining <= 0:
         mechanics_line = f"{weapon.name}: 0 shots/charges remaining."
@@ -1378,8 +1425,10 @@ def resolve_player_weapon_attack(
     fatigue_penalty = compute_weapon_fatigue_penalty(
         data,
         weapon=weapon,
-        melee_round=safe_round,
+        melee_round=effective_fatigue_round,
         physical_strength=effective_ps,
+        fatigue_relief=fatigue_relief,
+        ignore_fatigue=mental_physical_double,
     )
 
     immune_tag = _match_weapon_immunity(weapon, target_immunities)
@@ -2678,6 +2727,327 @@ def resolve_player_mental_attack(
     )
 
 
+def _estimate_dice_avg(expr: str) -> float:
+    """Estimate average damage of a simple dice expression like '2d6+1' or '1d8'."""
+    match = re.match(r"^\s*(\d+)d(\d+)(?:\s*([+-])\s*(\d+))?\s*$", str(expr or ""), re.IGNORECASE)
+    if not match:
+        return 3.5
+    count = int(match.group(1))
+    sides = int(match.group(2))
+    bonus = int(match.group(4) or 0)
+    if match.group(3) == "-":
+        bonus = -bonus
+    return count * (sides + 1) / 2.0 + bonus
+
+
+def _match_companion_attack_immunity(
+    attack: dict[str, Any],
+    target_immunities: list[str] | None,
+) -> str | None:
+    if not target_immunities:
+        return None
+    tags = {str(t).strip().lower() for t in target_immunities if str(t).strip()}
+    if not tags:
+        return None
+    name_l = str(attack.get("name") or "").lower()
+    kind_l = str(attack.get("flavor_kind") or "").lower()
+    combined = f"{name_l} {kind_l}"
+    if "laser" in tags and (kind_l == "laser" or "laser" in name_l):
+        return "laser"
+    if ("heat" in tags or "fire" in tags) and any(
+        tok in combined for tok in ("flame", "fire", "heat", "torch", "incinerator", "blaster", "plasma")
+    ):
+        return "heat" if "heat" in tags else "fire"
+    if "sonic" in tags and ("sonic" in combined or kind_l == "vibro" or "vibro" in name_l):
+        return "sonic"
+    if ("electrical" in tags or "electricity" in tags) and any(
+        tok in combined for tok in ("electric", "stun", "paralysis")
+    ):
+        return "electrical" if "electrical" in tags else "electricity"
+    if "energy" in tags and kind_l in ("laser", "blaster", "energy", "stun"):
+        return "energy"
+    return None
+
+
+def resolve_companion_robot_turn(
+    data: GameData,
+    companion_robot: dict[str, Any] | None,
+    living_monsters: list[dict[str, Any]],
+    target_index: int | None = None,
+    explorer_name: str = "Explorer",
+    explorer_hp: int = 10,
+    explorer_max_hp: int = 10,
+    medical_patch_used: bool = False,
+    rng: random.Random | None = None,
+) -> dict[str, Any]:
+    """Resolve the explorer's active companion robot's automatic combat turn."""
+    generator = rng if rng is not None else random.Random()
+    actor_explorer = (explorer_name or "Explorer").strip() or "Explorer"
+
+    if companion_robot is None:
+        return {
+            "acted": False,
+            "action_kind": "none",
+            "target_index": None,
+            "target_name": None,
+            "weapon_name": None,
+            "hit": False,
+            "damage": 0,
+            "target_new_hp": None,
+            "target_defeated": False,
+            "target_stunned_turns": 0,
+            "explorer_healed": 0,
+            "new_explorer_hp": explorer_hp,
+            "medical_patch_used": medical_patch_used,
+            "degradation_tier": 0,
+            "companion_robot": None,
+            "flavor_line": "",
+            "mechanics_line": "",
+            "log": "",
+            "summary": "",
+        }
+
+    robot = normalize_companion_robot(companion_robot)
+    max_hp = max(1, int(robot["max_hp"]))
+    cur_hp = max(0, int(robot["current_hp"]))
+    quarter_thresh = max(1, int(robot.get("quarter_hp_threshold") or max(1, max_hp // 4)))
+    lost_hp = max(0, max_hp - cur_hp)
+    degradation_tier = min(3, lost_hp // quarter_thresh)
+
+    alive_monsters = [
+        m
+        for m in (living_monsters or [])
+        if m.get("alive", True) and int(m.get("hp", m.get("current_hp", 0)) or 0) > 0
+    ]
+
+    if robot["status"] == "destroyed" or cur_hp <= 0 or not alive_monsters:
+        return {
+            "acted": False,
+            "action_kind": "none",
+            "target_index": None,
+            "target_name": None,
+            "weapon_name": None,
+            "hit": False,
+            "damage": 0,
+            "target_new_hp": None,
+            "target_defeated": False,
+            "target_stunned_turns": 0,
+            "explorer_healed": 0,
+            "new_explorer_hp": explorer_hp,
+            "medical_patch_used": medical_patch_used,
+            "degradation_tier": degradation_tier,
+            "companion_robot": robot,
+            "flavor_line": "",
+            "mechanics_line": "",
+            "log": "",
+            "summary": "",
+        }
+
+    features = set(robot.get("features") or [])
+
+    # Smart AI #1: Medical Patch if explorer is hurt below 50% HP (once per encounter)
+    if (
+        "medical_patch" in features
+        and not medical_patch_used
+        and 0 < explorer_hp < (explorer_max_hp * 0.5)
+    ):
+        heal_roll = roll_dice(1, 6, rng=generator)
+        new_explorer_hp = min(explorer_max_hp, explorer_hp + heal_roll)
+        healed = max(0, new_explorer_hp - explorer_hp)
+        flavor_line = narrate_companion_medical_patch(
+            robot["name"],
+            actor_explorer,
+            healed,
+            rng=generator,
+        )
+        mechanics_line = (
+            f"{robot['name']} Medical Patch (1d6={heal_roll}): "
+            f"{actor_explorer} HP {explorer_hp} -> {new_explorer_hp}/{explorer_max_hp} "
+            f"(+{healed} HP, 1/encounter used)."
+        )
+        return {
+            "acted": True,
+            "action_kind": "medical_patch",
+            "target_index": None,
+            "target_name": actor_explorer,
+            "weapon_name": "Medical Patch",
+            "hit": True,
+            "damage": 0,
+            "target_new_hp": None,
+            "target_defeated": False,
+            "target_stunned_turns": 0,
+            "explorer_healed": healed,
+            "new_explorer_hp": new_explorer_hp,
+            "medical_patch_used": True,
+            "degradation_tier": degradation_tier,
+            "companion_robot": robot,
+            "flavor_line": flavor_line,
+            "mechanics_line": mechanics_line,
+            "log": flavor_line,
+            "summary": mechanics_line,
+        }
+
+    # Smart AI #2: Select target (preferred target_index if alive, else lowest-HP living monster)
+    target: dict[str, Any] | None = None
+    if target_index is not None:
+        target = next(
+            (m for m in alive_monsters if int(m.get("index", -1)) == int(target_index)),
+            None,
+        )
+    if target is None:
+        target = min(
+            alive_monsters,
+            key=lambda m: (
+                int(m.get("hp", m.get("current_hp", 9999)) or 9999),
+                int(m.get("index", 0) or 0),
+            ),
+        )
+
+    resolved_target_index = int(target.get("index", 1))
+    target_name = str(target.get("name") or target.get("label") or f"Target #{resolved_target_index}")
+    target_hp = max(0, int(target.get("hp", target.get("current_hp", 10)) or 0))
+    target_ac = _clamp(int(target.get("ac", 10) or 10), 1, 10)
+    target_immunities = target.get("immunities") if isinstance(target.get("immunities"), list) else []
+    target_already_stunned = int(target.get("stunned_turns", 0) or 0) > 0
+
+    # Smart AI #3: Select attack (prefer stun ~35% if target isn't stunned, else highest average damage)
+    robot_attacks = list(robot.get("attacks") or [])
+    if not robot_attacks:
+        robot_attacks = [
+            {
+                "name": "Manipulator Claw",
+                "damage_dice": "1d8",
+                "attack_type": "melee",
+                "flavor_kind": "blunt",
+                "stun_turns": 0,
+            }
+        ]
+
+    stun_attacks = [a for a in robot_attacks if int(a.get("stun_turns", 0) or 0) > 0]
+    best_dmg_attack = max(robot_attacks, key=lambda a: _estimate_dice_avg(str(a.get("damage_dice") or "1d6")))
+    if stun_attacks and not target_already_stunned and generator.random() < 0.35:
+        chosen_attack = stun_attacks[0]
+    else:
+        chosen_attack = best_dmg_attack
+
+    weapon_name = str(chosen_attack.get("name") or "Weapon")
+    damage_dice = str(chosen_attack.get("damage_dice") or "1d8")
+    flavor_kind = str(chosen_attack.get("flavor_kind") or "generic")
+    weapon_stun = max(0, int(chosen_attack.get("stun_turns", 0) or 0))
+
+    hit_dice = max(1, int(robot["hit_dice"]))
+    sensor_bonus = 1 if "sensor_targeting" in features else 0
+    to_hit_mod = sensor_bonus - degradation_tier
+
+    m2 = resolve_physical_attack_m2(
+        data,
+        attacker_hd=hit_dice,
+        target_ac=target_ac,
+        rng=generator,
+    )
+    raw_roll = int(m2["raw_roll"])
+    needed_roll = int(m2["needed_roll"])
+    hd_bracket = str(m2["hd_bracket"])
+    modified_roll = raw_roll + to_hit_mod
+    hit = modified_roll >= needed_roll
+
+    mod_parts: list[str] = []
+    if sensor_bonus:
+        mod_parts.append("+1 Sensor Targeting")
+    if degradation_tier:
+        mod_parts.append(f"-{degradation_tier} Degradation")
+    mod_note = f" ({', '.join(mod_parts)} -> {modified_roll})" if mod_parts else ""
+
+    damage = 0
+    target_new_hp = target_hp
+    target_defeated = False
+    target_stunned_turns = 0
+    immune_tag: str | None = None
+
+    if hit:
+        immune_tag = _match_companion_attack_immunity(chosen_attack, target_immunities)
+        if immune_tag is not None:
+            hit = False
+            damage = 0
+            mechanics_line = (
+                f"{robot['name']} {weapon_name} vs {target_name} (HD {hit_dice} [{hd_bracket}] vs AC {target_ac}: "
+                f"rolled {raw_roll}{mod_note} vs {needed_roll}+) -> NO EFFECT (target immune to {immune_tag})."
+            )
+            flavor_line = (
+                f"{robot['name']}'s {weapon_name} strikes {target_name}, "
+                f"but the foe shrugs it off completely (immune to {immune_tag})!"
+            )
+        else:
+            rolled = parse_and_roll(damage_dice, rng=generator)
+            damage = max(1, rolled.total)
+            target_new_hp = max(0, target_hp - damage)
+            target_defeated = target_new_hp <= 0
+            target_stunned_turns = weapon_stun
+            if target_defeated:
+                robot["kills"] = int(robot.get("kills") or 0) + 1
+            stun_note = f", STUNNED {target_stunned_turns}t" if target_stunned_turns > 0 else ""
+            kill_note = " [DEFEATED]" if target_defeated else ""
+            mechanics_line = (
+                f"{robot['name']} {weapon_name} vs {target_name} (HD {hit_dice} [{hd_bracket}] vs AC {target_ac}: "
+                f"rolled {raw_roll}{mod_note} vs {needed_roll}+) -> HIT for {damage} dmg ({damage_dice}: {rolled.rolls}; "
+                f"HP {target_hp} -> {target_new_hp}{stun_note}{kill_note})."
+            )
+            flavor_line = narrate_companion_attack(
+                robot["name"],
+                weapon_name,
+                target_name,
+                hit=True,
+                damage=damage,
+                target_defeated=target_defeated,
+                stunned_turns=target_stunned_turns,
+                flavor_kind=flavor_kind,
+                rng=generator,
+            )
+    else:
+        mechanics_line = (
+            f"{robot['name']} {weapon_name} vs {target_name} (HD {hit_dice} [{hd_bracket}] vs AC {target_ac}: "
+            f"rolled {raw_roll}{mod_note}, needed {needed_roll}+) -> MISS."
+        )
+        flavor_line = narrate_companion_attack(
+            robot["name"],
+            weapon_name,
+            target_name,
+            hit=False,
+            damage=0,
+            target_defeated=False,
+            stunned_turns=0,
+            flavor_kind=flavor_kind,
+            rng=generator,
+        )
+
+    return {
+        "acted": True,
+        "action_kind": "attack",
+        "target_index": resolved_target_index,
+        "target_name": target_name,
+        "weapon_name": weapon_name,
+        "hit": hit,
+        "damage": damage,
+        "target_new_hp": target_new_hp,
+        "target_defeated": target_defeated,
+        "target_stunned_turns": target_stunned_turns,
+        "explorer_healed": 0,
+        "new_explorer_hp": explorer_hp,
+        "medical_patch_used": medical_patch_used,
+        "degradation_tier": degradation_tier,
+        "sensor_targeting_bonus": sensor_bonus,
+        "raw_roll": raw_roll,
+        "needed_roll": needed_roll,
+        "modified_roll": modified_roll,
+        "immune_tag": immune_tag,
+        "companion_robot": robot,
+        "flavor_line": flavor_line,
+        "mechanics_line": mechanics_line,
+        "log": flavor_line,
+        "summary": mechanics_line,
+    }
+
+
 def resolve_monster_turn(
     data: GameData,
     creature: dict[str, Any],
@@ -2706,6 +3076,7 @@ def resolve_monster_turn(
     has_no_poison_resistance: bool | None = None,
     regen_per_turn: int | None = None,
     incoming_damage_mult: float | None = None,
+    companion_robot: dict[str, Any] | None = None,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
     """Resolve living monsters' structured attacks (Matrix II & Mental), conditions, reflections, barriers, hazards, and Morale."""
@@ -2720,6 +3091,11 @@ def resolve_monster_turn(
     total_ff_absorbed = 0
     total_abs_absorbed = 0
     total_leech_absorbed = 0
+
+    comp_state: dict[str, Any] | None = (
+        normalize_companion_robot(companion_robot) if companion_robot is not None else None
+    )
+    companion_destroyed = False
 
     eff_evasion_pen = max(0, int(evasion_penalty or 0))
     eff_phys_refl = bool(has_physical_reflection)
@@ -2825,6 +3201,8 @@ def resolve_monster_turn(
                 "carapace_active": has_total_carapace_defense,
                 "condition_events": [],
                 "monsters_status": retreat_status,
+                "companion_robot": comp_state,
+                "companion_destroyed": False,
                 "log_lines": log_lines,
                 "log_entries": log_entries,
             }
@@ -2893,6 +3271,21 @@ def resolve_monster_turn(
 
         roll_penalty = eff_evasion_pen + (2 if m_tg > 0 else 0)
 
+        # Decide whether this monster targets the active Companion Robot or the Explorer
+        target_robot = False
+        if (
+            comp_state is not None
+            and comp_state["status"] != "destroyed"
+            and comp_state["current_hp"] > 0
+        ):
+            if (character_hp - total_damage) <= 0 or hazard_death:
+                target_robot = True
+            else:
+                robot_prob = (
+                    0.50 if "frontline_guard" in (comp_state.get("features") or []) else 0.40
+                )
+                target_robot = generator.random() < robot_prob
+
         if attack_mode == "choose":
             chosen_spec = (
                 profile_attacks[0]
@@ -2911,6 +3304,254 @@ def resolve_monster_turn(
             flavor_kind = str(spec.get("flavor_kind") or "generic").lower()
             atk_dmg_dice = str(spec.get("damage_dice") or "0").strip()
             special_note = spec.get("special_note")
+
+            # Companion Robot Target Branch
+            if (
+                target_robot
+                and comp_state is not None
+                and comp_state["status"] != "destroyed"
+                and comp_state["current_hp"] > 0
+            ):
+                comp_name = str(comp_state["name"])
+                comp_ac = _clamp(int(comp_state["armor_class"]), 1, 10)
+                robot_pen = 2 if m_tg > 0 else 0
+                robot_pen_note = f"-{robot_pen}" if robot_pen > 0 else ""
+
+                if atk_type == "mental":
+                    mechanics_line = (
+                        f"{atk_name} vs {comp_name}: IMMUNE "
+                        "(Robotic chassis is immune to mental attacks; 0 dmg)."
+                    )
+                    line = (
+                        f"{label}'s {atk_name} has NO EFFECT on {comp_name} "
+                        "(immune to mental attacks)."
+                    )
+                    log_lines.append(line)
+                    attacks.append(
+                        {
+                            "monster_index": m_idx,
+                            "monster_label": label,
+                            "target": "companion",
+                            "target_name": comp_name,
+                            "attack_name": atk_name,
+                            "attack_type": atk_type,
+                            "flavor_kind": "psychic",
+                            "attacker_hd": profile["hit_dice"],
+                            "hd_bracket": None,
+                            "target_ac": comp_ac,
+                            "needed_roll": None,
+                            "raw_roll": None,
+                            "hit": False,
+                            "damage_dice": atk_dmg_dice,
+                            "damage_rolls": [],
+                            "raw_damage": 0,
+                            "carapace_halved": False,
+                            "force_field_absorbed": 0,
+                            "absorption_absorbed": 0,
+                            "leeched_absorbed": 0,
+                            "reflected_damage": 0,
+                            "negated_by_light_wave": False,
+                            "damage": 0,
+                            "screen_absorbed": 0,
+                            "companion_immune": "mental",
+                            "companion_hp_after": comp_state["current_hp"],
+                            "companion_screen_after": comp_state["energy_screen_hp"],
+                            "companion_destroyed": False,
+                            "poison": None,
+                            "radiation": None,
+                            "special_note": special_note,
+                            "flavor_line": "",
+                            "mechanics_line": mechanics_line,
+                            "log_line": line,
+                        }
+                    )
+                    narration_meta.append(
+                        {
+                            "is_companion": True,
+                            "companion_immunity": "mental",
+                            "companion_name": comp_name,
+                            "monster": label,
+                            "attack_name": atk_name,
+                            "flavor_kind": "psychic",
+                            "hit": False,
+                            "damage": 0,
+                            "screen_absorbed": 0,
+                            "screen_left": comp_state["energy_screen_hp"],
+                            "hp_left": comp_state["current_hp"],
+                            "degraded_tier": 0,
+                            "destroyed": False,
+                            "poison_immune": False,
+                            "mechanics_line": mechanics_line,
+                            "log_line": line,
+                        }
+                    )
+                    continue
+
+                m2 = resolve_physical_attack_m2(
+                    data,
+                    attacker_hd=profile["hit_dice"],
+                    target_ac=comp_ac,
+                    rng=generator,
+                )
+                hd_bracket = m2["hd_bracket"]
+                needed_roll = m2["needed_roll"]
+                raw_roll = m2["raw_roll"]
+                hit = (int(raw_roll) - robot_pen) >= int(needed_roll) if robot_pen > 0 else bool(m2["hit"])
+
+                raw_damage = 0
+                damage_rolls: list[int] = []
+                screen_absorbed = 0
+                hull_damage = 0
+                degraded_tier = 0
+                destroyed_now = False
+                poison_immune = False
+                radiation_immune = False
+
+                if hit:
+                    if atk_dmg_dice not in ("0", "", "none", "special"):
+                        try:
+                            rolled = parse_and_roll(atk_dmg_dice, rng=generator)
+                            raw_damage = max(1, rolled.total)
+                            damage_rolls = list(rolled.rolls)
+                        except ValueError:
+                            raw_damage = 0
+
+                    rem = raw_damage
+                    if comp_state["energy_screen_hp"] > 0 and rem > 0:
+                        screen_absorbed = min(comp_state["energy_screen_hp"], rem)
+                        comp_state["energy_screen_hp"] -= screen_absorbed
+                        rem -= screen_absorbed
+
+                    hull_damage = rem
+                    if hull_damage > 0:
+                        comp_state["current_hp"] = max(0, comp_state["current_hp"] - hull_damage)
+                        comp_state["hit_points"] = comp_state["current_hp"]
+
+                    lost_hp = max(0, comp_state["max_hp"] - comp_state["current_hp"])
+                    degraded_tier = min(
+                        3, lost_hp // max(1, int(comp_state["quarter_hp_threshold"]))
+                    )
+
+                    if comp_state["current_hp"] <= 0:
+                        comp_state["current_hp"] = 0
+                        comp_state["hit_points"] = 0
+                        comp_state["energy_screen_hp"] = 0
+                        comp_state["status"] = "destroyed"
+                        comp_state["destroyed_at"] = int(time.time())
+                        destroyed_now = True
+                        companion_destroyed = True
+
+                    extra_notes: list[str] = []
+                    if screen_absorbed > 0:
+                        extra_notes.append(
+                            f"{screen_absorbed} absorbed by Energy Screen ({comp_state['energy_screen_hp']} left)"
+                        )
+                    if degraded_tier > 0 and not destroyed_now:
+                        extra_notes.append(f"Degraded -{degraded_tier}")
+                    if destroyed_now:
+                        extra_notes.append("DESTROYED")
+
+                    if spec["poison_intensity"] is not None or spec["poison_random"]:
+                        poison_immune = True
+                        extra_notes.append("Poison IMMUNE (inorganic chassis)")
+                    if spec["radiation_intensity"] is not None or spec["radiation_random"]:
+                        radiation_immune = True
+                        extra_notes.append("Radiation Shielded (0 biological dmg)")
+
+                    notes_suffix = f" | {', '.join(extra_notes)}" if extra_notes else ""
+                    mechanics_line = (
+                        f"{atk_name} vs {comp_name} (HD {profile['hit_dice']} [{hd_bracket}] vs AC {comp_ac}: "
+                        f"rolled {raw_roll}{robot_pen_note} vs {needed_roll}+) -> "
+                        f"{hull_damage} hull dmg ({atk_dmg_dice}; HP {comp_state['current_hp']}/{comp_state['max_hp']}"
+                        f"{notes_suffix})"
+                    )
+                    line = (
+                        f"{label} HITS {comp_name} with {atk_name} for {raw_damage} damage "
+                        f"(Chassis HP {comp_state['current_hp']}/{comp_state['max_hp']}{notes_suffix})."
+                    )
+                else:
+                    mechanics_line = (
+                        f"{atk_name} vs {comp_name} (HD {profile['hit_dice']} [{hd_bracket}] vs AC {comp_ac}: "
+                        f"rolled {raw_roll}{robot_pen_note}, needed {needed_roll}+) -> MISS"
+                    )
+                    line = (
+                        f"{label} MISSES {comp_name} with {atk_name} "
+                        f"(rolled {raw_roll}{robot_pen_note}, needed {needed_roll}+)."
+                    )
+
+                log_lines.append(line)
+                attacks.append(
+                    {
+                        "monster_index": m_idx,
+                        "monster_label": label,
+                        "target": "companion",
+                        "target_name": comp_name,
+                        "attack_name": atk_name,
+                        "attack_type": atk_type,
+                        "flavor_kind": flavor_kind,
+                        "attacker_hd": profile["hit_dice"],
+                        "hd_bracket": hd_bracket,
+                        "target_ac": comp_ac,
+                        "needed_roll": needed_roll,
+                        "raw_roll": raw_roll,
+                        "hit": hit,
+                        "damage_dice": atk_dmg_dice,
+                        "damage_rolls": damage_rolls,
+                        "raw_damage": raw_damage,
+                        "carapace_halved": False,
+                        "force_field_absorbed": 0,
+                        "absorption_absorbed": 0,
+                        "leeched_absorbed": 0,
+                        "reflected_damage": 0,
+                        "negated_by_light_wave": False,
+                        "damage": hull_damage,
+                        "screen_absorbed": screen_absorbed,
+                        "companion_hp_after": comp_state["current_hp"],
+                        "companion_screen_after": comp_state["energy_screen_hp"],
+                        "companion_degraded_tier": degraded_tier,
+                        "companion_destroyed": destroyed_now,
+                        "companion_immune": (
+                            "poison"
+                            if poison_immune
+                            else ("radiation" if radiation_immune else None)
+                        ),
+                        "poison": (
+                            {"outcome": "immune", "label": "Immune (Robotic Chassis)", "damage_total": 0, "is_death": False}
+                            if poison_immune
+                            else None
+                        ),
+                        "radiation": (
+                            {"outcome": "immune", "label": "Shielded (Robotic Chassis)", "damage_total": 0, "is_death": False}
+                            if radiation_immune
+                            else None
+                        ),
+                        "special_note": special_note,
+                        "flavor_line": "",
+                        "mechanics_line": mechanics_line,
+                        "log_line": line,
+                    }
+                )
+                narration_meta.append(
+                    {
+                        "is_companion": True,
+                        "companion_immunity": None,
+                        "companion_name": comp_name,
+                        "monster": label,
+                        "attack_name": atk_name,
+                        "flavor_kind": flavor_kind,
+                        "hit": hit,
+                        "damage": hull_damage,
+                        "screen_absorbed": screen_absorbed,
+                        "screen_left": comp_state["energy_screen_hp"],
+                        "hp_left": comp_state["current_hp"],
+                        "degraded_tier": degraded_tier,
+                        "destroyed": destroyed_now,
+                        "poison_immune": poison_immune,
+                        "mechanics_line": mechanics_line,
+                        "log_line": line,
+                    }
+                )
+                continue
 
             atk_name_lower = atk_name.lower()
             is_laser_or_light = flavor_kind == "laser" or "laser" in atk_name_lower or "light" in atk_name_lower
@@ -3483,7 +4124,53 @@ def resolve_monster_turn(
         )
 
     for atk_entry, meta in zip(attacks, narration_meta, strict=True):
-        if meta["negated_by_light_wave"]:
+        if meta.get("is_companion"):
+            if meta.get("companion_immunity"):
+                flavor_line = narrate_companion_immunity(
+                    meta["companion_name"],
+                    meta["monster"],
+                    meta["companion_immunity"],
+                    rng=flavor_rng,
+                )
+                tone = "info"
+            elif not meta["hit"]:
+                flavor_line = narrate_monster_attack(
+                    monster=meta["monster"],
+                    attack_name=meta["attack_name"],
+                    flavor_kind=meta["flavor_kind"],
+                    target=meta["companion_name"],
+                    hit=False,
+                    rng=flavor_rng,
+                )
+                tone = "miss"
+            else:
+                flavor_line = narrate_companion_damaged(
+                    meta["companion_name"],
+                    meta["monster"],
+                    meta["attack_name"],
+                    meta["damage"],
+                    screen_absorbed=meta["screen_absorbed"],
+                    screen_left=meta["screen_left"],
+                    hp_left=meta["hp_left"],
+                    degraded_tier=meta["degraded_tier"],
+                    destroyed=meta["destroyed"],
+                    rng=flavor_rng,
+                )
+                if meta.get("poison_immune") and not meta["destroyed"]:
+                    imm_line = narrate_companion_immunity(
+                        meta["companion_name"],
+                        meta["monster"],
+                        "poison",
+                        rng=flavor_rng,
+                    )
+                    flavor_line = f"{flavor_line} {imm_line}"
+                if meta["destroyed"]:
+                    tone = "danger"
+                elif meta["screen_absorbed"] > 0 and meta["damage"] <= 0:
+                    tone = "info"
+                else:
+                    tone = "warn"
+        elif meta["negated_by_light_wave"]:
             flavor_line = f"{target_label}'s Light Wave Manipulation bends {meta['monster']}'s {meta['attack_name']} harmlessly into empty air!"
             tone = "info"
         elif meta["reflected_damage"] > 0:
@@ -3564,6 +4251,8 @@ def resolve_monster_turn(
         "carapace_active": has_total_carapace_defense,
         "condition_events": condition_events,
         "monsters_status": monsters_status,
+        "companion_robot": comp_state,
+        "companion_destroyed": companion_destroyed,
         "log_lines": log_lines,
         "log_entries": log_entries,
     }
@@ -4261,6 +4950,88 @@ def resolve_inventory_item_use(
         "usable_inventory": recomputed_usable,
     }
     return payload, updated_char
+
+
+def resolve_player_rest_turn(
+    data: GameData,
+    *,
+    character_name: str = "Explorer",
+    melee_round: int = 1,
+    fatigue_round: int = 1,
+    weapon: EquippedWeapon | None = None,
+    physical_strength: int = 10,
+    mental_physical_double: bool = False,
+    rng: random.Random | None = None,
+) -> dict[str, Any]:
+    """Resolve a 1978 Catch Breath / Rest turn: lessen weapon fatigue by 1 and take a +1 AC guard."""
+    generator = rng if rng is not None else random.Random()
+    safe_round = max(1, int(melee_round or 1))
+    prev_fatigue_round = max(1, int(fatigue_round or 1))
+    new_fatigue_round = max(1, prev_fatigue_round - 1)
+    ac_guard_bonus = 1
+
+    fatigue_before = 0
+    fatigue_after = 0
+    weapon_name: str | None = None
+    effective_wc_after: int | None = None
+
+    if weapon is not None:
+        weapon_name = weapon.name
+        fatigue_before = compute_weapon_fatigue_penalty(
+            data,
+            weapon=weapon,
+            melee_round=prev_fatigue_round,
+            physical_strength=physical_strength,
+            ignore_fatigue=mental_physical_double,
+        )
+        fatigue_after = compute_weapon_fatigue_penalty(
+            data,
+            weapon=weapon,
+            melee_round=new_fatigue_round,
+            physical_strength=physical_strength,
+            ignore_fatigue=mental_physical_double,
+        )
+        effective_wc_after = max(0, int(weapon.weapon_class) - fatigue_after)
+
+    flavor_line = narrate_player_rest_turn(
+        character_name=character_name,
+        weapon_name=weapon_name,
+        fatigue_before=fatigue_before,
+        fatigue_after=fatigue_after,
+        rng=generator,
+    )
+
+    if weapon_name and fatigue_before > 0:
+        mechanics_line = (
+            f"Catch Breath (1978 p.21): {weapon_name} fatigue {fatigue_before} -> {fatigue_after} "
+            f"(WC {effective_wc_after}) · Defensive guard (+{ac_guard_bonus} AC this round)"
+        )
+        summary = (
+            f"{character_name} catches their breath: {weapon_name} fatigue reduced to -{fatigue_after} "
+            f"(WC {effective_wc_after}) and +{ac_guard_bonus} AC defensive guard."
+        )
+    else:
+        mechanics_line = (
+            f"Hold & Guard: skipped attack · Defensive guard (+{ac_guard_bonus} AC this round)"
+        )
+        summary = f"{character_name} holds position in a defensive guard (+{ac_guard_bonus} AC this round)."
+
+    return {
+        "rested": True,
+        "melee_round": safe_round,
+        "previous_fatigue_round": prev_fatigue_round,
+        "new_fatigue_round": new_fatigue_round,
+        "fatigue_before": fatigue_before,
+        "fatigue_after": fatigue_after,
+        "weapon_name": weapon_name,
+        "effective_weapon_class_after": effective_wc_after,
+        "ac_guard_bonus": ac_guard_bonus,
+        "flavor_line": flavor_line,
+        "mechanics_line": mechanics_line,
+        "log": summary,
+        "log_line": summary,
+        "summary": summary,
+    }
 
 
 def resolve_combat_aftermath(

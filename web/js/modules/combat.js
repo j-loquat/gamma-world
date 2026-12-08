@@ -23,6 +23,22 @@ const FALLBACK_WEAPON = {
   image_url: "/assets/images/items/club.webp",
 };
 
+const UNARMED_FALLBACK_WEAPON = {
+  id: "unarmed-strike",
+  name: "Unarmed Strike",
+  weapon_class: 1,
+  damage_dice: "1d4",
+  damage_large: null,
+  range_m: null,
+  is_ranged: false,
+  is_powered: false,
+  shots_remaining: null,
+  max_shots: null,
+  fatigue_key: null,
+  notes: "Emergency bare-handed or improvised strike (WC 1, 1-4 damage, no weapon fatigue).",
+  image_url: "/assets/images/items/club.webp",
+};
+
 const WEAPON_FATIGUE_START_ROUND = {
   "Any Axe": 14,
   "Any Bow": 15,
@@ -47,15 +63,15 @@ function deepClone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-function computeWeaponFatiguePenalty(weapon, meleeRound, effectivePs) {
-  if (!weapon || weapon.is_powered || !weapon.fatigue_key || meleeRound < 1) {
+function computeWeaponFatiguePenalty(weapon, fatigueRound, effectivePs, ignoreFatigue = false) {
+  if (ignoreFatigue || !weapon || weapon.is_powered || !weapon.fatigue_key || fatigueRound < 1) {
     return 0;
   }
   const startRound = WEAPON_FATIGUE_START_ROUND[weapon.fatigue_key];
-  if (!startRound || meleeRound < startRound) {
+  if (!startRound || fatigueRound < startRound) {
     return 0;
   }
-  const rawPenalty = meleeRound - startRound + 1;
+  const rawPenalty = fatigueRound - startRound + 1;
   const psRelief = Math.max(0, Number(effectivePs ?? 10) - 15);
   return Math.max(0, rawPenalty - psRelief);
 }
@@ -72,6 +88,28 @@ function resolvePackIconUrl(item) {
   if (item && item.weapon && item.weapon.image_url) return item.weapon.image_url;
   if (item && item.catalog_id) return `/assets/images/items/${item.catalog_id}.webp`;
   return "/assets/images/items/club.webp";
+}
+
+function resolveCompanionPortraitUrl(comp) {
+  if (
+    comp &&
+    comp.image_url &&
+    comp.image_url !== "/assets/images/ui/web/workshop-hero.webp"
+  ) {
+    return comp.image_url;
+  }
+  const tier = String(comp?.tier || "").trim().toLowerCase();
+  if (tier === "security") return "/assets/images/robots/companion-security.webp";
+  if (tier === "medical_recon") return "/assets/images/robots/companion-medical-recon.webp";
+  if (tier === "utility") return "/assets/images/robots/companion-utility.webp";
+  const text = `${comp?.classification || ""} ${comp?.chassis_type || ""} ${comp?.name || ""}`.toLowerCase();
+  if (text.includes("security") || text.includes("military") || text.includes("escort")) {
+    return "/assets/images/robots/companion-security.webp";
+  }
+  if (text.includes("med") || text.includes("recon") || text.includes("ecology")) {
+    return "/assets/images/robots/companion-medical-recon.webp";
+  }
+  return "/assets/images/robots/companion-utility.webp";
 }
 
 function buildItemIcon(el, src, alt, className = "item-icon item-icon-sm") {
@@ -146,6 +184,7 @@ function cloneExplorerSheet(sheet) {
     physical_mutations: Array.isArray(sheet.physical_mutations)
       ? sheet.physical_mutations.map((m) => ({ ...m }))
       : [],
+    companions: Array.isArray(sheet.companions) ? deepClone(sheet.companions) : [],
   };
 }
 
@@ -285,6 +324,178 @@ function buildLeechedBar(el, currentHp, maxHp) {
     fillClass: "combat-leeched-fill",
     ariaLabel: "Leeched temporary hit points",
   });
+}
+
+function getCompanionMaxHp(comp) {
+  return Math.max(1, Number(comp?.max_hp ?? comp?.hit_points ?? 1));
+}
+
+function getCompanionCurrentHp(comp) {
+  if (comp?.current_hp !== undefined && comp?.current_hp !== null) {
+    return Math.max(0, Number(comp.current_hp));
+  }
+  if (comp?.hit_points !== undefined && comp?.hit_points !== null) {
+    return Math.max(0, Number(comp.hit_points));
+  }
+  return getCompanionMaxHp(comp);
+}
+
+function isCompanionDestroyed(comp) {
+  if (!comp) return true;
+  return (
+    String(comp.status || "active").toLowerCase() === "destroyed" ||
+    getCompanionCurrentHp(comp) <= 0
+  );
+}
+
+function getCompanionDegradationTier(comp) {
+  const maxHp = getCompanionMaxHp(comp);
+  const curHp = getCompanionCurrentHp(comp);
+  if (curHp <= 0 || isCompanionDestroyed(comp)) return 4;
+  const threshold = Math.max(
+    1,
+    Number(comp?.quarter_hp_threshold || Math.floor(maxHp / 4) || 1)
+  );
+  const lost = Math.max(0, maxHp - curHp);
+  return Math.min(3, Math.floor(lost / threshold));
+}
+
+function buildCompanionCombatStrip(el, comp) {
+  const destroyed = isCompanionDestroyed(comp);
+  const curHp = getCompanionCurrentHp(comp);
+  const maxHp = getCompanionMaxHp(comp);
+  const hpPct = Math.max(0, Math.min(100, Math.round((curHp / maxHp) * 100)));
+  const screenHp = Math.max(0, Number(comp?.energy_screen_hp || 0));
+  const screenMax = Math.max(screenHp, Number(comp?.energy_screen_max_hp || 0));
+  const screenPct = screenMax > 0 ? Math.max(0, Math.min(100, Math.round((screenHp / screenMax) * 100))) : 0;
+  const degTier = getCompanionDegradationTier(comp);
+
+  const weaponsText =
+    Array.isArray(comp?.weapons) && comp.weapons.length > 0
+      ? comp.weapons.join(", ")
+      : "Standard manipulators";
+  const featureList =
+    Array.isArray(comp?.feature_labels) && comp.feature_labels.length > 0
+      ? comp.feature_labels
+      : Array.isArray(comp?.features)
+        ? comp.features
+        : [];
+  const tooltipParts = [`Weapons: ${weaponsText}`];
+  if (featureList.length > 0) {
+    tooltipParts.push(`Features: ${featureList.join(", ")}`);
+  }
+  if (Number(comp?.kills || 0) > 0) {
+    tooltipParts.push(`Kills: ${comp.kills}`);
+  }
+  const tooltip = tooltipParts.join(" · ");
+
+  let hpTone = "is-chassis";
+  if (destroyed || hpPct <= 25) {
+    hpTone = "hp-danger";
+  } else if (hpPct <= 50) {
+    hpTone = "hp-warn";
+  }
+
+  const statusBadge = destroyed
+    ? el("span", { className: "badge badge-danger" }, "DESTROYED")
+    : degTier > 0
+      ? el(
+          "span",
+          { className: "badge badge-warn", title: "1978 1E Robot Degradation (-1 per 1/4 HP lost)" },
+          `Degraded -${degTier}`
+        )
+      : el("span", { className: "badge badge-barrier" }, "Auto-Assist");
+
+  const screenPill =
+    !destroyed && screenHp > 0
+      ? el(
+          "span",
+          {
+            className: "badge badge-barrier companion-screen-pill",
+            title: `Energy Screen absorbs damage first (${screenHp}/${screenMax} HP)`,
+          },
+          `Screen ${screenHp}/${screenMax}`
+        )
+      : null;
+
+  const screenBarNode =
+    !destroyed && screenHp > 0 && screenMax > 0
+      ? el(
+          "div",
+          { className: "companion-bar-group companion-bar-screen" },
+          el(
+            "div",
+            {
+              className: "companion-hp-track companion-screen-track",
+              role: "progressbar",
+              "aria-label": "Companion energy screen hit points",
+              "aria-valuenow": String(screenHp),
+              "aria-valuemin": "0",
+              "aria-valuemax": String(screenMax),
+            },
+            el("div", {
+              className: "companion-hp-fill is-screen",
+              style: `width: ${screenPct}%;`,
+            })
+          )
+        )
+      : null;
+
+  return el(
+    "div",
+    {
+      className: `companion-combat-strip${destroyed ? " companion-destroyed" : ""}`,
+      title: tooltip,
+    },
+    buildItemIcon(
+      el,
+      resolveCompanionPortraitUrl(comp),
+      comp.name || "Companion Robot",
+      "companion-portrait-strip"
+    ),
+    el(
+      "div",
+      { className: "companion-strip-main" },
+      el(
+        "div",
+        { className: "companion-strip-head" },
+        el(
+          "div",
+          { className: "companion-strip-id" },
+          el("span", { className: "companion-strip-tag" }, "Ally"),
+          el("strong", { className: "companion-strip-name" }, comp.name || "Companion Robot"),
+          el("span", { className: "badge badge-gold" }, `AC ${comp.armor_class ?? "—"}`),
+          screenPill
+        ),
+        statusBadge
+      ),
+      el(
+        "div",
+        { className: "companion-strip-bars" },
+        el(
+          "div",
+          { className: "companion-bar-group companion-bar-chassis" },
+          el(
+            "div",
+            {
+              className: "companion-hp-track",
+              role: "progressbar",
+              "aria-label": "Companion chassis hit points",
+              "aria-valuenow": String(curHp),
+              "aria-valuemin": "0",
+              "aria-valuemax": String(maxHp),
+            },
+            el("div", {
+              className: `companion-hp-fill ${hpTone}`,
+              style: `width: ${hpPct}%;`,
+            })
+          ),
+          el("span", { className: `companion-hp-num ${hpTone}` }, `${curHp}/${maxHp}`)
+        ),
+        screenBarNode
+      )
+    )
+  );
 }
 
 function makeStatPill(el, label, value) {
@@ -581,6 +792,7 @@ export const combatModule = {
       initialArmorSnapshot: undefined,
       initialArmorClass: null,
       meleeRound: 1,
+      fatigueRound: 1,
       exchangeSeq: 0,
       creature: null,
       profile: null,
@@ -590,6 +802,8 @@ export const combatModule = {
       monsters: [],
       targetIndex: null,
       explorer: cloneExplorerSheet(ctx.getActiveCharacter ? ctx.getActiveCharacter() : null),
+      companionRobot: null,
+      companionMedicalPatchUsed: false,
       usableInventory: [],
       selectedWeaponId: null,
       selectedPhysicalPowerName: "",
@@ -636,8 +850,11 @@ export const combatModule = {
       state.lightWaveActive = false;
       state.willForceActive = false;
       state.mentalPhysicalDoubleActive = false;
+      state.fatigueRound = 1;
       state.selectedPhysicalPowerName = "";
       state.selectedMutationName = "";
+      state.companionRobot = null;
+      state.companionMedicalPatchUsed = false;
       state.aftermath = null;
       state.aftermathBonusBusy = false;
       state.aftermathRolledBonuses = [];
@@ -770,14 +987,25 @@ export const combatModule = {
       return state.monsters.filter((m) => m.alive && m.current_hp > 0);
     }
 
+    function hasLivingMonsters() {
+      return getLivingMonsters().length > 0;
+    }
+
+    function isCompanionActive() {
+      return Boolean(state.companionRobot && !isCompanionDestroyed(state.companionRobot));
+    }
+
     function serializeLivingMonsters() {
       return getLivingMonsters().map((m) => ({
         index: m.index,
         label: m.label,
+        name: m.label || state.creature?.name || "Monster",
+        hp: m.current_hp,
         max_hp: m.max_hp,
         current_hp: m.current_hp,
         alive: m.alive,
         ac: m.ac,
+        immunities: state.profile?.immunities || [],
         stunned_turns: Number(m.stunned_turns || 0),
         tear_gas_turns: Number(m.tear_gas_turns || 0),
       }));
@@ -1143,7 +1371,16 @@ export const combatModule = {
               af.saved
                 ? `${state.explorer.current_hp}/${state.explorer.max_hp} (Saved)`
                 : `${state.explorer.current_hp}/${state.explorer.max_hp} (Unsaved)`
-            )
+            ),
+            state.companionRobot
+              ? makeStatPill(
+                  el,
+                  "Companion",
+                  isCompanionDestroyed(state.companionRobot)
+                    ? `${state.companionRobot.name} (DESTROYED)`
+                    : `${state.companionRobot.name} (${getCompanionCurrentHp(state.companionRobot)}/${getCompanionMaxHp(state.companionRobot)} HP)`
+                )
+              : null
           );
           bannerChildren.push(rewardPills);
 
@@ -1413,7 +1650,8 @@ export const combatModule = {
 
       const latestEntries = state.log.filter((entry) => entry.exchangeId === state.exchangeSeq);
       const displaySource = latestEntries.length > 0 ? latestEntries : [state.log[state.log.length - 1]];
-      const visibleItems = displaySource.slice(-2).reverse();
+      const maxVisible = state.companionRobot && displaySource.length >= 3 ? 3 : 2;
+      const visibleItems = displaySource.slice(-maxVisible).reverse();
       const hiddenCount = Math.max(0, displaySource.length - visibleItems.length);
       const roundBadge = visibleItems[0]?.roundLabel || `R${state.meleeRound}`;
 
@@ -1460,7 +1698,9 @@ export const combatModule = {
         el(
           "div",
           {
-            className: `combat-exchange-list${itemNodes.length > 1 ? " is-pair" : ""}`,
+            className: `combat-exchange-list${
+              itemNodes.length >= 3 ? " is-trio" : itemNodes.length === 2 ? " is-pair" : ""
+            }`,
           },
           ...itemNodes
         )
@@ -1480,11 +1720,13 @@ export const combatModule = {
       const weapons = getWeaponsList();
       const baseDx = attrs.dexterity ?? 10;
       const basePs = attrs.physical_strength ?? 10;
-      const effectivePs = basePs + (state.stimDoseActive ? 3 : 0);
+      const effectivePs =
+        (basePs + (state.stimDoseActive ? 3 : 0)) * (state.mentalPhysicalDoubleActive ? 2 : 1);
       const fatiguePenalty = computeWeaponFatiguePenalty(
         selectedWeapon,
-        state.meleeRound,
-        effectivePs
+        state.fatigueRound,
+        effectivePs,
+        Boolean(state.mentalPhysicalDoubleActive)
       );
       const fatiguedExhausted =
         fatiguePenalty > 0 && fatiguePenalty >= Number(selectedWeapon.weapon_class || 1);
@@ -1748,7 +1990,12 @@ export const combatModule = {
         const isSelected = w.id === selectedWeapon.id;
         const hasAmmoTrack = w.shots_remaining !== null && w.shots_remaining !== undefined;
         const outOfAmmo = hasAmmoTrack && w.shots_remaining <= 0;
-        const wFatigue = computeWeaponFatiguePenalty(w, state.meleeRound, effectivePs);
+        const wFatigue = computeWeaponFatiguePenalty(
+          w,
+          state.fatigueRound,
+          effectivePs,
+          Boolean(state.mentalPhysicalDoubleActive)
+        );
         const ammoText = hasAmmoTrack
           ? `Shots: ${w.shots_remaining}${w.max_shots ? `/${w.max_shots}` : ""}`
           : w.is_ranged
@@ -2001,6 +2248,10 @@ export const combatModule = {
       }
       if (statusRow) {
         explorerChildren.push(statusRow);
+      }
+      explorerPanelEl.classList.toggle("has-companion", Boolean(state.companionRobot));
+      if (state.companionRobot) {
+        explorerChildren.push(buildCompanionCombatStrip(el, state.companionRobot));
       }
       explorerChildren.push(
         statPills,
@@ -2283,6 +2534,17 @@ export const combatModule = {
         selectedWeapon.shots_remaining !== null &&
         selectedWeapon.shots_remaining !== undefined;
       const outOfAmmo = hasAmmoTrack && selectedWeapon.shots_remaining <= 0;
+      const basePs = state.explorer.attributes?.physical_strength ?? 10;
+      const effectivePs =
+        (basePs + (state.stimDoseActive ? 3 : 0)) * (state.mentalPhysicalDoubleActive ? 2 : 1);
+      const fatiguePenalty = computeWeaponFatiguePenalty(
+        selectedWeapon,
+        state.fatigueRound,
+        effectivePs,
+        Boolean(state.mentalPhysicalDoubleActive)
+      );
+      const fatiguedExhausted =
+        fatiguePenalty > 0 && fatiguePenalty >= Number(selectedWeapon.weapon_class || 1);
 
       const canAttack =
         !state.busy &&
@@ -2291,11 +2553,21 @@ export const combatModule = {
         !explorerParalyzed &&
         !explorerIncapacitated &&
         Boolean(target) &&
-        !outOfAmmo;
+        !outOfAmmo &&
+        !fatiguedExhausted;
+      const canRest =
+        !state.busy &&
+        !combatEnded &&
+        !explorerFallen &&
+        !explorerParalyzed &&
+        !explorerIncapacitated &&
+        getLivingMonsters().length > 0;
       const cnScore = state.explorer.attributes?.constitution ?? 10;
 
       let primaryActionBtn = null;
       let incapacitatedClearBtn = null;
+      let emergencyFallbackBtn = null;
+      let restHoldBtn = null;
 
       if (explorerParalyzed && !combatEnded && !explorerFallen) {
         primaryActionBtn = el(
@@ -2335,6 +2607,62 @@ export const combatModule = {
           },
           "Clear (Referee)"
         );
+      } else if (fatiguedExhausted && !combatEnded && !explorerFallen) {
+        primaryActionBtn = el(
+          "button",
+          {
+            type: "button",
+            id: "combat-rest-primary-btn",
+            className: "btn btn-warn-primary",
+            disabled: !canRest,
+            title:
+              "1978 p.21 Fatigue Recovery: rest 1 melee turn to lessen weapon fatigue by 1 and take a +1 AC defensive guard.",
+            onClick: handleRestTurn,
+          },
+          "Catch Breath (-1 Fatigue · +1 AC)"
+        );
+        if (target) {
+          emergencyFallbackBtn = el(
+            "button",
+            {
+              type: "button",
+              id: "combat-unarmed-fallback-btn",
+              className: "btn btn-secondary btn-chip",
+              disabled: state.busy || combatEnded || explorerFallen,
+              title: "Emergency bare-handed strike (WC 1, 1d4 damage, no weapon fatigue).",
+              onClick: () => handleWeaponAttack(UNARMED_FALLBACK_WEAPON),
+            },
+            "Unarmed Strike (1d4)"
+          );
+        }
+      } else if (outOfAmmo && !combatEnded && !explorerFallen) {
+        primaryActionBtn = el(
+          "button",
+          {
+            type: "button",
+            id: "combat-rest-primary-btn",
+            className: "btn btn-warn-primary",
+            disabled: !canRest,
+            title:
+              "Selected weapon is out of ammo. Hold position with +1 AC defensive guard while any companion robot fights.",
+            onClick: handleRestTurn,
+          },
+          "Rest / Hold (+1 AC)"
+        );
+        if (target) {
+          emergencyFallbackBtn = el(
+            "button",
+            {
+              type: "button",
+              id: "combat-unarmed-fallback-btn",
+              className: "btn btn-secondary btn-chip",
+              disabled: state.busy || combatEnded || explorerFallen,
+              title: "Emergency bare-handed strike (WC 1, 1d4 damage, no ammo needed).",
+              onClick: () => handleWeaponAttack(UNARMED_FALLBACK_WEAPON),
+            },
+            "Unarmed Strike (1d4)"
+          );
+        }
       } else {
         primaryActionBtn = el(
           "button",
@@ -2342,16 +2670,31 @@ export const combatModule = {
             type: "button",
             className: "btn btn-primary",
             disabled: !canAttack,
-            onClick: handleWeaponAttack,
+            onClick: () => handleWeaponAttack(),
           },
           explorerFallen
             ? "Explorer Fallen"
-            : outOfAmmo
-              ? `${selectedWeapon.name} (Empty)`
-              : target
-                ? `Attack #${target.index} with ${selectedWeapon.name}`
-                : "Attack with Weapon"
+            : target
+              ? `Attack #${target.index} with ${selectedWeapon.name}`
+              : "Attack with Weapon"
         );
+        if (!combatEnded && !explorerFallen) {
+          restHoldBtn = el(
+            "button",
+            {
+              type: "button",
+              id: "combat-rest-turn-btn",
+              className: "btn btn-secondary btn-chip",
+              disabled: !canRest,
+              title:
+                fatiguePenalty > 0
+                  ? "1978 p.21: Sit out this turn to lessen weapon fatigue by 1 and take a +1 AC defensive guard."
+                  : "Sit out your attack in a +1 AC defensive guard while waiting on cooldowns or letting your companion robot fight.",
+              onClick: handleRestTurn,
+            },
+            fatiguePenalty > 0 ? "Catch Breath (-1)" : "Rest / Hold"
+          );
+        }
       }
 
       const endLabel =
@@ -2393,6 +2736,8 @@ export const combatModule = {
         "div",
         { className: "combat-action-row" },
         primaryActionBtn,
+        emergencyFallbackBtn,
+        restHoldBtn,
         incapacitatedClearBtn,
         autoToggleEl,
         el(
@@ -2720,11 +3065,117 @@ export const combatModule = {
       renderLog();
     }
 
+    /* --- Automatic Companion Robot Turn Resolver (caller manages state.busy) --- */
+    async function runCompanionAutoTurn({
+      roundLabel,
+      exchangeId = state.exchangeSeq,
+    } = {}) {
+      if (
+        !state.companionRobot ||
+        state.companionRobot.status === "destroyed" ||
+        Number(state.companionRobot.current_hp || 0) <= 0 ||
+        state.outcome ||
+        !hasLivingMonsters()
+      ) {
+        return { acted: false };
+      }
+
+      const tag = roundLabel || `R${state.meleeRound}`;
+      const payload = {
+        companion_robot: state.companionRobot,
+        living_monsters: serializeLivingMonsters(),
+        target_index: state.targetIndex,
+        explorer_name: state.explorer.name || "Explorer",
+        explorer_hp: Number(state.explorer.current_hp ?? 0),
+        explorer_max_hp: Number(state.explorer.max_hp ?? 1),
+        medical_patch_used: Boolean(state.companionMedicalPatchUsed),
+      };
+
+      const res = await apiJson("/api/combat/companion-turn", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+
+      if (!res || !res.acted) {
+        return res || { acted: false };
+      }
+
+      if (res.companion_robot) {
+        state.companionRobot = deepClone(res.companion_robot);
+      }
+      if (res.medical_patch_used !== undefined) {
+        state.companionMedicalPatchUsed = Boolean(res.medical_patch_used);
+      }
+
+      if (res.action_kind === "medical_patch" && Number(res.explorer_healed || 0) > 0) {
+        const nextExplorerHp =
+          res.new_explorer_hp !== undefined && res.new_explorer_hp !== null
+            ? Number(res.new_explorer_hp)
+            : Math.min(
+                Number(state.explorer.max_hp || 1),
+                Number(state.explorer.current_hp || 0) + Number(res.explorer_healed || 0)
+              );
+        state.explorer.current_hp = nextExplorerHp;
+        if (state.explorer.current_hp > 0) {
+          state.explorerDefeated = false;
+        }
+      } else if (res.action_kind === "attack") {
+        const targetMon =
+          state.monsters.find((m) => m.index === res.target_index) || ensureTargetSelected();
+        if (targetMon) {
+          if (res.target_new_hp !== undefined && res.target_new_hp !== null) {
+            targetMon.current_hp = Math.max(0, Number(res.target_new_hp));
+          }
+          if (res.target_defeated || targetMon.current_hp <= 0) {
+            targetMon.alive = false;
+            targetMon.current_hp = 0;
+          } else if (Number(res.target_stunned_turns || 0) > 0) {
+            targetMon.stunned_turns =
+              Number(targetMon.stunned_turns || 0) + Number(res.target_stunned_turns);
+          }
+        }
+        ensureTargetSelected();
+      }
+
+      const compTone =
+        res.action_kind === "medical_patch"
+          ? "heal"
+          : res.hit
+            ? "hit"
+            : "miss";
+      pushLogEntry({
+        roundLabel: tag,
+        tone: compTone,
+        flavor: res.flavor_line || "",
+        mechanics: res.mechanics_line || res.summary || "",
+        text:
+          res.log ||
+          res.summary ||
+          `${state.companionRobot?.name || "Companion Robot"} acted in support.`,
+        exchangeId,
+      });
+
+      if (!hasLivingMonsters() && !state.outcome) {
+        state.outcome = "victory";
+        pushLogEntry({
+          roundLabel: tag,
+          tone: "victory",
+          flavor: `All ${state.creature.name} lie defeated across the wasteland!`,
+          mechanics: "Victory · Claim 1E XP, save HP, and roll salvage above",
+          text: `All ${state.creature.name} defeated! Claim XP and roll salvage above.`,
+          exchangeId,
+        });
+      }
+
+      return res;
+    }
+
     /* --- Shared Monster Turn Resolver (caller manages state.busy) --- */
     async function executeMonsterTurn({
       roundLabel,
       isOpeningAmbush = false,
       exchangeId = state.exchangeSeq,
+      extraAcGuardBonus = 0,
     } = {}) {
       const living = getLivingMonsters();
       if (living.length === 0 || state.outcome || isExplorerFallen()) {
@@ -2752,12 +3203,15 @@ export const combatModule = {
         leeched_hp: state.leechedHp || 0,
         character_bleeding: Boolean(state.bleeding),
         evasion_penalty: state.evasionTurns > 0 ? Number(state.evasionPenalty || 0) : 0,
-        ac_buff_bonus: state.acBuffTurns > 0 ? Number(state.acBuffBonus || 0) : 0,
+        ac_buff_bonus:
+          (state.acBuffTurns > 0 ? Number(state.acBuffBonus || 0) : 0) +
+          Math.max(0, Number(extraAcGuardBonus || 0)),
         light_wave_active: Boolean(state.lightWaveActive),
         pain_reducer_active: Boolean(state.painReducerActive),
         anti_radiation_active: Boolean(state.antiRadActive),
         energy_cloak_active: Boolean(state.energyCloakActive),
         has_total_carapace: explorerHasTotalCarapace(),
+        companion_robot: isCompanionActive() ? state.companionRobot : null,
         save_hp: false,
       };
       if (mods) {
@@ -2779,6 +3233,14 @@ export const combatModule = {
 
       state.openingAmbushPending = false;
       state.explorer.current_hp = res.new_character_hp;
+      if (res.companion_robot) {
+        state.companionRobot = deepClone(res.companion_robot);
+      }
+      if (res.companion_destroyed && state.companionRobot) {
+        state.companionRobot.current_hp = 0;
+        state.companionRobot.hit_points = 0;
+        state.companionRobot.status = "destroyed";
+      }
       if (res.remaining_force_field_hp !== undefined && res.remaining_force_field_hp !== null) {
         state.forceFieldHp = Math.max(0, Number(res.remaining_force_field_hp));
         if (state.forceFieldHp === 0) {
@@ -2920,6 +3382,19 @@ export const combatModule = {
         }
       }
 
+      if (res.companion_destroyed) {
+        const robotName = state.companionRobot?.name || "Companion Robot";
+        const robotMaxHp = getCompanionMaxHp(state.companionRobot);
+        pushLogEntry({
+          roundLabel: tag,
+          tone: "danger",
+          flavor: `${robotName} DESTROYED! You can roll a new companion robot on your Character Sheet after combat.`,
+          mechanics: `Companion Destroyed · 0 / ${robotMaxHp} HP · Slot unlocked on Character Sheet`,
+          text: `${robotName} DESTROYED! You can roll a new companion robot on your Character Sheet after combat.`,
+          exchangeId,
+        });
+      }
+
       if (newlyParalyzedTurns > 0 && !state.outcome) {
         pushLogEntry({
           roundLabel: tag,
@@ -2986,6 +3461,7 @@ export const combatModule = {
         state.active = true;
         state.setupDrawerOpen = false;
         state.meleeRound = res.melee_round || 1;
+        state.fatigueRound = 1;
         state.exchangeSeq = 1;
         state.creature = res.creature;
         state.profile = res.profile;
@@ -3026,6 +3502,8 @@ export const combatModule = {
           : Array.isArray(res.character?.usable_inventory)
             ? res.character.usable_inventory
             : [];
+        state.companionRobot = res.companion_robot ? deepClone(res.companion_robot) : null;
+        state.companionMedicalPatchUsed = false;
 
         state.initialExplorerHp = state.explorer.current_hp;
         state.initialWeaponSnapshot = deepClone(state.explorer.equipped_weapons || []);
@@ -3173,13 +3651,15 @@ export const combatModule = {
         if (res.recovered) {
           state.explorerParalyzed = false;
           state.paralysisTurnsRemaining = 0;
+          await runCompanionAutoTurn({ roundLabel: roundTag, exchangeId });
         } else {
           state.paralysisTurnsRemaining = Math.max(1, Number(res.turns_remaining || 1));
+          await runCompanionAutoTurn({ roundLabel: roundTag, exchangeId });
           if (
             state.autoCounterAttack &&
             !state.outcome &&
             !isExplorerFallen() &&
-            getLivingMonsters().length > 0
+            hasLivingMonsters()
           ) {
             await executeMonsterTurn({ roundLabel: roundTag, exchangeId });
           }
@@ -3235,11 +3715,13 @@ export const combatModule = {
           state.incapacitatedTurns = Math.max(0, Number(res.turns_remaining));
         }
 
+        await runCompanionAutoTurn({ roundLabel: roundTag, exchangeId });
+
         if (
           state.autoCounterAttack &&
           !state.outcome &&
           !isExplorerFallen() &&
-          getLivingMonsters().length > 0
+          hasLivingMonsters()
         ) {
           await executeMonsterTurn({ roundLabel: roundTag, exchangeId });
         }
@@ -3251,7 +3733,81 @@ export const combatModule = {
       }
     }
 
-    async function handleWeaponAttack() {
+    async function handleRestTurn() {
+      if (
+        state.busy ||
+        state.outcome ||
+        isExplorerFallen() ||
+        state.explorerParalyzed ||
+        isExplorerIncapacitated() ||
+        getLivingMonsters().length === 0
+      ) {
+        return;
+      }
+
+      const selectedWeapon = ensureSelectedWeapon();
+      const roundTag = `R${state.meleeRound}`;
+
+      state.busy = true;
+      state.error = "";
+      renderActionBar();
+
+      try {
+        const exchangeId = ++state.exchangeSeq;
+        const payload = {
+          character_name: state.explorer.name || "Explorer",
+          melee_round: state.meleeRound,
+          fatigue_round: state.fatigueRound,
+          ps_bonus: state.stimDoseActive ? 3 : 0,
+          physical_strength: state.explorer.attributes?.physical_strength ?? 10,
+          mental_physical_double: Boolean(state.mentalPhysicalDoubleActive),
+          weapon: selectedWeapon,
+        };
+        if (state.explorer.id) {
+          payload.char_id = state.explorer.id;
+        }
+
+        const res = await apiJson("/api/combat/rest-turn", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+
+        state.fatigueRound = Math.max(1, Number(res.new_fatigue_round || 1));
+        resetCryoPyroStreak();
+
+        pushLogEntry({
+          roundLabel: roundTag,
+          tone: res.fatigue_before > 0 ? "heal" : "info",
+          flavor: res.flavor_line || "",
+          mechanics: res.mechanics_line || "",
+          text: res.log_line || res.summary || "",
+          exchangeId,
+        });
+
+        state.meleeRound += 1;
+
+        await runCompanionAutoTurn({ roundLabel: roundTag, exchangeId });
+        if (
+          state.autoCounterAttack &&
+          !state.outcome &&
+          !isExplorerFallen() &&
+          hasLivingMonsters()
+        ) {
+          await executeMonsterTurn({
+            roundLabel: roundTag,
+            exchangeId,
+            extraAcGuardBonus: Number(res.ac_guard_bonus || 1),
+          });
+        }
+      } catch (err) {
+        state.error = err.message || "Rest turn failed.";
+      } finally {
+        state.busy = false;
+        renderAll();
+      }
+    }
+
+    async function handleWeaponAttack(weaponOverride = null) {
       const target = ensureTargetSelected();
       if (
         !target ||
@@ -3264,8 +3820,11 @@ export const combatModule = {
         return;
       }
 
-      const weapon = ensureSelectedWeapon();
-      const usingFallback = (state.explorer.equipped_weapons || []).length === 0;
+      const isEmergencyOverride =
+        weaponOverride && typeof weaponOverride === "object" && weaponOverride.id;
+      const weapon = isEmergencyOverride ? weaponOverride : ensureSelectedWeapon();
+      const usingFallback =
+        Boolean(isEmergencyOverride) || (state.explorer.equipped_weapons || []).length === 0;
       const roundTag = `R${state.meleeRound}`;
 
       state.busy = true;
@@ -3278,6 +3837,7 @@ export const combatModule = {
           target_ac: target.ac,
           target_hp: target.current_hp,
           melee_round: state.meleeRound,
+          fatigue_round: state.fatigueRound,
           ps_bonus: state.stimDoseActive ? 3 : 0,
           dx_bonus: state.stimDoseActive ? 1 : 0,
           target_immunities: state.profile?.immunities || [],
@@ -3345,6 +3905,14 @@ export const combatModule = {
 
         if (!res.out_of_ammo) {
           state.meleeRound += 1;
+          if (
+            res.can_attack !== false &&
+            !weapon.is_powered &&
+            weapon.fatigue_key &&
+            !state.mentalPhysicalDoubleActive
+          ) {
+            state.fatigueRound += 1;
+          }
         }
 
         if (getLivingMonsters().length === 0) {
@@ -3359,10 +3927,14 @@ export const combatModule = {
           });
         } else {
           ensureTargetSelected();
+          if (res.can_attack !== false && !res.out_of_ammo) {
+            await runCompanionAutoTurn({ roundLabel: roundTag, exchangeId });
+          }
           if (
             state.autoCounterAttack &&
             !state.outcome &&
             !isExplorerFallen() &&
+            hasLivingMonsters() &&
             res.can_attack !== false &&
             !res.out_of_ammo
           ) {
@@ -3486,7 +4058,13 @@ export const combatModule = {
           });
         } else {
           ensureTargetSelected();
-          if (state.autoCounterAttack && !state.outcome && !isExplorerFallen()) {
+          await runCompanionAutoTurn({ roundLabel: roundTag, exchangeId });
+          if (
+            state.autoCounterAttack &&
+            !state.outcome &&
+            !isExplorerFallen() &&
+            hasLivingMonsters()
+          ) {
             await executeMonsterTurn({ roundLabel: roundTag, exchangeId });
           }
         }
@@ -3606,12 +4184,15 @@ export const combatModule = {
               text: `${state.explorer.name} has fallen! Save wounds or discard the encounter above.`,
               exchangeId,
             });
-          } else if (
-            state.autoCounterAttack &&
-            !state.outcome &&
-            getLivingMonsters().length > 0
-          ) {
-            await executeMonsterTurn({ roundLabel: roundTag, exchangeId });
+          } else {
+            await runCompanionAutoTurn({ roundLabel: roundTag, exchangeId });
+            if (
+              state.autoCounterAttack &&
+              !state.outcome &&
+              hasLivingMonsters()
+            ) {
+              await executeMonsterTurn({ roundLabel: roundTag, exchangeId });
+            }
           }
           return;
         }
@@ -3754,7 +4335,13 @@ export const combatModule = {
           });
         } else {
           ensureTargetSelected();
-          if (state.autoCounterAttack && !state.outcome && !isExplorerFallen()) {
+          await runCompanionAutoTurn({ roundLabel: roundTag, exchangeId });
+          if (
+            state.autoCounterAttack &&
+            !state.outcome &&
+            !isExplorerFallen() &&
+            hasLivingMonsters()
+          ) {
             await executeMonsterTurn({ roundLabel: roundTag, exchangeId });
           }
         }
@@ -3934,11 +4521,13 @@ export const combatModule = {
 
           state.meleeRound += 1;
 
+          await runCompanionAutoTurn({ roundLabel: roundTag, exchangeId });
+
           if (
             state.autoCounterAttack &&
             !state.outcome &&
             !isExplorerFallen() &&
-            getLivingMonsters().length > 0
+            hasLivingMonsters()
           ) {
             await executeMonsterTurn({ roundLabel: roundTag, exchangeId });
           }
@@ -4058,7 +4647,13 @@ export const combatModule = {
             });
           } else {
             ensureTargetSelected();
-            if (state.autoCounterAttack && !state.outcome && !isExplorerFallen()) {
+            await runCompanionAutoTurn({ roundLabel: roundTag, exchangeId });
+            if (
+              state.autoCounterAttack &&
+              !state.outcome &&
+              !isExplorerFallen() &&
+              hasLivingMonsters()
+            ) {
               await executeMonsterTurn({ roundLabel: roundTag, exchangeId });
             }
           }
@@ -4136,6 +4731,10 @@ export const combatModule = {
             text: res.log_line || res.log || `Equipped ${res.item_name}.`,
             exchangeId,
           });
+        }
+
+        if (!isThrowOutcome && !state.outcome && !isExplorerFallen() && hasLivingMonsters()) {
+          await runCompanionAutoTurn({ roundLabel: roundTag, exchangeId });
         }
 
         if (state.explorer.id && ctx.refreshRoster) {
@@ -4277,6 +4876,9 @@ export const combatModule = {
         if (state.explorer.id) {
           payload.char_id = state.explorer.id;
           payload.remaining_hp = state.explorer.current_hp;
+          if (state.companionRobot) {
+            payload.companion_robot_state = state.companionRobot;
+          }
         }
 
         const res = await apiJson("/api/combat/aftermath", {
@@ -4405,6 +5007,15 @@ export const combatModule = {
               await apiJson(`/api/characters/${encodeURIComponent(targetId)}`, {
                 method: "PUT",
                 body: JSON.stringify({ current_hp: persistedHp }),
+              });
+            }
+            if (state.companionRobot) {
+              await apiJson("/api/combat/sync-companion", {
+                method: "POST",
+                body: JSON.stringify({
+                  char_id: targetId,
+                  companion_robot_state: state.companionRobot,
+                }),
               });
             }
           }

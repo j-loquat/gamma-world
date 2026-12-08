@@ -1784,3 +1784,264 @@ def narrate_inventory_use(
             healed=healed,
         )
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase 12: Companion Robot Ally Narration
+# ---------------------------------------------------------------------------
+
+COMPANION_START_TEMPLATES: tuple[str, ...] = (
+    "Servos whine to combat pitch as {robot} glides into flanking position beside {explorer}, optical sensors locking onto hostile signatures!",
+    "{robot} powers up its Ancient chassis beside {explorer}, amber targeting lenses snapping across the ruins!",
+    "With a crisp mechanical chime, {robot} engages escort protocol and takes point ahead of {explorer}!",
+    "{robot}'s anti-grav coils hum over the rubble as it sweeps the battlefield and readies weapons to defend {explorer}!",
+    "Status diodes flare green across {robot}'s duralloy hull—{explorer}'s mechanical ally is locked on and combat-ready!",
+)
+
+COMPANION_ATTACK_HIT_TEMPLATES: dict[str, tuple[str, ...]] = {
+    "laser": (
+        "{robot}'s optical rangefinder chirps and fires a razor-sharp crimson beam from {weapon}, searing {target} for {damage} damage!",
+        "Coherent Ancient light snaps from {robot}'s {weapon}, scorching a smoking line across {target} ({damage} damage)!",
+        "{robot} tracks {target}'s stride effortlessly and drills it with {weapon} in a hiss of ozone ({damage} damage)!",
+    ),
+    "blaster": (
+        "{robot} vents capacitor heat and unleashes a roaring plasma bolt from {weapon}, hammering {target} for {damage} damage!",
+        "Blue-white Ancient fire erupts from {robot}'s {weapon}, blasting {target} backward across the rubble ({damage} damage)!",
+        "{robot} locks firing gyros and punishes {target} with a blistering discharge from {weapon} ({damage} damage)!",
+    ),
+    "stun": (
+        "{robot}'s {weapon} crackles with cerulean neural arcs, jolting {target} violently for {damage} damage!",
+        "A rippling Ancient shock pulse leaps from {robot}'s {weapon}, wracking {target}'s nervous system ({damage} damage)!",
+        "{robot} snaps {weapon} on target, flooding {target} with high-voltage stun energy ({damage} damage)!",
+    ),
+    "vibro": (
+        "{robot}'s {weapon} shrieks at ultrasonic pitch and shears straight through {target}'s guard for {damage} damage!",
+        "High-frequency sparks fly as {robot} lunges in and carves into {target} with its whining {weapon} ({damage} damage)!",
+        "Servo-driven steel blurs—{robot} slices cleanly across {target} with {weapon} ({damage} damage)!",
+    ),
+    "energy": (
+        "{robot} unleashes a searing burst from {weapon}, engulfing {target} in scorching Ancient energy ({damage} damage)!",
+        "Thermal coils flare as {robot}'s {weapon} rakes straight across {target} for {damage} damage!",
+        "{robot} opens fire with {weapon}, punishing {target} in a brilliant flare of wasteland heat ({damage} damage)!",
+    ),
+    "generic": (
+        "{robot} drives its {weapon} into {target} with cold mechanical precision for {damage} damage!",
+        "Hydraulic pistons snap forward as {robot} slams {weapon} squarely into {target} ({damage} damage)!",
+        "{robot} pivots cleanly and strikes {target} hard with {weapon} ({damage} damage)!",
+    ),
+}
+
+COMPANION_ATTACK_MISS_TEMPLATES: tuple[str, ...] = (
+    "{robot} unleashes {weapon}, but {target} scrambles aside as sparks erupt across the ruined stone!",
+    "{robot}'s targeting gyros track fast, yet {target} ducks clear of {weapon}'s arc!",
+    "A burst from {robot}'s {weapon} chews up wasteland rubble inches behind {target}!",
+    "{robot} fires {weapon} on the move, narrowly missing the darting {target}!",
+)
+
+COMPANION_ATTACK_KILL_TEMPLATES: tuple[str, ...] = (
+    "TARGET NEUTRALIZED! {robot} finishes {target} with {weapon} ({damage} damage)—the beast collapses motionless in the ash!",
+    "{robot}'s {weapon} delivers a lethal mechanical coup de grace ({damage} damage), dropping {target} dead on the spot!",
+    "CLINICAL TAKEDOWN! {robot} locks on with {weapon} ({damage} damage) and puts a permanent end to {target}!",
+)
+
+COMPANION_MEDICAL_PATCH_TEMPLATES: tuple[str, ...] = (
+    "EMERGENCY TRIAGE! {robot} darts beside {explorer}, deploying micro-sutures and bio-gel to restore +{healed} HP!",
+    "{robot}'s med-telemetry chimes—its surgical manipulator seals {explorer}'s wounds with Ancient coagulant (+{healed} HP)!",
+    "Vital signs critical—{robot} injects a field trauma patch into {explorer}, knitting torn flesh for +{healed} HP!",
+    "{robot} pivots smoothly to {explorer}'s flank and administers an emergency Ancient med-spray (+{healed} HP)!",
+)
+
+COMPANION_SCREEN_FULL_TEMPLATES: tuple[str, ...] = (
+    "ENERGY SCREEN HOLDS! {robot}'s shimmering barrier absorbs all {absorbed} damage from {monster}'s {attack} ({screen_left} Screen HP left)!",
+    "Sparks ripple across {robot}'s translucent Energy Screen, soaking {absorbed} damage from {monster}'s {attack} with zero hull breach ({screen_left} Screen HP left)!",
+    "{monster}'s {attack} splashes harmlessly against {robot}'s humming Energy Screen ({absorbed} absorbed, {screen_left} Screen HP remaining)!",
+)
+
+COMPANION_SCREEN_BREACH_TEMPLATES: tuple[str, ...] = (
+    "ENERGY SCREEN SHATTERS! {robot}'s barrier absorbs {absorbed} damage from {monster}'s {attack}, but {damage} punches into the hull ({hp_left} HP left)!",
+    "Blue arcs explode as {monster}'s {attack} collapses {robot}'s Energy Screen ({absorbed} absorbed) and gouges {damage} HP from its chassis ({hp_left} HP left)!",
+)
+
+COMPANION_HULL_HIT_TEMPLATES: tuple[str, ...] = (
+    "CLANG! {monster}'s {attack} rips sparks from {robot}'s chassis for {damage} damage ({hp_left} HP left)!",
+    "{monster} hammers {robot} with {attack}, denting Ancient alloy plating for {damage} damage ({hp_left} HP remaining)!",
+    "Warning sirens chirp as {monster}'s {attack} gouges {damage} damage into {robot}'s frame ({hp_left} HP left)!",
+)
+
+COMPANION_DESTROYED_TEMPLATES: tuple[str, ...] = (
+    "CRITICAL CHASSIS FAILURE! {monster}'s {attack} tears straight through {robot}'s power core—sparks fountain skyward as {robot} crashes down DESTROYED!",
+    "{robot} SHATTERS! {monster}'s brutal {attack} collapses its Ancient frame in a shower of smoking circuitry—unit permanently DESTROYED!",
+    "UNIT LOST! {robot}'s optical lenses flicker out under {monster}'s {attack}; the faithful machine slumps lifeless into the wasteland dust!",
+)
+
+COMPANION_IMMUNITY_TEMPLATES: dict[str, tuple[str, ...]] = {
+    "mental": (
+        "NO EFFECT! {monster}'s psychic assault washes uselessly across {robot}'s inorganic silicon logic circuits!",
+        "IMMUNE! {robot} has no biological mind for {monster} to strike—its cold Ancient processors never even flicker!",
+        "{monster} lashes out mentally, but {robot}'s shielded electronic core shrugs off the psionic wave completely!",
+    ),
+    "poison": (
+        "POISON IMMUNE! {monster}'s venom beads harmlessly off {robot}'s sealed duralloy plating!",
+        "NO BIOLOGICAL EFFECT! {robot}'s inorganic chassis completely ignores {monster}'s toxic venom!",
+        "Toxin drips off scorched metal—{robot} has no bloodstream for {monster}'s poison to harm!",
+    ),
+    "radiation": (
+        "RADIATION SHIELDED! {robot}'s hardened Ancient circuitry shrugs off {monster}'s biological radiation hazard!",
+        "NO EFFECT! Hardened shielding protects {robot} from {monster}'s radioactive pulse!",
+    ),
+}
+
+
+def narrate_companion_start(
+    robot_name: str,
+    explorer_name: str,
+    rng: random.Random | None = None,
+) -> str:
+    """Return vivid 1978 opening narration when a companion robot enters combat."""
+    return _sentence_case(
+        _pick(COMPANION_START_TEMPLATES, rng).format(
+            robot=robot_name or "Companion Robot",
+            explorer=explorer_name or "Explorer",
+        )
+    )
+
+
+def narrate_companion_attack(
+    robot_name: str,
+    weapon_name: str,
+    target_name: str,
+    hit: bool,
+    damage: int,
+    target_defeated: bool = False,
+    stunned_turns: int = 0,
+    flavor_kind: str = "generic",
+    rng: random.Random | None = None,
+) -> str:
+    """Return vivid 1978 narration for a companion robot's attack."""
+    ctx = {
+        "robot": robot_name or "Companion Robot",
+        "weapon": weapon_name or "weapon",
+        "target": target_name or "the target",
+        "damage": max(0, int(damage)),
+    }
+    if not hit:
+        return _sentence_case(_pick(COMPANION_ATTACK_MISS_TEMPLATES, rng).format(**ctx))
+    if target_defeated:
+        return _sentence_case(_pick(COMPANION_ATTACK_KILL_TEMPLATES, rng).format(**ctx))
+
+    kind = (flavor_kind or "generic").strip().lower()
+    templates = COMPANION_ATTACK_HIT_TEMPLATES.get(
+        kind, COMPANION_ATTACK_HIT_TEMPLATES["generic"]
+    )
+    line = _sentence_case(_pick(templates, rng).format(**ctx))
+    if stunned_turns > 0:
+        line = f"{line} {ctx['target']} locks up STUNNED for {stunned_turns} turn(s)!"
+    return line
+
+
+def narrate_companion_medical_patch(
+    robot_name: str,
+    explorer_name: str,
+    healed_hp: int,
+    rng: random.Random | None = None,
+) -> str:
+    """Return vivid 1978 narration when a companion robot administers an emergency Medical Patch."""
+    return _sentence_case(
+        _pick(COMPANION_MEDICAL_PATCH_TEMPLATES, rng).format(
+            robot=robot_name or "Medical Robotoid",
+            explorer=explorer_name or "Explorer",
+            healed=max(0, int(healed_hp)),
+        )
+    )
+
+
+def narrate_companion_damaged(
+    robot_name: str,
+    monster_name: str,
+    attack_name: str,
+    damage: int,
+    screen_absorbed: int = 0,
+    screen_left: int = 0,
+    hp_left: int = 0,
+    degraded_tier: int = 0,
+    destroyed: bool = False,
+    rng: random.Random | None = None,
+) -> str:
+    """Return vivid 1978 narration when a companion robot takes damage or is destroyed."""
+    ctx = {
+        "robot": robot_name or "Companion Robot",
+        "monster": monster_name or "the foe",
+        "attack": attack_name or "attack",
+        "damage": max(0, int(damage)),
+        "absorbed": max(0, int(screen_absorbed)),
+        "screen_left": max(0, int(screen_left)),
+        "hp_left": max(0, int(hp_left)),
+    }
+    if destroyed:
+        return _sentence_case(_pick(COMPANION_DESTROYED_TEMPLATES, rng).format(**ctx))
+    if screen_absorbed > 0 and damage <= 0:
+        return _sentence_case(_pick(COMPANION_SCREEN_FULL_TEMPLATES, rng).format(**ctx))
+    if screen_absorbed > 0 and damage > 0:
+        base = _sentence_case(_pick(COMPANION_SCREEN_BREACH_TEMPLATES, rng).format(**ctx))
+    else:
+        base = _sentence_case(_pick(COMPANION_HULL_HIT_TEMPLATES, rng).format(**ctx))
+    if degraded_tier > 0:
+        base = f"{base} Systems degraded (-{degraded_tier} to-hit)!"
+    return base
+
+
+def narrate_companion_immunity(
+    robot_name: str,
+    monster_name: str,
+    immunity_kind: str = "mental",
+    rng: random.Random | None = None,
+) -> str:
+    """Return vivid 1978 narration when a companion robot ignores mental, poison, or radiation hazards."""
+    key = (immunity_kind or "mental").strip().lower()
+    templates = COMPANION_IMMUNITY_TEMPLATES.get(key, COMPANION_IMMUNITY_TEMPLATES["mental"])
+    return _sentence_case(
+        _pick(templates, rng).format(
+            robot=robot_name or "Companion Robot",
+            monster=monster_name or "the foe",
+        )
+    )
+
+
+PLAYER_REST_RECOVERY_TEMPLATES: tuple[str, ...] = (
+    "{actor} steps back into a tight defensive stance, catching their breath as steadiness returns to their grip on {weapon}!",
+    "{actor} circles warily behind their guard, shaking the ache out of tired arms to recover leverage with {weapon}!",
+    "Breathing hard amidst the ruins, {actor} lowers {weapon} for one tense melee turn to reclaim strength and poise!",
+    "{actor} yields a pace and raises a careful guard, letting burning muscles ease so {weapon} feels lighter again!",
+)
+
+PLAYER_REST_HOLD_TEMPLATES: tuple[str, ...] = (
+    "{actor} holds position in a cautious defensive guard, watching every shift across the rubble!",
+    "{actor} steadies their stance and keeps their guard high, waiting for a cleaner opening!",
+    "{actor} hunkers behind a defensive posture, conserving energy while tracking the enemy's movements!",
+    "{actor} pauses the assault and raises a tight guard, reading the flow of the wasteland skirmish!",
+)
+
+
+def narrate_player_rest_turn(
+    character_name: str,
+    *,
+    weapon_name: str | None = None,
+    fatigue_before: int = 0,
+    fatigue_after: int = 0,
+    rng: random.Random | None = None,
+) -> str:
+    """Return vivid 1978 narration when an explorer rests or holds position to recover fatigue."""
+    actor = character_name or "The explorer"
+    if fatigue_before > 0 and fatigue_after < fatigue_before:
+        return _sentence_case(
+            _pick(PLAYER_REST_RECOVERY_TEMPLATES, rng).format(
+                actor=actor,
+                weapon=weapon_name or "their weapon",
+            )
+        )
+    return _sentence_case(
+        _pick(PLAYER_REST_HOLD_TEMPLATES, rng).format(
+            actor=actor,
+            weapon=weapon_name or "their weapon",
+        )
+    )

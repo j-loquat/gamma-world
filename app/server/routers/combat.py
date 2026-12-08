@@ -21,12 +21,14 @@ from app.engine.characters import (
 )
 from app.engine.combat import (
     resolve_combat_aftermath,
+    resolve_companion_robot_turn,
     resolve_incapacitated_turn,
     resolve_inventory_item_use,
     resolve_monster_turn,
     resolve_paralysis_recovery,
     resolve_player_mental_attack,
     resolve_player_physical_power,
+    resolve_player_rest_turn,
     resolve_player_weapon_attack,
     start_combat,
 )
@@ -42,6 +44,7 @@ from app.engine.equipment import (
     heal_character,
 )
 from app.engine.experience import get_experience_status
+from app.engine.workshop_store import sync_companion_combat_state
 
 router = APIRouter(prefix="/api/combat", tags=["combat"])
 
@@ -124,6 +127,8 @@ class PlayerAttackRequest(BaseModel):
     target_hp: int = Field(..., ge=0, le=9999)
     target_cn: int = Field(default=10, ge=3, le=18)
     melee_round: int = Field(default=1, ge=1, le=200)
+    fatigue_round: int | None = Field(default=None, ge=1, le=500)
+    fatigue_relief: int = Field(default=0, ge=0, le=50)
     ps_bonus: int = Field(default=0, ge=-10, le=20)
     dx_bonus: int = Field(default=0, ge=-10, le=20)
     target_immunities: list[str] | None = None
@@ -197,8 +202,25 @@ class MonsterTurnRequest(BaseModel):
     has_no_poison_resistance: bool | None = None
     regen_per_turn: int | None = Field(default=None, ge=0, le=50)
     incoming_damage_mult: float | None = Field(default=None, gt=0.0, le=10.0)
+    companion_robot: dict[str, Any] | None = None
     save_hp: bool = False
     seed: int | None = None
+
+
+class CompanionTurnRequest(BaseModel):
+    companion_robot: dict[str, Any] | None = None
+    living_monsters: list[dict[str, Any]] = Field(default_factory=list)
+    target_index: int | None = None
+    explorer_name: str = Field(default="Explorer", max_length=120)
+    explorer_hp: int = Field(default=10, ge=-999, le=9999)
+    explorer_max_hp: int = Field(default=10, ge=1, le=9999)
+    medical_patch_used: bool = False
+    seed: int | None = None
+
+
+class SyncCompanionRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=120)
+    companion_robot_state: dict[str, Any] | None = None
 
 
 class UseInventoryRequest(BaseModel):
@@ -237,10 +259,24 @@ class IncapacitatedTurnRequest(BaseModel):
     seed: int | None = None
 
 
+class RestTurnRequest(BaseModel):
+    char_id: str | None = Field(default=None, max_length=120)
+    character_name: str | None = Field(default=None, max_length=120)
+    weapon_id: str | None = Field(default=None, max_length=120)
+    weapon: EquippedWeapon | None = None
+    melee_round: int = Field(default=1, ge=1, le=200)
+    fatigue_round: int = Field(default=1, ge=1, le=500)
+    ps_bonus: int = Field(default=0, ge=-10, le=20)
+    physical_strength: int | None = Field(default=None, ge=1, le=36)
+    mental_physical_double: bool = False
+    seed: int | None = None
+
+
 class AftermathRequest(BaseModel):
     defeated_max_hps: list[int] = Field(default_factory=list)
     char_id: str | None = Field(default=None, max_length=120)
     remaining_hp: int | None = Field(default=None, ge=-999, le=9999)
+    companion_robot_state: dict[str, Any] | None = None
     roll_salvage: bool = True
     save_to_character: bool = True
     seed: int | None = None
@@ -380,6 +416,8 @@ async def api_player_attack(
         target_hp=payload.target_hp,
         target_cn=payload.target_cn,
         melee_round=payload.melee_round,
+        fatigue_round=payload.fatigue_round,
+        fatigue_relief=payload.fatigue_relief,
         ps_bonus=payload.ps_bonus,
         dx_bonus=payload.dx_bonus,
         target_immunities=payload.target_immunities,
@@ -608,6 +646,7 @@ async def api_monster_turn(
         has_no_poison_resistance=no_poison_res,
         regen_per_turn=regen,
         incoming_damage_mult=dmg_mult,
+        companion_robot=payload.companion_robot,
         rng=_make_rng(payload.seed),
     )
 
@@ -618,6 +657,39 @@ async def api_monster_turn(
         )
 
     return result
+
+
+@router.post("/companion-turn")
+async def api_companion_turn(
+    request: Request,
+    payload: CompanionTurnRequest,
+) -> dict[str, Any]:
+    """Resolve an active companion robot's automatic turn (attack or emergency Medical Patch)."""
+    data = _get_game_data(request)
+    return resolve_companion_robot_turn(
+        data,
+        companion_robot=payload.companion_robot,
+        living_monsters=payload.living_monsters,
+        target_index=payload.target_index,
+        explorer_name=payload.explorer_name,
+        explorer_hp=payload.explorer_hp,
+        explorer_max_hp=payload.explorer_max_hp,
+        medical_patch_used=payload.medical_patch_used,
+        rng=_make_rng(payload.seed),
+    )
+
+
+@router.post("/sync-companion")
+async def api_sync_companion_state(
+    request: Request,
+    payload: SyncCompanionRequest,
+) -> dict[str, Any]:
+    """Persist a companion robot's combat HP, kills, or destruction on Flee/Save or Defeat."""
+    store = _get_store(request)
+    sheet = _load_character_or_404(store, payload.char_id)
+    updated = sync_companion_combat_state(sheet, payload.companion_robot_state)
+    saved = store.save_character(updated)
+    return {"character": saved.model_dump(mode="json")}
 
 
 @router.post("/use-inventory")
@@ -721,6 +793,49 @@ async def api_incapacitated_turn(
     )
 
 
+@router.post("/rest-turn")
+async def api_rest_turn(
+    request: Request,
+    payload: RestTurnRequest,
+) -> dict[str, Any]:
+    """Sit out an attack to catch breath (1978 p.21: -1 weapon fatigue) and take a +1 AC defensive guard."""
+    data = _get_game_data(request)
+    store = _get_store(request)
+    stored_sheet: CharacterSheet | None = None
+    if payload.char_id:
+        stored_sheet = _load_character_or_404(store, payload.char_id)
+
+    char_name = (
+        payload.character_name
+        or (stored_sheet.name if stored_sheet is not None else "Explorer")
+    )
+    base_ps = (
+        payload.physical_strength
+        if payload.physical_strength is not None
+        else (stored_sheet.attributes.physical_strength if stored_sheet is not None else 10)
+    )
+    effective_ps = min(36, (base_ps + payload.ps_bonus) * (2 if payload.mental_physical_double else 1))
+
+    weapon = payload.weapon
+    if weapon is None and payload.weapon_id and stored_sheet is not None:
+        target_id = payload.weapon_id.strip().lower()
+        weapon = next(
+            (w for w in stored_sheet.equipped_weapons if w.id.lower() == target_id),
+            None,
+        )
+
+    return resolve_player_rest_turn(
+        data,
+        character_name=char_name,
+        melee_round=payload.melee_round,
+        fatigue_round=payload.fatigue_round,
+        weapon=weapon,
+        physical_strength=effective_ps,
+        mental_physical_double=payload.mental_physical_double,
+        rng=_make_rng(payload.seed),
+    )
+
+
 @router.post("/aftermath")
 async def api_combat_aftermath(
     request: Request,
@@ -775,6 +890,8 @@ async def api_combat_aftermath(
                 "inventory": inventory,
             }
         )
+        if payload.companion_robot_state is not None:
+            updated = sync_companion_combat_state(updated, payload.companion_robot_state)
         saved_sheet = store.save_character(updated)
 
     response: dict[str, Any] = {

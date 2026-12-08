@@ -14,11 +14,15 @@ from typing import Any
 from slugify import slugify
 
 from app.engine.characters import CharacterSheet
+from app.engine.data_store import GameData
 from app.engine.workshop import (
     DEFAULT_ROBOT_IMAGE_URL,
     build_combat_creature_from_mutant,
     build_combat_creature_from_robot,
     evaluate_robot_clearance,
+    get_active_companion_robot,
+    get_latest_companion_robot,
+    normalize_companion_robot,
 )
 
 MAX_WORKSHOP_SLUG_LEN = 96
@@ -196,101 +200,304 @@ def assign_robot_to_character(
     character: CharacterSheet,
     robot_entry: dict[str, Any],
 ) -> tuple[dict[str, Any], CharacterSheet]:
-    """Attach or update a robotic companion on an explorer's CharacterSheet."""
+    """Attach or update a robotic companion on an explorer's CharacterSheet (1 active limit)."""
     if not isinstance(robot_entry, dict):
         raise ValueError("robot_entry must be a dictionary.")
 
-    # Normalize raw robot dicts (from build_custom_robot or official archetypes) into combat shape.
-    if robot_entry.get("workshop_kind") == "robot" and isinstance(
-        robot_entry.get("combat_profile"), dict
-    ):
-        normalized = robot_entry
-    else:
+    # Detect pre-built companion robot record (e.g. from roll_companion_robot)
+    is_companion_record = (
+        isinstance(robot_entry.get("attacks"), list)
+        and isinstance(robot_entry.get("features"), list)
+        and robot_entry.get("max_hp") is not None
+        and robot_entry.get("workshop_kind") != "robot"
+    )
+
+    if is_companion_record:
         raw_slug = str(robot_entry.get("slug") or robot_entry.get("id") or "").strip().lower()
         try:
-            safe_slug = validate_workshop_slug(raw_slug)
+            slug = validate_workshop_slug(raw_slug)
         except ValueError:
-            safe_slug = _generate_unique_slug(str(robot_entry.get("name") or "robot"), fallback="robot")
-        normalized = build_combat_creature_from_robot(robot_entry, slug=safe_slug)
-
-    slug = validate_workshop_slug(str(normalized["slug"]))
-    source = normalized.get("source_data") if isinstance(normalized.get("source_data"), dict) else {}
-    source_stats = source.get("stats") if isinstance(source.get("stats"), dict) else {}
-    stats = normalized.get("stats") if isinstance(normalized.get("stats"), dict) else {}
-    profile = (
-        normalized.get("combat_profile")
-        if isinstance(normalized.get("combat_profile"), dict)
-        else {}
-    )
-
-    armor_class = _parse_int_prefix(
-        profile.get("armor_class", stats.get("armor_class", source_stats.get("armor_class"))),
-        default=3,
-    )
-    max_hp = max(
-        1,
-        _parse_int_prefix(
-            source_stats.get("hit_points", source.get("hit_points", stats.get("hit_dice"))),
-            default=50,
-        ),
-    )
-    energy_screen_hp = max(
-        0,
-        int(
-            normalized.get(
-                "energy_screen_hp",
-                source_stats.get("energy_screen_hp", source.get("energy_screen_hp", 0)),
-            )
-            or 0
-        ),
-    )
-    security_stage = int(normalized.get("security_stage") or 1)
-    classification = str(
-        source.get("classification")
-        or source.get("category")
-        or normalized.get("base_species")
-        or "Robotic Unit"
-    ).strip()
-
-    raw_weapons = source.get("weapons")
-    if isinstance(raw_weapons, list) and raw_weapons:
-        weapons = [str(w).strip() for w in raw_weapons if str(w).strip()]
+            slug = _generate_unique_slug(str(robot_entry.get("name") or "companion"), fallback="companion")
+        companion_base = normalize_companion_robot({**robot_entry, "id": slug, "slug": slug})
+        companion_base["clearance"] = evaluate_robot_clearance(
+            character, int(companion_base.get("security_stage") or 1)
+        )
+        companion_record = companion_base
     else:
-        weapons = [
-            str(atk.get("name", "")).strip()
-            for atk in (profile.get("attacks") or [])
-            if isinstance(atk, dict) and str(atk.get("name", "")).strip()
-        ]
-
-    movement = str(stats.get("movement") or "12m/turn").strip()
-    clearance = evaluate_robot_clearance(character, security_stage)
-
-    companion_record: dict[str, Any] = {
-        "id": slug,
-        "slug": slug,
-        "name": str(normalized.get("name") or "Robotic Unit").strip(),
-        "classification": classification,
-        "armor_class": armor_class,
-        "hit_points": max_hp,
-        "max_hp": max_hp,
-        "energy_screen_hp": energy_screen_hp,
-        "security_stage": security_stage,
-        "weapons": weapons,
-        "movement": movement,
-        "image_url": str(normalized.get("image_url") or DEFAULT_ROBOT_IMAGE_URL),
-        "clearance": clearance,
-    }
-
-    updated_companions: list[dict[str, Any]] = []
-    replaced = False
-    for existing in character.companions:
-        if isinstance(existing, dict) and existing.get("slug") == slug:
-            updated_companions.append(companion_record)
-            replaced = True
+        # Normalize raw robot dicts (from build_custom_robot or official archetypes) into combat shape.
+        if robot_entry.get("workshop_kind") == "robot" and isinstance(
+            robot_entry.get("combat_profile"), dict
+        ):
+            normalized = robot_entry
         else:
-            updated_companions.append(copy.deepcopy(existing))
-    if not replaced:
-        updated_companions.append(companion_record)
+            raw_slug = str(robot_entry.get("slug") or robot_entry.get("id") or "").strip().lower()
+            try:
+                safe_slug = validate_workshop_slug(raw_slug)
+            except ValueError:
+                safe_slug = _generate_unique_slug(
+                    str(robot_entry.get("name") or "robot"), fallback="robot"
+                )
+            normalized = build_combat_creature_from_robot(robot_entry, slug=safe_slug)
 
+        slug = validate_workshop_slug(str(normalized["slug"]))
+        source = (
+            normalized.get("source_data")
+            if isinstance(normalized.get("source_data"), dict)
+            else {}
+        )
+        source_stats = source.get("stats") if isinstance(source.get("stats"), dict) else {}
+        stats = normalized.get("stats") if isinstance(normalized.get("stats"), dict) else {}
+        profile = (
+            normalized.get("combat_profile")
+            if isinstance(normalized.get("combat_profile"), dict)
+            else {}
+        )
+
+        armor_class = _parse_int_prefix(
+            profile.get("armor_class", stats.get("armor_class", source_stats.get("armor_class"))),
+            default=3,
+        )
+        max_hp = max(
+            1,
+            _parse_int_prefix(
+                source_stats.get("hit_points", source.get("hit_points", stats.get("hit_dice"))),
+                default=50,
+            ),
+        )
+        hit_dice = max(
+            1,
+            _parse_int_prefix(
+                profile.get("hit_dice", source_stats.get("hit_dice", source.get("hit_dice"))),
+                default=max(1, max_hp // 5),
+            ),
+        )
+        energy_screen_hp = max(
+            0,
+            int(
+                normalized.get(
+                    "energy_screen_hp",
+                    source_stats.get("energy_screen_hp", source.get("energy_screen_hp", 0)),
+                )
+                or 0
+            ),
+        )
+        security_stage = int(normalized.get("security_stage") or 1)
+        classification = str(
+            source.get("classification")
+            or source.get("category")
+            or normalized.get("base_species")
+            or "Robotic Unit"
+        ).strip()
+
+        raw_weapons = source.get("weapons")
+        if isinstance(raw_weapons, list) and raw_weapons:
+            weapons = [str(w).strip() for w in raw_weapons if str(w).strip()]
+        else:
+            weapons = [
+                str(atk.get("name", "")).strip()
+                for atk in (profile.get("attacks") or [])
+                if isinstance(atk, dict) and str(atk.get("name", "")).strip()
+            ]
+
+        movement = str(stats.get("movement") or "12m/turn").strip()
+        raw_power = source.get("power_source") or source.get("power_sources")
+        if isinstance(raw_power, dict):
+            power_source = str(raw_power.get("name") or "Broadcast power")
+        else:
+            power_source = str(raw_power or "Broadcast power, chemical battery")
+
+        raw_sensors = source.get("sensors")
+        if isinstance(raw_sensors, list):
+            sensors = [
+                str(s.get("name") if isinstance(s, dict) else s).strip()
+                for s in raw_sensors
+                if (isinstance(s, dict) and s.get("name")) or (isinstance(s, str) and s.strip())
+            ]
+        elif isinstance(raw_sensors, str) and raw_sensors.strip():
+            sensors = [part.strip() for part in raw_sensors.split(",") if part.strip()]
+        else:
+            sensors = ["Standard (visual & audio)", "Infrared"]
+
+        clearance = evaluate_robot_clearance(character, security_stage)
+
+        companion_record = normalize_companion_robot(
+            {
+                "id": slug,
+                "slug": slug,
+                "name": str(normalized.get("name") or "Robotic Unit").strip(),
+                "chassis_type": str(source.get("name") or classification).strip(),
+                "classification": classification,
+                "armor_class": armor_class,
+                "hit_dice": hit_dice,
+                "current_hp": max_hp,
+                "max_hp": max_hp,
+                "hit_points": max_hp,
+                "energy_screen_hp": energy_screen_hp,
+                "energy_screen_max_hp": energy_screen_hp,
+                "security_stage": security_stage,
+                "power_source": power_source,
+                "sensors": sensors,
+                "weapons": weapons,
+                "movement": movement,
+                "status": "active",
+                "kills": 0,
+                "image_url": str(normalized.get("image_url") or DEFAULT_ROBOT_IMAGE_URL),
+                "clearance": clearance,
+            }
+        )
+
+    # Enforce 1-active-companion rule:
+    # - Active companion with a DIFFERENT slug -> reject with ValueError.
+    # - Active companion with the SAME slug -> update in place.
+    # - Destroyed wreck (status == "destroyed" or current_hp <= 0) -> replace cleanly!
+    existing_active = get_active_companion_robot(character)
+    if existing_active is not None:
+        active_slug = str(existing_active.get("slug") or existing_active.get("id") or "")
+        if active_slug != slug:
+            raise ValueError(
+                "Explorer already has an active companion robot. "
+                "It must be destroyed in combat or released before assigning another."
+            )
+
+    updated_companions: list[dict[str, Any]] = [companion_record]
     updated_character = character.model_copy(update={"companions": updated_companions})
     return companion_record, updated_character
+
+
+def repair_companion_on_character(
+    character: CharacterSheet,
+    data: GameData,
+) -> tuple[dict[str, Any], CharacterSheet]:
+    """Field-repair a surviving damaged companion robot using Domars."""
+    del data  # Reserved for future repair item integrations.
+    active = get_active_companion_robot(character)
+    if active is None:
+        latest = get_latest_companion_robot(character)
+        if latest is not None and latest.get("status") == "destroyed":
+            raise ValueError(
+                "Destroyed companion robot cannot be field-repaired. "
+                "Roll or assign a new companion robot."
+            )
+        raise ValueError("Explorer has no active companion robot to repair.")
+
+    max_hp = int(active["max_hp"])
+    cur_hp = int(active["current_hp"])
+    screen_max = int(active["energy_screen_max_hp"])
+    screen_cur = int(active["energy_screen_hp"])
+
+    missing_hp = max(0, max_hp - cur_hp)
+    missing_screen = max(0, screen_max - screen_cur)
+    if missing_hp == 0 and missing_screen == 0:
+        raise ValueError("Companion robot is already at full Chassis HP and Energy Screen capacity.")
+
+    cost = max(5, missing_hp * 2 + missing_screen)
+    if character.domars < cost:
+        raise ValueError(
+            f"Insufficient Domars for field repair (requires {cost} Domars, explorer has {character.domars})."
+        )
+
+    repaired = copy.deepcopy(active)
+    repaired["current_hp"] = max_hp
+    repaired["hit_points"] = max_hp
+    repaired["energy_screen_hp"] = screen_max
+    repaired["status"] = "active"
+
+    target_slug = str(repaired["slug"])
+    updated_companions: list[dict[str, Any]] = []
+    replaced = False
+    for entry in character.companions:
+        if isinstance(entry, dict) and (
+            entry.get("slug") == target_slug or entry.get("id") == target_slug
+        ):
+            updated_companions.append(repaired)
+            replaced = True
+        else:
+            updated_companions.append(copy.deepcopy(entry))
+    if not replaced:
+        updated_companions = [repaired]
+
+    updated_character = character.model_copy(
+        update={
+            "domars": character.domars - cost,
+            "companions": updated_companions,
+        }
+    )
+    result = {
+        "repaired_hp": missing_hp,
+        "repaired_screen": missing_screen,
+        "cost_domars": cost,
+        "new_domars": updated_character.domars,
+        "companion": repaired,
+    }
+    return result, updated_character
+
+
+def sync_companion_combat_state(
+    character: CharacterSheet,
+    companion_state: dict[str, Any] | None,
+) -> CharacterSheet:
+    """Persist surviving HP, Energy Screen, kills, or permanent destruction onto character.companions."""
+    if not companion_state or not isinstance(companion_state, dict):
+        return character
+    if not character.companions:
+        return character
+
+    target_slug = str(companion_state.get("slug") or companion_state.get("id") or "").strip()
+    updated_companions: list[dict[str, Any]] = []
+    matched = False
+
+    for entry in character.companions:
+        if not isinstance(entry, dict):
+            updated_companions.append(entry)
+            continue
+        entry_slug = str(entry.get("slug") or entry.get("id") or "").strip()
+        is_match = (
+            (bool(target_slug) and entry_slug == target_slug)
+            or (not target_slug and len(character.companions) == 1)
+        )
+        if not is_match:
+            updated_companions.append(copy.deepcopy(entry))
+            continue
+
+        matched = True
+        merged = normalize_companion_robot(entry)
+        max_hp = int(merged["max_hp"])
+        screen_max = int(merged["energy_screen_max_hp"])
+
+        raw_status = str(companion_state.get("status") or merged["status"]).strip().lower()
+        raw_hp = (
+            int(companion_state["current_hp"])
+            if companion_state.get("current_hp") is not None
+            else int(merged["current_hp"])
+        )
+        kills = max(
+            int(merged.get("kills") or 0),
+            int(companion_state.get("kills") or 0),
+        )
+        merged["kills"] = kills
+
+        if raw_status == "destroyed" or raw_hp <= 0:
+            merged["status"] = "destroyed"
+            merged["current_hp"] = 0
+            merged["hit_points"] = 0
+            merged["energy_screen_hp"] = 0
+            merged["destroyed_at"] = int(
+                companion_state.get("destroyed_at") or merged.get("destroyed_at") or time.time()
+            )
+        else:
+            clamped_hp = max(1, min(max_hp, raw_hp))
+            raw_screen = (
+                int(companion_state["energy_screen_hp"])
+                if companion_state.get("energy_screen_hp") is not None
+                else int(merged["energy_screen_hp"])
+            )
+            merged["status"] = "active"
+            merged["current_hp"] = clamped_hp
+            merged["hit_points"] = clamped_hp
+            merged["energy_screen_hp"] = max(0, min(screen_max, raw_screen))
+
+        updated_companions.append(merged)
+
+    if not matched:
+        return character
+    return character.model_copy(update={"companions": updated_companions})

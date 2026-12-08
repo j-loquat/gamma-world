@@ -1561,6 +1561,10 @@ body.is-combat-active main.wrap {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.combat-exchange-list.is-trio {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .combat-exchange-item {
   display: flex;
   flex-direction: column;
@@ -2494,10 +2498,15 @@ body.is-combat-active main.wrap {
   .combat-setup-grid {
     grid-template-columns: 1fr;
   }
+
+  .combat-exchange-list.is-trio {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 680px) {
-  .combat-exchange-list.is-pair {
+  .combat-exchange-list.is-pair,
+  .combat-exchange-list.is-trio {
     grid-template-columns: 1fr;
   }
 
@@ -3042,5 +3051,424 @@ body.is-combat-active main.wrap {
 
   .ws-saved-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ---------------- Companion Robot Ally UI (Sheet, Workshop & Combat Cockpit) ---------------- */
+
+.companion-active-card {
+  border-color: rgba(122, 212, 226, 0.35);
+  background: linear-gradient(135deg, rgba(122, 212, 226, 0.06), var(--bg));
+}
+
+.companion-meters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.companion-meter-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.companion-meter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+}
+
+.companion-meter-label {
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  font-size: 0.72rem;
+}
+
+.companion-meter-val.hp-ok {
+  color: var(--ok);
+}
+
+.companion-meter-val.hp-warn {
+  color: var(--gold);
+}
+
+.companion-meter-val.hp-danger {
+  color: var(--danger);
+}
+
+.companion-meter-val.is-screen {
+  color: #8ee0ec;
+}
+
+.companion-hp-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: #0c120e;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.companion-hp-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5cb8c9, var(--gold));
+  transition: width 0.22s ease, background-color 0.22s ease;
+}
+
+.companion-hp-fill.hp-ok {
+  background: linear-gradient(90deg, #5cb8c9, var(--ok));
+}
+
+.companion-hp-fill.is-chassis {
+  background: linear-gradient(90deg, #5cb8c9, #d7b478);
+}
+
+.companion-hp-fill.hp-warn {
+  background: var(--gold);
+}
+
+.companion-hp-fill.hp-danger {
+  background: var(--danger);
+}
+
+.companion-hp-fill.is-screen {
+  background: linear-gradient(90deg, #5cb8c9, #9ae6f2);
+}
+
+.companion-feature-pills {
+  margin-top: 6px;
+}
+
+.companion-active-note {
+  margin: 8px 0 0;
+  padding-top: 7px;
+  border-top: 1px solid rgba(53, 68, 53, 0.75);
+  font-size: 0.8rem;
+}
+
+.companion-empty-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.companion-wreck-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(217, 117, 108, 0.65);
+  background: linear-gradient(135deg, rgba(217, 117, 108, 0.16), rgba(20, 29, 23, 0.92));
+  color: #f3b8b2;
+  font-size: 0.88rem;
+}
+
+.companion-wreck-text {
+  flex: 1 1 260px;
+  line-height: 1.35;
+}
+
+.companion-roll-form {
+  display: grid;
+  grid-template-columns: auto minmax(180px, 1.2fr) minmax(170px, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(215, 180, 120, 0.35);
+  background: var(--panel-2);
+}
+
+.companion-roll-label {
+  color: var(--gold);
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+/* Companion Robot Tier Portraits & Gallery */
+
+.companion-active-id {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.companion-active-name {
+  font-size: 1rem;
+  color: var(--ink);
+}
+
+.companion-portrait-lg {
+  width: 72px;
+  height: 72px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(215, 180, 120, 0.55);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  background: var(--bg);
+}
+
+.companion-portrait-wreck {
+  width: 48px;
+  height: 48px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+  filter: grayscale(0.85) brightness(0.75);
+  border: 1px solid rgba(217, 117, 108, 0.72);
+  background: var(--bg);
+}
+
+.companion-tier-gallery {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.companion-tier-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(215, 180, 120, 0.25);
+  background: var(--panel-2);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 120ms ease;
+}
+
+.companion-tier-card:hover {
+  border-color: rgba(215, 180, 120, 0.65);
+  background: rgba(215, 180, 120, 0.08);
+}
+
+.companion-tier-card.is-selected {
+  border-color: var(--gold);
+  background: linear-gradient(135deg, rgba(215, 180, 120, 0.16), rgba(20, 30, 24, 0.92));
+  box-shadow: 0 0 0 1px rgba(215, 180, 120, 0.35);
+}
+
+.companion-tier-thumb {
+  width: 52px;
+  height: 52px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(215, 180, 120, 0.38);
+  background: var(--bg);
+}
+
+.companion-tier-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.companion-tier-meta strong {
+  font-size: 0.86rem;
+  color: var(--gold);
+}
+
+.companion-tier-meta .muted {
+  font-size: 0.76rem;
+  line-height: 1.25;
+}
+
+@media (max-width: 860px) {
+  .companion-tier-gallery {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Compact Companion Ally Strip inside Combat Arena Explorer Panel (~50px tall) */
+
+.companion-combat-strip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(122, 212, 226, 0.45);
+  background: linear-gradient(135deg, rgba(122, 212, 226, 0.1), rgba(16, 25, 20, 0.86));
+}
+
+.companion-portrait-strip {
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(122, 212, 226, 0.55);
+  background: var(--bg);
+}
+
+.companion-combat-strip.companion-destroyed .companion-portrait-strip {
+  filter: grayscale(0.9) brightness(0.68);
+  border-color: rgba(217, 117, 108, 0.78);
+}
+
+.companion-strip-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.companion-combat-strip.companion-destroyed {
+  border-color: rgba(217, 117, 108, 0.72);
+  background: linear-gradient(135deg, rgba(217, 117, 108, 0.18), rgba(16, 25, 20, 0.9));
+}
+
+.companion-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.companion-strip-id {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.companion-strip-tag {
+  flex-shrink: 0;
+  color: #8ee0ec;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.65rem;
+  font-weight: 700;
+}
+
+.companion-combat-strip.companion-destroyed .companion-strip-tag {
+  color: var(--danger);
+}
+
+.companion-strip-name {
+  font-size: 0.8rem;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.companion-strip-head .badge {
+  flex-shrink: 0;
+  font-size: 0.66rem;
+  padding: 1px 5px;
+  line-height: 1.25;
+}
+
+.companion-strip-bars {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.companion-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.companion-bar-chassis {
+  flex: 1 1 65%;
+}
+
+.companion-bar-screen {
+  flex: 0 1 35%;
+}
+
+.companion-combat-strip .companion-hp-track {
+  height: 6px;
+}
+
+.companion-screen-track {
+  border-color: rgba(122, 212, 226, 0.42);
+}
+
+.companion-hp-num {
+  flex-shrink: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.71rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+.companion-hp-num.hp-danger {
+  color: var(--danger);
+}
+
+.companion-hp-num.hp-warn {
+  color: var(--gold);
+}
+
+/* Keep Zero-Scroll Combat Cockpit <= 800px when Companion Ally Strip is present */
+
+.combat-explorer-panel.has-companion {
+  gap: 6px;
+}
+
+.combat-explorer-panel.has-companion .combat-weapon-list {
+  max-height: 108px;
+}
+
+.combat-explorer-panel.has-companion .combat-pack-list {
+  max-height: 92px;
+}
+
+/* Workshop inline assign error styling */
+
+.ws-card-note-error {
+  margin: 0 16px 12px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(217, 117, 108, 0.65);
+  background: rgba(217, 117, 108, 0.14);
+  color: #f3b8b2;
+  font-size: 0.79rem;
+  line-height: 1.35;
+}
+
+.ws-saved-card .ws-card-note-error {
+  margin: 0;
+}
+
+.ws-assign-error {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  font-size: 0.84rem;
+}
+
+@media (max-width: 860px) {
+  .companion-roll-form {
+    grid-template-columns: 1fr;
+    align-items: stretch;
   }
 }

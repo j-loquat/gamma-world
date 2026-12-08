@@ -40,11 +40,13 @@ from app.engine.characters import (
 )
 from app.engine.combat import (
     resolve_combat_aftermath,
+    resolve_companion_robot_turn,
     resolve_incapacitated_turn,
     resolve_inventory_item_use,
     resolve_monster_turn,
     resolve_player_mental_attack,
     resolve_player_physical_power,
+    resolve_player_rest_turn,
     resolve_player_weapon_attack,
     start_combat as engine_start_combat,
 )
@@ -87,7 +89,7 @@ from app.engine.workshop import (
     list_plant_mutations,
     list_robot_archetypes,
 )
-from app.engine.workshop_store import WorkshopStore
+from app.engine.workshop_store import WorkshopStore, sync_companion_combat_state
 from app.server.ai_bridge import build_backstory_prompt, build_portrait_prompt
 from app.server.config import Settings, load_settings
 
@@ -831,6 +833,12 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 target_hp=int(payload["target_hp"]),
                 target_cn=int(payload.get("target_cn", 10)),
                 melee_round=int(payload.get("melee_round", 1)),
+                fatigue_round=(
+                    int(payload["fatigue_round"])
+                    if payload.get("fatigue_round") is not None
+                    else None
+                ),
+                fatigue_relief=int(payload.get("fatigue_relief", 0)),
                 ps_bonus=int(payload.get("ps_bonus", 0)),
                 dx_bonus=int(payload.get("dx_bonus", 0)),
                 target_immunities=payload.get("target_immunities"),
@@ -1048,6 +1056,7 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 has_no_poison_resistance=no_poison_res,
                 regen_per_turn=regen,
                 incoming_damage_mult=dmg_mult,
+                companion_robot=payload.get("companion_robot"),
                 rng=rng,
             )
 
@@ -1057,6 +1066,23 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                     CharacterUpdateRequest(current_hp=result["new_character_hp"]),
                 )
             return result
+
+        if normalized == "companion_turn":
+            return resolve_companion_robot_turn(
+                game_data,
+                companion_robot=payload.get("companion_robot"),
+                living_monsters=list(payload.get("living_monsters", [])),
+                target_index=(
+                    int(payload["target_index"])
+                    if payload.get("target_index") is not None
+                    else None
+                ),
+                explorer_name=str(payload.get("explorer_name") or "Explorer"),
+                explorer_hp=int(payload.get("explorer_hp", 10)),
+                explorer_max_hp=int(payload.get("explorer_max_hp", 10)),
+                medical_patch_used=bool(payload.get("medical_patch_used", False)),
+                rng=rng,
+            )
 
         if normalized == "use_inventory":
             char_id = payload.get("char_id")
@@ -1113,6 +1139,42 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                 rng=rng,
             )
 
+        if normalized == "rest_turn":
+            char_id = payload.get("char_id")
+            stored_sheet = None
+            if char_id:
+                safe_id = validate_char_id(str(char_id))
+                stored_sheet = store.get_character(safe_id)
+                if stored_sheet is None:
+                    raise ValueError(f"Character '{safe_id}' not found.")
+            char_name = str(
+                payload.get("character_name")
+                or (stored_sheet.name if stored_sheet is not None else "Explorer")
+            )
+            base_ps = (
+                int(payload["physical_strength"])
+                if payload.get("physical_strength") is not None
+                else (stored_sheet.attributes.physical_strength if stored_sheet is not None else 10)
+            )
+            weapon_data = payload.get("weapon")
+            weapon = EquippedWeapon.model_validate(weapon_data) if weapon_data else None
+            if weapon is None and payload.get("weapon_id") and stored_sheet is not None:
+                target_id = str(payload["weapon_id"]).strip().lower()
+                weapon = next(
+                    (w for w in stored_sheet.equipped_weapons if w.id.lower() == target_id),
+                    None,
+                )
+            return resolve_player_rest_turn(
+                game_data,
+                character_name=char_name,
+                melee_round=int(payload.get("melee_round", 1)),
+                fatigue_round=int(payload.get("fatigue_round", payload.get("melee_round", 1))),
+                weapon=weapon,
+                physical_strength=base_ps + int(payload.get("ps_bonus", 0)),
+                mental_physical_double=bool(payload.get("mental_physical_double", False)),
+                rng=rng,
+            )
+
         if normalized == "aftermath":
             aftermath = resolve_combat_aftermath(
                 game_data,
@@ -1154,6 +1216,10 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
                         "inventory": inventory,
                     }
                 )
+                if payload.get("companion_robot_state") is not None:
+                    updated = sync_companion_combat_state(
+                        updated, payload.get("companion_robot_state")
+                    )
                 saved_sheet = store.save_character(updated)
 
             response: dict[str, Any] = {

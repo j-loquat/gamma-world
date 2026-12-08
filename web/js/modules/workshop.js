@@ -14,6 +14,17 @@ function formatStageRoman(stage) {
   return STAGE_ROMAN[num] || String(stage || "I");
 }
 
+function formatAssignRobotError(err) {
+  const raw = String(err?.message || "").trim();
+  if (!raw) {
+    return "Could not assign companion robot. Release or fight until your current companion is destroyed before assigning another.";
+  }
+  if (/already has an active companion/i.test(raw) && !/destroyed|released/i.test(raw)) {
+    return `${raw} Release or fight until your current companion is destroyed before assigning another.`;
+  }
+  return raw;
+}
+
 function extractSavedHpLabel(item) {
   const srcStats = item?.source_data?.stats;
   if (srcStats && srcStats.hit_points !== undefined && srcStats.hit_points !== null) {
@@ -314,6 +325,8 @@ function openRobotArchetypeModal(robot, trigger, ctx) {
               const btn = ev.currentTarget;
               btn.disabled = true;
               modalFeedback.hidden = false;
+              modalFeedback.setAttribute("role", "status");
+              modalFeedback.className = "char-ai-feedback muted";
               modalFeedback.textContent = `Assigning ${robot.name} to ${activeChar.name}…`;
               try {
                 const res = await apiJson("/api/workshop/assign-robot", {
@@ -332,9 +345,12 @@ function openRobotArchetypeModal(robot, trigger, ctx) {
                 const clearanceNote = res?.companion?.clearance?.summary
                   ? ` ${res.companion.clearance.summary}`
                   : "";
+                modalFeedback.className = "char-ai-feedback ws-feedback-ok";
                 modalFeedback.textContent = `Assigned ${res?.companion?.name || robot.name} to ${activeChar.name}.${clearanceNote}`;
               } catch (err) {
-                modalFeedback.textContent = err.message || "Failed to assign robot.";
+                modalFeedback.setAttribute("role", "alert");
+                modalFeedback.className = "char-banner char-banner-error ws-assign-error";
+                modalFeedback.textContent = formatAssignRobotError(err);
               } finally {
                 btn.disabled = false;
               }
@@ -1077,6 +1093,7 @@ export async function mountWorkshop(container, ctx) {
             fightRobotBtn.disabled = true;
             assignRobotBtn.disabled = true;
             robotFeedbackEl.hidden = false;
+            robotFeedbackEl.setAttribute("role", "status");
             robotFeedbackEl.className = "char-ai-feedback muted";
             robotFeedbackEl.textContent = `Assigning ${robot.name} to ${currentChar.name}…`;
             try {
@@ -1099,8 +1116,9 @@ export async function mountWorkshop(container, ctx) {
               robotFeedbackEl.className = "char-ai-feedback ws-feedback-ok";
               robotFeedbackEl.textContent = `Assigned "${res?.companion?.name || robot.name}" to ${currentChar.name}.${clearanceNote}`;
             } catch (err) {
-              robotFeedbackEl.className = "char-ai-feedback dice-error";
-              robotFeedbackEl.textContent = err.message || "Failed to assign robot.";
+              robotFeedbackEl.setAttribute("role", "alert");
+              robotFeedbackEl.className = "char-banner char-banner-error ws-assign-error";
+              robotFeedbackEl.textContent = formatAssignRobotError(err);
             } finally {
               robotBusy = false;
               saveRobotBtn.disabled = false;
@@ -1350,6 +1368,10 @@ export async function mountWorkshop(container, ctx) {
                   onClick: async (ev) => {
                     const btn = ev.currentTarget;
                     btn.disabled = true;
+                    cardNote.hidden = false;
+                    cardNote.setAttribute("role", "status");
+                    cardNote.className = "ws-card-note muted";
+                    cardNote.textContent = `Assigning to ${activeChar.name}…`;
                     try {
                       await apiJson("/api/workshop/assign-robot", {
                         method: "POST",
@@ -1369,8 +1391,9 @@ export async function mountWorkshop(container, ctx) {
                       cardNote.textContent = `Assigned to ${activeChar.name}.`;
                     } catch (err) {
                       cardNote.hidden = false;
-                      cardNote.className = "ws-card-note dice-error";
-                      cardNote.textContent = err.message || "Assign failed.";
+                      cardNote.setAttribute("role", "alert");
+                      cardNote.className = "ws-card-note ws-card-note-error";
+                      cardNote.textContent = formatAssignRobotError(err);
                     } finally {
                       btn.disabled = false;
                     }
@@ -1789,6 +1812,7 @@ export async function mountWorkshop(container, ctx) {
                     const btn = ev.currentTarget;
                     btn.disabled = true;
                     cardFeedback.hidden = false;
+                    cardFeedback.setAttribute("role", "status");
                     cardFeedback.className = "ws-card-note muted";
                     cardFeedback.textContent = `Assigning to ${activeChar.name}…`;
                     try {
@@ -1811,8 +1835,9 @@ export async function mountWorkshop(container, ctx) {
                       cardFeedback.className = "ws-card-note ws-feedback-ok";
                       cardFeedback.textContent = `Assigned to ${activeChar.name}.${clearanceSummary}`;
                     } catch (err) {
-                      cardFeedback.className = "ws-card-note dice-error";
-                      cardFeedback.textContent = err.message || "Failed to assign robot.";
+                      cardFeedback.setAttribute("role", "alert");
+                      cardFeedback.className = "ws-card-note ws-card-note-error";
+                      cardFeedback.textContent = formatAssignRobotError(err);
                     } finally {
                       btn.disabled = false;
                     }

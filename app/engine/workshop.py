@@ -7,6 +7,8 @@ import random
 import re
 from typing import Any
 
+from slugify import slugify
+
 from app.engine.characters import CharacterSheet
 from app.engine.data_store import GameData
 from app.engine.dice import roll_dice, roll_individual
@@ -783,6 +785,18 @@ def build_custom_robot(
 DEFAULT_MUTANT_IMAGE_URL = "/assets/images/ui/web/bestiary-hero.webp"
 DEFAULT_ROBOT_IMAGE_URL = "/assets/images/ui/web/workshop-hero.webp"
 
+COMPANION_TIER_IMAGE_URLS: dict[str, str] = {
+    "utility": "/assets/images/robots/companion-utility.webp",
+    "medical_recon": "/assets/images/robots/companion-medical-recon.webp",
+    "security": "/assets/images/robots/companion-security.webp",
+}
+
+
+def get_companion_tier_image_url(tier: str | None) -> str:
+    """Return the dedicated 1978 portrait WebP URL for a companion robot tier."""
+    key = str(tier or "").strip().lower()
+    return COMPANION_TIER_IMAGE_URLS.get(key, COMPANION_TIER_IMAGE_URLS["utility"])
+
 _STAGE_ROMAN_MAP: dict[int, str] = {
     1: "I",
     2: "II",
@@ -1552,3 +1566,729 @@ def build_combat_creature_from_robot(
         "energy_screen_hp": energy_screen_hp,
         "source_data": copy.deepcopy(robot_data),
     }
+
+
+# ---------------------------------------------------------------------------
+# Phase 12: Single Companion Robot Ally System
+# ---------------------------------------------------------------------------
+
+COMPANION_TIERS: tuple[str, ...] = ("utility", "medical_recon", "security")
+
+COMPANION_FEATURE_LABELS: dict[str, str] = {
+    "sensor_targeting": "Sensor Targeting (+1 To-Hit)",
+    "medical_patch": "Medical Patch (1d6 Heal 1/Enc)",
+    "energy_screen": "Energy Screen",
+    "frontline_guard": "Frontline Guard (50% Aggro)",
+    "mental_poison_immune": "Mental & Poison Immune",
+}
+
+_COMPANION_CALLSIGNS: dict[str, tuple[str, ...]] = {
+    "utility": (
+        "Bramble-Bot 12",
+        "Servo-4 Utility",
+        "Spark-9 Lifter",
+        "Wrench-7 Mk II",
+        "Grove-Tender 3",
+        "Mule-6 Auto-Rig",
+    ),
+    "medical_recon": (
+        "Unit 7-Med",
+        "MK-4 Auto-Scout",
+        "Caduceus-3",
+        "Vigil-8 Recon",
+        "Bio-Drone 11",
+        "Pulse-5 Surveyor",
+    ),
+    "security": (
+        "Servo-Guard IX",
+        "Aegis-4 Escort",
+        "Bastion-7 Patrol",
+        "Sentinel-12",
+        "Ward-6 Tactical",
+        "Ironclad-3",
+    ),
+}
+
+_COMPANION_CHASSIS_TEMPLATES: dict[str, tuple[dict[str, Any], ...]] = {
+    "utility": (
+        {
+            "chassis_type": "Engineering Bot (Light Duty)",
+            "classification": "Field Utility",
+            "armor_class": 3,
+            "hd_range": (5, 6),
+            "hp_dice_range": (5, 8),
+            "energy_screen_range": (0, 0),
+            "security_stage": 2,
+            "power_source": "Broadcast power, 18-hour hydrogen cell",
+            "sensors": ["Standard (visual & audio)", "Infrared", "Ultraviolet", "Microscopic"],
+            "movement": "Anti-grav pods 24m/turn (96 KPH)",
+            "attacks": (
+                {
+                    "name": "Vibrosaw",
+                    "damage_dice": "2d6",
+                    "attack_type": "melee",
+                    "flavor_kind": "vibro",
+                    "stun_turns": 0,
+                },
+                {
+                    "name": "Flame Nozzle",
+                    "damage_dice": "2d6",
+                    "attack_type": "ranged",
+                    "flavor_kind": "energy",
+                    "stun_turns": 0,
+                },
+            ),
+            "features": ("mental_poison_immune",),
+        },
+        {
+            "chassis_type": "Ecology Bot (Agricultural)",
+            "classification": "Field Utility",
+            "armor_class": 3,
+            "hd_range": (5, 6),
+            "hp_dice_range": (6, 8),
+            "energy_screen_range": (0, 0),
+            "security_stage": 2,
+            "power_source": "Broadcast power, solar cell, 72-hour chemical battery",
+            "sensors": ["Standard (visual & audio)", "Infrared", "Ultraviolet", "Microscopic"],
+            "movement": "Anti-grav pods 18m/turn (50 KPH)",
+            "attacks": (
+                {
+                    "name": "Flame Nozzle",
+                    "damage_dice": "2d6",
+                    "attack_type": "ranged",
+                    "flavor_kind": "energy",
+                    "stun_turns": 0,
+                },
+                {
+                    "name": "Electric Paralysis Tendril",
+                    "damage_dice": "1d6",
+                    "attack_type": "melee",
+                    "flavor_kind": "stun",
+                    "stun_turns": 2,
+                },
+            ),
+            "features": ("mental_poison_immune",),
+        },
+        {
+            "chassis_type": "General Household Robotoid",
+            "classification": "Field Utility",
+            "armor_class": 3,
+            "hd_range": (4, 5),
+            "hp_dice_range": (5, 7),
+            "energy_screen_range": (0, 0),
+            "security_stage": 1,
+            "power_source": "Broadcast power, 4-hour chemical battery",
+            "sensors": ["Standard (visual & audio)", "Infrared"],
+            "movement": "Walking 12m/turn",
+            "attacks": (
+                {
+                    "name": "Manipulator Claw",
+                    "damage_dice": "1d8",
+                    "attack_type": "melee",
+                    "flavor_kind": "blunt",
+                    "stun_turns": 0,
+                },
+                {
+                    "name": "Flame Nozzle",
+                    "damage_dice": "2d6",
+                    "attack_type": "ranged",
+                    "flavor_kind": "energy",
+                    "stun_turns": 0,
+                },
+            ),
+            "features": ("mental_poison_immune",),
+        },
+        {
+            "chassis_type": "Light Cargo Scout",
+            "classification": "Field Utility",
+            "armor_class": 3,
+            "hd_range": (5, 6),
+            "hp_dice_range": (6, 8),
+            "energy_screen_range": (0, 0),
+            "security_stage": 1,
+            "power_source": "Broadcast power, 12-hour chemical battery",
+            "sensors": ["Standard (visual & audio)", "Infrared"],
+            "movement": "Treads 12m/turn / Anti-grav pods 24m/turn",
+            "attacks": (
+                {
+                    "name": "Manipulator Claw",
+                    "damage_dice": "1d8",
+                    "attack_type": "melee",
+                    "flavor_kind": "blunt",
+                    "stun_turns": 0,
+                },
+                {
+                    "name": "Vibrosaw",
+                    "damage_dice": "2d6",
+                    "attack_type": "melee",
+                    "flavor_kind": "vibro",
+                    "stun_turns": 0,
+                },
+            ),
+            "features": ("mental_poison_immune",),
+        },
+    ),
+    "medical_recon": (
+        {
+            "chassis_type": "Medical Robotoid",
+            "classification": "Medical & Recon",
+            "armor_class": 3,
+            "hd_range": (5, 6),
+            "hp_dice_range": (6, 8),
+            "energy_screen_range": (0, 0),
+            "security_stage": 3,
+            "power_source": "Broadcast power, 24-hour hydrogen cell",
+            "sensors": ["Standard (visual & audio)", "Microscopic", "Infrared"],
+            "movement": "Walking / Anti-grav soles 24m/turn",
+            "attacks": (
+                {
+                    "name": "Stun Baton",
+                    "damage_dice": "1d6",
+                    "attack_type": "melee",
+                    "flavor_kind": "stun",
+                    "stun_turns": 2,
+                },
+                {
+                    "name": "Laser Cutter",
+                    "damage_dice": "2d6",
+                    "attack_type": "ranged",
+                    "flavor_kind": "laser",
+                    "stun_turns": 0,
+                },
+            ),
+            "features": ("medical_patch", "sensor_targeting", "mental_poison_immune"),
+        },
+        {
+            "chassis_type": "Ecology Bot (Wilderness)",
+            "classification": "Medical & Recon",
+            "armor_class": 3,
+            "hd_range": (5, 6),
+            "hp_dice_range": (6, 8),
+            "energy_screen_range": (0, 0),
+            "security_stage": 2,
+            "power_source": "Broadcast power, solar cell",
+            "sensors": [
+                "Standard (visual & audio)",
+                "Infrared",
+                "Ultraviolet",
+                "Telescopic",
+                "Extra-sensitive Audio",
+            ],
+            "movement": "Anti-grav pods 24m/turn (96 KPH)",
+            "attacks": (
+                {
+                    "name": "Laser Cutter",
+                    "damage_dice": "2d6",
+                    "attack_type": "ranged",
+                    "flavor_kind": "laser",
+                    "stun_turns": 0,
+                },
+                {
+                    "name": "Stun Baton",
+                    "damage_dice": "1d6",
+                    "attack_type": "melee",
+                    "flavor_kind": "stun",
+                    "stun_turns": 2,
+                },
+            ),
+            "features": ("medical_patch", "sensor_targeting", "mental_poison_immune"),
+        },
+        {
+            "chassis_type": "Recon Automaton",
+            "classification": "Medical & Recon",
+            "armor_class": 3,
+            "hd_range": (4, 6),
+            "hp_dice_range": (5, 7),
+            "energy_screen_range": (0, 0),
+            "security_stage": 2,
+            "power_source": "Solar energy cell, 24-hour hydrogen cell",
+            "sensors": ["Standard (visual & audio)", "Infrared", "Telescopic", "Extra-sensitive Audio"],
+            "movement": "Anti-grav pods 24m/turn",
+            "attacks": (
+                {
+                    "name": "Laser Cutter",
+                    "damage_dice": "2d6",
+                    "attack_type": "ranged",
+                    "flavor_kind": "laser",
+                    "stun_turns": 0,
+                },
+                {
+                    "name": "Manipulator Arm",
+                    "damage_dice": "1d8",
+                    "attack_type": "melee",
+                    "flavor_kind": "blunt",
+                    "stun_turns": 0,
+                },
+                {
+                    "name": "Stun Baton",
+                    "damage_dice": "1d6",
+                    "attack_type": "melee",
+                    "flavor_kind": "stun",
+                    "stun_turns": 2,
+                },
+            ),
+            "features": ("medical_patch", "sensor_targeting", "mental_poison_immune"),
+        },
+    ),
+    "security": (
+        {
+            "chassis_type": "Security Robotoid",
+            "classification": "Security Escort",
+            "armor_class": 2,
+            "hd_range": (6, 8),
+            "hp_dice_range": (7, 10),
+            "energy_screen_range": (10, 25),
+            "security_stage": 4,
+            "power_source": "Broadcast power, 24-hour hydrogen cell",
+            "sensors": ["Standard (visual & audio)", "Infrared", "Ultraviolet"],
+            "movement": "Walking / Anti-grav pods 24m/turn",
+            "attacks": (
+                {
+                    "name": "Laser Emitter",
+                    "damage_dice": "3d6",
+                    "attack_type": "ranged",
+                    "flavor_kind": "laser",
+                    "stun_turns": 0,
+                },
+                {
+                    "name": "Stun Ray Pod",
+                    "damage_dice": "2d6",
+                    "attack_type": "ranged",
+                    "flavor_kind": "stun",
+                    "stun_turns": 2,
+                },
+            ),
+            "features": (
+                "frontline_guard",
+                "sensor_targeting",
+                "energy_screen",
+                "mental_poison_immune",
+            ),
+        },
+        {
+            "chassis_type": "Tactical Patrol Drone",
+            "classification": "Security Escort",
+            "armor_class": 2,
+            "hd_range": (6, 7),
+            "hp_dice_range": (7, 9),
+            "energy_screen_range": (10, 22),
+            "security_stage": 3,
+            "power_source": "Hydrogen energy cell (replaceable)",
+            "sensors": ["Standard (visual & audio)", "Infrared", "Telescopic"],
+            "movement": "Anti-grav pods 24m/turn",
+            "attacks": (
+                {
+                    "name": "Blaster Carbine",
+                    "damage_dice": "3d6",
+                    "attack_type": "ranged",
+                    "flavor_kind": "blaster",
+                    "stun_turns": 0,
+                },
+                {
+                    "name": "Stun Ray Pod",
+                    "damage_dice": "2d6",
+                    "attack_type": "ranged",
+                    "flavor_kind": "stun",
+                    "stun_turns": 2,
+                },
+            ),
+            "features": (
+                "frontline_guard",
+                "sensor_targeting",
+                "energy_screen",
+                "mental_poison_immune",
+            ),
+        },
+        {
+            "chassis_type": "Escort Automaton",
+            "classification": "Security Escort",
+            "armor_class": 2,
+            "hd_range": (7, 8),
+            "hp_dice_range": (8, 10),
+            "energy_screen_range": (14, 25),
+            "security_stage": 4,
+            "power_source": "Compact nuclear cell",
+            "sensors": [
+                "Standard (visual & audio)",
+                "Infrared",
+                "Ultraviolet",
+                "Extra-sensitive Audio",
+            ],
+            "movement": "Treads / Anti-grav pods 18m/turn",
+            "attacks": (
+                {
+                    "name": "Laser Emitter",
+                    "damage_dice": "3d6",
+                    "attack_type": "ranged",
+                    "flavor_kind": "laser",
+                    "stun_turns": 0,
+                },
+                {
+                    "name": "Blaster Carbine",
+                    "damage_dice": "3d6",
+                    "attack_type": "ranged",
+                    "flavor_kind": "blaster",
+                    "stun_turns": 0,
+                },
+            ),
+            "features": (
+                "frontline_guard",
+                "sensor_targeting",
+                "energy_screen",
+                "mental_poison_immune",
+            ),
+        },
+    ),
+}
+
+
+def _make_companion_slug(name: str, rng: random.Random) -> str:
+    base_slug = slugify(name or "companion")[:64].strip("-") or "companion"
+    short_hex = f"{rng.getrandbits(24):06x}"
+    candidate = f"companion-{base_slug}-{short_hex}"
+    if len(candidate) > 96:
+        trim_len = 96 - len("companion-") - len(short_hex) - 1
+        trimmed_base = base_slug[:trim_len].rstrip("-") or "companion"
+        candidate = f"companion-{trimmed_base}-{short_hex}"
+    return candidate
+
+
+def _feature_labels_for(features: list[str]) -> list[str]:
+    return [
+        COMPANION_FEATURE_LABELS.get(feat, feat.replace("_", " ").title())
+        for feat in features
+    ]
+
+
+def _weapon_name_to_companion_attack(weapon_name: str) -> dict[str, Any]:
+    lower = weapon_name.strip().lower()
+    if "stun" in lower or "paralysis" in lower:
+        return {
+            "name": weapon_name,
+            "damage_dice": "2d6" if ("ray" in lower or "pod" in lower) else "1d6",
+            "attack_type": "ranged" if ("ray" in lower or "pod" in lower or "emitter" in lower) else "melee",
+            "flavor_kind": "stun",
+            "stun_turns": 2,
+        }
+    if "blaster" in lower or "black ray" in lower or "fusion" in lower:
+        return {
+            "name": weapon_name,
+            "damage_dice": "3d6",
+            "attack_type": "ranged",
+            "flavor_kind": "blaster",
+            "stun_turns": 0,
+        }
+    if "laser" in lower:
+        return {
+            "name": weapon_name,
+            "damage_dice": "3d6" if ("battery" in lower or "cannon" in lower or "emitter" in lower) else "2d6",
+            "attack_type": "ranged",
+            "flavor_kind": "laser",
+            "stun_turns": 0,
+        }
+    if "vibro" in lower:
+        return {
+            "name": weapon_name,
+            "damage_dice": "2d6",
+            "attack_type": "melee",
+            "flavor_kind": "vibro",
+            "stun_turns": 0,
+        }
+    if any(tok in lower for tok in ("flame", "torch", "incinerator", "plasma")):
+        return {
+            "name": weapon_name,
+            "damage_dice": "2d6",
+            "attack_type": "ranged",
+            "flavor_kind": "energy",
+            "stun_turns": 0,
+        }
+    if any(tok in lower for tok in ("slug", "rifle", "pistol", "carbine", "cannon", "gun", "missile", "grenade")):
+        return {
+            "name": weapon_name,
+            "damage_dice": "2d6",
+            "attack_type": "ranged",
+            "flavor_kind": "slug",
+            "stun_turns": 0,
+        }
+    return {
+        "name": weapon_name,
+        "damage_dice": "1d8",
+        "attack_type": "melee",
+        "flavor_kind": "blunt",
+        "stun_turns": 0,
+    }
+
+
+def _normalize_companion_attack(raw: dict[str, Any]) -> dict[str, Any]:
+    name = str(raw.get("name") or "Manipulator Strike").strip() or "Manipulator Strike"
+    damage_dice = str(raw.get("damage_dice") or "1d8").strip() or "1d8"
+    attack_type = str(raw.get("attack_type") or "melee").strip().lower()
+    flavor_kind = str(raw.get("flavor_kind") or "generic").strip().lower()
+    stun_turns = max(0, int(raw.get("stun_turns") or 0))
+    if stun_turns == 0 and ("stun" in name.lower() or "paralysis" in name.lower()):
+        stun_turns = 2
+    return {
+        "name": name,
+        "damage_dice": damage_dice,
+        "attack_type": attack_type,
+        "flavor_kind": flavor_kind,
+        "stun_turns": stun_turns,
+    }
+
+
+def normalize_companion_robot(raw: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a companion robot entry (including legacy Phase 10 records) without mutating input."""
+    data = copy.deepcopy(raw)
+    slug = str(data.get("slug") or data.get("id") or "companion-unit").strip()
+    name = str(data.get("name") or "Companion Robot").strip() or "Companion Robot"
+    classification = str(data.get("classification") or "Robotic Unit").strip() or "Robotic Unit"
+    chassis_type = str(data.get("chassis_type") or classification).strip() or classification
+
+    max_hp = max(1, int(data.get("max_hp") or data.get("hit_points") or 30))
+    if data.get("current_hp") is not None:
+        current_hp = int(data["current_hp"])
+    elif data.get("hit_points") is not None:
+        current_hp = int(data["hit_points"])
+    else:
+        current_hp = max_hp
+    current_hp = max(0, min(max_hp, current_hp))
+
+    raw_status = str(data.get("status") or "active").strip().lower()
+    status = "destroyed" if (raw_status == "destroyed" or current_hp <= 0) else "active"
+    if status == "destroyed":
+        current_hp = 0
+
+    raw_screen_cur = max(0, int(data.get("energy_screen_hp") or 0))
+    if data.get("energy_screen_max_hp") is not None:
+        energy_screen_max_hp = max(0, int(data["energy_screen_max_hp"]))
+    else:
+        energy_screen_max_hp = raw_screen_cur
+    energy_screen_hp = 0 if status == "destroyed" else min(energy_screen_max_hp, raw_screen_cur)
+
+    armor_class = _clamp_int(
+        int(data["armor_class"]) if data.get("armor_class") is not None else 3,
+        1,
+        10,
+    )
+    hit_dice = max(1, int(data.get("hit_dice") or max(1, max_hp // 5)))
+    quarter_hp_threshold = max(1, int(data.get("quarter_hp_threshold") or max(1, max_hp // 4)))
+    security_stage = _clamp_int(int(data.get("security_stage") or 1), 1, 5)
+
+    raw_attacks = data.get("attacks")
+    attacks: list[dict[str, Any]] = []
+    if isinstance(raw_attacks, list) and raw_attacks:
+        attacks = [_normalize_companion_attack(a) for a in raw_attacks if isinstance(a, dict)]
+
+    raw_weapons = data.get("weapons")
+    if isinstance(raw_weapons, list) and raw_weapons:
+        weapons = [str(w).strip() for w in raw_weapons if str(w).strip()]
+    else:
+        weapons = [atk["name"] for atk in attacks]
+
+    if not attacks:
+        if weapons:
+            attacks = [_weapon_name_to_companion_attack(w) for w in weapons]
+        else:
+            attacks = [
+                {
+                    "name": "Manipulator Claw",
+                    "damage_dice": "1d8",
+                    "attack_type": "melee",
+                    "flavor_kind": "blunt",
+                    "stun_turns": 0,
+                }
+            ]
+            weapons = ["Manipulator Claw"]
+
+    lower_class = f"{classification} {chassis_type} {name}".lower()
+    raw_tier = str(data.get("tier") or "").strip().lower()
+    if raw_tier in COMPANION_TIERS:
+        tier = raw_tier
+    elif any(tok in lower_class for tok in ("security", "military", "patrol", "escort", "warden", "sentinel")):
+        tier = "security"
+    elif any(tok in lower_class for tok in ("medical", "recon", "scout", "wilderness")):
+        tier = "medical_recon"
+    else:
+        tier = "utility"
+
+    raw_features = data.get("features")
+    if isinstance(raw_features, list) and raw_features:
+        features = [str(f).strip().lower() for f in raw_features if str(f).strip()]
+    else:
+        features = []
+        if tier == "security":
+            features.extend(["frontline_guard", "sensor_targeting"])
+        elif tier == "medical_recon":
+            features.extend(["medical_patch", "sensor_targeting"])
+        if energy_screen_max_hp > 0:
+            features.append("energy_screen")
+    if "mental_poison_immune" not in features:
+        features.append("mental_poison_immune")
+    if energy_screen_max_hp > 0 and "energy_screen" not in features:
+        features.append("energy_screen")
+
+    # Preserve order while deduplicating
+    dedup_features: list[str] = []
+    for feat in features:
+        if feat not in dedup_features:
+            dedup_features.append(feat)
+
+    raw_sensors = data.get("sensors")
+    if isinstance(raw_sensors, list) and raw_sensors:
+        sensors = [str(s).strip() for s in raw_sensors if str(s).strip()]
+    elif isinstance(raw_sensors, str) and raw_sensors.strip():
+        sensors = [part.strip() for part in raw_sensors.split(",") if part.strip()]
+    else:
+        sensors = ["Standard (visual & audio)", "Infrared"]
+
+    power_source = str(data.get("power_source") or "Broadcast power, chemical battery").strip()
+    movement = str(data.get("movement") or "12m/turn").strip()
+    kills = max(0, int(data.get("kills") or 0))
+    raw_image_url = str(data.get("image_url") or "").strip()
+    if not raw_image_url or raw_image_url == DEFAULT_ROBOT_IMAGE_URL:
+        image_url = get_companion_tier_image_url(tier)
+    else:
+        image_url = raw_image_url
+    clearance = copy.deepcopy(data["clearance"]) if isinstance(data.get("clearance"), dict) else {}
+
+    normalized: dict[str, Any] = {
+        "id": slug,
+        "slug": slug,
+        "name": name,
+        "tier": tier,
+        "chassis_type": chassis_type,
+        "classification": classification,
+        "armor_class": armor_class,
+        "hit_dice": hit_dice,
+        "current_hp": current_hp,
+        "max_hp": max_hp,
+        "hit_points": current_hp,
+        "energy_screen_hp": energy_screen_hp,
+        "energy_screen_max_hp": energy_screen_max_hp,
+        "quarter_hp_threshold": quarter_hp_threshold,
+        "security_stage": security_stage,
+        "power_source": power_source,
+        "sensors": sensors,
+        "movement": movement,
+        "weapons": weapons,
+        "attacks": attacks,
+        "features": dedup_features,
+        "feature_labels": _feature_labels_for(dedup_features),
+        "status": status,
+        "kills": kills,
+        "image_url": image_url,
+        "clearance": clearance,
+    }
+    if data.get("destroyed_at") is not None:
+        normalized["destroyed_at"] = int(data["destroyed_at"])
+    return normalized
+
+
+def roll_companion_robot(
+    data: GameData,
+    character: CharacterSheet | None = None,
+    tier: str = "random",
+    name: str | None = None,
+    rng: random.Random | None = None,
+) -> dict[str, Any]:
+    """Roll a balanced 1978 Gamma World field companion robot for an explorer."""
+    del data  # Reserved for future dataset-driven expansions; keeps uniform engine signature.
+    normalized_tier = (tier or "random").strip().lower()
+    if normalized_tier not in ("random", *COMPANION_TIERS):
+        raise ValueError(
+            f"Unsupported companion tier {tier!r}; expected 'random', 'utility', "
+            "'medical_recon', or 'security'."
+        )
+
+    generator = _resolve_rng(rng)
+    resolved_tier = (
+        generator.choice(COMPANION_TIERS) if normalized_tier == "random" else normalized_tier
+    )
+    template = generator.choice(_COMPANION_CHASSIS_TEMPLATES[resolved_tier])
+
+    custom_name = (name or "").strip()
+    unit_name = custom_name if custom_name else generator.choice(_COMPANION_CALLSIGNS[resolved_tier])
+
+    hd_low, hd_high = template["hd_range"]
+    hit_dice = generator.randint(hd_low, hd_high)
+
+    dice_low, dice_high = template["hp_dice_range"]
+    hp_dice_count = generator.randint(dice_low, dice_high)
+    hp_rolls = roll_individual(hp_dice_count, 6, rng=generator)
+    max_hp = max(12, sum(hp_rolls))
+
+    screen_low, screen_high = template["energy_screen_range"]
+    energy_screen_max_hp = (
+        generator.randint(screen_low, screen_high) if screen_high > 0 else 0
+    )
+
+    security_stage = int(template["security_stage"])
+    attacks = [dict(atk) for atk in template["attacks"]]
+    weapons = [atk["name"] for atk in attacks]
+    features = list(template["features"])
+    slug = _make_companion_slug(unit_name, generator)
+    clearance = evaluate_robot_clearance(character, security_stage)
+
+    return {
+        "id": slug,
+        "slug": slug,
+        "name": unit_name,
+        "tier": resolved_tier,
+        "chassis_type": template["chassis_type"],
+        "classification": template["classification"],
+        "armor_class": int(template["armor_class"]),
+        "hit_dice": hit_dice,
+        "current_hp": max_hp,
+        "max_hp": max_hp,
+        "hit_points": max_hp,
+        "energy_screen_hp": energy_screen_max_hp,
+        "energy_screen_max_hp": energy_screen_max_hp,
+        "quarter_hp_threshold": max(1, max_hp // 4),
+        "security_stage": security_stage,
+        "power_source": template["power_source"],
+        "sensors": list(template["sensors"]),
+        "movement": template["movement"],
+        "weapons": weapons,
+        "attacks": attacks,
+        "features": features,
+        "feature_labels": _feature_labels_for(features),
+        "status": "active",
+        "kills": 0,
+        "image_url": get_companion_tier_image_url(resolved_tier),
+        "clearance": clearance,
+    }
+
+
+def get_active_companion_robot(
+    character: CharacterSheet | None,
+) -> dict[str, Any] | None:
+    """Return the explorer's active companion robot (normalized, non-mutating), or None."""
+    if character is None or not character.companions:
+        return None
+    for entry in character.companions:
+        if not isinstance(entry, dict):
+            continue
+        norm = normalize_companion_robot(entry)
+        if norm["status"] == "active" and norm["current_hp"] > 0:
+            return norm
+    return None
+
+
+def get_latest_companion_robot(
+    character: CharacterSheet | None,
+) -> dict[str, Any] | None:
+    """Return the active companion robot if present, else the most recent destroyed wreck."""
+    active = get_active_companion_robot(character)
+    if active is not None:
+        return active
+    if character is None or not character.companions:
+        return None
+    destroyed_entries = [
+        normalize_companion_robot(entry)
+        for entry in character.companions
+        if isinstance(entry, dict)
+    ]
+    if not destroyed_entries:
+        return None
+    destroyed_entries.sort(key=lambda item: int(item.get("destroyed_at") or 0))
+    return destroyed_entries[-1]
