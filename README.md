@@ -55,3 +55,7 @@ Optional BYOK Gemini API support is also isolated in `app/server/ai_bridge.py` i
 uv run pytest tests -v
 uv run ruff check app tests run.py
 ```
+
+## RPG Game Dev Feedback Glossary
+
+Building or playtesting an RPG companion app? See the shareable [RPG Game Dev Feedback Glossary](assets/images/ui/rpg-dev-feedback-glossary.png) infographic for 18 handy domain terms covering layout ergonomics, combat flow, rules and persistence, companion AI, and visual polish.
