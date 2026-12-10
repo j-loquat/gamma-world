@@ -157,6 +157,9 @@ class CharacterSheet(BaseModel):
     equipped_armor: EquippedArmor | None = None
     equipped_shield: bool = False
     companions: list[dict[str, Any]] = Field(default_factory=list)
+    active_hazards: list[dict[str, Any]] = Field(default_factory=list)
+    campaign_journal: list[dict[str, Any]] = Field(default_factory=list)
+    expedition_state: dict[str, Any] | None = None
     notes: str = Field(default="", max_length=10000)
     backstory: str = Field(default="", max_length=20000)
     portrait_url: str | None = None

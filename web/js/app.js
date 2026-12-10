@@ -1,9 +1,10 @@
-import { artifactLabModule } from "/web/js/modules/artifact_lab.js";
-import { bestiaryModule } from "/web/js/modules/bestiary.js";
-import { charactersModule } from "/web/js/modules/characters.js";
-import { combatModule } from "/web/js/modules/combat.js";
-import { refereeModule } from "/web/js/modules/referee.js";
-import { workshopModule } from "/web/js/modules/workshop.js";
+import { artifactLabModule } from "/web/js/modules/artifact_lab.js?v=15";
+import { bestiaryModule } from "/web/js/modules/bestiary.js?v=15";
+import { charactersModule } from "/web/js/modules/characters.js?v=15";
+import { combatModule } from "/web/js/modules/combat.js?v=15";
+import { expeditionModule } from "/web/js/modules/expedition.js?v=15";
+import { refereeModule } from "/web/js/modules/referee.js?v=15";
+import { workshopModule } from "/web/js/modules/workshop.js?v=15";
 
 /**
  * Safe DOM element builder — never uses innerHTML.
@@ -153,6 +154,7 @@ registerModule("artifact-lab", artifactLabModule);
 registerModule("workshop", workshopModule);
 registerModule("referee", refereeModule);
 registerModule("combat", combatModule);
+registerModule("expedition", expeditionModule);
 
 /* Hash Router */
 const moduleRoot = document.getElementById("module-root");
@@ -275,13 +277,21 @@ if (activeCharSelectEl) {
 /* Pending Combat Arena Launch Handoff */
 let pendingCombatLaunch = null;
 
-function launchCombat({ creatureSlug, wild = false, individuals = null } = {}) {
+function launchCombat({
+  creatureSlug,
+  wild = false,
+  individuals = null,
+  fromExpedition = false,
+  expeditionSector = null,
+} = {}) {
   if (!creatureSlug) {
     return;
   }
   pendingCombatLaunch = {
     creatureSlug: String(creatureSlug),
     wild: Boolean(wild),
+    fromExpedition: Boolean(fromExpedition),
+    expeditionSector: expeditionSector ? String(expeditionSector) : null,
     individuals:
       Array.isArray(individuals) && individuals.length > 0
         ? individuals.map((ind, idx) => ({
@@ -386,6 +396,10 @@ const MODULE_HERO_ART = {
   combat: {
     src: "/assets/images/ui/web/combat-hero.webp",
     alt: "Mutants clashing with Ancient robots",
+  },
+  expedition: {
+    src: "/assets/images/ui/web/expedition-hero.webp",
+    alt: "Scout and companion robot overlooking the Gamma World wasteland",
   },
 };
 

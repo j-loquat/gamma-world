@@ -71,6 +71,22 @@ from app.engine.equipment import (
     get_outfitter_catalog,
     heal_character,
 )
+from app.engine.expedition import (
+    camp_and_rest,
+    end_expedition,
+    record_expedition_combat_return,
+    resolve_expedition_choice,
+    scavenge_current_hex,
+    start_expedition,
+    travel_to_hex,
+)
+from app.engine.expedition_flavor import (
+    narrate_advanced_medical,
+    narrate_antidote_treatment,
+    narrate_mutation_manifest,
+    narrate_poison_event,
+    narrate_radiation_event,
+)
 from app.engine.experience import (
     award_experience,
     get_experience_status,
@@ -82,6 +98,12 @@ from app.engine.matrices import (
     resolve_physical_attack_m2,
     resolve_poison,
     resolve_radiation,
+)
+from app.engine.survival import (
+    apply_advanced_medical_device,
+    apply_antidote_treatment,
+    apply_poison_exposure,
+    apply_radiation_exposure,
 )
 from app.engine.workshop import (
     build_custom_robot as engine_build_custom_robot,
@@ -1278,6 +1300,202 @@ def create_mcp_server(settings: Settings | None = None) -> MCPServer:
         raise ValueError(
             f"Unsupported experience action {action!r}. Expected 'status', 'award', or 'roll_bonus'."
         )
+
+    @mcp.tool(
+        name="app_expedition_action",
+        title="Wasteland Expedition & Survival Action (App UI)",
+        description="Execute Wasteland Hex Crawl expedition or survival actions (start, travel, scavenge, camp, resolve_choice, survival_radiation, survival_poison, survival_antidote, survival_medical).",
+        meta=APP_ONLY_META,
+    )
+    def app_expedition_action(
+        action: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        normalized = action.strip().lower()
+        char_id = payload.get("char_id")
+        if not char_id:
+            raise ValueError(f"char_id is required for expedition action {action!r}.")
+        safe_id = validate_char_id(str(char_id))
+        sheet = store.get_character(safe_id)
+        if sheet is None:
+            raise ValueError(f"Character '{safe_id}' not found.")
+
+        seed = payload.get("seed")
+        rng = random.Random(seed) if seed is not None else random.Random()
+
+        if normalized == "start":
+            res, updated = start_expedition(
+                game_data,
+                sheet,
+                sector_name=payload.get("sector_name"),
+                seed=int(seed) if seed is not None else None,
+                rng=rng,
+            )
+            saved = store.save_character(updated)
+            return {**res, "character": saved.model_dump(mode="json")}
+
+        if normalized == "travel":
+            if payload.get("target_q") is None or payload.get("target_r") is None:
+                raise ValueError("target_q and target_r are required for 'travel'.")
+            res, updated = travel_to_hex(
+                game_data,
+                sheet,
+                int(payload["target_q"]),
+                int(payload["target_r"]),
+                rng=rng,
+            )
+            saved = store.save_character(updated)
+            return {**res, "character": saved.model_dump(mode="json")}
+
+        if normalized == "scavenge":
+            res, updated = scavenge_current_hex(game_data, sheet, rng=rng)
+            saved = store.save_character(updated)
+            return {**res, "character": saved.model_dump(mode="json")}
+
+        if normalized == "camp":
+            res, updated = camp_and_rest(game_data, sheet, rng=rng)
+            saved = store.save_character(updated)
+            return {**res, "character": saved.model_dump(mode="json")}
+
+        if normalized == "resolve_choice":
+            choice_id = str(payload.get("choice_id") or "").strip()
+            if not choice_id:
+                raise ValueError("choice_id is required for 'resolve_choice'.")
+            res, updated = resolve_expedition_choice(game_data, sheet, choice_id, rng=rng)
+            saved = store.save_character(updated)
+            return {**res, "character": saved.model_dump(mode="json")}
+
+        if normalized == "end":
+            res, updated = end_expedition(
+                sheet,
+                reason=payload.get("reason"),
+                rng=rng,
+            )
+            saved = store.save_character(updated)
+            return {**res, "character": saved.model_dump(mode="json")}
+
+        if normalized == "combat_return":
+            res, updated = record_expedition_combat_return(
+                sheet,
+                outcome=str(payload.get("outcome") or "fled"),
+                creature_name=str(payload.get("creature_name") or "wasteland foe"),
+                xp_awarded=int(payload.get("xp_awarded") or 0),
+                rng=rng,
+            )
+            saved = store.save_character(updated)
+            return {**res, "character": saved.model_dump(mode="json")}
+
+        if normalized == "survival_radiation":
+            intensity = int(payload.get("intensity", 8))
+            res, updated = apply_radiation_exposure(
+                game_data,
+                sheet,
+                intensity,
+                source=str(payload.get("source") or "Wasteland Radiation"),
+                immediate_manifest=bool(payload.get("immediate_manifest", False)),
+                use_anti_radiation_serum=bool(payload.get("use_anti_radiation_serum", False)),
+                rng=rng,
+            )
+            flavor_outcome = (
+                "defect" if res["outcome"] == "mutational_defect" else str(res["outcome"])
+            )
+            rolled_mut = res.get("rolled_mutation")
+            flavor_line = narrate_radiation_event(
+                updated.name or "Explorer",
+                intensity,
+                flavor_outcome,
+                damage=int(res.get("damage_taken") or 0),
+                mutation_name=rolled_mut.get("name") if isinstance(rolled_mut, dict) else None,
+                is_defect=bool(rolled_mut.get("is_defect")) if isinstance(rolled_mut, dict) else False,
+                blocked_by_serum=bool(res.get("blocked_by_serum", False)),
+                rng=rng,
+            )
+            saved = store.save_character(updated)
+            return {**res, "flavor_line": flavor_line, "character": saved.model_dump(mode="json")}
+
+        if normalized == "survival_poison":
+            intensity = int(payload.get("intensity", 8))
+            source = str(payload.get("source") or "Wasteland Venom")
+            res, updated = apply_poison_exposure(
+                game_data,
+                sheet,
+                intensity,
+                source=source,
+                paralytic=bool(payload.get("paralytic", False)),
+                rng=rng,
+            )
+            flavor_outcome = (
+                "death_window" if res["outcome"] == "paralytic" else str(res["outcome"])
+            )
+            flavor_line = narrate_poison_event(
+                updated.name or "Explorer",
+                intensity,
+                flavor_outcome,
+                damage=int(res.get("damage_taken") or 0),
+                source=source,
+                rng=rng,
+            )
+            saved = store.save_character(updated)
+            return {**res, "flavor_line": flavor_line, "character": saved.model_dump(mode="json")}
+
+        if normalized == "survival_antidote":
+            raw_int = payload.get("antidote_intensity")
+            res, updated = apply_antidote_treatment(
+                game_data,
+                sheet,
+                antidote_intensity=int(raw_int) if raw_int is not None else None,
+                use_cur_in_dose=bool(payload.get("use_cur_in_dose", False)),
+                hazard_id=payload.get("hazard_id"),
+                rng=rng,
+            )
+            flavor_line = narrate_antidote_treatment(
+                updated.name or "Explorer",
+                succeeded=bool(res.get("succeeded", False)),
+                converted_damage=int(res.get("converted_damage") or 0),
+                matched=bool(res.get("matched_intensity", True)),
+                used_cur_in=bool(res.get("used_cur_in", False)),
+                rng=rng,
+            )
+            saved = store.save_character(updated)
+            return {**res, "flavor_line": flavor_line, "character": saved.model_dump(mode="json")}
+
+        if normalized == "survival_medical":
+            device_mode = str(payload.get("device_mode") or "").strip().lower()
+            res, updated = apply_advanced_medical_device(
+                game_data,
+                sheet,
+                device_mode,
+                consume_from_inventory=bool(payload.get("consume_from_inventory", False)),
+                rng=rng,
+            )
+            explorer_name = updated.name or "Explorer"
+            if device_mode == "manifest_mutations":
+                manifested = res.get("manifested_mutations") or []
+                if manifested:
+                    first = manifested[0]
+                    flavor_line = narrate_mutation_manifest(
+                        explorer_name,
+                        str(first.get("name") or "Unknown Mutation"),
+                        str(first.get("category") or "physical"),
+                        is_defect=bool(first.get("is_defect", False)),
+                        rng=rng,
+                    )
+                else:
+                    flavor_line = str(res["summary"])
+            else:
+                flavor_line = narrate_advanced_medical(
+                    explorer_name,
+                    device_mode,
+                    healed_hp=int(res.get("hp_restored") or 0),
+                    cured_count=len(res.get("hazards_cleared") or []),
+                    revived=bool(res.get("revived", False)),
+                    entering_stasis=bool(res.get("entering_stasis", True)),
+                    rng=rng,
+                )
+            saved = store.save_character(updated)
+            return {**res, "flavor_line": flavor_line, "character": saved.model_dump(mode="json")}
+
+        raise ValueError(f"Unsupported expedition action {action!r}.")
 
     return mcp
 

@@ -812,6 +812,9 @@ export const combatModule = {
       aftermath: null,
       aftermathBonusBusy: false,
       aftermathRolledBonuses: [],
+      fromExpedition: false,
+      expeditionSector: null,
+      expeditionReturnSynced: false,
       log: [], // { roundLabel, tone, flavor, mechanics, text, exchangeId }
     };
 
@@ -1352,7 +1355,23 @@ export const combatModule = {
                   onClick: handleClaimAftermath,
                 },
                 state.aftermath ? "Rewards Claimed" : "Claim XP, Save HP & Roll Salvage"
-              )
+              ),
+              state.fromExpedition && state.aftermath
+                ? el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-secondary",
+                      disabled: state.busy,
+                      onClick: () =>
+                        handleEndCombat({
+                          saveWounds: false,
+                          returnToExpedition: true,
+                        }),
+                    },
+                    "Return to Expedition →"
+                  )
+                : null
             )
           ),
         ];
@@ -1496,28 +1515,62 @@ export const combatModule = {
       }
 
       if (state.outcome === "defeat" || state.explorerDefeated) {
-        const defeatActions = [
-          el(
-            "button",
-            {
-              type: "button",
-              className: "btn btn-primary",
-              disabled: state.busy,
-              onClick: () => handleEndCombat({ saveWounds: true }),
-            },
-            state.explorer.id ? "End Combat & Save Wounds" : "End Combat"
-          ),
-          el(
-            "button",
-            {
-              type: "button",
-              className: "btn btn-secondary",
-              disabled: state.busy,
-              onClick: () => handleEndCombat({ saveWounds: false, discardChanges: true }),
-            },
-            "Discard Encounter (Referee)"
-          ),
-        ];
+        const defeatActions = state.fromExpedition
+          ? [
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-primary",
+                  disabled: state.busy,
+                  onClick: () =>
+                    handleEndCombat({
+                      saveWounds: true,
+                      defeatEndedExpedition: true,
+                    }),
+                },
+                "Save Wounds & End Expedition"
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary",
+                  disabled: state.busy,
+                  title:
+                    "Reverts this fight's unsaved wounds/ammo/items AND ends your active Wasteland Expedition.",
+                  onClick: () =>
+                    handleEndCombat({
+                      saveWounds: false,
+                      discardChanges: true,
+                      endExpeditionOnDiscard: true,
+                    }),
+                },
+                "Discard & End Expedition"
+              ),
+            ]
+          : [
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-primary",
+                  disabled: state.busy,
+                  onClick: () => handleEndCombat({ saveWounds: true }),
+                },
+                state.explorer.id ? "End Combat & Save Wounds" : "End Combat"
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary",
+                  disabled: state.busy,
+                  onClick: () => handleEndCombat({ saveWounds: false, discardChanges: true }),
+                },
+                "Discard Encounter (Referee)"
+              ),
+            ];
         bannerHostEl.append(
           el(
             "section",
@@ -1533,7 +1586,9 @@ export const combatModule = {
                 el(
                   "p",
                   { className: "muted" },
-                  "Attacks are locked while fallen. Save wounds to the sheet, use a Medi-Kit to stabilize, or discard the encounter."
+                  state.fromExpedition
+                    ? "Attacks are locked while fallen. Use a Medi-Kit to stabilize, save wounds to end the expedition, or discard to abort the expedition."
+                    : "Attacks are locked while fallen. Save wounds to the sheet, use a Medi-Kit to stabilize, or discard the encounter."
                 )
               ),
               el("div", { className: "combat-aftermath-actions" }, ...defeatActions)
@@ -1541,6 +1596,16 @@ export const combatModule = {
           )
         );
         return;
+      }
+
+      if (state.fromExpedition) {
+        bannerHostEl.append(
+          el(
+            "div",
+            { className: "expedition-banner is-gold", style: "margin-bottom: 10px;" },
+            `Wasteland Expedition Combat (${state.expeditionSector || "Active Sector"}) · Flee to Map keeps your expedition alive; Discard & End Expedition aborts both this fight and the active sector.`
+          )
+        );
       }
 
       if (state.explorerParalyzed) {
@@ -2697,8 +2762,11 @@ export const combatModule = {
         }
       }
 
-      const endLabel =
-        state.explorer.id && !state.aftermath
+      const endLabel = state.fromExpedition
+        ? state.aftermath
+          ? "Return to Expedition"
+          : "Flee to Map"
+        : state.explorer.id && !state.aftermath
           ? "Flee / Save"
           : "End Combat";
 
@@ -2762,10 +2830,18 @@ export const combatModule = {
             type: "button",
             className: "btn btn-secondary combat-end-btn",
             disabled: state.busy,
-            title: state.explorer.id && !state.aftermath
-              ? "Flee / End Combat and save current wounds to the character sheet."
-              : "Close this combat session.",
-            onClick: () => handleEndCombat({ saveWounds: true }),
+            title: state.fromExpedition
+              ? state.aftermath
+                ? "Return to your Wasteland Expedition map."
+                : "Flee combat, save current wounds and companion status, and return to your Wasteland Expedition map."
+              : state.explorer.id && !state.aftermath
+                ? "Flee / End Combat and save current wounds to the character sheet."
+                : "Close this combat session.",
+            onClick: () =>
+              handleEndCombat({
+                saveWounds: !state.aftermath,
+                returnToExpedition: Boolean(state.fromExpedition),
+              }),
           },
           endLabel
         ),
@@ -2776,11 +2852,17 @@ export const combatModule = {
                 type: "button",
                 className: "btn btn-secondary",
                 disabled: state.busy,
-                title:
-                  "Referee scenario reset: closes combat without saving HP, ammo, armor, or inventory changes.",
-                onClick: () => handleEndCombat({ saveWounds: false, discardChanges: true }),
+                title: state.fromExpedition
+                  ? "Reverts this fight's unsaved wounds, ammo, and item changes AND ends your active Wasteland Expedition."
+                  : "Referee scenario reset: closes combat without saving HP, ammo, armor, or inventory changes.",
+                onClick: () =>
+                  handleEndCombat({
+                    saveWounds: false,
+                    discardChanges: true,
+                    endExpeditionOnDiscard: Boolean(state.fromExpedition),
+                  }),
               },
-              "Discard"
+              state.fromExpedition ? "Discard & End Expedition" : "Discard"
             )
           : null
       );
@@ -3433,7 +3515,12 @@ export const combatModule = {
     }
 
     /* --- Action handlers --- */
-    async function startNewCombat(creatureSlug, wildFlag, individuals = null) {
+    async function startNewCombat(
+      creatureSlug,
+      wildFlag,
+      individuals = null,
+      { fromExpedition = false, expeditionSector = null } = {}
+    ) {
       if (!creatureSlug || state.busy) return;
       state.busy = true;
       state.error = "";
@@ -3459,6 +3546,9 @@ export const combatModule = {
 
         resetCombatState();
         state.active = true;
+        state.fromExpedition = Boolean(fromExpedition);
+        state.expeditionSector = expeditionSector ? String(expeditionSector) : null;
+        state.expeditionReturnSynced = false;
         state.setupDrawerOpen = false;
         state.meleeRound = res.melee_round || 1;
         state.fatigueRound = 1;
@@ -4887,6 +4977,22 @@ export const combatModule = {
         });
 
         state.aftermath = res;
+        if (state.fromExpedition && state.explorer?.id && !state.expeditionReturnSynced) {
+          try {
+            await apiJson("/api/expedition/combat-return", {
+              method: "POST",
+              body: JSON.stringify({
+                char_id: state.explorer.id,
+                outcome: "victory",
+                creature_name: state.creature?.name || "wasteland foe",
+                xp_awarded: Number(res.xp_awarded || 0),
+              }),
+            });
+            state.expeditionReturnSynced = true;
+          } catch {
+            // Keep victory aftermath even if expedition sync is already closed
+          }
+        }
         if (res.character) {
           state.explorer.xp = res.character.xp;
           state.explorer.current_hp = res.character.current_hp;
@@ -4963,15 +5069,28 @@ export const combatModule = {
       }
     }
 
-    async function handleEndCombat({ saveWounds = true, discardChanges = false } = {}) {
+    async function handleEndCombat({
+      saveWounds = true,
+      discardChanges = false,
+      returnToExpedition = false,
+      endExpeditionOnDiscard = false,
+      defeatEndedExpedition = false,
+    } = {}) {
       if (state.busy) return;
       state.busy = true;
       state.error = "";
       renderActionBar();
 
+      const wasFromExpedition = Boolean(state.fromExpedition);
+      const creatureName = state.creature?.name || "wasteland foe";
+      const targetId = state.explorer && state.explorer.id ? state.explorer.id : null;
+      const shouldNavigateExpedition = Boolean(
+        wasFromExpedition &&
+          (returnToExpedition || endExpeditionOnDiscard || defeatEndedExpedition)
+      );
+
       try {
-        if (state.explorer && state.explorer.id && !state.aftermath) {
-          const targetId = state.explorer.id;
+        if (targetId && !state.aftermath) {
           if (discardChanges) {
             const revertPatch = {};
             if (state.initialExplorerHp !== null && state.initialExplorerHp !== undefined) {
@@ -5019,6 +5138,53 @@ export const combatModule = {
               });
             }
           }
+        }
+
+        if (wasFromExpedition && targetId) {
+          if (endExpeditionOnDiscard) {
+            try {
+              await apiJson("/api/expedition/end", {
+                method: "POST",
+                body: JSON.stringify({
+                  char_id: targetId,
+                  reason: `Combat against ${creatureName} discarded`,
+                }),
+              });
+            } catch {
+              // Ignore if expedition was already ended
+            }
+          } else if (defeatEndedExpedition && !state.expeditionReturnSynced) {
+            try {
+              await apiJson("/api/expedition/combat-return", {
+                method: "POST",
+                body: JSON.stringify({
+                  char_id: targetId,
+                  outcome: "defeat",
+                  creature_name: creatureName,
+                }),
+              });
+              state.expeditionReturnSynced = true;
+            } catch {
+              // Ignore if expedition was already ended
+            }
+          } else if (returnToExpedition && !state.aftermath && !state.expeditionReturnSynced) {
+            try {
+              await apiJson("/api/expedition/combat-return", {
+                method: "POST",
+                body: JSON.stringify({
+                  char_id: targetId,
+                  outcome: "fled",
+                  creature_name: creatureName,
+                }),
+              });
+              state.expeditionReturnSynced = true;
+            } catch {
+              // Ignore if expedition was already ended
+            }
+          }
+        }
+
+        if (targetId) {
           if (ctx.refreshRoster) {
             await ctx.refreshRoster();
           }
@@ -5032,6 +5198,9 @@ export const combatModule = {
 
         resetCombatState();
         state.active = false;
+        state.fromExpedition = false;
+        state.expeditionSector = null;
+        state.expeditionReturnSynced = false;
         state.setupDrawerOpen = false;
         state.initialExplorerHp = null;
         state.initialWeaponSnapshot = null;
@@ -5045,6 +5214,11 @@ export const combatModule = {
         state.monsters = [];
         state.log = [];
         state.error = "";
+        if (shouldNavigateExpedition) {
+          document.body.classList.remove("is-combat-active");
+          window.location.hash = "#expedition";
+          return;
+        }
         await refreshWorkshopCreations();
         renderCreatureSelect();
       } catch (err) {
@@ -5136,7 +5310,11 @@ export const combatModule = {
       await startNewCombat(
         pending.creatureSlug,
         Boolean(pending.wild),
-        pending.individuals || null
+        pending.individuals || null,
+        {
+          fromExpedition: Boolean(pending.fromExpedition),
+          expeditionSector: pending.expeditionSector || null,
+        }
       );
     }
   },

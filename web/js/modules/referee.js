@@ -855,33 +855,139 @@ function buildMatricesTab(reference, ctx, registerCleanup) {
         poisonResultHost.append(el("p", { className: "muted" }, `Antidote: ${res.antidote_rule}`));
       }
       const activeForPoison = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
-      const updateChar = ctx.updateCharacterById || ctx.updateActiveCharacter;
-      if (activeForPoison && activeForPoison.id && res.damage_total > 0 && updateChar) {
+      if (activeForPoison && activeForPoison.id) {
         const targetId = activeForPoison.id;
-        const targetName = activeForPoison.name;
+        const targetName = activeForPoison.name || "Explorer";
+        const resolvedIntensity = clampStat(res.intensity ?? poisonIntSelect.value, 3, 18);
+        const paralyticCheckId = `ref-poison-paralytic-${Date.now()}`;
+        const paralyticCheck = el("input", {
+          id: paralyticCheckId,
+          type: "checkbox",
+        });
+        const confirmHost = el("div", {
+          hidden: true,
+          style: "margin-top: 10px;",
+          role: "status",
+          "aria-live": "polite",
+        });
+
         const applyBtn = el(
           "button",
           {
             type: "button",
-            className: "btn btn-secondary",
+            className: "btn btn-primary btn-sm",
             onClick: async () => {
               applyBtn.disabled = true;
+              paralyticCheck.disabled = true;
+              confirmHost.hidden = false;
+              clearEl(confirmHost);
+              confirmHost.append(
+                el("p", { className: "muted", style: "margin: 0;" }, `Applying Intensity ${resolvedIntensity} poison to ${targetName}…`)
+              );
               try {
-                const latest = await apiJson(`/api/characters/${encodeURIComponent(targetId)}`);
-                const nextHp = Math.max(0, latest.current_hp - res.damage_total);
-                const saved = ctx.updateCharacterById
-                  ? await ctx.updateCharacterById(targetId, { current_hp: nextHp })
-                  : await ctx.updateActiveCharacter({ current_hp: nextHp });
-                applyBtn.textContent = `Applied! ${saved.name} HP is now ${saved.current_hp}/${saved.max_hp}`;
+                const survRes = await apiJson("/api/expedition/survival/poison", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    char_id: targetId,
+                    intensity: resolvedIntensity,
+                    source: `Referee Poison Matrix (Intensity ${resolvedIntensity})`,
+                    paralytic: Boolean(paralyticCheck.checked),
+                  }),
+                });
+                if (ctx.setActiveCharacter) {
+                  await ctx.setActiveCharacter(targetId);
+                }
+                if (ctx.refreshRoster) {
+                  await ctx.refreshRoster();
+                }
+
+                const updatedChar = survRes.character || null;
+                const hpDisplay = updatedChar
+                  ? `${updatedChar.current_hp}/${updatedChar.max_hp} HP`
+                  : `${survRes.new_hp ?? "?"} HP`;
+                const flavorText =
+                  typeof survRes.flavor_line === "string" ? survRes.flavor_line.trim() : "";
+                const summaryText =
+                  typeof survRes.summary === "string" ? survRes.summary.trim() : "";
+                const primaryLine = flavorText || summaryText || `Applied poison exposure to ${targetName}.`;
+                const isHazardous =
+                  Boolean(survRes.hazard_added) ||
+                  survRes.outcome === "death_window" ||
+                  survRes.outcome === "paralytic";
+
+                const confirmPills = [
+                  makePill(el, "Explorer", updatedChar?.name || targetName),
+                  makePill(el, "Resulting HP", hpDisplay),
+                  makePill(el, "Outcome", String(survRes.outcome || "resolved").replace(/_/g, " ")),
+                ];
+                if (Number(survRes.damage_taken || 0) > 0) {
+                  confirmPills.push(makePill(el, "Damage Taken", `-${survRes.damage_taken} HP`));
+                }
+                if (survRes.hazard_added) {
+                  const windowRounds =
+                    survRes.antidote_window_rounds ?? survRes.hazard_added.rounds_remaining ?? 2;
+                  const hazLabel =
+                    survRes.hazard_added.kind === "paralytic_poison"
+                      ? `Paralytic (${windowRounds} rds)`
+                      : `Lethal Poison (${windowRounds}-rd Antidote Window)`;
+                  confirmPills.push(makePill(el, "Hazard Added", hazLabel));
+                }
+
+                clearEl(confirmHost);
+                confirmHost.append(
+                  el(
+                    "div",
+                    {
+                      className: isHazardous
+                        ? "char-banner char-banner-error"
+                        : "char-banner char-banner-ok",
+                    },
+                    el("strong", {}, primaryLine)
+                  ),
+                  el("div", { className: "char-mod-grid" }, ...confirmPills)
+                );
+                if (flavorText && summaryText && flavorText !== summaryText) {
+                  confirmHost.append(
+                    el("p", { className: "muted", style: "margin: 6px 0 0;" }, summaryText)
+                  );
+                }
+                applyBtn.textContent = `Applied to ${updatedChar?.name || targetName}`;
               } catch (err) {
                 applyBtn.disabled = false;
-                poisonResultHost.append(el("p", { className: "dice-error" }, err.message));
+                paralyticCheck.disabled = false;
+                clearEl(confirmHost);
+                confirmHost.append(el("p", { className: "dice-error" }, err.message));
               }
             },
           },
-          `Apply -${res.damage_total} HP to ${targetName}`
+          `Apply to Active Explorer (${targetName})`
         );
-        poisonResultHost.append(el("div", { className: "char-form-actions" }, applyBtn));
+
+        poisonResultHost.append(
+          el(
+            "div",
+            { className: "char-slot-card survival-hazard-card", style: "margin-top: 12px;" },
+            el(
+              "div",
+              {
+                className: "survival-actions",
+                style: "display: flex; flex-wrap: wrap; align-items: center; gap: 12px;",
+              },
+              el(
+                "label",
+                {
+                  className: "char-checkbox-row",
+                  for: paralyticCheckId,
+                  style: "margin: 0;",
+                },
+                paralyticCheck,
+                "Paralytic poison"
+              ),
+              applyBtn
+            ),
+            confirmHost
+          )
+        );
       }
     } catch (err) {
       clearEl(poisonResultHost);
@@ -969,33 +1075,190 @@ function buildMatricesTab(reference, ctx, registerCleanup) {
       );
 
       const activeForRad = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
-      const updateChar = ctx.updateCharacterById || ctx.updateActiveCharacter;
       const radTargetId = activeForRad ? activeForRad.id : null;
-      const radTargetName = activeForRad ? activeForRad.name : "";
-      if (radTargetId && res.damage_total > 0 && updateChar) {
+      const radTargetName = activeForRad ? activeForRad.name || "Explorer" : "";
+      if (radTargetId) {
+        const resolvedRadIntensity = clampStat(res.intensity ?? radIntSelect.value, 3, 18);
+        const immediateCheckId = `ref-rad-immediate-${Date.now()}`;
+        const immediateCheck = el("input", {
+          id: immediateCheckId,
+          type: "checkbox",
+        });
+        const radConfirmHost = el("div", {
+          hidden: true,
+          style: "margin-top: 10px;",
+          role: "status",
+          "aria-live": "polite",
+        });
+
         const applyRadBtn = el(
           "button",
           {
             type: "button",
-            className: "btn btn-secondary",
+            className: "btn btn-primary btn-sm",
             onClick: async () => {
               applyRadBtn.disabled = true;
+              immediateCheck.disabled = true;
+              radConfirmHost.hidden = false;
+              clearEl(radConfirmHost);
+              radConfirmHost.append(
+                el(
+                  "p",
+                  { className: "muted", style: "margin: 0;" },
+                  `Applying Intensity ${resolvedRadIntensity} radiation to ${radTargetName}…`
+                )
+              );
               try {
-                const latest = await apiJson(`/api/characters/${encodeURIComponent(radTargetId)}`);
-                const nextHp = Math.max(0, latest.current_hp - res.damage_total);
-                const saved = ctx.updateCharacterById
-                  ? await ctx.updateCharacterById(radTargetId, { current_hp: nextHp })
-                  : await ctx.updateActiveCharacter({ current_hp: nextHp });
-                applyRadBtn.textContent = `Applied! ${saved.name} HP is now ${saved.current_hp}/${saved.max_hp}`;
+                const survRes = await apiJson("/api/expedition/survival/radiation", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    char_id: radTargetId,
+                    intensity: resolvedRadIntensity,
+                    source: `Referee Radiation Matrix (Intensity ${resolvedRadIntensity})`,
+                    immediate_manifest: Boolean(immediateCheck.checked),
+                  }),
+                });
+                if (ctx.setActiveCharacter) {
+                  await ctx.setActiveCharacter(radTargetId);
+                }
+                if (ctx.refreshRoster) {
+                  await ctx.refreshRoster();
+                }
+
+                const updatedChar = survRes.character || null;
+                const hpDisplay = updatedChar
+                  ? `${updatedChar.current_hp}/${updatedChar.max_hp} HP`
+                  : `${survRes.new_hp ?? "?"} HP`;
+                const flavorText =
+                  typeof survRes.flavor_line === "string" ? survRes.flavor_line.trim() : "";
+                const summaryText =
+                  typeof survRes.summary === "string" ? survRes.summary.trim() : "";
+                const primaryLine =
+                  flavorText || summaryText || `Applied radiation exposure to ${radTargetName}.`;
+                const isSevere =
+                  survRes.outcome === "death" ||
+                  survRes.outcome === "mutational_defect" ||
+                  Boolean(survRes.is_death) ||
+                  Boolean(survRes.radiation_fatal);
+
+                const confirmPills = [
+                  makePill(el, "Explorer", updatedChar?.name || radTargetName),
+                  makePill(el, "Resulting HP", hpDisplay),
+                  makePill(el, "Outcome", String(survRes.outcome || "resolved").replace(/_/g, " ")),
+                ];
+                if (Number(survRes.damage_taken || 0) > 0) {
+                  confirmPills.push(makePill(el, "Damage Taken", `-${survRes.damage_taken} HP`));
+                }
+                if (survRes.mutation_manifested && survRes.mutation_manifested.name) {
+                  confirmPills.push(
+                    makePill(el, "Mutation Manifested", survRes.mutation_manifested.name)
+                  );
+                } else if (survRes.mutation_pending) {
+                  const pendMut = survRes.mutation_pending.mutation || survRes.rolled_mutation || {};
+                  const days = survRes.mutation_pending.days_remaining ?? 7;
+                  confirmPills.push(
+                    makePill(
+                      el,
+                      "Pending Mutation",
+                      `${pendMut.name || "Mutation"} (${days}d timer)`
+                    )
+                  );
+                } else if (survRes.rolled_mutation && survRes.rolled_mutation.name) {
+                  confirmPills.push(makePill(el, "Mutation", survRes.rolled_mutation.name));
+                }
+
+                clearEl(radConfirmHost);
+                radConfirmHost.append(
+                  el(
+                    "div",
+                    {
+                      className: isSevere
+                        ? "char-banner char-banner-error"
+                        : "char-banner char-banner-ok",
+                    },
+                    el("strong", {}, primaryLine)
+                  ),
+                  el("div", { className: "char-mod-grid" }, ...confirmPills)
+                );
+                if (flavorText && summaryText && flavorText !== summaryText) {
+                  radConfirmHost.append(
+                    el("p", { className: "muted", style: "margin: 6px 0 0;" }, summaryText)
+                  );
+                }
+
+                const appliedMut =
+                  survRes.mutation_manifested ||
+                  survRes.mutation_pending?.mutation ||
+                  survRes.rolled_mutation;
+                if (appliedMut && appliedMut.name) {
+                  radConfirmHost.append(
+                    el(
+                      "div",
+                      { className: "encounter-box", style: "margin-top: 8px;" },
+                      el(
+                        "div",
+                        { className: "char-mutation-head" },
+                        el(
+                          "strong",
+                          {},
+                          survRes.mutation_manifested
+                            ? `Manifested: ${appliedMut.name}`
+                            : `Pending (${survRes.mutation_pending?.days_remaining ?? 7}d): ${appliedMut.name}`
+                        ),
+                        el(
+                          "span",
+                          {
+                            className: appliedMut.is_defect
+                              ? "badge badge-danger"
+                              : "badge badge-gold",
+                          },
+                          `${appliedMut.category || "mutation"}${appliedMut.is_defect ? " · defect" : ""}`
+                        )
+                      ),
+                      appliedMut.description
+                        ? el("p", { className: "char-mutation-desc" }, appliedMut.description)
+                        : null
+                    )
+                  );
+                }
+
+                applyRadBtn.textContent = `Applied to ${updatedChar?.name || radTargetName}`;
               } catch (err) {
                 applyRadBtn.disabled = false;
-                radResultHost.append(el("p", { className: "dice-error" }, err.message));
+                immediateCheck.disabled = false;
+                clearEl(radConfirmHost);
+                radConfirmHost.append(el("p", { className: "dice-error" }, err.message));
               }
             },
           },
-          `Apply -${res.damage_total} HP to ${radTargetName}`
+          `Apply to Active Explorer (${radTargetName})`
         );
-        radResultHost.append(el("div", { className: "char-form-actions" }, applyRadBtn));
+
+        radResultHost.append(
+          el(
+            "div",
+            { className: "char-slot-card survival-hazard-card", style: "margin-top: 12px;" },
+            el(
+              "div",
+              {
+                className: "survival-actions",
+                style: "display: flex; flex-wrap: wrap; align-items: center; gap: 12px;",
+              },
+              el(
+                "label",
+                {
+                  className: "char-checkbox-row",
+                  for: immediateCheckId,
+                  style: "margin: 0;",
+                },
+                immediateCheck,
+                "Manifest mutation immediately (unchecked = 7-day 1978 timer)"
+              ),
+              applyRadBtn
+            ),
+            radConfirmHost
+          )
+        );
       }
 
       if (res.rolled_mutation) {
@@ -1006,42 +1269,15 @@ function buildMatricesTab(reference, ctx, registerCleanup) {
           el(
             "div",
             { className: "char-mutation-head" },
-            el("strong", {}, `Rolled Mutation: ${mut.name}`),
+            el("strong", {}, `Rolled Mutation Preview: ${mut.name}`),
             el(
               "span",
               { className: mut.is_defect ? "badge badge-danger" : "badge badge-gold" },
               `${mut.category}${mut.is_defect ? " · defect" : ""}`
             )
-          )
+          ),
+          el("p", { className: "char-mutation-desc" }, mut.description || "")
         );
-        if (radTargetId && updateChar) {
-          const logMutBtn = el(
-            "button",
-            {
-              type: "button",
-              className: "btn btn-secondary",
-              style: "margin-top: 10px;",
-              onClick: async () => {
-                logMutBtn.disabled = true;
-                try {
-                  const latest = await apiJson(`/api/characters/${encodeURIComponent(radTargetId)}`);
-                  const stamp = `Radiation Mutation (Intensity ${res.intensity}): ${mut.name} (${mut.category})`;
-                  const nextNotes = latest.notes ? `${latest.notes}\n${stamp}` : stamp;
-                  const saved = ctx.updateCharacterById
-                    ? await ctx.updateCharacterById(radTargetId, { notes: nextNotes })
-                    : await ctx.updateActiveCharacter({ notes: nextNotes });
-                  logMutBtn.textContent = `Logged to ${saved.name}'s Notes`;
-                } catch (err) {
-                  logMutBtn.disabled = false;
-                  mutBox.append(el("p", { className: "dice-error" }, err.message));
-                }
-              },
-            },
-            `Log Mutation to ${radTargetName}'s Notes`
-          );
-          mutBox.append(logMutBtn);
-        }
-        mutBox.append(el("p", { className: "char-mutation-desc" }, mut.description || ""));
         radResultHost.append(mutBox);
       }
     } catch (err) {

@@ -52,6 +52,9 @@ class CharacterUpdateRequest(BaseModel):
     equipped_armor: EquippedArmor | None = None
     equipped_shield: bool | None = None
     companions: list[dict[str, Any]] | None = None
+    active_hazards: list[dict[str, Any]] | None = None
+    campaign_journal: list[dict[str, Any]] | None = None
+    expedition_state: dict[str, Any] | None = None
     notes: str | None = Field(default=None, max_length=10000)
     backstory: str | None = Field(default=None, max_length=20000)
     portrait_url: str | None = None
@@ -71,7 +74,17 @@ def _atomic_write_bytes(target: Path, data: bytes) -> None:
     tmp_path = target.parent / tmp_name
     try:
         tmp_path.write_bytes(data)
-        os.replace(tmp_path, target)
+        last_err: PermissionError | None = None
+        for attempt in range(6):
+            try:
+                os.replace(tmp_path, target)
+                last_err = None
+                break
+            except PermissionError as exc:
+                last_err = exc
+                time.sleep(0.025 * (attempt + 1))
+        if last_err is not None:
+            raise last_err
     finally:
         if tmp_path.exists():
             try:
@@ -389,6 +402,8 @@ class CharacterStore:
             "equipped_weapons",
             "equipped_shield",
             "companions",
+            "active_hazards",
+            "campaign_journal",
             "notes",
             "backstory",
         }

@@ -473,6 +473,123 @@ function renderGenerationLog(el, lines) {
   );
 }
 
+function hasInventoryItem(inventory, targetName) {
+  const norm = String(targetName || "").trim().toLowerCase();
+  if (!norm || !Array.isArray(inventory)) {
+    return false;
+  }
+  return inventory.some(
+    (item) =>
+      item &&
+      String(item.name || "").trim().toLowerCase() === norm &&
+      Number(item.quantity ?? 0) > 0
+  );
+}
+
+function formatSurvivalBanner(res, fallback = "Survival action completed.") {
+  const flavor = typeof res?.flavor_line === "string" ? res.flavor_line.trim() : "";
+  const summary = typeof res?.summary === "string" ? res.summary.trim() : "";
+  if (flavor && summary && flavor !== summary) {
+    return `${flavor} — ${summary}`;
+  }
+  return flavor || summary || fallback;
+}
+
+function renderCampaignJournal(el, entries) {
+  const list = Array.isArray(entries) ? entries : [];
+  const ordered = [...list];
+
+  const headerRow = el(
+    "div",
+    { className: "survival-actions", style: "margin: 10px 0 12px; justify-content: space-between; align-items: center;" },
+    el(
+      "span",
+      { className: "muted", style: "font-size: 0.85rem;" },
+      list.length > 0
+        ? `Showing ${list.length} wasteland chronicle entr${list.length === 1 ? "y" : "ies"} (most recent first).`
+        : "No wasteland expedition entries logged yet."
+    ),
+    el(
+      "a",
+      {
+        href: "#expedition",
+        className: "btn btn-primary btn-sm",
+        style: "text-decoration: none;",
+      },
+      "Continue Wasteland Expedition"
+    )
+  );
+
+  const entryCards = ordered.map((entry) => {
+    const badges = [];
+    if (entry.day !== undefined && entry.day !== null) {
+      badges.push(el("span", { className: "badge badge-gold" }, `Day ${entry.day}`));
+    }
+    const watchText =
+      entry.watch_label ||
+      (entry.watch !== undefined && entry.watch !== null ? `Watch ${entry.watch}` : "");
+    if (watchText) {
+      badges.push(el("span", { className: "badge" }, String(watchText)));
+    }
+    if (entry.hex_coord) {
+      badges.push(el("span", { className: "badge" }, `Hex ${entry.hex_coord}`));
+    }
+    if (entry.terrain) {
+      badges.push(el("span", { className: "badge" }, String(entry.terrain)));
+    }
+    if (entry.event_type) {
+      badges.push(
+        el(
+          "span",
+          { className: "badge badge-ok" },
+          String(entry.event_type).replace(/_/g, " ")
+        )
+      );
+    }
+
+    const mechanicsText =
+      typeof entry.mechanics === "string"
+        ? entry.mechanics.trim()
+        : entry.mechanics && typeof entry.mechanics === "object"
+          ? Object.entries(entry.mechanics)
+              .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`)
+              .join(" · ")
+          : "";
+
+    return el(
+      "div",
+      { className: "char-slot-card" },
+      el(
+        "div",
+        { className: "char-mutation-head", style: "margin-bottom: 6px; flex-wrap: wrap; gap: 6px;" },
+        el("strong", {}, entry.title || "Expedition Entry"),
+        badges.length > 0 ? el("div", { className: "card-meta" }, ...badges) : null
+      ),
+      entry.flavor ? el("p", { className: "char-mutation-desc", style: "margin: 0 0 4px;" }, entry.flavor) : null,
+      mechanicsText
+        ? el("p", { className: "muted char-mutation-desc", style: "margin: 0; font-size: 0.82rem;" }, mechanicsText)
+        : null
+    );
+  });
+
+  const listEl =
+    entryCards.length > 0
+      ? el("div", { className: "char-slot-list" }, ...entryCards)
+      : el(
+          "p",
+          { className: "muted", style: "margin: 4px 0 0;" },
+          "Launch a Wasteland Expedition to explore hexes, survive hazards, and record your journey."
+        );
+
+  return el(
+    "details",
+    { className: "char-log-drawer" },
+    el("summary", {}, `Campaign Journal (${list.length})`),
+    headerRow,
+    listEl
+  );
+}
+
 export const charactersModule = {
   title: "Characters",
 
@@ -2160,6 +2277,441 @@ export const charactersModule = {
         companionsBody
       );
 
+      // Survival & Medical Bay (1978 1E Hazards, Antidotes, Pending Mutations & High-Tech Medical Devices)
+      const activeHazards = Array.isArray(sheet.active_hazards) ? sheet.active_hazards : [];
+      const inStasis = activeHazards.some((h) => h && h.kind === "stasis");
+      const survivalActionButtons = [];
+      const curInDoseButtons = [];
+
+      function syncCurInDoseAvailability() {
+        const hasCurIn = hasInventoryItem(draft.inventory, "Cur-In Dose");
+        for (const btn of curInDoseButtons) {
+          btn.disabled = !sheet.id || !hasCurIn;
+          btn.title = hasCurIn
+            ? "Consume 1 Cur-In Dose from inventory (100% cure, 0 HP damage)."
+            : "Requires a Cur-In Dose in explorer inventory.";
+        }
+      }
+
+      async function runSurvivalAction(endpoint, payload, fallbackMessage) {
+        if (!sheet.id) return;
+        state.errorBanner = "";
+        state.statusBanner = "";
+        for (const btn of survivalActionButtons) {
+          btn.disabled = true;
+        }
+        try {
+          await flushDraftIfDirty();
+          const res = await apiJson(endpoint, {
+            method: "POST",
+            body: JSON.stringify({ char_id: sheet.id, ...payload }),
+          });
+          if (res && res.character) {
+            state.selectedSheet = res.character;
+          }
+          state.statusBanner = formatSurvivalBanner(res, fallbackMessage);
+          await loadRoster();
+          if (ctx.refreshRoster) {
+            await ctx.refreshRoster();
+          }
+          if (ctx.setActiveCharacter) {
+            await ctx.setActiveCharacter(sheet.id);
+          }
+          renderBody();
+        } catch (err) {
+          state.errorBanner = err.message || "Survival action failed.";
+          renderBody();
+        }
+      }
+
+      const nonStasisHazardCount = activeHazards.filter(
+        (h) => h && String(h.kind || "").toLowerCase() !== "stasis"
+      ).length;
+      const survivalStatusBadge =
+        nonStasisHazardCount === 0 && !inStasis
+          ? el("span", { className: "badge badge-ok" }, "Clear")
+          : nonStasisHazardCount === 0 && inStasis
+            ? el("span", { className: "badge badge-gold" }, "In Stasis")
+            : el(
+                "span",
+                { className: "badge badge-danger" },
+                `${nonStasisHazardCount} Active Hazard${nonStasisHazardCount === 1 ? "" : "s"}${inStasis ? " · Stasis" : ""}`
+              );
+
+      const hazardCards = [];
+      for (const hazard of activeHazards) {
+        if (!hazard || typeof hazard !== "object") continue;
+        const kind = String(hazard.kind || "").toLowerCase();
+
+        if (kind === "poisoned" || kind === "paralytic_poison") {
+          const isParalytic = kind === "paralytic_poison";
+          const poisonIntensity = Math.max(
+            3,
+            Math.min(18, Math.round(Number(hazard.intensity ?? 10)))
+          );
+          const roundsLeft = hazard.rounds_remaining ?? (isParalytic ? 3 : 2);
+          const antidoteInputId = `surv-antidote-int-${hazard.id || poisonIntensity}`;
+          const antidoteIntInput = el("input", {
+            id: antidoteInputId,
+            type: "number",
+            min: "3",
+            max: "18",
+            step: "1",
+            value: String(poisonIntensity),
+            "aria-label": "Antidote Intensity (3-18)",
+            style: "width: 78px; padding: 6px 10px;",
+          });
+
+          const administerBtn = el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary btn-sm",
+              disabled: !sheet.id,
+              onClick: () => {
+                const rawVal = Math.round(Number(antidoteIntInput.value));
+                const clampedVal = Number.isFinite(rawVal)
+                  ? Math.max(3, Math.min(18, rawVal))
+                  : poisonIntensity;
+                const payload = {
+                  antidote_intensity: clampedVal,
+                  use_cur_in_dose: false,
+                };
+                if (hazard.id) {
+                  payload.hazard_id = hazard.id;
+                }
+                runSurvivalAction(
+                  "/api/expedition/survival/antidote",
+                  payload,
+                  "Antidote treatment administered."
+                );
+              },
+            },
+            "Administer Antidote"
+          );
+
+          const curInBtn = el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary btn-sm",
+              disabled: !sheet.id || !hasInventoryItem(draft.inventory, "Cur-In Dose"),
+              onClick: () => {
+                const payload = { use_cur_in_dose: true };
+                if (hazard.id) {
+                  payload.hazard_id = hazard.id;
+                }
+                runSurvivalAction(
+                  "/api/expedition/survival/antidote",
+                  payload,
+                  "Cur-In Dose administered."
+                );
+              },
+            },
+            "Use Cur-In Dose"
+          );
+
+          survivalActionButtons.push(administerBtn, curInBtn);
+          curInDoseButtons.push(curInBtn);
+
+          hazardCards.push(
+            el(
+              "div",
+              { className: "char-slot-card survival-hazard-card" },
+              el(
+                "div",
+                { className: "char-mutation-head", style: "flex-wrap: wrap; gap: 6px;" },
+                el("strong", {}, isParalytic ? "Paralytic Poison" : "Lethal Poison"),
+                el(
+                  "div",
+                  { className: "card-meta" },
+                  el("span", { className: "badge badge-danger" }, `Intensity ${poisonIntensity}`),
+                  el(
+                    "span",
+                    { className: "badge badge-warn" },
+                    isParalytic
+                      ? `2-Round Antidote Window · Paralyzed ${roundsLeft} rd${roundsLeft === 1 ? "" : "s"}`
+                      : `2-Round Antidote Window (${roundsLeft} rd${roundsLeft === 1 ? "" : "s"} left)`
+                  )
+                )
+              ),
+              hazard.source
+                ? el(
+                    "p",
+                    { className: "muted char-mutation-desc", style: "margin: 4px 0;" },
+                    `Source: ${hazard.source}`
+                  )
+                : null,
+              el(
+                "p",
+                { className: "muted char-mutation-desc", style: "margin: 4px 0 8px;" },
+                "2-round 1978 Antidote Window: matching antidote intensity succeeds (100%, converts to 2d6 HP); mismatched intensity reduces chance by 10% per step (50% base, 5%-95%). Cur-In Dose neutralizes completely for 0 HP."
+              ),
+              el(
+                "div",
+                { className: "survival-actions", style: "display: flex; flex-wrap: wrap; align-items: center; gap: 8px;" },
+                el(
+                  "label",
+                  { for: antidoteInputId, className: "muted", style: "font-size: 0.84rem;" },
+                  "Antidote Intensity:"
+                ),
+                antidoteIntInput,
+                administerBtn,
+                curInBtn
+              )
+            )
+          );
+        } else if (kind === "pending_mutation") {
+          const mut = hazard.mutation && typeof hazard.mutation === "object" ? hazard.mutation : {};
+          const daysLeft = hazard.days_remaining ?? 7;
+          const mutName = mut.name || "Unknown Mutation";
+          const mutCat = mut.category || "physical";
+          const manifestBtn = el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary btn-sm",
+              disabled: !sheet.id,
+              onClick: () =>
+                runSurvivalAction(
+                  "/api/expedition/survival/medical",
+                  { device_mode: "manifest_mutations" },
+                  `Manifested pending mutation: ${mutName}.`
+                ),
+            },
+            "Manifest Now"
+          );
+          survivalActionButtons.push(manifestBtn);
+
+          hazardCards.push(
+            el(
+              "div",
+              { className: "char-slot-card survival-hazard-card" },
+              el(
+                "div",
+                { className: "char-mutation-head", style: "flex-wrap: wrap; gap: 6px;" },
+                el(
+                  "strong",
+                  {},
+                  `Pending Radiation Mutation (manifests in ${daysLeft}d): ${mutName} (${mutCat})`
+                ),
+                el(
+                  "div",
+                  { className: "card-meta" },
+                  el(
+                    "span",
+                    { className: mut.is_defect ? "badge badge-danger" : "badge badge-gold" },
+                    mut.is_defect ? `${mutCat} · Defect` : mutCat
+                  ),
+                  el("span", { className: "badge badge-warn" }, `${daysLeft}d timer`)
+                )
+              ),
+              hazard.source
+                ? el(
+                    "p",
+                    { className: "muted char-mutation-desc", style: "margin: 4px 0;" },
+                    `Source: ${hazard.source}`
+                  )
+                : null,
+              mut.description
+                ? el(
+                    "p",
+                    { className: "muted char-mutation-desc", style: "margin: 4px 0 8px;" },
+                    mut.description
+                  )
+                : null,
+              el(
+                "div",
+                { className: "survival-actions", style: "display: flex; flex-wrap: wrap; gap: 8px;" },
+                manifestBtn
+              )
+            )
+          );
+        } else if (kind === "stasis") {
+          const exitStasisBtn = el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary btn-sm",
+              disabled: !sheet.id,
+              onClick: () =>
+                runSurvivalAction(
+                  "/api/expedition/survival/medical",
+                  { device_mode: "stasis_chamber" },
+                  "Exited Stasis Chamber."
+                ),
+            },
+            "Exit Stasis"
+          );
+          survivalActionButtons.push(exitStasisBtn);
+
+          hazardCards.push(
+            el(
+              "div",
+              { className: "char-slot-card survival-hazard-card" },
+              el(
+                "div",
+                { className: "char-mutation-head", style: "flex-wrap: wrap; gap: 6px;" },
+                el("strong", {}, "Suspended in Stasis Chamber (all hazard timers paused)"),
+                el("span", { className: "badge badge-gold" }, "Stasis Active")
+              ),
+              hazard.note
+                ? el(
+                    "p",
+                    { className: "muted char-mutation-desc", style: "margin: 4px 0 8px;" },
+                    hazard.note
+                  )
+                : null,
+              el(
+                "div",
+                { className: "survival-actions", style: "display: flex; flex-wrap: wrap; gap: 8px;" },
+                exitStasisBtn
+              )
+            )
+          );
+        } else {
+          const isRadSickness = kind === "radiation_sickness";
+          const title = isRadSickness
+            ? "Radiation Sickness"
+            : kind
+              ? kind.replace(/_/g, " ")
+              : "Active Hazard";
+          const miscBadges = [];
+          if (hazard.intensity !== undefined && hazard.intensity !== null) {
+            miscBadges.push(
+              el("span", { className: "badge badge-danger" }, `Intensity ${hazard.intensity}`)
+            );
+          }
+          if (hazard.fatal || hazard.lethal_pending) {
+            miscBadges.push(el("span", { className: "badge badge-danger" }, "Fatal / Critical"));
+          } else {
+            miscBadges.push(el("span", { className: "badge badge-warn" }, "Active"));
+          }
+
+          hazardCards.push(
+            el(
+              "div",
+              { className: "char-slot-card survival-hazard-card" },
+              el(
+                "div",
+                { className: "char-mutation-head", style: "flex-wrap: wrap; gap: 6px;" },
+                el("strong", {}, title),
+                el("div", { className: "card-meta" }, ...miscBadges)
+              ),
+              hazard.source
+                ? el(
+                    "p",
+                    { className: "muted char-mutation-desc", style: "margin: 4px 0;" },
+                    `Source: ${hazard.source}`
+                  )
+                : null,
+              hazard.note
+                ? el(
+                    "p",
+                    { className: "muted char-mutation-desc", style: "margin: 4px 0;" },
+                    hazard.note === "radiation_fatal"
+                      ? "Lethal radiation dose — requires Rejuv-Chamber or Life Ray to stabilize and restore."
+                      : hazard.note
+                  )
+                : null
+            )
+          );
+        }
+      }
+
+      syncCurInDoseAvailability();
+
+      const rejuvBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-secondary btn-sm",
+          disabled: !sheet.id,
+          onClick: () =>
+            runSurvivalAction(
+              "/api/expedition/survival/medical",
+              { device_mode: "rejuv_chamber" },
+              "Rejuv-Chamber treatment complete."
+            ),
+        },
+        "Rejuv-Chamber (Full Heal & Purge)"
+      );
+      const stasisBarBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-secondary btn-sm",
+          disabled: !sheet.id || inStasis,
+          title: inStasis
+            ? "Use the Exit Stasis button on the Stasis Chamber card above to resume."
+            : "Place explorer in suspended animation (pauses all hazard timers).",
+          onClick: () =>
+            runSurvivalAction(
+              "/api/expedition/survival/medical",
+              { device_mode: "stasis_chamber" },
+              "Entered Stasis Chamber."
+            ),
+        },
+        inStasis ? "Stasis Active" : "Stasis Chamber"
+      );
+      const lifeRayBtn = el(
+        "button",
+        {
+          type: "button",
+          className: sheet.current_hp <= 0 ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm",
+          disabled: !sheet.id,
+          onClick: () =>
+            runSurvivalAction(
+              "/api/expedition/survival/medical",
+              { device_mode: "life_ray" },
+              "Life Ray treatment complete."
+            ),
+        },
+        "Life Ray (Revive / Restore)"
+      );
+      survivalActionButtons.push(rejuvBtn, stasisBarBtn, lifeRayBtn);
+
+      const survivalHazardsHost =
+        hazardCards.length > 0
+          ? el("div", { className: "char-slot-list", style: "margin-bottom: 12px;" }, ...hazardCards)
+          : el(
+              "p",
+              { className: "muted", style: "margin: 0 0 12px;" },
+              "No active poisons, radiation sickness, or pending mutations. Explorer vitals are clear."
+            );
+
+      const medicalDevicesBar = el(
+        "div",
+        {
+          className: "survival-actions",
+          style: "display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line);",
+        },
+        el(
+          "span",
+          {
+            className: "muted",
+            style: "font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em;",
+          },
+          "Ancient Medical Devices:"
+        ),
+        rejuvBtn,
+        stasisBarBtn,
+        lifeRayBtn
+      );
+
+      const survivalPanel = el(
+        "section",
+        { className: "panel survival-panel" },
+        el(
+          "div",
+          { className: "char-sheet-header", style: "margin-bottom: 12px;" },
+          el("h3", { style: "margin: 0;" }, "Survival & Medical Bay"),
+          survivalStatusBadge
+        ),
+        survivalHazardsHost,
+        medicalDevicesBar
+      );
+
       // Inventory manager
       async function runInventoryTrade(payload) {
         state.errorBanner = "";
@@ -2185,6 +2737,7 @@ export const charactersModule = {
 
       const invListEl = el("ul", { className: "char-inv-list" });
       function renderInventoryList() {
+        syncCurInDoseAvailability();
         clearEl(invListEl);
         if (!draft.inventory.length) {
           invListEl.append(el("li", { className: "muted" }, "No gear recorded yet."));
@@ -2786,6 +3339,7 @@ export const charactersModule = {
         el("div", { className: "char-field" }, el("label", {}, "Campaign Notes"), notesTextarea)
       );
 
+      const campaignJournalEl = renderCampaignJournal(el, sheet.campaign_journal);
       const genLogEl = renderGenerationLog(el, draft.generation_log);
       const sheetNodes = [
         topBar,
@@ -2793,10 +3347,12 @@ export const charactersModule = {
         experiencePanel,
         gearPanel,
         companionsPanel,
+        survivalPanel,
         mutationsPanel,
         invPanel,
         narrativePanel,
         aiPanel,
+        campaignJournalEl,
         genLogEl,
       ].filter(Boolean);
       target.append(...sheetNodes);

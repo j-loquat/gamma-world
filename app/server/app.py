@@ -24,6 +24,7 @@ from app.server.config import Settings, load_settings
 from app.server.routers.artifacts import router as artifacts_router
 from app.server.routers.characters import router as characters_router
 from app.server.routers.combat import router as combat_router
+from app.server.routers.expedition import router as expedition_router
 from app.server.routers.referee import router as referee_router
 from app.server.routers.workshop import router as workshop_router
 
@@ -143,6 +144,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
+    @app.middleware("http")
+    async def revalidate_web_assets(request: Request, call_next: Any) -> Any:
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/web/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     # Mount ONLY explicit asset and web directories — never the repository root.
     portraits_dir = resolved_settings.characters_dir / "portraits"
     portraits_dir.mkdir(parents=True, exist_ok=True)
@@ -169,6 +177,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(workshop_router)
     app.include_router(referee_router)
     app.include_router(combat_router)
+    app.include_router(expedition_router)
 
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:

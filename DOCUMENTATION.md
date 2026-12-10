@@ -11,7 +11,7 @@ Gamma World v2.0 separates deterministic 1978 game rules (`app/engine/`), canoni
   - `assets/images/characters/<char_id>.png` — Saved character portraits.
   - `assets/images/ui/*.png` — Style reference and UI artwork.
   - `assets/images/items/` — Reserved for inventory and artifact item icons.
-- **Shared Frontend Shell**: `web/js/app.js` provides a hash router (`#bestiary`, `#characters`, `#artifact-lab`, `#workshop`, `#referee`, `#combat`), a shared Active Explorer store synced across modules, safe DOM builder (`el()`), accessible `<dialog>` helper, Dice Tray, and `launchCombat()` handoff.
+- **Shared Frontend Shell**: `web/js/app.js` provides a hash router (`#bestiary`, `#characters`, `#artifact-lab`, `#workshop`, `#referee`, `#combat`, `#expedition`), a shared Active Explorer store synced across modules, safe DOM builder (`el()`), accessible `<dialog>` helper, Dice Tray, `launchCombat()`, and `launchArtifactLab()` handoffs.
 
 ## REST API Endpoints
 
@@ -29,7 +29,7 @@ Gamma World v2.0 separates deterministic 1978 game rules (`app/engine/`), canoni
 - `GET /api/characters` — Lists saved characters (`?q=&type=`).
 - `GET /api/characters/{char_id}` — Loads a full playable `CharacterSheet`.
 - `POST /api/characters` — Saves a character sheet and optional base64 PNG portrait (max 2 MiB).
-- `PUT /api/characters/{char_id}` — Updates live play-sheet fields (HP, AC, XP, Domars, Gold, Stage ID, equipment, inventory, notes, backstory).
+- `PUT /api/characters/{char_id}` — Updates live play-sheet fields (HP, AC, XP, Domars, Gold, Stage ID, equipment, inventory, notes, backstory, `active_hazards`, `campaign_journal`, `expedition_state`).
 - `DELETE /api/characters/{char_id}` — Deletes a character (`{deleted: true}`).
 - `GET /api/characters/{char_id}/experience` — Returns 1978 Experience Bonus Matrix status (`earned_milestones`, `pending_milestones`, `next_milestone`, `progress_pct`, permanent combat bonuses, and `bonus_history`).
 - `POST /api/characters/{char_id}/experience/roll-bonus` — Rolls 1d10 on the 1978 Experience Bonus Matrix for the next pending milestone (3,000 through 1,000,000+ XP), applies attribute gains (with 18-cap no-reroll rule and derived modifier recalculation) or permanent combat bonuses, and persists the sheet.
@@ -89,6 +89,20 @@ Gamma World v2.0 separates deterministic 1978 game rules (`app/engine/`), canoni
 - `POST /api/combat/rest-turn` — Lets an explorer sit out their attack to Catch Breath (1978 p.21: reduces weapon fatigue by 1 per rested turn, recovering an exhausted WC 0 weapon back to WC 1+) and take a `+1 AC` defensive guard while any active companion robot still fights automatically.
 - `POST /api/combat/aftermath` — Awards 1978 XP, saves remaining HP and optional `companion_robot_state` (surviving HP/kills or permanent destruction), returns `experience_status`, and rolls 1d100 salvage (cloaking matched Ancient artifact identities until examined in the Artifact Lab).
 
+### Wasteland Expedition & Survival Loop (`app/server/routers/expedition.py`)
+- `GET /api/expedition/{char_id}` — Returns active 37-hex sector state, active survival hazards, campaign journal, and saved explorer snapshot.
+- `POST /api/expedition/start` — Generates a deterministic 37-hex axial sector map covering all 7 canonical 1978 terrains and POIs (Haven Outpost, Ruin Caches, Cryptic Alliance Outposts, Radiation Hotspots, Ancient Medical Bunkers, and outer-ring Ancient Vault Objective), applying Companion Robot `sensor_targeting` 2-hex scouting radius.
+- `POST /api/expedition/travel` — Moves to an adjacent hex, advances Watch/Day (ticking pending survival hazards on day rollover), lifts Fog of War, resolves POI/terrain/encounter/salvage/hazard events (GM level-setting expedition creature packs to explorer + companion robot combat power) with prebuilt 1978 narration, and appends to `campaign_journal`.
+- `POST /api/expedition/scavenge` — Scavenges the current non-settlement hex (+1 Watch) for cloaked Ancient relics, Domars, medical supplies, or a GM-balanced lurking encounter/hazard.
+- `POST /api/expedition/camp` — Rests overnight to Dawn (+1 Day), restores HP (`2d6` in settlements or with Companion Robot `medical_patch`, else `1d6`), ticks pending mutations, and checks for GM-balanced night ambushes outside settlements.
+- `POST /api/expedition/resolve-choice` — Resolves interactive field choices (`breach_vault`, `use_rejuv_bay`, `scavenge_bunker`, `accept_aid`, `trade_domars`, `parley`, `parley_alliance`, `evade`, `stage_override`, `slip_away`, `dismiss`) without locking map travel.
+- `POST /api/expedition/end` — Ends the active expedition cleanly, logging a return-to-base entry in `campaign_journal` and clearing `expedition_state` while preserving all character XP, bonuses, inventory, mutations, companion robot, and journal entries.
+- `POST /api/expedition/combat-return` — Syncs an expedition-wrapped Combat Arena result (`victory`, `fled`, or `defeat`) back to `expedition_state` and `campaign_journal` (keeping the map active on victory/flee, ending the expedition on defeat).
+- `POST /api/expedition/survival/radiation` — Applies 1978 Radiation Matrix exposure directly to a saved explorer (`Anti-Radiation Serum` mitigation, `M` pending 7-day mutation queue, `D` 20% defect survival vs 80% lethal) with narration and journal entry.
+- `POST /api/expedition/survival/poison` — Applies 1978 Poison Matrix exposure directly to a saved explorer, creating a 2-round Antidote Window on lethal `D` or paralytic poison hazard.
+- `POST /api/expedition/survival/antidote` — Treats an active poison hazard with Cur-In Dose (100% cure, 0 damage) or matched/mismatched intensity Antidote (1978 2-round window converting `D` to `2d6` damage, mismatched `50% - 10% * diff`).
+- `POST /api/expedition/survival/medical` — Operates Ancient medical protocols (`rejuv_chamber`, `stasis_chamber`, `life_ray`, `manifest_mutations`) on a saved explorer and logs the result.
+
 ## Antigravity MCP App (`app/server/mcp_server.py`)
 
-Exposes `ui://gamma-world/app.html` (`text/html;profile=mcp-app`) plus 15 shared MCP tools and app-only UI tools (including `app_finalize_character` for Method 1/2 mutation selection) spanning Bestiary, Characters, Artifact Lab, Workshop, Referee Workbench, and Combat Arena. See `plugin/README.md` for registration instructions.
+Exposes `ui://gamma-world/app.html` (`text/html;profile=mcp-app`) plus 15 shared MCP tools and app-only UI tools (including `app_finalize_character` and `app_expedition_action`) spanning Bestiary, Characters, Artifact Lab, Workshop, Referee Workbench, Combat Arena, and Wasteland Expedition. See `plugin/README.md` for registration instructions.
