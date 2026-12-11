@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field
 from slugify import slugify
 
@@ -29,7 +31,9 @@ from app.engine.characters import (
 from app.engine.data_store import GameData
 
 SAFE_CHAR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,95}$")
-MAX_PORTRAIT_BYTES = 2 * 1024 * 1024  # 2 MiB
+MAX_PORTRAIT_BYTES = 8 * 1024 * 1024  # 8 MiB raw upload limit
+MAX_PORTRAIT_DIMENSION = 1024
+ALLOWED_PORTRAIT_FORMATS = frozenset({"PNG", "JPEG", "WEBP", "GIF"})
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
@@ -98,7 +102,8 @@ def _atomic_write_json(target: Path, payload: dict[str, Any]) -> None:
     _atomic_write_bytes(target, encoded)
 
 
-def _decode_png_base64(raw_b64: str) -> bytes:
+def _decode_portrait_base64(raw_b64: str) -> bytes:
+    """Decode and validate a PNG/JPEG/WebP/GIF portrait data URL and normalize to PNG bytes."""
     cleaned = raw_b64.strip()
     if "," in cleaned and cleaned.lower().startswith("data:"):
         cleaned = cleaned.split(",", 1)[1].strip()
@@ -106,11 +111,46 @@ def _decode_png_base64(raw_b64: str) -> bytes:
         raw_bytes = base64.b64decode(cleaned, validate=True)
     except Exception as exc:
         raise ValueError("Invalid base64 portrait payload.") from exc
+    if not raw_bytes:
+        raise ValueError("Portrait image payload is empty.")
     if len(raw_bytes) > MAX_PORTRAIT_BYTES:
-        raise ValueError("Portrait image exceeds maximum size of 2 MB.")
-    if not raw_bytes.startswith(PNG_SIGNATURE):
-        raise ValueError("Portrait image must be a valid PNG file.")
-    return raw_bytes
+        raise ValueError("Portrait image exceeds maximum size of 8 MB.")
+
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as probe:
+            img_format = (probe.format or "").upper()
+            if img_format not in ALLOWED_PORTRAIT_FORMATS:
+                raise ValueError("Portrait image must be a valid PNG, JPEG, WebP, or GIF file.")
+            probe.verify()
+
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            normalized = ImageOps.exif_transpose(img)
+            if normalized.mode in ("RGBA", "LA") or (
+                normalized.mode == "P" and "transparency" in normalized.info
+            ):
+                normalized = normalized.convert("RGBA")
+            else:
+                normalized = normalized.convert("RGB")
+            if (
+                normalized.width > MAX_PORTRAIT_DIMENSION
+                or normalized.height > MAX_PORTRAIT_DIMENSION
+            ):
+                normalized.thumbnail(
+                    (MAX_PORTRAIT_DIMENSION, MAX_PORTRAIT_DIMENSION),
+                    Image.Resampling.LANCZOS,
+                )
+            out = io.BytesIO()
+            normalized.save(out, format="PNG", optimize=True)
+            return out.getvalue()
+    except ValueError:
+        raise
+    except (UnidentifiedImageError, OSError) as exc:
+        raise ValueError("Portrait image must be a valid PNG, JPEG, WebP, or GIF file.") from exc
+
+
+def _decode_png_base64(raw_b64: str) -> bytes:
+    """Backward-compatible alias for portrait base64 validation and PNG normalization."""
+    return _decode_portrait_base64(raw_b64)
 
 
 def _generate_char_id(name: str) -> str:

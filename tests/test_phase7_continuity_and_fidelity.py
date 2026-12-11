@@ -1,4 +1,4 @@
-"""Tests for v2.0 continuity fixes, 1E rules fidelity, and MCP character finalization."""
+"""Tests for v2.0 continuity fixes and 1E rules fidelity."""
 
 from __future__ import annotations
 
@@ -34,7 +34,6 @@ from app.engine.data_store import load_game_data
 from app.engine.equipment import get_outfitter_catalog, heal_character
 from app.server.app import create_app
 from app.server.config import Settings
-from app.server.mcp_server import create_mcp_server
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -396,7 +395,7 @@ def test_equipment_needler_clips_black_ray_and_stim_dose(game_data):
     assert boosted_atk["dx_modifier"] == normal_atk["dx_modifier"] + 1  # DX 15 (0) -> 16 (+1)
 
 
-def test_ac_bounds_and_mcp_finalize_tool(tmp_path: Path, client: TestClient, game_data):
+def test_ac_bounds_validation_and_clamping(client: TestClient, game_data):
     # Character PUT rejects invalid AC outside 1..10
     sheet = _make_sheet(game_data, name="Bounds Check")
     created = client.post("/api/characters", json={"character": sheet.model_dump(mode="json")})
@@ -421,15 +420,3 @@ def test_ac_bounds_and_mcp_finalize_tool(tmp_path: Path, client: TestClient, gam
     )
     assert turn.status_code == 200
     assert turn.json()["attacks"][0]["target_ac"] == 10
-
-    # MCP server exposes app_finalize_character
-    settings = Settings(
-        data_dir=REPO_ROOT / "data",
-        web_dir=REPO_ROOT / "web",
-        images_dir=REPO_ROOT / "assets" / "images",
-        characters_dir=tmp_path / "mcp_chars",
-        legacy_characters_dir=tmp_path / "mcp_legacy",
-    )
-    mcp = create_mcp_server(settings=settings)
-    tool_names = {t.name for t in mcp._tool_manager.list_tools()}
-    assert "app_finalize_character" in tool_names

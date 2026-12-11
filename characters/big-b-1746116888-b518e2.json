@@ -22,8 +22,12 @@
   },
   "max_hp": 54,
   "current_hp": 54,
-  "armor_class": 10,
+  "armor_class": 8,
   "xp": 0,
+  "xp_milestones_claimed": [],
+  "xp_to_hit_bonus": 0,
+  "xp_non_energy_dmg_per_die": 0,
+  "xp_bonus_history": [],
   "domars": 0,
   "gold": 0,
   "stage_id": null,
@@ -95,6 +99,51 @@
     }
   ],
   "inventory": [],
+  "equipped_weapons": [
+    {
+      "id": "pole-arms",
+      "name": "Pole Arms",
+      "weapon_class": 3,
+      "damage_dice": "1d8",
+      "damage_large": "1d12",
+      "range_m": null,
+      "is_ranged": false,
+      "is_powered": false,
+      "shots_remaining": null,
+      "max_shots": null,
+      "fatigue_key": "Pole Arms",
+      "notes": "Long reach halberd, glaive, or pike.",
+      "image_url": "/assets/images/items/pole-arms.webp"
+    },
+    {
+      "id": "bow",
+      "name": "Bow (with 15 Arrows)",
+      "weapon_class": 9,
+      "damage_dice": "1d6",
+      "damage_large": "1d6",
+      "range_m": 100,
+      "is_ranged": true,
+      "is_powered": false,
+      "shots_remaining": 15,
+      "max_shots": 15,
+      "fatigue_key": "Any Bow",
+      "notes": "Wasteland bow with quiver of 15 arrows; 100m effective range.",
+      "image_url": "/assets/images/items/bow.webp"
+    }
+  ],
+  "equipped_armor": {
+    "id": "furs-or-skins",
+    "name": "Furs or Skins",
+    "base_ac": 8,
+    "is_powered": false,
+    "notes": "Furs or skins",
+    "image_url": "/assets/images/items/furs-or-skins.webp"
+  },
+  "equipped_shield": false,
+  "companions": [],
+  "active_hazards": [],
+  "campaign_journal": [],
+  "expedition_state": null,
   "notes": "",
   "backstory": "Big B is a striking figure, even in the bizarre tapestry of Gamma World.  Towering over most humanoids, their build suggests a robustness amplified by the regenerative mutation constantly mending their flesh. Though not overly muscular, their movements carry the subtle power of one who knows their body can withstand considerable punishment. Their face, weathered and tanned from exposure to the elements, holds an intensity born of high intelligence and unshakeable mental fortitude. This intensity is punctuated by eyes that seem to shimmer with an internal light, hinting at the potent psionic energies they command.  A pair of magnificent, feathered wings sprout from their back, occasionally twitching with restless energy, a clear sign that Big B is not bound by the earth like ordinary mortals.\n\nTheir demeanor is one of quiet confidence bordering on imperiousness. Big B's high charisma radiates outwards, inspiring both respect and a touch of apprehension in those they encounter. They carry themselves with the air of a natural leader, accustomed to being obeyed and capable of swaying others to their will. Their voice, when they choose to use it, is resonant and commanding, further enhancing their aura of authority. One can easily imagine Big B holding court amidst the ruins of an ancient city, directing followers with a combination of persuasive rhetoric and sheer force of personality.  Their above-average physical strength, while not their defining trait, underscores their capacity to back up their commands with action when necessary.\n\nBig B’s mutations are more than just cosmetic; they are tools of survival and dominance in this ravaged world.  The whisper of their wings promises swift escape from danger or a sudden, aerial attack. Their sonic shriek can clear a swathe through lesser creatures, leaving their enemies reeling in disoriented pain.  Their multiple mental mutations paint a picture of a formidable psionicist, capable of both subtle manipulation and devastating psychic assaults.  The ability to erect force fields, both around themselves and at a distance, offers powerful defensive options, while mental blasts provide a potent offensive capability.  The power to double any ability through sheer will force transforms Big B into a truly terrifying opponent, capable of bursts of extreme strength, psychic power, or even accelerated healing.\n\nBut perhaps the most intriguing aspect of Big B is the juxtaposition of their high intelligence with the inherent chaos of the Gamma World setting.  In a world dominated by superstition and fear of the \"Ancients’\" technology, Big B possesses the mental acuity to potentially understand and even utilize the artifacts of a bygone era.  Whether they choose to embrace the remnants of the past or forge a new path in this mutated world remains to be seen.  Their actions, driven by their formidable abilities and complex personality, are sure to leave a lasting mark on the Gamma World.",
   "portrait_url": "/assets/images/characters/big-b-1746116888-b518e2.png",
@@ -115,5 +164,5 @@
     "Mental Slot 2: Finalized selection: Mental Blast"
   ],
   "created_at": 1746116888,
-  "updated_at": 1746116888
+  "updated_at": 1796996113
 }

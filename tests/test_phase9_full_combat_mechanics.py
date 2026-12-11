@@ -17,7 +17,7 @@ Covers:
   Pain Reducer, Mind Booster, Anti-Radiation Serum, Energy Cloak, Portent, and exclusion
   of non-combat items: Saxophone, Soap, Battery, Hover Car)
 - Powered Battle Armor built-in Hydraulic Punch injection
-- FastAPI REST routes & MCP server app_combat_action integration
+- FastAPI REST routes integration
 """
 
 from __future__ import annotations
@@ -52,7 +52,6 @@ from app.engine.combat import (
 from app.engine.data_store import load_game_data
 from app.server.app import create_app
 from app.server.config import APP_ROOT, REPO_ROOT, Settings
-from app.server.mcp_server import create_mcp_server
 
 
 @pytest.fixture(scope="module")
@@ -1136,10 +1135,10 @@ def test_start_combat_powered_battle_armor_and_initiative_bonus(game_data):
     assert "battle-armor-hydraulic-punch" in weapon_ids
 
 
-# --- 8. FastAPI Routes & MCP Server Integration ---
+# --- 8. FastAPI Routes Integration ---
 
 
-def test_phase9_rest_api_and_mcp_endpoints(
+def test_phase9_rest_api_endpoints(
     client: TestClient,
     isolated_settings: Settings,
     game_data,
@@ -1230,20 +1229,3 @@ def test_phase9_rest_api_and_mcp_endpoints(
     assert mt_body["attacks"] == []  # Stunned Badder skipped
     assert mt_body["new_character_hp"] == 26  # Regenerated +1 HP
     assert mt_body["monsters_status"][0]["stunned_turns"] == 0
-
-    # 6. MCP app_combat_action supports player_physical and incapacitated_turn
-    mcp = create_mcp_server(settings=isolated_settings)
-    combat_tool = next(t for t in mcp._tool_manager.list_tools() if t.name == "app_combat_action")
-
-    mcp_phys = combat_tool.fn(
-        action="player_physical",
-        payload={"char_id": char_id, "mutation_name": "Heat Generation", "target_ac": 10, "target_hp": 30, "seed": 5},
-    )
-    assert mcp_phys["canonical_name"] == "Heat Generation"
-
-    mcp_incap = combat_tool.fn(
-        action="incapacitated_turn",
-        payload={"char_id": char_id, "turns_remaining": 2, "melee_round": 1, "seed": 1},
-    )
-    assert mcp_incap["turns_remaining"] == 1
-    assert mcp_incap["recovered"] is False

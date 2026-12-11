@@ -332,26 +332,13 @@ function buildItemIcon(el, src, alt, className = "item-icon") {
   });
 }
 
-function isEmbeddedInMcpHost() {
-  try {
-    return window.parent !== window;
-  } catch {
-    return true;
-  }
-}
-
-function sendMcpUserMessage(text) {
-  const payload = {
-    jsonrpc: "2.0",
-    id: `gw-msg-${Date.now()}`,
-    method: "ui/message",
-    params: {
-      role: "user",
-      content: [{ type: "text", text }],
-    },
-  };
-  window.parent.postMessage(payload, "*");
-}
+const MAX_PORTRAIT_CLIENT_BYTES = 8 * 1024 * 1024;
+const ALLOWED_PORTRAIT_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
 
 async function copyTextToClipboard(text) {
   if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
@@ -368,6 +355,251 @@ async function copyTextToClipboard(text) {
   const ok = document.execCommand("copy");
   document.body.removeChild(ta);
   return ok;
+}
+
+async function readTextFromClipboard() {
+  if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+    return await navigator.clipboard.readText();
+  }
+  return null;
+}
+
+async function readImageFileFromClipboard() {
+  if (!navigator.clipboard || typeof navigator.clipboard.read !== "function") {
+    return null;
+  }
+  const items = await navigator.clipboard.read();
+  for (const item of items) {
+    const imgType = item.types.find((t) => ALLOWED_PORTRAIT_MIME_TYPES.has(t) || t.startsWith("image/"));
+    if (imgType) {
+      const blob = await item.getType(imgType);
+      const ext = imgType.split("/")[1] || "png";
+      return new File([blob], `pasted-portrait.${ext}`, { type: imgType });
+    }
+  }
+  return null;
+}
+
+function createPortraitDropzone({
+  el,
+  clearEl,
+  initialUrl = null,
+  altText = "Character portrait",
+  inputId = "portrait-file-input",
+  pendingDataUrl = null,
+  hintText = "Upload, drag & drop, or click here and press Ctrl+V to paste a PNG, JPEG, or WebP portrait (max 8 MB).",
+  onChange = () => {},
+  onError = () => {},
+  quickSaveLabel = null,
+  onQuickSave = null,
+}) {
+  let currentPending = pendingDataUrl || null;
+  const previewWrap = el("div", { className: "char-portrait-preview-wrap" });
+  const uploadStatus = el("p", { className: "muted char-upload-hint" }, hintText);
+
+  const fileInput = el("input", {
+    type: "file",
+    accept: "image/png,image/jpeg,image/webp,image/gif",
+    className: "sr-only",
+    id: inputId,
+  });
+
+  const clearBtn = el(
+    "button",
+    {
+      type: "button",
+      className: "btn btn-chip btn-sm",
+      hidden: !currentPending,
+      onClick: () => {
+        currentPending = null;
+        fileInput.value = "";
+        onChange(null, null);
+        uploadStatus.textContent = hintText;
+        renderPreview();
+      },
+    },
+    "Clear Staged"
+  );
+
+  const quickSaveBtn =
+    quickSaveLabel && typeof onQuickSave === "function"
+      ? el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-primary btn-sm",
+            hidden: !currentPending,
+            onClick: async () => {
+              if (!currentPending) return;
+              quickSaveBtn.disabled = true;
+              try {
+                await onQuickSave(currentPending);
+              } finally {
+                quickSaveBtn.disabled = false;
+              }
+            },
+          },
+          quickSaveLabel
+        )
+      : null;
+
+  function renderPreview() {
+    clearEl(previewWrap);
+    const activeSrc = currentPending || initialUrl;
+    if (activeSrc) {
+      previewWrap.append(
+        el("img", {
+          className: "char-sheet-portrait",
+          src: activeSrc,
+          alt: altText,
+        })
+      );
+    } else {
+      previewWrap.append(
+        el(
+          "div",
+          { className: "char-sheet-portrait char-portrait-placeholder" },
+          el("span", { className: "muted" }, "No Portrait Yet")
+        )
+      );
+    }
+    clearBtn.hidden = !currentPending;
+    if (quickSaveBtn) {
+      quickSaveBtn.hidden = !currentPending;
+    }
+  }
+
+  function ingestImageFile(file, sourceLabel = null) {
+    if (!file) return;
+    const mime = String(file.type || "").toLowerCase();
+    const looksLikeImage =
+      ALLOWED_PORTRAIT_MIME_TYPES.has(mime) ||
+      /\.(png|jpe?g|webp|gif)$/i.test(String(file.name || ""));
+    if (!looksLikeImage) {
+      const msg = "Portrait must be a PNG, JPEG, WebP, or GIF image.";
+      uploadStatus.textContent = msg;
+      onError(msg);
+      return;
+    }
+    if (file.size > MAX_PORTRAIT_CLIENT_BYTES) {
+      const msg = "Portrait exceeds the 8 MB limit.";
+      uploadStatus.textContent = msg;
+      onError(msg);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      currentPending = String(reader.result || "");
+      const displayName = sourceLabel || file.name || "pasted image";
+      const sizeKb = Math.max(1, Math.round(file.size / 1024));
+      uploadStatus.textContent = `Ready to save: ${displayName} (${sizeKb} KB).`;
+      renderPreview();
+      onChange(currentPending, displayName);
+    };
+    reader.onerror = () => {
+      const msg = "Could not read image file.";
+      uploadStatus.textContent = msg;
+      onError(msg);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handlePasteEvent(event) {
+    const dt = event.clipboardData;
+    if (!dt) return;
+    const items = Array.from(dt.items || []);
+    const imgItem = items.find((item) => item.kind === "file" && item.type.startsWith("image/"));
+    if (imgItem) {
+      event.preventDefault();
+      const file = imgItem.getAsFile();
+      ingestImageFile(file, "clipboard image");
+      return;
+    }
+    const files = Array.from(dt.files || []);
+    const imgFile = files.find((f) => String(f.type || "").startsWith("image/"));
+    if (imgFile) {
+      event.preventDefault();
+      ingestImageFile(imgFile, imgFile.name || "clipboard image");
+    }
+  }
+
+  async function triggerPasteButton() {
+    try {
+      const file = await readImageFileFromClipboard();
+      if (file) {
+        ingestImageFile(file, "clipboard image");
+        return;
+      }
+      dropZone.focus();
+      uploadStatus.textContent =
+        "No image found via Clipboard API — press Ctrl+V (or Cmd+V) right here to paste a copied image.";
+    } catch {
+      dropZone.focus();
+      uploadStatus.textContent =
+        "Clipboard prompt ready — press Ctrl+V (or Cmd+V) right here to paste your copied image.";
+    }
+  }
+
+  fileInput.addEventListener("change", () => ingestImageFile(fileInput.files?.[0]));
+
+  const pasteImgBtn = el(
+    "button",
+    {
+      type: "button",
+      className: "btn btn-secondary btn-sm",
+      onClick: triggerPasteButton,
+    },
+    "Paste Image"
+  );
+
+  const dropZone = el(
+    "div",
+    {
+      className: "char-portrait-box",
+      tabindex: "0",
+      "aria-label": "Portrait upload, drag and drop, or paste box",
+      onDragover: (e) => {
+        e.preventDefault();
+        dropZone.classList.add("is-dragover");
+      },
+      onDragleave: () => dropZone.classList.remove("is-dragover"),
+      onDrop: (e) => {
+        e.preventDefault();
+        dropZone.classList.remove("is-dragover");
+        ingestImageFile(e.dataTransfer?.files?.[0]);
+      },
+      onPaste: handlePasteEvent,
+    },
+    previewWrap,
+    fileInput,
+    el(
+      "div",
+      { className: "char-portrait-controls" },
+      el(
+        "label",
+        { for: inputId, className: "btn btn-secondary btn-sm char-upload-btn" },
+        "Upload Image"
+      ),
+      pasteImgBtn,
+      clearBtn,
+      quickSaveBtn
+    ),
+    uploadStatus
+  );
+
+  renderPreview();
+  return {
+    el: dropZone,
+    triggerPaste: triggerPasteButton,
+    ingestFile: ingestImageFile,
+    getPendingDataUrl: () => currentPending,
+    resetPending: () => {
+      currentPending = null;
+      fileInput.value = "";
+      uploadStatus.textContent = hintText;
+      renderPreview();
+    },
+  };
 }
 
 function renderAttributesAndModifiers(el, attributes, modifiers) {
@@ -606,6 +838,7 @@ export const charactersModule = {
       genStatus: "idle", // "idle" | "pending_choices" | "complete"
       genIntermediate: null,
       genCharacter: null,
+      genPortraitB64: null,
       selectablePhysical: [],
       selectableMental: [],
       selectablePhysicalDefects: [],
@@ -823,6 +1056,7 @@ export const charactersModule = {
               });
               state.genStatus = res.status;
               state.genCharacter = res.character || null;
+              state.genPortraitB64 = null;
               state.genIntermediate = res.intermediate || null;
               state.selectablePhysical = res.selectable_physical || [];
               state.selectableMental = res.selectable_mental || [];
@@ -1037,6 +1271,188 @@ export const charactersModule = {
           },
         });
 
+        const genPromptBox = el("div", { className: "char-prompt-output", hidden: true });
+        const genStudioFeedback = el(
+          "p",
+          { className: "muted char-ai-feedback", role: "status", "aria-live": "polite" },
+          ""
+        );
+
+        const genBackstoryTextarea = el(
+          "textarea",
+          {
+            id: "gen-backstory-textarea",
+            rows: "6",
+            placeholder:
+              "Paste the backstory you generated elsewhere, or write your explorer's origin here before saving…",
+            onInput: () => {
+              ch.backstory = genBackstoryTextarea.value;
+            },
+          },
+          ch.backstory || ""
+        );
+
+        async function fetchGenPrompt(kind) {
+          genStudioFeedback.textContent = "Building 1E prompt…";
+          try {
+            const res = await apiJson("/api/characters/prompt", {
+              method: "POST",
+              body: JSON.stringify({ character: ch, kind }),
+            });
+            try {
+              await copyTextToClipboard(res.prompt);
+              genStudioFeedback.textContent = `Copied ${kind} prompt to clipboard! Generate it in your favorite AI tool, then paste the result back below.`;
+            } catch {
+              genStudioFeedback.textContent = `Generated ${kind} prompt below — select and copy it into your AI tool.`;
+            }
+            genPromptBox.hidden = false;
+            clearEl(genPromptBox);
+            genPromptBox.append(
+              el("label", {}, `Generated ${kind === "portrait" ? "Portrait Concept" : "Backstory"} Prompt`),
+              el("textarea", { rows: "5", readonly: true }, res.prompt)
+            );
+          } catch (err) {
+            genStudioFeedback.textContent = err.message;
+          }
+        }
+
+        const genPortraitWidget = createPortraitDropzone({
+          el,
+          clearEl,
+          initialUrl: ch.portrait_url || null,
+          altText: ch.name || "New character portrait",
+          inputId: "gen-portrait-file",
+          pendingDataUrl: state.genPortraitB64,
+          hintText:
+            "Upload, drag & drop, or click this box and press Ctrl+V to paste a PNG, JPEG, or WebP portrait (saved alongside your character).",
+          onChange: (dataUrl) => {
+            state.genPortraitB64 = dataUrl;
+          },
+          onError: (msg) => {
+            genStudioFeedback.textContent = msg;
+          },
+        });
+
+        const genStudioSection = el(
+          "div",
+          { className: "char-gen-studio" },
+          el("h3", { style: "margin: 0 0 6px;" }, "Backstory & Portrait Studio"),
+          el(
+            "p",
+            { className: "muted", style: "margin: 0 0 12px; font-size: 0.88rem;" },
+            "Copy a tailored 1978 prompt into any AI tool, paste your generated backstory below, and upload, drag, or paste a portrait image before saving."
+          ),
+          el(
+            "div",
+            { className: "char-gen-studio-grid" },
+            el(
+              "div",
+              { className: "char-gen-portrait-col" },
+              el(
+                "div",
+                { className: "char-ai-actions", style: "margin-top: 0;" },
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-secondary btn-sm",
+                    onClick: () => fetchGenPrompt("portrait"),
+                  },
+                  "Copy Portrait Prompt"
+                )
+              ),
+              genPortraitWidget.el
+            ),
+            el(
+              "div",
+              { className: "char-gen-backstory-col" },
+              el(
+                "div",
+                { className: "char-ai-actions", style: "margin-top: 0;" },
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-secondary btn-sm",
+                    onClick: () => fetchGenPrompt("backstory"),
+                  },
+                  "Copy Backstory Prompt"
+                ),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-secondary btn-sm",
+                    onClick: async () => {
+                      try {
+                        const clipText = await readTextFromClipboard();
+                        if (clipText && clipText.trim()) {
+                          ch.backstory = clipText.trim();
+                          genBackstoryTextarea.value = ch.backstory;
+                          genStudioFeedback.textContent =
+                            "Pasted backstory from clipboard! Copy Portrait Prompt now to include your backstory in the portrait concept.";
+                          return;
+                        }
+                      } catch {
+                        // Fall back to direct textarea focus for Ctrl+V
+                      }
+                      genBackstoryTextarea.focus();
+                      genStudioFeedback.textContent =
+                        "Backstory box focused — press Ctrl+V (or Cmd+V) to paste your generated text.";
+                    },
+                  },
+                  "Paste Backstory"
+                ),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-secondary btn-sm",
+                    onClick: async () => {
+                      genStudioFeedback.textContent = "Calling Gemini API (BYOK)…";
+                      try {
+                        const resp = await fetch("/api/characters/ai-backstory", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ character: ch }),
+                        });
+                        const data = await resp.json();
+                        if (resp.ok && data.backstory) {
+                          ch.backstory = data.backstory;
+                          genBackstoryTextarea.value = data.backstory;
+                          genStudioFeedback.textContent = `Generated backstory via ${data.model}.`;
+                        } else {
+                          genStudioFeedback.textContent =
+                            data.detail || "API key not configured — copy the prompt below instead.";
+                          if (data.prompt) {
+                            genPromptBox.hidden = false;
+                            clearEl(genPromptBox);
+                            genPromptBox.append(
+                              el("label", {}, "Ready-to-Paste Backstory Prompt"),
+                              el("textarea", { rows: "5", readonly: true }, data.prompt)
+                            );
+                          }
+                        }
+                      } catch (err) {
+                        genStudioFeedback.textContent = err.message;
+                      }
+                    },
+                  },
+                  "Generate via Gemini API (BYOK)"
+                )
+              ),
+              el(
+                "div",
+                { className: "char-field" },
+                el("label", { for: "gen-backstory-textarea" }, "Character Backstory (Paste or Edit)"),
+                genBackstoryTextarea
+              ),
+              genStudioFeedback,
+              genPromptBox
+            )
+          )
+        );
+
         const saveBtn = el(
           "button",
           {
@@ -1046,15 +1462,22 @@ export const charactersModule = {
               state.errorBanner = "";
               saveBtn.disabled = true;
               try {
+                const savePayload = { character: ch };
+                if (state.genPortraitB64) {
+                  savePayload.portrait_base64 = state.genPortraitB64;
+                }
                 const saved = await apiJson("/api/characters", {
                   method: "POST",
-                  body: JSON.stringify({ character: ch }),
+                  body: JSON.stringify(savePayload),
                 });
+                state.genPortraitB64 = null;
                 await loadRoster();
                 await syncGlobalRoster(saved.id);
                 state.selectedSheet = saved;
                 state.activeTab = "roster";
-                state.statusBanner = `Saved "${saved.name}" to your roster.`;
+                state.statusBanner = saved.portrait_url
+                  ? `Saved "${saved.name}" and portrait to your roster.`
+                  : `Saved "${saved.name}" to your roster.`;
                 renderBody();
               } catch (err) {
                 state.errorBanner = err.message;
@@ -1092,6 +1515,7 @@ export const charactersModule = {
             renderMutationsList(el, "Physical Mutations", ch.physical_mutations),
             renderMutationsList(el, "Mental Mutations", ch.mental_mutations)
           ),
+          genStudioSection,
           renderGenerationLog(el, ch.generation_log)
         );
         target.append(completePanel);
@@ -1255,76 +1679,50 @@ export const charactersModule = {
         "Delete"
       );
 
-      // Portrait column with drag/upload PNG
-      const portraitImg = draft.portrait_url
-        ? el("img", {
-            className: "char-sheet-portrait",
-            src: `${draft.portrait_url}?t=${draft.updated_at || 1}`,
-            alt: draft.name,
-          })
-        : el(
-            "div",
-            { className: "char-sheet-portrait char-portrait-placeholder" },
-            el("span", { className: "muted" }, "No Portrait Yet")
-          );
-
-      const uploadStatus = el("p", { className: "muted char-upload-hint" }, "Drop a PNG here or choose a file (max 2 MB).");
-      const fileInput = el("input", {
-        type: "file",
-        accept: "image/png",
-        className: "sr-only",
-        id: "sheet-portrait-file",
-      });
-
-      function handlePortraitFile(file) {
-        if (!file) return;
-        if (file.type !== "image/png") {
-          state.errorBanner = "Portrait must be a PNG image.";
-          renderBody();
-          return;
-        }
-        if (file.size > 2 * 1024 * 1024) {
-          state.errorBanner = "Portrait exceeds 2 MB limit.";
-          renderBody();
-          return;
-        }
-        const reader = new FileReader();
-        reader.onload = () => {
-          pendingPortraitB64 = String(reader.result || "");
-          uploadStatus.textContent = `Ready to save: ${file.name} (click Save Changes).`;
-          if (portraitImg.tagName === "IMG") {
-            portraitImg.src = pendingPortraitB64;
-          }
-        };
-        reader.readAsDataURL(file);
-      }
-
-      fileInput.addEventListener("change", () => handlePortraitFile(fileInput.files?.[0]));
-
-      const dropZone = el(
-        "div",
-        {
-          className: "char-portrait-box",
-          onDragover: (e) => {
-            e.preventDefault();
-            dropZone.classList.add("is-dragover");
-          },
-          onDragleave: () => dropZone.classList.remove("is-dragover"),
-          onDrop: (e) => {
-            e.preventDefault();
-            dropZone.classList.remove("is-dragover");
-            handlePortraitFile(e.dataTransfer?.files?.[0]);
-          },
+      // Portrait column with upload, drag-and-drop, and clipboard paste (PNG, JPEG, WebP, GIF)
+      const sheetPortraitWidget = createPortraitDropzone({
+        el,
+        clearEl,
+        initialUrl: draft.portrait_url
+          ? `${draft.portrait_url}?t=${draft.updated_at || 1}`
+          : null,
+        altText: draft.name,
+        inputId: "sheet-portrait-file",
+        pendingDataUrl: pendingPortraitB64,
+        hintText:
+          "Upload, drag & drop, or click here and press Ctrl+V to paste a PNG, JPEG, or WebP portrait (max 8 MB).",
+        onChange: (dataUrl) => {
+          pendingPortraitB64 = dataUrl;
         },
-        portraitImg,
-        fileInput,
-        el(
-          "label",
-          { for: "sheet-portrait-file", className: "btn btn-secondary char-upload-btn" },
-          "Upload Portrait PNG"
-        ),
-        uploadStatus
-      );
+        onError: (msg) => {
+          state.errorBanner = msg;
+          renderBody();
+        },
+        quickSaveLabel: "Save Portrait Now",
+        onQuickSave: async () => {
+          state.errorBanner = "";
+          state.statusBanner = "";
+          try {
+            const updated = await apiJson(
+              `/api/characters/${encodeURIComponent(sheet.id)}`,
+              {
+                method: "PUT",
+                body: JSON.stringify(buildDraftPayload()),
+              }
+            );
+            state.selectedSheet = updated;
+            pendingPortraitB64 = null;
+            await loadRoster();
+            await syncGlobalRoster(updated.id);
+            state.statusBanner = `Saved portrait for "${updated.name}".`;
+            renderBody();
+          } catch (err) {
+            state.errorBanner = err.message || "Failed to save portrait.";
+            renderBody();
+          }
+        },
+      });
+      const dropZone = sheetPortraitWidget.el;
 
       // Editable play-sheet fields
       function numField(label, key, min = 0, max = null) {
@@ -2913,7 +3311,7 @@ export const charactersModule = {
         draft.notes || ""
       );
 
-      // Dual-Mode AI Panel
+      // Backstory & Portrait Studio (Copy-Prompt + Paste Back + Optional BYOK Gemini API)
       const promptOutputBox = el("div", { className: "char-prompt-output", hidden: true });
       const aiFeedback = el("p", { className: "muted char-ai-feedback" }, "");
 
@@ -2925,13 +3323,17 @@ export const charactersModule = {
             body: JSON.stringify({ character: draft, kind }),
           });
           if (autoCopy) {
-            await copyTextToClipboard(res.prompt);
-            aiFeedback.textContent = `Copied ${kind} prompt to clipboard! Paste into Antigravity, Gemini, or any AI tool.`;
+            try {
+              await copyTextToClipboard(res.prompt);
+              aiFeedback.textContent = `Copied ${kind} prompt to clipboard! Paste it into Gemini or any AI tool, then paste the result back here.`;
+            } catch {
+              aiFeedback.textContent = `Generated ${kind} prompt below — select and copy it into your AI tool.`;
+            }
           }
           promptOutputBox.hidden = false;
           clearEl(promptOutputBox);
           promptOutputBox.append(
-            el("label", {}, `Generated ${kind === "portrait" ? "Portrait" : "Backstory"} Prompt`),
+            el("label", {}, `Generated ${kind === "portrait" ? "Portrait Concept" : "Backstory"} Prompt`),
             el("textarea", { rows: "6", readonly: true }, res.prompt)
           );
           return res.prompt;
@@ -2941,46 +3343,26 @@ export const charactersModule = {
         }
       }
 
-      const aiActions = el("div", { className: "char-ai-actions" });
-
-      if (isEmbeddedInMcpHost()) {
-        aiActions.append(
-          el(
-            "button",
-            {
-              type: "button",
-              className: "btn btn-primary",
-              onClick: async () => {
-                const prompt = await fetchAndShowPrompt("backstory", false);
-                if (prompt) {
-                  sendMcpUserMessage(
-                    `Please write a Gamma World 1E backstory for ${draft.name} (id: ${draft.id}) and save it using update_character.\n\n${prompt}`
-                  );
-                  aiFeedback.textContent = "Sent backstory request to your Antigravity agent!";
-                }
-              },
-            },
-            "Ask Antigravity: Write Backstory"
-          ),
-          el(
-            "button",
-            {
-              type: "button",
-              className: "btn btn-primary",
-              onClick: async () => {
-                const prompt = await fetchAndShowPrompt("portrait", false);
-                if (prompt) {
-                  sendMcpUserMessage(
-                    `Please generate a Gamma World 1E portrait PNG for ${draft.name} (id: ${draft.id}) matching our bestiary style.\n\n${prompt}`
-                  );
-                  aiFeedback.textContent = "Sent portrait request to your Antigravity agent!";
-                }
-              },
-            },
-            "Ask Antigravity: Generate Portrait"
-          )
-        );
+      async function pasteBackstoryIntoSheet() {
+        try {
+          const clipText = await readTextFromClipboard();
+          if (clipText && clipText.trim()) {
+            draft.backstory = clipText.trim();
+            backstoryTextarea.value = draft.backstory;
+            aiFeedback.textContent =
+              "Pasted backstory from clipboard! Click Save Changes at the top to persist it.";
+            backstoryTextarea.focus();
+            return;
+          }
+        } catch {
+          // Fall back to direct textarea focus for Ctrl+V
+        }
+        backstoryTextarea.focus();
+        aiFeedback.textContent =
+          "Backstory field focused — press Ctrl+V (or Cmd+V) to paste your generated backstory.";
       }
+
+      const aiActions = el("div", { className: "char-ai-actions" });
 
       aiActions.append(
         el(
@@ -2997,9 +3379,30 @@ export const charactersModule = {
           {
             type: "button",
             className: "btn btn-secondary",
+            onClick: pasteBackstoryIntoSheet,
+          },
+          "Paste Backstory"
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-secondary",
             onClick: () => fetchAndShowPrompt("portrait", true),
           },
           "Copy Portrait Prompt"
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-secondary",
+            onClick: () => {
+              sheetPortraitWidget.triggerPaste();
+              sheetPortraitWidget.el.scrollIntoView({ behavior: "smooth", block: "center" });
+            },
+          },
+          "Paste Portrait Image"
         ),
         el(
           "button",
@@ -3042,13 +3445,11 @@ export const charactersModule = {
       const aiPanel = el(
         "section",
         { className: "panel char-ai-panel" },
-        el("h3", {}, "AI Backstory & Portrait Studio"),
+        el("h3", {}, "Backstory & Portrait Studio"),
         el(
           "p",
           { className: "muted" },
-          isEmbeddedInMcpHost()
-            ? "Connected to Antigravity MCP App host — use your subscription directly, or copy prompts."
-            : "Zero-cost Copy-Prompt workflow: copy a tailored 1E prompt, paste into Antigravity or Gemini, then paste the backstory back or drop a PNG portrait."
+          "Zero-cost Copy-Prompt workflow: copy a tailored 1E prompt into Gemini or any AI tool, paste the generated backstory back in, and upload, drag, or paste a PNG, JPEG, or WebP portrait at the top of the sheet."
         ),
         aiActions,
         aiFeedback,
@@ -3335,7 +3736,25 @@ export const charactersModule = {
       const narrativePanel = el(
         "section",
         { className: "panel char-narrative-panel" },
-        el("div", { className: "char-field" }, el("label", {}, "Backstory"), backstoryTextarea),
+        el(
+          "div",
+          { className: "char-field" },
+          el(
+            "div",
+            { className: "char-field-head" },
+            el("label", {}, "Backstory"),
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-chip btn-sm",
+                onClick: pasteBackstoryIntoSheet,
+              },
+              "Paste from Clipboard"
+            )
+          ),
+          backstoryTextarea
+        ),
         el("div", { className: "char-field" }, el("label", {}, "Campaign Notes"), notesTextarea)
       );
 

@@ -5,14 +5,13 @@ These guidelines cover making safe, consistent changes to this repository. Read 
 ## Project Structure & Key Files
 - `run.py`: Local CLI entrypoint (`uv run python run.py`).
 - `app/engine/`: Pure Python 1978 Gamma World rules modules (no FastAPI imports; injectable `random.Random` for deterministic tests):
-  - `dice.py`, `data_store.py`, `creatures.py`, `characters.py`, `character_store.py`, `equipment.py`, `artifacts.py`, `workshop.py`, `matrices.py`, `encounters.py`, `combat.py`.
-- `app/server/`: FastAPI app factory (`app.py`), settings (`config.py`), optional BYOK AI bridge (`ai_bridge.py`), modular routers (`routers/characters.py`, `artifacts.py`, `workshop.py`, `referee.py`, `combat.py`), and Antigravity MCP App server (`mcp_server.py`).
+  - `dice.py`, `data_store.py`, `creatures.py`, `characters.py`, `character_store.py`, `equipment.py`, `artifacts.py`, `workshop.py`, `workshop_store.py`, `matrices.py`, `encounters.py`, `combat.py`, `combat_catalog.py`, `combat_flavor.py`, `experience.py`, `survival.py`, `expedition.py`, `expedition_flavor.py`.
+- `app/server/`: FastAPI app factory (`app.py`), settings (`config.py`), optional BYOK AI bridge (`ai_bridge.py`), and modular routers (`routers/characters.py`, `artifacts.py`, `workshop.py`, `referee.py`, `combat.py`, `expedition.py`).
 - `data/`: Verified 1978 1st Edition rulebook JSON files and `backstory.md`.
 - `web/`: Zero-build, zero-CDN dark forest & gold vanilla HTML/CSS/ES modules (`index.html`, `styles/theme.css`, `js/app.js`, `js/modules/*.js`).
-- `assets/images/`: Organized PNG artwork (`creatures/`, `characters/`, `ui/`, `items/`).
+- `assets/images/`: Organized PNG and WebP artwork (`creatures/`, `characters/`, `robots/`, `ui/`, `items/`).
 - `characters/`: Saved character JSON files and `characters/portraits/`.
-- `plugin/`: Antigravity MCP App manifest and configuration.
-- `tests/`: Automated pytest suite (`test_phase1.py` through `test_phase6_combat.py`).
+- `tests/`: Automated pytest suite (`test_phase1.py` through `test_phase13_expedition_api.py`).
 
 ## Running & Dev Commands
 - `uv run python run.py`: Start local server on `http://127.0.0.1:8000` (Swagger at `/docs`).

@@ -23,7 +23,6 @@ from app.engine.combat import (
 from app.engine.data_store import GameData, load_game_data
 from app.server.app import create_app
 from app.server.config import Settings
-from app.server.mcp_server import create_mcp_server
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = REPO_ROOT / "data"
@@ -142,7 +141,7 @@ def test_mental_control_over_physical_state_waives_weapon_fatigue(game_data: Gam
     assert any("No Fatigue" in mod for mod in attack["applied_modifiers"])
 
 
-def test_rest_turn_rest_api_and_mcp(tmp_path: Path) -> None:
+def test_rest_turn_rest_api(tmp_path: Path) -> None:
     settings = Settings(
         app_root=REPO_ROOT / "app",
         repo_root=REPO_ROOT,
@@ -193,22 +192,3 @@ def test_rest_turn_rest_api_and_mcp(tmp_path: Path) -> None:
         assert hold_body["new_fatigue_round"] == 1
         assert hold_body["fatigue_before"] == 0
         assert hold_body["ac_guard_bonus"] == 1
-
-    # Verify MCP app_combat_action("rest_turn")
-    mcp = create_mcp_server(settings)
-    tools = {t.name: t for t in mcp._tool_manager.list_tools()}
-    action_fn = tools["app_combat_action"].fn
-    mcp_res = action_fn(
-        action="rest_turn",
-        payload={
-            "character_name": "Sneaky Steve",
-            "weapon": _two_handed_sword().model_dump(mode="json"),
-            "melee_round": 13,
-            "fatigue_round": 13,
-            "physical_strength": 13,
-            "seed": 42,
-        },
-    )
-    assert mcp_res["rested"] is True
-    assert mcp_res["new_fatigue_round"] == 12
-    assert mcp_res["effective_weapon_class_after"] == 1

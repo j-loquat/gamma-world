@@ -13,7 +13,6 @@ dependencies = [
   "google-genai",
   "python-dotenv",
   "termcolor",
-  "mcp>=2.3.0",
 ]
 
 [dependency-groups]

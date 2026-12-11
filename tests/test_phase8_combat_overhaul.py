@@ -58,7 +58,6 @@ from app.engine.creatures import get_creature
 from app.engine.data_store import load_game_data
 from app.server.app import create_app
 from app.server.config import APP_ROOT, REPO_ROOT, Settings
-from app.server.mcp_server import create_mcp_server
 
 
 @pytest.fixture(scope="module")
@@ -680,7 +679,7 @@ def test_get_usable_combat_inventory_fuzzy_matching(game_data):
     assert snap["log_entries"][0]["mechanics"]
 
 
-def test_api_use_inventory_end_to_end_and_mcp_compatibility(
+def test_api_use_inventory_end_to_end(
     client: TestClient,
     isolated_settings: Settings,
     game_data,
@@ -825,39 +824,6 @@ def test_api_use_inventory_end_to_end_and_mcp_compatibility(
     assert atk_resp.status_code == 200
     assert atk_resp.json()["immune"] is True
     assert atk_resp.json()["damage"] == 0
-
-    # 9. MCP server app_combat_action supports new params & use_inventory
-    mcp = create_mcp_server(settings=isolated_settings)
-    combat_tool = next(t for t in mcp._tool_manager.list_tools() if t.name == "app_combat_action")
-    mcp_mon = combat_tool.fn(
-        action="monster_turn",
-        payload={
-            "creature_slug": "badder",
-            "living_monsters": [{"index": 1, "label": "Badder #1", "alive": True}],
-            "total_initial_count": 1,
-            "char_id": char_id,
-            "force_field_hp": 15,
-            "character_ms": 14,
-            "seed": 3,
-        },
-    )
-    assert "remaining_force_field_hp" in mcp_mon
-    assert "log_entries" in mcp_mon
-
-    # Remaining grenade at index 0 via MCP use_inventory
-    mcp_inv = combat_tool.fn(
-        action="use_inventory",
-        payload={
-            "char_id": char_id,
-            "inventory_index": 0,
-            "target_ac": 10,
-            "target_hp": 25,
-            "save_changes": True,
-            "seed": 8,
-        },
-    )
-    assert mcp_inv["usable_type"] == "throwable"
-    assert mcp_inv["usable_inventory"] == []
 
     # Verify creature lookup still works across all creatures
     ert = get_creature(game_data, "ert")

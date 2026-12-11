@@ -1,4 +1,4 @@
-"""Dual-mode AI bridge: Copy-Prompt / Antigravity MCP App prompts + optional BYOK Gemini API."""
+"""Dual-mode AI bridge: Copy-Prompt workflow + optional BYOK Gemini API."""
 
 from __future__ import annotations
 
@@ -157,8 +157,8 @@ async def generate_backstory_byok(
         return False, {
             "mode": "copy_prompt",
             "detail": (
-                "GOOGLE_API_KEY is not configured. Copy the prompt below into your AI assistant "
-                "or use the Antigravity MCP App."
+                "GOOGLE_API_KEY is not configured. Copy the prompt below into your preferred AI tool, "
+                "then paste the generated backstory back into the character sheet."
             ),
             "prompt": prompt,
         }

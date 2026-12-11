@@ -41,27 +41,6 @@ function extractSavedHpLabel(item) {
   return hd ? `${hd}d6` : "—";
 }
 
-function isEmbeddedInMcpHost() {
-  try {
-    return window.parent !== window;
-  } catch {
-    return true;
-  }
-}
-
-function sendMcpUserMessage(text) {
-  const payload = {
-    jsonrpc: "2.0",
-    id: `gw-workshop-${Date.now()}`,
-    method: "ui/message",
-    params: {
-      role: "user",
-      content: [{ type: "text", text }],
-    },
-  };
-  window.parent.postMessage(payload, "*");
-}
-
 async function copyTextToClipboard(text) {
   if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
     await navigator.clipboard.writeText(text);
@@ -113,38 +92,11 @@ function buildPortraitPromptBox(el, promptText, subjectLabel) {
     "Copy Portrait Prompt"
   );
 
-  const mcpBtn = el(
-    "button",
-    {
-      type: "button",
-      className: "btn btn-secondary",
-      onClick: async () => {
-        if (isEmbeddedInMcpHost()) {
-          sendMcpUserMessage(promptText);
-          feedbackEl.hidden = false;
-          feedbackEl.textContent = "Portrait request sent to Antigravity.";
-        } else {
-          try {
-            await copyTextToClipboard(promptText);
-            feedbackEl.hidden = false;
-            feedbackEl.textContent =
-              "Not inside an Antigravity MCP host — prompt copied to clipboard instead.";
-          } catch {
-            feedbackEl.hidden = false;
-            feedbackEl.textContent =
-              "Open inside Antigravity or copy the prompt text below.";
-          }
-        }
-      },
-    },
-    "Request Portrait via Antigravity"
-  );
-
   return el(
     "div",
     { className: "char-prompt-output" },
     el("h3", {}, "Portrait Art Prompt (Bestiary Style)"),
-    el("div", { className: "char-ai-actions" }, copyBtn, mcpBtn),
+    el("div", { className: "char-ai-actions" }, copyBtn),
     feedbackEl,
     promptArea
   );

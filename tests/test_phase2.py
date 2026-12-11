@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import random
 import struct
@@ -30,7 +29,6 @@ from app.engine.characters import (
 from app.engine.data_store import load_game_data
 from app.server.app import create_app
 from app.server.config import APP_ROOT, REPO_ROOT, Settings
-from app.server.mcp_server import APP_URI, create_mcp_server
 
 
 def _make_minimal_png() -> bytes:
@@ -411,52 +409,66 @@ def test_prompt_builder_and_graceful_503_without_api_key(
     assert "Big B" in body["prompt"]
 
 
-# --- 5. MCP Server Tool & Resource Registration ---
+def test_portrait_upload_supports_jpeg_webp_resize_and_rejects_invalid(client: TestClient):
+    import io
 
+    from PIL import Image
 
-def test_mcp_server_registers_app_resource_and_tools(isolated_settings: Settings):
-    server = create_mcp_server(isolated_settings)
-
-    async def inspect_server():
-        tools = await server.list_tools()
-        resources = await server.list_resources()
-        app_contents = await server.read_resource(APP_URI)
-        open_result = await server.call_tool("open_gamma_world", {})
-        return tools, resources, app_contents, open_result
-
-    tools, resources, app_contents, open_result = asyncio.run(inspect_server())
-
-    tool_map = {t.name: t for t in tools}
-    expected_tools = {
-        "open_gamma_world",
-        "list_creatures",
-        "get_creature",
-        "roll_encounter",
-        "generate_character",
-        "list_characters",
-        "save_character",
-        "update_character",
-        "get_character_prompts",
-    }
-    assert expected_tools.issubset(tool_map.keys())
-
-    open_tool = tool_map["open_gamma_world"]
-    assert open_tool.meta is not None
-    assert open_tool.meta["ui"]["resourceUri"] == APP_URI
-    entrypoints = open_tool.meta["com.google.antigravity/ui"]["entrypoints"]
-    ep_types = {ep["type"] for ep in entrypoints}
-    assert ep_types == {"aux_pane", "global"}
-
-    res_map = {str(r.uri): r for r in resources}
-    assert APP_URI in res_map
-    assert res_map[APP_URI].mime_type == "text/html;profile=mcp-app"
-
-    # Verify the resource returns non-empty HTML
-    html_text = "".join(
-        getattr(item, "content", "") for item in app_contents
+    gen_resp = client.post(
+        "/api/characters/generate",
+        json={
+            "name": "Iris Prism",
+            "character_type": "Pure Strain Human",
+            "seed": 19,
+        },
     )
-    assert "<!doctype html>" in html_text.lower()
-    assert "ui/initialize" in html_text
+    assert gen_resp.status_code == 200
+    sheet = gen_resp.json()["character"]
+    sheet["backstory"] = "Raised in the shattered observatory of Sector 9."
 
-    # Verify entrypoint launch with {} works
-    assert open_result is not None
+    # Create a large 1200x1200 JPEG portrait and save during initial character creation
+    jpeg_buf = io.BytesIO()
+    Image.new("RGB", (1200, 1200), color=(42, 96, 68)).save(jpeg_buf, format="JPEG", quality=85)
+    jpeg_b64 = base64.b64encode(jpeg_buf.getvalue()).decode("ascii")
+
+    save_resp = client.post(
+        "/api/characters",
+        json={
+            "character": sheet,
+            "portrait_base64": f"data:image/jpeg;base64,{jpeg_b64}",
+        },
+    )
+    assert save_resp.status_code == 201
+    saved = save_resp.json()
+    char_id = saved["id"]
+    assert saved["backstory"] == "Raised in the shattered observatory of Sector 9."
+    assert saved["portrait_url"] == f"/assets/portraits/{char_id}.png"
+
+    # Stored file is normalized to PNG and downscaled to <= 1024px
+    img_resp = client.get(saved["portrait_url"])
+    assert img_resp.status_code == 200
+    assert img_resp.content.startswith(b"\x89PNG\r\n\x1a\n")
+    with Image.open(io.BytesIO(img_resp.content)) as stored_img:
+        assert stored_img.width == 1024
+        assert stored_img.height == 1024
+
+    # Updating portrait via WebP also converts cleanly to PNG
+    webp_buf = io.BytesIO()
+    Image.new("RGBA", (320, 320), color=(200, 160, 80, 255)).save(webp_buf, format="WEBP")
+    webp_b64 = base64.b64encode(webp_buf.getvalue()).decode("ascii")
+    put_resp = client.put(
+        f"/api/characters/{char_id}",
+        json={"portrait_base64": f"data:image/webp;base64,{webp_b64}"},
+    )
+    assert put_resp.status_code == 200
+    webp_img_resp = client.get(put_resp.json()["portrait_url"])
+    assert webp_img_resp.status_code == 200
+    assert webp_img_resp.content.startswith(b"\x89PNG\r\n\x1a\n")
+
+    # Non-image payload is cleanly rejected with HTTP 400
+    fake_b64 = base64.b64encode(b"<script>alert(1)</script>").decode("ascii")
+    bad_resp = client.put(
+        f"/api/characters/{char_id}",
+        json={"portrait_base64": f"data:image/png;base64,{fake_b64}"},
+    )
+    assert bad_resp.status_code == 400

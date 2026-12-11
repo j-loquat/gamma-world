@@ -2,7 +2,7 @@
 
 ## Architecture Overview
 
-Gamma World v2.0 separates deterministic 1978 game rules (`app/engine/`), canonical data (`data/`), HTTP & MCP transport (`app/server/`), and the zero-build vanilla frontend (`web/`).
+Gamma World v2.0 separates deterministic 1978 game rules (`app/engine/`), canonical data (`data/`), FastAPI HTTP transport (`app/server/`), and the zero-build vanilla frontend (`web/`).
 
 - **Startup & State**: `app/server/app.py` uses a FastAPI `lifespan` context manager to load immutable `GameData` (`app/engine/data_store.py`), `CharacterStore` (`app/engine/character_store.py`), and `WorkshopStore` (`app/engine/workshop_store.py`) onto `app.state`.
 - **Static Mounts**: Only `/web` (`web/`), `/assets/images` (`assets/images/`), and `/assets/portraits` (`characters/portraits/`) are mounted. Repository source files and `.env` are never served.
@@ -28,7 +28,7 @@ Gamma World v2.0 separates deterministic 1978 game rules (`app/engine/`), canoni
 - `POST /api/characters/finalize` — Resolves Pick Any / Method 2 mutation and defect choices.
 - `GET /api/characters` — Lists saved characters (`?q=&type=`).
 - `GET /api/characters/{char_id}` — Loads a full playable `CharacterSheet`.
-- `POST /api/characters` — Saves a character sheet and optional base64 PNG portrait (max 2 MiB).
+- `POST /api/characters` — Saves a character sheet and optional base64 portrait (PNG, JPEG, WebP, or GIF up to 8 MiB, normalized to PNG in `characters/portraits/`).
 - `PUT /api/characters/{char_id}` — Updates live play-sheet fields (HP, AC, XP, Domars, Gold, Stage ID, equipment, inventory, notes, backstory, `active_hazards`, `campaign_journal`, `expedition_state`).
 - `DELETE /api/characters/{char_id}` — Deletes a character (`{deleted: true}`).
 - `GET /api/characters/{char_id}/experience` — Returns 1978 Experience Bonus Matrix status (`earned_milestones`, `pending_milestones`, `next_milestone`, `progress_pct`, permanent combat bonuses, and `bonus_history`).
@@ -102,7 +102,3 @@ Gamma World v2.0 separates deterministic 1978 game rules (`app/engine/`), canoni
 - `POST /api/expedition/survival/poison` — Applies 1978 Poison Matrix exposure directly to a saved explorer, creating a 2-round Antidote Window on lethal `D` or paralytic poison hazard.
 - `POST /api/expedition/survival/antidote` — Treats an active poison hazard with Cur-In Dose (100% cure, 0 damage) or matched/mismatched intensity Antidote (1978 2-round window converting `D` to `2d6` damage, mismatched `50% - 10% * diff`).
 - `POST /api/expedition/survival/medical` — Operates Ancient medical protocols (`rejuv_chamber`, `stasis_chamber`, `life_ray`, `manifest_mutations`) on a saved explorer and logs the result.
-
-## Antigravity MCP App (`app/server/mcp_server.py`)
-
-Exposes `ui://gamma-world/app.html` (`text/html;profile=mcp-app`) plus 15 shared MCP tools and app-only UI tools (including `app_finalize_character` and `app_expedition_action`) spanning Bestiary, Characters, Artifact Lab, Workshop, Referee Workbench, Combat Arena, and Wasteland Expedition. See `plugin/README.md` for registration instructions.

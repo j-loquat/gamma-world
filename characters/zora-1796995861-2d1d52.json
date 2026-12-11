@@ -1,0 +1,413 @@
+{
+  "id": "zora-1796995861-2d1d52",
+  "name": "Zora",
+  "character_type": "Humanoid",
+  "base_animal_species": null,
+  "attributes": {
+    "mental_strength": 13,
+    "intelligence": 13,
+    "dexterity": 13,
+    "charisma": 15,
+    "constitution": 15,
+    "physical_strength": 12
+  },
+  "modifiers": {
+    "in_artifact_mod": 0,
+    "dx_to_hit_mod": 0,
+    "ps_damage_mod": 0,
+    "ch_reaction_mod": 2,
+    "ch_max_followers": 7,
+    "ch_morale_mod": 1,
+    "psh_robot_recognition": false
+  },
+  "max_hp": 59,
+  "current_hp": 59,
+  "armor_class": 3,
+  "xp": 3177,
+  "xp_milestones_claimed": [
+    3000
+  ],
+  "xp_to_hit_bonus": 0,
+  "xp_non_energy_dmg_per_die": 1,
+  "xp_bonus_history": [
+    {
+      "milestone": 3000,
+      "roll": 10,
+      "effect": "+1 damage per die with non-energy weapons",
+      "applied": true,
+      "attribute": null,
+      "old_value": 0,
+      "new_value": 1,
+      "summary": "Milestone 3,000 XP (1d10=10): +1 damage per die with non-energy weapons (total +1/die)."
+    }
+  ],
+  "domars": 684,
+  "gold": 0,
+  "stage_id": null,
+  "physical_mutations": [
+    {
+      "number": 6,
+      "name": "Double Physical Pain",
+      "category": "physical",
+      "is_defect": true,
+      "description": "6. DOUBLE PHYSICAL PAIN (D): This defect causes the mutant to be so sensitive to physical pain that all damage sustained will be doubled.",
+      "human_percentage": "09-10%",
+      "animal_percentage": "09%"
+    }
+  ],
+  "mental_mutations": [
+    {
+      "number": 38,
+      "name": "Repulsion Field",
+      "category": "mental",
+      "is_defect": false,
+      "description": "38. REPULSION FIELD: This is similar to a force field, only a repulsion field may be formed up to 15 meters away from the mutant and may be used to surround or trap other beings. In all other respects it functions like a force field. Indeed, a mutant with this ability could use it exactly like a force field if he so desires, and it could be termed an improved force field.",
+      "human_percentage": "78%",
+      "animal_percentage": "80%"
+    }
+  ],
+  "inventory": [
+    {
+      "name": "Microwave oven - fair condition",
+      "quantity": 1,
+      "notes": "Ruin cache salvage (d100=24, Condition: Obviously Broken)."
+    },
+    {
+      "name": "Pencil sharpener - good condition",
+      "quantity": 1,
+      "notes": "Ruin cache salvage (d100=6, Condition: Poor)."
+    },
+    {
+      "name": "Perforated pollinator - obviously broken",
+      "quantity": 1,
+      "notes": "Combat salvage (d100=56, Condition: Obviously Broken)."
+    }
+  ],
+  "equipped_weapons": [
+    {
+      "id": "short-sword",
+      "name": "Short Sword",
+      "weapon_class": 3,
+      "damage_dice": "1d6",
+      "damage_large": "1d8",
+      "range_m": null,
+      "is_ranged": false,
+      "is_powered": false,
+      "shots_remaining": null,
+      "max_shots": null,
+      "fatigue_key": "Sword, Long or Short",
+      "notes": "Quick single-handed thrusting blade.",
+      "image_url": "/assets/images/items/short-sword.webp"
+    },
+    {
+      "id": "laser-pistol",
+      "name": "Laser Pistol",
+      "weapon_class": 13,
+      "damage_dice": "5d6",
+      "damage_large": null,
+      "range_m": 100,
+      "is_ranged": true,
+      "is_powered": true,
+      "shots_remaining": 9,
+      "max_shots": 10,
+      "fatigue_key": null,
+      "notes": "Fires a high-intensity beam. Armor Class 2 automatically deflects the first hit; Armor Class 1 automatically deflects the first two hits. Subsequent hits deal full damage.",
+      "image_url": "/assets/images/items/laser-pistol.webp"
+    },
+    {
+      "id": "vibro-dagger",
+      "name": "Vibro Dagger",
+      "weapon_class": 4,
+      "damage_dice": "10 HP",
+      "damage_large": null,
+      "range_m": null,
+      "is_ranged": false,
+      "is_powered": true,
+      "shots_remaining": null,
+      "max_shots": null,
+      "fatigue_key": null,
+      "notes": "A 20 cm long knife-shaped force field that cuts anything except another force field.",
+      "image_url": "/assets/images/items/vibro-dagger.webp"
+    }
+  ],
+  "equipped_armor": {
+    "id": "sheath-metal-armor",
+    "name": "Sheath / Piece Metal Armor",
+    "base_ac": 4,
+    "is_powered": false,
+    "notes": "Sheath and piece metal armors, total carapace",
+    "image_url": "/assets/images/items/sheath-metal-armor.webp"
+  },
+  "equipped_shield": true,
+  "companions": [
+    {
+      "id": "companion-sentinel-12-235548",
+      "slug": "companion-sentinel-12-235548",
+      "name": "Sentinel-12",
+      "tier": "security",
+      "chassis_type": "Security Robotoid",
+      "classification": "Security Escort",
+      "armor_class": 2,
+      "hit_dice": 8,
+      "current_hp": 35,
+      "max_hp": 35,
+      "hit_points": 35,
+      "energy_screen_hp": 21,
+      "energy_screen_max_hp": 21,
+      "quarter_hp_threshold": 8,
+      "security_stage": 4,
+      "power_source": "Broadcast power, 24-hour hydrogen cell",
+      "sensors": [
+        "Standard (visual & audio)",
+        "Infrared",
+        "Ultraviolet"
+      ],
+      "movement": "Walking / Anti-grav pods 24m/turn",
+      "weapons": [
+        "Laser Emitter",
+        "Stun Ray Pod"
+      ],
+      "attacks": [
+        {
+          "name": "Laser Emitter",
+          "damage_dice": "3d6",
+          "attack_type": "ranged",
+          "flavor_kind": "laser",
+          "stun_turns": 0
+        },
+        {
+          "name": "Stun Ray Pod",
+          "damage_dice": "2d6",
+          "attack_type": "ranged",
+          "flavor_kind": "stun",
+          "stun_turns": 2
+        }
+      ],
+      "features": [
+        "frontline_guard",
+        "sensor_targeting",
+        "energy_screen",
+        "mental_poison_immune"
+      ],
+      "feature_labels": [
+        "Frontline Guard (50% Aggro)",
+        "Sensor Targeting (+1 To-Hit)",
+        "Energy Screen",
+        "Mental & Poison Immune"
+      ],
+      "status": "active",
+      "kills": 1,
+      "image_url": "/assets/images/robots/companion-security.webp",
+      "clearance": {
+        "applicable": true,
+        "status": "hostile",
+        "robot_stage": 4,
+        "explorer_stage_id": null,
+        "is_psh": false,
+        "can_stand_down": false,
+        "initiative_bonus": 0,
+        "summary": "Unauthorized mutant / insufficient Stage I.D. — robot engages security protocol!"
+      }
+    }
+  ],
+  "active_hazards": [],
+  "campaign_journal": [
+    {
+      "id": "jrnl-16f60886",
+      "day": 2,
+      "watch": 5,
+      "watch_label": "Dusk",
+      "hex_coord": "(1, -3)",
+      "terrain": "mountains",
+      "event_type": "expedition_end",
+      "title": "Expedition Completed: Old Metro Floodplain",
+      "flavor": "Lanterns bob in greeting as Zora steps out of Old Metro Floodplain after 2 days, the breached Vault now etched into wasteland legend. Sentinel-12 rolls faithfully through the outpost gate behind Zora, archiving the sector telemetry.",
+      "mechanics": "Expedition ended in Old Metro Floodplain after 2 day(s) and 7 step(s): Vault objective breached. All XP, inventory, mutations, companion robot, and journal entries preserved."
+    },
+    {
+      "id": "jrnl-27b608e1",
+      "day": 2,
+      "watch": 5,
+      "watch_label": "Dusk",
+      "hex_coord": "(1, -3)",
+      "terrain": "mountains",
+      "event_type": "salvage",
+      "title": "Scavenge: +10 Domars",
+      "flavor": "Rifling a weathered strongbox in the jagged mountain crags, Zora recovers 10 shining gold domars! Hovering close behind Zora, Sentinel-12 maintains a watchful telemetry sweep during the salvage.",
+      "mechanics": "Recovered 10 domars (Total: 684)."
+    },
+    {
+      "id": "jrnl-a54bf312",
+      "day": 2,
+      "watch": 4,
+      "watch_label": "Afternoon",
+      "hex_coord": "(1, -3)",
+      "terrain": "mountains",
+      "event_type": "combat_return",
+      "title": "Combat Victory: Cal Then",
+      "flavor": "Dust settles over Mountains as Zora stands victorious over Cal Then, securing the trail ahead.",
+      "mechanics": "Defeated Cal Then in the Combat Arena (+27 XP). Sector trail cleared."
+    },
+    {
+      "id": "jrnl-1362d36f",
+      "day": 2,
+      "watch": 4,
+      "watch_label": "Afternoon",
+      "hex_coord": "(1, -3)",
+      "terrain": "mountains",
+      "event_type": "encounter",
+      "title": "Parley Failed: Cal Then",
+      "flavor": "Cal Then laughs harshly at Zora's truce offer and closes ground with unmistakable hostile intent!",
+      "mechanics": "CH Reaction 2d6=4 (+2) -> Uncertain. Cal Then presses the threat — fight or attempt escape!"
+    },
+    {
+      "id": "jrnl-e80ab990",
+      "day": 2,
+      "watch": 4,
+      "watch_label": "Afternoon",
+      "hex_coord": "(1, -3)",
+      "terrain": "mountains",
+      "event_type": "encounter",
+      "title": "Encounter: Cal Then",
+      "flavor": "As slanting afternoon sunlight stretches every ruin shadow, Zora navigates a narrow highland pass beneath towering cliffs streaked with rusted mineral veins. With a soft whir of drive motors, Sentinel-12 checks local radiation bands and relays safe bearings to Zora. Suddenly, 1 Cal Then emerges across the path (Friendly, helpful)!",
+      "mechanics": "Terrain Encounter (1d20=11): 1x Cal Then · Reaction: Friendly, helpful · GM Balanced for Solo + Sentinel-12 (27 HP total)."
+    },
+    {
+      "id": "jrnl-9c1c2117",
+      "day": 2,
+      "watch": 3,
+      "watch_label": "Midday",
+      "hex_coord": "(0, -3)",
+      "terrain": "ruins",
+      "event_type": "vault_objective",
+      "title": "Ancient Vault Breached!",
+      "flavor": "Centuries of wasteland grit fall away as heavy blast doors part before Zora, revealing the long-sought Vault of Old Metro Floodplain! Sentinel-12 emits a melodic pre-Cataclysm chime, recognizing architecture from its own distant era of manufacture.",
+      "mechanics": "Ancient Vault breached! Awarded +500 XP and recovered Unidentified Ancient Relic (Chart A, Vault) (Condition: Poor)."
+    },
+    {
+      "id": "jrnl-e4f21576",
+      "day": 2,
+      "watch": 3,
+      "watch_label": "Midday",
+      "hex_coord": "(0, -3)",
+      "terrain": "ruins",
+      "event_type": "vault_objective",
+      "title": "Ancient Vault Spire",
+      "flavor": "At high midday, when shadows shrink to razor slits, Zora moves cautiously past sealed blast shutters and tumbled statuary in the skeletal heart of the ruins. The ground vibrates with deep dormant turbines beneath a monumental sealed entryway: the target Ancient Vault! Sentinel-12 paces effortlessly across the rough ground, keeping its defensive chassis angled toward the blind approaches.",
+      "mechanics": "Sector objective located! Breach the Ancient Vault for +500 XP and a guaranteed relic."
+    },
+    {
+      "id": "jrnl-6c3897ca",
+      "day": 2,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(0, -2)",
+      "terrain": "ruins",
+      "event_type": "medical_bunker",
+      "title": "Pre-Cataclysm Triage Clinic",
+      "flavor": "In the crisp morning glare, Zora moves cautiously past sealed blast shutters and tumbled statuary in the skeletal heart of the ruins. Sterile white tile glints behind an unbroken glass vestibule: a pre-Cataclysm triage and medical bunker. Moving silently ahead, Sentinel-12 scans buried scrap with its sensor mast and flags hidden pitfalls.",
+      "mechanics": "Intact Ancient clinical bunker found. Enter the Rejuv-Chamber for full heal & cure, or scavenge medical supplies."
+    },
+    {
+      "id": "jrnl-2660ecac",
+      "day": 2,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, -3)",
+      "terrain": "ruins",
+      "event_type": "salvage",
+      "title": "Scavenge: +42 Domars",
+      "flavor": "Beneath a loose floorplate in the shattered Ancient ruins, Zora scoops up a heavy leather pouch holding 42 domars! Sentinel-12 cross-checks serial stamps in its memory banks while scanning the surrounding scrap.",
+      "mechanics": "Recovered 42 domars (Total: 674)."
+    },
+    {
+      "id": "jrnl-8df36cd5",
+      "day": 1,
+      "watch": 6,
+      "watch_label": "Night",
+      "hex_coord": "(0, -3)",
+      "terrain": "ruins",
+      "event_type": "vault_objective",
+      "title": "Ancient Vault Spire",
+      "flavor": "Under cover of night, with every snap of gravel sounding like a gunshot, Zora weaves down canyons of gutted concrete towers, tangled rebar, and shattered plazas of the Ancients. At last, the charted coordinates lock onto an unbroken Ancient Vault complex gleaming beneath the wasteland! Sentinel-12 paces effortlessly across the rough ground, keeping its defensive chassis angled toward the blind approaches.",
+      "mechanics": "Sector objective located! Breach the Ancient Vault for +500 XP and a guaranteed relic."
+    },
+    {
+      "id": "jrnl-bafaaf2e",
+      "day": 1,
+      "watch": 5,
+      "watch_label": "Dusk",
+      "hex_coord": "(0, -2)",
+      "terrain": "ruins",
+      "event_type": "salvage",
+      "title": "Scavenge: +32 Domars",
+      "flavor": "Digging beside a forgotten marker post in the shattered Ancient ruins, Zora unearths a hidden stash of 32 domars! Hovering close behind Zora, Sentinel-12 maintains a watchful telemetry sweep during the salvage.",
+      "mechanics": "Recovered 32 domars (Total: 632)."
+    },
+    {
+      "id": "jrnl-1841e805",
+      "day": 1,
+      "watch": 4,
+      "watch_label": "Afternoon",
+      "hex_coord": "(0, -2)",
+      "terrain": "ruins",
+      "event_type": "medical_bunker",
+      "title": "Pre-Cataclysm Triage Clinic",
+      "flavor": "As slanting afternoon sunlight stretches every ruin shadow, Zora weaves down canyons of gutted concrete towers, tangled rebar, and shattered plazas of the Ancients. Amber emergency strips still pulse weakly along a subterranean hatch marked for Ancient medical support. Sentinel-12 pivots its turret left and right, tracking windborne spores and distant movement for Zora.",
+      "mechanics": "Intact Ancient clinical bunker found. Enter the Rejuv-Chamber for full heal & cure, or scavenge medical supplies."
+    },
+    {
+      "id": "jrnl-17d5d969",
+      "day": 1,
+      "watch": 3,
+      "watch_label": "Midday",
+      "hex_coord": "(-1, -1)",
+      "terrain": "ruins",
+      "event_type": "salvage",
+      "title": "Ruin Salvage Locker Discovered",
+      "flavor": "A bolted utility case half-buried in the shattered Ancient ruins provides Zora with serviceable Pencil sharpener - good condition. Sentinel-12's diagnostic lamp cuts cleanly through the dust, illuminating every recessed shelf.",
+      "mechanics": "Recovered Pencil sharpener - good condition (d100=6, Condition: Poor). Added to inventory."
+    },
+    {
+      "id": "jrnl-86e86106",
+      "day": 1,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(-1, 0)",
+      "terrain": "ruins",
+      "event_type": "salvage",
+      "title": "Collapsed Transit Cache Discovered",
+      "flavor": "A bolted utility case half-buried in the shattered Ancient ruins provides Zora with serviceable Microwave oven - fair condition. Sentinel-12 cross-checks serial stamps in its memory banks while scanning the surrounding scrap.",
+      "mechanics": "Recovered Microwave oven - fair condition (d100=24, Condition: Obviously Broken). Added to inventory."
+    },
+    {
+      "id": "jrnl-3d8c734b",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Expedition Launched: Old Metro Floodplain",
+      "flavor": "With compass needle trembling near buried Ancient steel, Zora begins the long trek through Old Metro Floodplain. At Zora's flank, Sentinel-12 runs a brief diagnostic chime and locks its tracking array onto the road ahead.",
+      "mechanics": "Expedition launched in Old Metro Floodplain (Seed 1838838828) · 37 sector hexes · Sentinel-12 sensor sweep reveals 2-hex ring."
+    }
+  ],
+  "expedition_state": null,
+  "notes": "",
+  "backstory": "In 2471, Zora walks the old exchange road in a faded blue coat with copper buttons and a coil of wire at her hip. She’s a rangy humanoid with rain-dark skin, close-cropped hair, and a white scar that pulls one corner of her mouth into a crooked smile. She can keep pace with a caravan from dawn to dusk. A tumble onto broken pavement costs her twice what it would another traveler, and the thin coat gives her little protection. Before she sits anywhere, she sweeps the grit away with her sleeve.\n\nShe grew up among the reed folk in the upper stories of an Ancient bus depot, where roots have buckled the departure boards and the ticket machines still chime before a storm. The elders taught her to read the simpler wiring diagrams, splice a lamp cord, and swing a salvage bar well enough to earn her share. When a Garrison of the Iron Society came to collect its toll, Zora held a doorway shut with her mind. Then she pushed the field out fifteen meters and closed it around the toll captain in the middle of the flooded concourse. Seven frightened porters held their places while she talked him into a trade. By sundown, the captain had his dry boots back and the depot had a season’s peace.\n\nLast week a woman with a Restorationist badge sewn inside her collar paid Zora forty domars to find the source of a signal beneath the depot. At every dusk, a salvaged receiver speaks the names of the seven porters in the order they stood that day. Yesterday it spoke Zora’s name too. She’s headed for the vine-choked service stair with her wire, her salvage bar, and enough coin to buy company. She asks each prospective companion the same thing over a cup of reed tea. “If you hear your own name down there, what’ll you do?”",
+  "portrait_url": "/assets/portraits/zora-1796995861-2d1d52.png",
+  "generation_log": [
+    "Starting character generation for Humanoid.",
+    "Rolled attributes (4d6_drop_lowest): MS=13, IN=13, DX=13, CH=15, CN=15, PS=12.",
+    "Rolled Hit Points: 59 (15d6: [4, 4, 4, 4, 4, 1, 5, 2, 5, 6, 1, 6, 5, 2, 6]).",
+    "Rolled starting wealth: 40 domars (3d6 x 10).",
+    "Rolled mutation counts: 1 Physical, 1 Mental.",
+    "Mutation Method 1: Random d100 tables.",
+    "Physical Slot 1 (d100=9%): Double Physical Pain (Defect).",
+    "Mental Slot 1 (d100=78%): Repulsion Field.",
+    "All mutation slots resolved automatically."
+  ],
+  "created_at": 1796995861,
+  "updated_at": 1796996777
+}

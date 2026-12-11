@@ -1,4 +1,4 @@
-"""Phase 10 tests: Combat Engine, Combat Router, and MCP integration with Workshop & Artifact Conditions."""
+"""Phase 10 tests: Combat Engine and Combat Router integration with Workshop & Artifact Conditions."""
 
 from __future__ import annotations
 
@@ -27,7 +27,6 @@ from app.engine.workshop import build_custom_robot, generate_mutant_creature
 from app.engine.workshop_store import WorkshopStore
 from app.server.app import create_app
 from app.server.config import APP_ROOT, REPO_ROOT, Settings
-from app.server.mcp_server import create_mcp_server
 
 DATA_DIR = REPO_ROOT / "data"
 
@@ -494,119 +493,3 @@ def test_rest_combat_with_saved_workshop_mutant_robot_and_malfunction(
     mal_body = use_mal.json()
     assert mal_body["malfunctioned"] is True
     assert mal_body["usable_inventory"][0]["quantity"] == 1
-
-
-# ---------------- 5. MCP Server Integration ----------------
-
-
-def test_mcp_combat_with_workshop_creatures_and_malfunction(
-    isolated_settings: Settings,
-    game_data: GameData,
-) -> None:
-    high_seed = _find_d100_seed(min_roll=21, max_roll=100)
-
-    # Seed isolated workshop & character stores directly
-    wstore = WorkshopStore(isolated_settings.workshop_dir)
-    raw_robot = build_custom_robot(
-        game_data,
-        name="MCP Enforcer",
-        power_source="B",
-        sensors=["A"],
-        control_mode="B",
-        construction=["A", "B"],
-        movement_kph=16.0,
-        weapons=["Laser Battery"],
-        security_stage=2,
-        rng=random.Random(21),
-    )
-    saved_robot = wstore.save_robot(raw_robot)
-
-    raw_mutant = generate_mutant_creature(
-        game_data,
-        base_type="animal",
-        generations=3,
-        base_species="Gray Wolf",
-        rng=random.Random(22),
-    )
-    saved_mutant = wstore.save_mutant_creature(raw_mutant, custom_name="MCP Stalker")
-
-    mcp = create_mcp_server(settings=isolated_settings)
-    tools = {t.name: t.fn for t in mcp._tool_manager.list_tools()}
-
-    # Save a PSH character via MCP tool
-    hero = _make_character(
-        game_data,
-        name="MCP Explorer",
-        char_type=CharacterType.PSH,
-        dx=10,
-        stage_id=None,
-        inventory=[
-            InventoryItem(name="Tear Gas Grenade", quantity=1, notes="Chart A · Poor (20%)"),
-            InventoryItem(name="Tear Gas Grenade", quantity=1, notes="Chart A · Poor (20%)"),
-        ],
-    )
-    saved_char_res = tools["save_character"](character=hero.model_dump(mode="json"))
-    char_id = saved_char_res["character"]["id"]
-
-    # 1. start_combat_encounter resolves saved custom robot + PSH cautious clearance
-    mcp_bot_start = tools["start_combat_encounter"](
-        creature_slug=saved_robot["slug"],
-        char_id=char_id,
-        seed=9,
-    )
-    assert mcp_bot_start["is_custom"] is True
-    assert mcp_bot_start["workshop_kind"] == "robot"
-    assert mcp_bot_start["robot_clearance"]["status"] == "cautious"
-    assert mcp_bot_start["initiative"]["initiative_bonus"] == 1
-    assert mcp_bot_start["usable_inventory"][0]["quantity"] == 2
-
-    # 2. start_combat_encounter resolves saved custom mutant creature
-    mcp_mut_start = tools["start_combat_encounter"](
-        creature_slug=saved_mutant["slug"],
-        char_id=char_id,
-        seed=9,
-    )
-    assert mcp_mut_start["is_custom"] is True
-    assert mcp_mut_start["workshop_kind"] == "mutant_creature"
-    assert mcp_mut_start["robot_clearance"] is None
-
-    # 3. app_combat_action(monster_turn) resolves both custom Workshop creatures
-    mcp_bot_turn = tools["app_combat_action"](
-        action="monster_turn",
-        payload={
-            "creature_slug": saved_robot["slug"],
-            "living_monsters": mcp_bot_start["monsters"],
-            "total_initial_count": mcp_bot_start["total_initial_count"],
-            "char_id": char_id,
-            "seed": 11,
-        },
-    )
-    assert "attacks" in mcp_bot_turn
-
-    mcp_mut_turn = tools["app_combat_action"](
-        action="monster_turn",
-        payload={
-            "creature_slug": saved_mutant["slug"],
-            "living_monsters": mcp_mut_start["monsters"],
-            "total_initial_count": mcp_mut_start["total_initial_count"],
-            "char_id": char_id,
-            "seed": 11,
-        },
-    )
-    assert "attacks" in mcp_mut_turn
-
-    # 4. app_combat_action(use_inventory) forwards check_malfunction=True
-    mcp_mal = tools["app_combat_action"](
-        action="use_inventory",
-        payload={
-            "char_id": char_id,
-            "inventory_index": 0,
-            "living_monsters": mcp_bot_start["monsters"],
-            "check_malfunction": True,
-            "save_changes": True,
-            "seed": high_seed,
-        },
-    )
-    assert mcp_mal["malfunctioned"] is True
-    assert mcp_mal["hit"] is False
-    assert mcp_mal["usable_inventory"][0]["quantity"] == 1

@@ -1,8 +1,7 @@
-"""Comprehensive tests for Phase 13 Wasteland Hex Crawl Expedition Engine, REST API & MCP."""
+"""Comprehensive tests for Phase 13 Wasteland Hex Crawl Expedition Engine & REST API."""
 
 from __future__ import annotations
 
-import asyncio
 import random
 from pathlib import Path
 from typing import Any
@@ -32,7 +31,6 @@ from app.engine.expedition import (
 from app.engine.workshop import roll_companion_robot
 from app.server.app import create_app
 from app.server.config import APP_ROOT, REPO_ROOT, Settings
-from app.server.mcp_server import create_mcp_server
 
 
 @pytest.fixture()
@@ -714,69 +712,6 @@ def test_watch_rollover_manifests_pending_mutation_and_alliance_choices(
     assert override_resp.status_code == 200
     assert override_resp.json()["outcome"] == "stage_override_success"
     assert override_resp.json()["xp_awarded"] == 100
-
-
-# ---------------------------------------------------------------------------
-# 4. MCP Server app_expedition_action Registration & Execution
-# ---------------------------------------------------------------------------
-
-
-def test_mcp_app_expedition_action_tool(isolated_settings: Settings):
-    server = create_mcp_server(isolated_settings)
-    explorer = _make_explorer(name="MCP Nomad", cn=6, max_hp=30, current_hp=20)
-
-    async def list_tool_names() -> set[str]:
-        tools = await server.list_tools()
-        return {t.name for t in tools}
-
-    tool_names = asyncio.run(list_tool_names())
-    assert "app_expedition_action" in tool_names
-
-    save_tool = server._tool_manager.get_tool("save_character")
-    exp_tool = server._tool_manager.get_tool("app_expedition_action")
-    assert save_tool is not None
-    assert exp_tool is not None
-
-    saved = save_tool.fn(character=explorer.model_dump(mode="json"))
-    char_id = saved["character"]["id"]
-
-    started = exp_tool.fn(action="start", payload={"char_id": char_id, "seed": 123})
-    assert len(started["expedition"]["hexes"]) == 37
-
-    traveled = exp_tool.fn(
-        action="travel",
-        payload={"char_id": char_id, "target_q": 1, "target_r": 0, "seed": 124},
-    )
-    assert traveled["expedition"]["steps_taken"] == 1
-
-    camped = exp_tool.fn(action="camp", payload={"char_id": char_id, "seed": 128})
-    assert camped["expedition"]["day"] >= 2
-
-    poisoned = exp_tool.fn(
-        action="survival_poison",
-        payload={"char_id": char_id, "intensity": 18, "seed": 125},
-    )
-    assert poisoned["outcome"] == "death_window"
-
-    cured = exp_tool.fn(
-        action="survival_antidote",
-        payload={"char_id": char_id, "antidote_intensity": 18, "seed": 126},
-    )
-    assert cured["succeeded"] is True
-
-    rejuv = exp_tool.fn(
-        action="survival_medical",
-        payload={"char_id": char_id, "device_mode": "rejuv_chamber", "seed": 127},
-    )
-    assert rejuv["character"]["current_hp"] == 30
-
-    ended = exp_tool.fn(
-        action="end",
-        payload={"char_id": char_id, "reason": "Regroup at base", "seed": 129},
-    )
-    assert ended["ended"] is True
-    assert ended["character"]["expedition_state"] is None
-    assert ended["character"]["campaign_journal"][0]["event_type"] == "expedition_end"
 
 
 def test_end_expedition_preserves_progress_and_xp_milestone_inline(client: TestClient):

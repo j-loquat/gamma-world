@@ -40,8 +40,6 @@ from app.engine.experience import (
     get_next_milestone,
     roll_experience_bonus,
 )
-from app.server.config import Settings
-from app.server.mcp_server import create_mcp_server
 from app.server.routers.artifacts import router as artifacts_router
 from app.server.routers.characters import router as characters_router
 from app.server.routers.combat import router as combat_router
@@ -471,7 +469,7 @@ def test_claim_identified_relic_awards_xp_and_unlocks_milestone_but_buying_gives
     assert char_after_buy.xp == 4000
 
 
-# ---------------- 6. REST API, MCP, and Backward Compatibility ----------------
+# ---------------- 6. REST API and Backward Compatibility ----------------
 
 
 def test_experience_rest_api_endpoints_and_aftermath(
@@ -587,12 +585,12 @@ def test_experience_rest_api_endpoints_and_aftermath(
     assert aft_body["experience_status"]["pending_count"] == 2
 
 
-def test_mcp_aftermath_and_experience_tool_and_legacy_json_compat(
+def test_experience_legacy_json_compat_and_validation(
     game_data: GameData,
     tmp_path: Path,
 ) -> None:
     # Verify legacy saved character JSON without Phase 11 fields loads cleanly
-    chars_dir = tmp_path / "mcp_chars"
+    chars_dir = tmp_path / "legacy_chars"
     chars_dir.mkdir(parents=True, exist_ok=True)
     legacy_payload: dict[str, Any] = _make_character(
         game_data,
@@ -609,51 +607,21 @@ def test_mcp_aftermath_and_experience_tool_and_legacy_json_compat(
         legacy_payload.pop(field, None)
     (chars_dir / "legacy-hero.json").write_text(json.dumps(legacy_payload), encoding="utf-8")
 
-    settings = Settings(
-        data_dir=DATA_DIR,
-        web_dir=REPO_ROOT / "web",
-        images_dir=REPO_ROOT / "assets" / "images",
+    store = CharacterStore(
         characters_dir=chars_dir,
         legacy_characters_dir=None,
-        workshop_dir=tmp_path / "workshop",
+        game_data=game_data,
     )
-    mcp = create_mcp_server(settings=settings)
-    tools = {t.name: t.fn for t in mcp._tool_manager.list_tools()}
+    loaded = store.get_character("legacy-hero")
+    assert loaded is not None
+    assert loaded.xp == 2950
+    assert loaded.xp_milestones_claimed == []
+    assert loaded.xp_to_hit_bonus == 0
 
-    # Combat aftermath crosses 3,000 XP and includes experience_status
-    aft = tools["app_combat_action"](
-        action="aftermath",
-        payload={
-            "char_id": "legacy-hero",
-            "defeated_max_hps": [50],
-            "roll_salvage": False,
-            "save_to_character": True,
-        },
-    )
-    assert aft["saved"] is True
-    assert aft["experience_status"]["xp"] == 3000
-    assert aft["experience_status"]["pending_milestones"] == [3000]
-
-    # manage_character_experience tool supports status, roll_bonus, award
-    status = tools["manage_character_experience"](char_id="legacy-hero", action="status")
-    assert status["pending_count"] == 1
-
-    rolled = tools["manage_character_experience"](
-        char_id="legacy-hero",
-        action="roll_bonus",
-        seed=7,
-    )
-    assert rolled["bonus"]["milestone"] == 3000
-    assert rolled["experience_status"]["pending_count"] == 0
-
-    awarded = tools["manage_character_experience"](
-        char_id="legacy-hero",
-        action="award",
-        amount=3000,
-        reason="Ruins expedition",
-    )
-    assert awarded["new_xp"] == 6000
-    assert awarded["experience_status"]["pending_milestones"] == [6000]
+    _, updated = award_experience(loaded, amount=50, reason="Legacy combat")
+    status = get_experience_status(updated)
+    assert status["xp"] == 3000
+    assert status["pending_milestones"] == [3000]
 
     # award_experience rejects non-positive amounts
     with pytest.raises(ValueError, match="positive integer"):

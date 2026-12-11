@@ -1196,10 +1196,62 @@ dialog::backdrop {
   border-radius: 10px;
   background: var(--bg);
   text-align: center;
+  transition: border-color 0.16s, box-shadow 0.16s;
+}
+
+.char-portrait-box:focus-visible {
+  outline: none;
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(215, 180, 120, 0.25);
 }
 
 .char-portrait-box.is-dragover {
   border-color: var(--gold);
+  background: rgba(215, 180, 120, 0.06);
+}
+
+.char-portrait-preview-wrap {
+  width: 100%;
+}
+
+.char-portrait-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.char-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.char-gen-studio {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.char-gen-studio-grid {
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.char-gen-portrait-col,
+.char-gen-backstory-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (max-width: 780px) {
+  .char-gen-studio-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .char-sheet-portrait {
