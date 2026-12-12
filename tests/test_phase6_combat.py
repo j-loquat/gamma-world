@@ -16,6 +16,7 @@ from app.engine.characters import (
     CharacterType,
     EquippedArmor,
     EquippedWeapon,
+    InventoryItem,
     MutationCategory,
     MutationEntry,
     compute_derived_modifiers,
@@ -79,6 +80,7 @@ def _make_character(
     max_hp: int = 42,
     current_hp: int = 42,
     domars: int = 400,
+    inventory: list[InventoryItem] | None = None,
     physical_mutations: list[MutationEntry] | None = None,
     mental_mutations: list[MutationEntry] | None = None,
 ) -> CharacterSheet:
@@ -100,6 +102,7 @@ def _make_character(
         current_hp=current_hp,
         armor_class=10,
         domars=domars,
+        inventory=inventory or [],
         physical_mutations=physical_mutations or [],
         mental_mutations=mental_mutations or [],
     )
@@ -273,10 +276,18 @@ def test_heal_character_modes_and_cap(game_data):
     assert r2["ps_bonus"] == 3
     assert r2["dx_bonus"] == 1
 
-    r3 = heal_character(sheet.model_copy(update={"current_hp": 38}), "medi_kit", rng=random.Random(7))
+    med_sheet = sheet.model_copy(
+        update={
+            "current_hp": 38,
+            "inventory": [InventoryItem(name="Medi-Kit", quantity=1)],
+        }
+    )
+    r3 = heal_character(med_sheet, "medi_kit", rng=random.Random(7))
     assert len(r3["rolls"]) == 3
     assert r3["current_hp"] == 40
     assert r3["healed"] == 2
+    assert r3["medi_kit_consumed"] is True
+    assert med_sheet.inventory == []
 
     with pytest.raises(ValueError, match="Unknown healing mode"):
         heal_character(sheet, "magic_potion")
@@ -313,13 +324,19 @@ def test_parse_creature_combat_profiles(game_data):
 
 def test_start_combat_and_initiative(game_data):
     fast_char = _make_character(game_data, dx=17)
-    snap = start_combat(game_data, "badder", character=fast_char, rng=random.Random(42))
-    assert snap["creature"]["slug"] == "badder"
+    snap = start_combat(game_data, "ark", character=fast_char, rng=random.Random(42))
+    assert snap["creature"]["slug"] == "ark"
     assert snap["total_initial_count"] == len(snap["monsters"])
-    assert snap["total_initial_count"] >= 3
+    assert snap["total_initial_count"] >= 1
     assert snap["initiative"]["first_actor"] == "player"
     assert snap["monsters"][0]["alive"] is True
     assert snap["monsters"][0]["ac"] == 4
+
+    # Badders have canonical 1E Dexterity 18 and out-react a DX 17 explorer
+    badder_snap = start_combat(game_data, "badder", character=fast_char, rng=random.Random(42))
+    assert badder_snap["total_initial_count"] >= 3
+    assert badder_snap["initiative"]["enemy_dexterity"] == 18
+    assert badder_snap["initiative"]["first_actor"] == "monster"
 
     slow_char = _make_character(game_data, dx=6)
     snap2 = start_combat(game_data, "brutorz", character=slow_char, wild=True, rng=random.Random(42))
@@ -491,7 +508,18 @@ def test_combat_api_routes_end_to_end(client: TestClient, game_data):
     assert len(catalog["medical_items"]) == 3
 
     # Create and save a character via /api/characters
-    sheet = _make_character(game_data, name="Vex", dx=16, ps=16, cn=12, ms=15, max_hp=40, current_hp=20, domars=300)
+    sheet = _make_character(
+        game_data,
+        name="Vex",
+        dx=16,
+        ps=16,
+        cn=12,
+        ms=15,
+        max_hp=40,
+        current_hp=20,
+        domars=300,
+        inventory=[InventoryItem(name="Medi-Kit", quantity=1)],
+    )
     save_resp = client.post("/api/characters", json={"character": sheet.model_dump(mode="json")})
     assert save_resp.status_code == 201
     char_id = save_resp.json()["id"]
@@ -541,11 +569,11 @@ def test_combat_api_routes_end_to_end(client: TestClient, game_data):
     # 4. POST /api/combat/start
     start_resp = client.post(
         "/api/combat/start",
-        json={"creature_slug": "badder", "char_id": char_id, "seed": 42},
+        json={"creature_slug": "ark", "char_id": char_id, "seed": 42},
     )
     assert start_resp.status_code == 200
     combat_state = start_resp.json()
-    assert combat_state["creature"]["slug"] == "badder"
+    assert combat_state["creature"]["slug"] == "ark"
     assert combat_state["character"]["id"] == char_id
     assert combat_state["initiative"]["first_actor"] == "player"
 
@@ -586,7 +614,7 @@ def test_combat_api_routes_end_to_end(client: TestClient, game_data):
     mon_resp = client.post(
         "/api/combat/monster-turn",
         json={
-            "creature_slug": "badder",
+            "creature_slug": "ark",
             "living_monsters": combat_state["monsters"][:2],
             "total_initial_count": combat_state["total_initial_count"],
             "char_id": char_id,

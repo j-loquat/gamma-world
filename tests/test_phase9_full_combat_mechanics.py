@@ -1123,7 +1123,7 @@ def test_start_combat_powered_battle_armor_and_initiative_bonus(game_data):
         ),
     )
 
-    snap = start_combat(game_data, "badder", character=armored, rng=random.Random(5))
+    snap = start_combat(game_data, "ark", character=armored, rng=random.Random(5))
     assert snap["combat_modifiers"] is not None
     assert snap["character"]["combat_modifiers"] == snap["combat_modifiers"]
     assert snap["initiative"]["initiative_bonus"] == 4

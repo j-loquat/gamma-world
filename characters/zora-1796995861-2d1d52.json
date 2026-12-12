@@ -23,7 +23,7 @@
   "max_hp": 59,
   "current_hp": 59,
   "armor_class": 3,
-  "xp": 3177,
+  "xp": 4077,
   "xp_milestones_claimed": [
     3000
   ],
@@ -41,7 +41,7 @@
       "summary": "Milestone 3,000 XP (1d10=10): +1 damage per die with non-energy weapons (total +1/die)."
     }
   ],
-  "domars": 684,
+  "domars": 752,
   "gold": 0,
   "stage_id": null,
   "physical_mutations": [
@@ -81,6 +81,26 @@
       "name": "Perforated pollinator - obviously broken",
       "quantity": 1,
       "notes": "Combat salvage (d100=56, Condition: Obviously Broken)."
+    },
+    {
+      "name": "Soft drink vending machine - poor condition, empty",
+      "quantity": 1,
+      "notes": "Ruin cache salvage (d100=53, Condition: Fair)."
+    },
+    {
+      "name": "Field Antidote",
+      "quantity": 1,
+      "notes": "Wasteland field antidote kit salvaged during expedition."
+    },
+    {
+      "name": "Trail Rations",
+      "quantity": 1,
+      "notes": "Preserved wasteland travel rations (1 day)."
+    },
+    {
+      "name": "Atomic Energy Cell",
+      "quantity": 1,
+      "notes": "Chart A · Excellent (80% works) · 1000-year shelf life"
     }
   ],
   "equipped_weapons": [
@@ -212,6 +232,198 @@
   ],
   "active_hazards": [],
   "campaign_journal": [
+    {
+      "id": "jrnl-9ed58b0e",
+      "day": 2,
+      "watch": 3,
+      "watch_label": "Midday",
+      "hex_coord": "(-3, 1)",
+      "terrain": "ruins",
+      "event_type": "expedition_end",
+      "title": "Expedition Completed: Old Metro Floodplain",
+      "flavor": "Dust-caked and victorious after 2 days in Old Metro Floodplain, Zora stows the sector chart at Haven Outpost to rest, trade, and prepare for the next frontier. Sentinel-12 rolls faithfully through the outpost gate behind Zora, archiving the sector telemetry.",
+      "mechanics": "Expedition ended in Old Metro Floodplain after 2 day(s) and 5 step(s): Vault objective breached. All XP, inventory, mutations, companion robot, and journal entries preserved."
+    },
+    {
+      "id": "jrnl-3e275b22",
+      "day": 2,
+      "watch": 3,
+      "watch_label": "Midday",
+      "hex_coord": "(-3, 1)",
+      "terrain": "ruins",
+      "event_type": "vault_objective",
+      "title": "Ancient Vault Breached!",
+      "flavor": "Massive titanium tumblers groan aside—Zora crosses the threshold of the Ancient Vault hidden deep in Old Metro Floodplain! Sentinel-12 transmits an Ancient archival handshake, unlocking interior illumination along the gallery for Zora.",
+      "mechanics": "Ancient Vault breached! Awarded +500 XP and recovered Unidentified Ancient Relic (Chart A, Vault) (Condition: Poor)."
+    },
+    {
+      "id": "jrnl-551e51d6",
+      "day": 2,
+      "watch": 3,
+      "watch_label": "Midday",
+      "hex_coord": "(-3, 1)",
+      "terrain": "ruins",
+      "event_type": "vault_objective",
+      "title": "Sealed Vault Complex",
+      "flavor": "Through the shimmering stillness of midday, Zora threads through jagged brickwork and jagged duralloy girders where wind moans like a warning siren. Colossal blast doors stamped with pre-Cataclysm seal codes tower ahead: the legendary Ancient Vault objective! Sentinel-12 pivots its turret left and right, tracking windborne spores and distant movement for Zora.",
+      "mechanics": "Sector objective located! Breach the Ancient Vault for +500 XP and a guaranteed relic."
+    },
+    {
+      "id": "jrnl-cb269e47",
+      "day": 2,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(-2, 0)",
+      "terrain": "water_areas",
+      "event_type": "salvage",
+      "title": "Scavenge: Trail Rations",
+      "flavor": "A bolted utility case half-buried in the brackish marshlands provides Zora with serviceable Trail Rations. Hovering close behind Zora, Sentinel-12 maintains a watchful telemetry sweep during the salvage.",
+      "mechanics": "Added 1x Trail Rations to explorer inventory."
+    },
+    {
+      "id": "jrnl-d9317f0f",
+      "day": 2,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(-2, 0)",
+      "terrain": "water_areas",
+      "event_type": "encounter",
+      "title": "Parley Succeeded: Fen",
+      "flavor": "Zora reads Fen's posture accurately, offering crisp terms that turn a tense standoff into safe passage.",
+      "mechanics": "CH Reaction 2d6=10 (+2) -> Enthusiastic, loyal. Peaceful resolution (+50 XP)."
+    },
+    {
+      "id": "jrnl-b2e95413",
+      "day": 2,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(-2, 0)",
+      "terrain": "water_areas",
+      "event_type": "encounter",
+      "title": "Encounter: Fen",
+      "flavor": "Under the pale rose light of early dawn, Zora wades past reed-choked shallows and iridescent oil slicks rippling across a broad river bend. With a soft whir of drive motors, Sentinel-12 checks local radiation bands and relays safe bearings to Zora. Suddenly, 3 Fen emerges across the path (Enthusiastic, loyal)!",
+      "mechanics": "Terrain Encounter (1d20=12): 3x Fen · Reaction: Enthusiastic, loyal · GM Balanced for Solo + Sentinel-12 (107 HP total)."
+    },
+    {
+      "id": "jrnl-34d53754",
+      "day": 1,
+      "watch": 6,
+      "watch_label": "Night",
+      "hex_coord": "(-2, -1)",
+      "terrain": "desert",
+      "event_type": "salvage",
+      "title": "Scavenge: Field Antidote",
+      "flavor": "Tucked inside a sheltered culvert in the scorched alkali waste, Zora finds usable Field Antidote left by past wanderers. Sentinel-12 cross-checks serial stamps in its memory banks while scanning the surrounding scrap.",
+      "mechanics": "Added 1x Field Antidote to explorer inventory."
+    },
+    {
+      "id": "jrnl-b6532116",
+      "day": 1,
+      "watch": 5,
+      "watch_label": "Dusk",
+      "hex_coord": "(-2, -1)",
+      "terrain": "desert",
+      "event_type": "alliance",
+      "title": "Salvage Trade (+50 Domars) (Favorable Parley Rate)",
+      "flavor": "Zora swaps route bearings and salvaged fittings with Knights of Genetic Purity at a favorable post-parley rate, pocketing 50 stamped domars.",
+      "mechanics": "Wasteland trade completed (Favorable Parley Rate): +50 domars (Total: 809)."
+    },
+    {
+      "id": "jrnl-d2a0365f",
+      "day": 1,
+      "watch": 5,
+      "watch_label": "Dusk",
+      "hex_coord": "(-2, -1)",
+      "terrain": "desert",
+      "event_type": "alliance",
+      "title": "Parley Succeeded: Knights of Genetic Purity",
+      "flavor": "Through steady voice and shrewd barter talk, Zora wins cautious respect from Knights of Genetic Purity and averts bloodshed. Impressed by your diplomacy, Knights of Genetic Purity opens favorable barter terms and offers camp aid.",
+      "mechanics": "CH Reaction 2d6=8 (+2) -> Friendly, helpful. Earned +50 XP and unlocked Favorable Trade (+30-70 Domars) & Aid!"
+    },
+    {
+      "id": "jrnl-866c15ec",
+      "day": 1,
+      "watch": 5,
+      "watch_label": "Dusk",
+      "hex_coord": "(-2, -1)",
+      "terrain": "desert",
+      "event_type": "alliance",
+      "title": "Cryptic Alliance: Knights of Genetic Purity",
+      "flavor": "A watchful patrol of Knights of Genetic Purity halts Zora at spear-length, demanding intent before yielding the trail. Tracing the whispered recognition mark (Openly wear a bright red square printed, painted, or emblazoned on the front of their garments or armor.), Zora signals awareness of Knights of Genetic Purity's clandestine rites.",
+      "mechanics": "Cryptic Alliance: Knights of Genetic Purity · Reaction 2d6=5 (+2) -> Uncertain (cautious)."
+    },
+    {
+      "id": "jrnl-f711e4eb",
+      "day": 1,
+      "watch": 4,
+      "watch_label": "Afternoon",
+      "hex_coord": "(-1, -1)",
+      "terrain": "ruins",
+      "event_type": "salvage",
+      "title": "Shattered Storage Vault Discovered",
+      "flavor": "Careful rummaging through the shattered Ancient ruins rewards Zora with a welcome cache of Soft drink vending machine - poor condition, empty. Sentinel-12 cross-checks serial stamps in its memory banks while scanning the surrounding scrap.",
+      "mechanics": "Recovered Soft drink vending machine - poor condition, empty (d100=53, Condition: Fair). Added to inventory."
+    },
+    {
+      "id": "jrnl-56167b40",
+      "day": 1,
+      "watch": 3,
+      "watch_label": "Midday",
+      "hex_coord": "(0, -1)",
+      "terrain": "clear",
+      "event_type": "salvage",
+      "title": "Scavenge: +32 Domars",
+      "flavor": "Inside a skeletal courier's satchel in the windswept plains, Zora claims 32 minted domars! Sentinel-12 sweeps the wreckage with a metallic probe, flagging dense alloy pockets for Zora.",
+      "mechanics": "Recovered 32 domars (Total: 759)."
+    },
+    {
+      "id": "jrnl-1ccc8f14",
+      "day": 1,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(0, -1)",
+      "terrain": "clear",
+      "event_type": "alliance",
+      "title": "Salvage Trade (+43 Domars) (Favorable Parley Rate)",
+      "flavor": "Zora swaps route bearings and salvaged fittings with The Iron Society at a favorable post-parley rate, pocketing 43 stamped domars.",
+      "mechanics": "Wasteland trade completed (Favorable Parley Rate): +43 domars (Total: 727)."
+    },
+    {
+      "id": "jrnl-94e1b3a5",
+      "day": 1,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(0, -1)",
+      "terrain": "clear",
+      "event_type": "alliance",
+      "title": "Parley Succeeded: The Iron Society",
+      "flavor": "Through steady voice and shrewd barter talk, Zora wins cautious respect from The Iron Society and averts bloodshed. Impressed by your diplomacy, The Iron Society opens favorable barter terms and offers camp aid.",
+      "mechanics": "CH Reaction 2d6=6 (+2) -> Uncertain. Earned +50 XP and unlocked Favorable Trade (+30-70 Domars) & Aid!"
+    },
+    {
+      "id": "jrnl-8efa0309",
+      "day": 1,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(0, -1)",
+      "terrain": "clear",
+      "event_type": "alliance",
+      "title": "Cryptic Alliance: The Iron Society",
+      "flavor": "Members of The Iron Society share rations and crisp sector intelligence with Zora in genuine fellowship. Displaying the coded token (None specified.) proves Zora is no naive wanderer in The Iron Society territory.",
+      "mechanics": "Cryptic Alliance: The Iron Society · Reaction 2d6=7 (+2) -> Friendly, helpful (friendly)."
+    },
+    {
+      "id": "jrnl-9a56fda8",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Expedition Launched: Old Metro Floodplain",
+      "flavor": "Leaving the last stockade watchtower behind, Zora crosses the frontier markers into uncharted Old Metro Floodplain. Polished alloy catching the light, Sentinel-12 calibrates its radiation counters and falls into step with Zora.",
+      "mechanics": "Expedition launched in Old Metro Floodplain (Seed 1019118920) · 37 sector hexes · Sentinel-12 sensor sweep reveals 2-hex ring."
+    },
     {
       "id": "jrnl-16f60886",
       "day": 2,
@@ -409,5 +621,5 @@
     "All mutation slots resolved automatically."
   ],
   "created_at": 1796995861,
-  "updated_at": 1796996777
+  "updated_at": 1797088189
 }

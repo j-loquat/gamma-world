@@ -268,7 +268,7 @@ function createRosterPickerBar(ctx, selectId, labelText, onCharacterApplied) {
     { className: "active-char-bar" },
     el(
       "div",
-      { className: "char-field", style: "margin: 0; min-width: 240px;" },
+      { className: "char-field", style: "margin: 0; flex: 1 1 220px; min-width: 0; max-width: 100%;" },
       el("label", { for: selectId }, labelText),
       selectEl
     ),
@@ -892,6 +892,7 @@ function buildMatricesTab(reference, ctx, registerCleanup) {
                     intensity: resolvedIntensity,
                     source: `Referee Poison Matrix (Intensity ${resolvedIntensity})`,
                     paralytic: Boolean(paralyticCheck.checked),
+                    prebuilt_matrix_result: res,
                   }),
                 });
                 if (ctx.setActiveCharacter) {
@@ -1116,6 +1117,7 @@ function buildMatricesTab(reference, ctx, registerCleanup) {
                     intensity: resolvedRadIntensity,
                     source: `Referee Radiation Matrix (Intensity ${resolvedRadIntensity})`,
                     immediate_manifest: Boolean(immediateCheck.checked),
+                    prebuilt_matrix_result: res,
                   }),
                 });
                 if (ctx.setActiveCharacter) {

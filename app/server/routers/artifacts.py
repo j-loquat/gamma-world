@@ -147,6 +147,7 @@ class ClaimIdentifiedRequest(BaseModel):
     action: Literal["stash", "equip", "sell"] = "stash"
     inventory_index: int | None = Field(default=None, ge=0)
     relic_name: str | None = Field(default=None, max_length=160)
+    expected_relic_name: str | None = Field(default=None, max_length=160)
 
 
 class ClaimIdentifiedResponse(BaseModel):
@@ -348,6 +349,7 @@ async def api_claim_identified_artifact(
             action=payload.action,
             inventory_index=payload.inventory_index,
             relic_name=payload.relic_name,
+            expected_relic_name=payload.expected_relic_name,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

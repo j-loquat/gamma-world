@@ -140,6 +140,22 @@ _BLOCKING_ENCOUNTER_TYPES: frozenset[str] = frozenset({"encounter", "ambush", "r
 MAX_JOURNAL_ENTRIES = 120
 
 
+def is_explorer_fallen(character: CharacterSheet) -> bool:
+    """Return True if the explorer is at <= 0 HP or has an active fatal affliction."""
+    if int(character.current_hp) <= 0:
+        return True
+    for hazard in character.active_hazards:
+        if not isinstance(hazard, dict):
+            continue
+        if (
+            bool(hazard.get("fatal"))
+            or bool(hazard.get("lethal_expired"))
+            or str(hazard.get("note") or "").strip().lower() == "radiation_fatal"
+        ):
+            return True
+    return False
+
+
 def has_blocking_encounter(expedition: dict[str, Any] | None) -> dict[str, Any] | None:
     """Return the active unresolved encounter if it blocks map travel and hex actions."""
     if not isinstance(expedition, dict):
@@ -851,6 +867,11 @@ def travel_to_hex(
     """Travel to an adjacent hex, advance the watch, reveal fog, and roll an event."""
     if not isinstance(character.expedition_state, dict):
         raise ValueError("Character does not have an active expedition. Start one first.")
+    if is_explorer_fallen(character):
+        raise ValueError(
+            "Explorer is fallen (0 HP or fatal affliction). "
+            "Stabilize in the Medical Bay or End Expedition first."
+        )
 
     generator = _resolve_rng(rng)
     expedition = copy.deepcopy(character.expedition_state)
@@ -1504,6 +1525,11 @@ def scavenge_current_hex(
     """Scavenge the current hex for Ancient relics, Domars, supplies, or wasteland danger."""
     if not isinstance(character.expedition_state, dict):
         raise ValueError("Character does not have an active expedition. Start one first.")
+    if is_explorer_fallen(character):
+        raise ValueError(
+            "Explorer is fallen (0 HP or fatal affliction). "
+            "Stabilize in the Medical Bay or End Expedition first."
+        )
 
     generator = _resolve_rng(rng)
     expedition = copy.deepcopy(character.expedition_state)
@@ -1865,6 +1891,11 @@ def camp_and_rest(
     """Make camp until Dawn of the next day, advancing survival timers and recovering HP."""
     if not isinstance(character.expedition_state, dict):
         raise ValueError("Character does not have an active expedition. Start one first.")
+    if is_explorer_fallen(character):
+        raise ValueError(
+            "Explorer is fallen (0 HP or fatal affliction). "
+            "Stabilize in the Medical Bay or End Expedition first."
+        )
 
     generator = _resolve_rng(rng)
     expedition = copy.deepcopy(character.expedition_state)
@@ -1893,86 +1924,29 @@ def camp_and_rest(
 
     tick_res, working_char = tick_survival_day(data, working_char, days=1, rng=generator)
     manifested_mutations = list(tick_res.get("manifested_mutations") or [])
+    expired_poisons = list(tick_res.get("expired_poisons") or [])
 
     terrain = str(current_hex.get("terrain") or "clear")
     terrain_lbl = _terrain_label(terrain)
     hex_coord = format_hex_coord(cur_q, cur_r)
     safe_haven = current_hex.get("poi") == "settlement"
 
-    heal_dice = 2 if (safe_haven or has_med_patch) else 1
-    heal_roll = roll_dice(heal_dice, 6, rng=generator)
-    old_hp = working_char.current_hp
-    new_hp = min(working_char.max_hp, old_hp + heal_roll) if old_hp < working_char.max_hp else old_hp
-    healed_hp = max(0, new_hp - old_hp)
-    working_char = working_char.model_copy(update={"current_hp": new_hp})
-
-    ambush_chance = 0.0 if safe_haven else (0.10 if robot is not None else 0.25)
-    ambushed = generator.random() < ambush_chance
-
-    flavor_line = narrate_camp_rest(
-        explorer_name,
-        terrain,
-        healed_hp,
-        robot_name=robot_name,
-        safe_haven=safe_haven,
-        ambushed=ambushed,
-        rng=generator,
-    )
-
-    if ambushed:
-        enc = _roll_fallback_creature_encounter(data, terrain, generator)
-        enc = balance_expedition_encounter(data, working_char, terrain, enc, generator)
-        creature = enc["creature"]
-        gm_balance = enc.get("gm_balance") or {}
-        count = int((enc.get("encounter_roll") or {}).get("count") or 1)
-        total_hp = int((enc.get("encounter_roll") or {}).get("total_hp") or 0)
-        gm_note = (
-            f" · GM Balanced for {gm_balance.get('tier_label', 'Solo')} ({total_hp} HP total)"
-            if gm_balance
-            else ""
+    if is_explorer_fallen(working_char):
+        healed_hp = 0
+        ambushed = False
+        new_hp = working_char.current_hp
+        flavor_line = (
+            f"Before dawn breaks over {terrain_lbl}, the untreated toxin coursing through "
+            f"{explorer_name}'s veins takes fatal hold. Camp rest cannot overcome the poison."
         )
         mechanics_line = (
-            f"Night ambush on Day {day} ({watch_label})! {count}x {creature['name']} attacks camp "
-            f"(Recovered {healed_hp} HP before alarm; now {new_hp}/{working_char.max_hp} HP){gm_note}."
+            f"Untreated lethal poison expired overnight on Day {day} ({watch_label}); "
+            f"{explorer_name} collapsed to {new_hp}/{working_char.max_hp} HP (0 HP camp healing applied)."
         )
         event: dict[str, Any] = {
             "id": _event_id(generator),
-            "event_type": "ambush",
-            "title": f"Night Ambush: {creature['name']}",
-            "terrain": terrain,
-            "terrain_label": terrain_lbl,
-            "hex_coord": hex_coord,
-            "day": day,
-            "watch": watch,
-            "watch_label": watch_label,
-            "flavor_line": f"{flavor_line} {count}x {creature['name']} bursts into camp!",
-            "mechanics_line": mechanics_line,
-            "resolved": False,
-            "creature_slug": creature["slug"],
-            "creature_name": creature["name"],
-            "creature_image": creature.get("image") or creature.get("image_url"),
-            "encounter_roll": enc.get("encounter_roll"),
-            "gm_balance": gm_balance,
-            "target_name": creature["name"],
-            "choices": [
-                {"id": "fight_arena", "label": "Fight in Combat Arena", "style": "danger"},
-                {"id": "evade", "label": "Evade into Darkness (DX Roll)", "style": "secondary"},
-            ],
-        }
-    else:
-        heal_source = (
-            "Safe Haven (2d6)"
-            if safe_haven
-            else (f"{robot_name} Medical Patch (2d6)" if has_med_patch and robot_name else "Wild Camp (1d6)")
-        )
-        mechanics_line = (
-            f"Rested until Day {day} Dawn ({heal_source}: rolled {heal_roll}, "
-            f"restored {healed_hp} HP -> {new_hp}/{working_char.max_hp} HP)."
-        )
-        event = {
-            "id": _event_id(generator),
-            "event_type": "camp",
-            "title": "Safe Haven Rest" if safe_haven else f"Camp Rest ({terrain_lbl})",
+            "event_type": "poison",
+            "title": "Fatal Toxin Expired Overnight",
             "terrain": terrain,
             "terrain_label": terrain_lbl,
             "hex_coord": hex_coord,
@@ -1982,8 +1956,103 @@ def camp_and_rest(
             "flavor_line": flavor_line,
             "mechanics_line": mechanics_line,
             "resolved": True,
+            "expired_poisons": expired_poisons,
             "choices": [],
         }
+    else:
+        heal_dice = 2 if (safe_haven or has_med_patch) else 1
+        heal_roll = roll_dice(heal_dice, 6, rng=generator)
+        old_hp = working_char.current_hp
+        new_hp = (
+            min(working_char.max_hp, old_hp + heal_roll)
+            if old_hp < working_char.max_hp
+            else old_hp
+        )
+        healed_hp = max(0, new_hp - old_hp)
+        working_char = working_char.model_copy(update={"current_hp": new_hp})
+
+        ambush_chance = 0.0 if safe_haven else (0.10 if robot is not None else 0.25)
+        ambushed = generator.random() < ambush_chance
+
+        flavor_line = narrate_camp_rest(
+            explorer_name,
+            terrain,
+            healed_hp,
+            robot_name=robot_name,
+            safe_haven=safe_haven,
+            ambushed=ambushed,
+            rng=generator,
+        )
+
+        if ambushed:
+            enc = _roll_fallback_creature_encounter(data, terrain, generator)
+            enc = balance_expedition_encounter(data, working_char, terrain, enc, generator)
+            creature = enc["creature"]
+            gm_balance = enc.get("gm_balance") or {}
+            count = int((enc.get("encounter_roll") or {}).get("count") or 1)
+            total_hp = int((enc.get("encounter_roll") or {}).get("total_hp") or 0)
+            gm_note = (
+                f" · GM Balanced for {gm_balance.get('tier_label', 'Solo')} ({total_hp} HP total)"
+                if gm_balance
+                else ""
+            )
+            mechanics_line = (
+                f"Night ambush on Day {day} ({watch_label})! {count}x {creature['name']} attacks camp "
+                f"(Recovered {healed_hp} HP before alarm; now {new_hp}/{working_char.max_hp} HP){gm_note}."
+            )
+            event = {
+                "id": _event_id(generator),
+                "event_type": "ambush",
+                "title": f"Night Ambush: {creature['name']}",
+                "terrain": terrain,
+                "terrain_label": terrain_lbl,
+                "hex_coord": hex_coord,
+                "day": day,
+                "watch": watch,
+                "watch_label": watch_label,
+                "flavor_line": f"{flavor_line} {count}x {creature['name']} bursts into camp!",
+                "mechanics_line": mechanics_line,
+                "resolved": False,
+                "creature_slug": creature["slug"],
+                "creature_name": creature["name"],
+                "creature_image": creature.get("image") or creature.get("image_url"),
+                "encounter_roll": enc.get("encounter_roll"),
+                "gm_balance": gm_balance,
+                "target_name": creature["name"],
+                "choices": [
+                    {"id": "fight_arena", "label": "Fight in Combat Arena", "style": "danger"},
+                    {"id": "evade", "label": "Evade into Darkness (DX Roll)", "style": "secondary"},
+                ],
+            }
+        else:
+            heal_source = (
+                "Safe Haven (2d6)"
+                if safe_haven
+                else (
+                    f"{robot_name} Medical Patch (2d6)"
+                    if has_med_patch and robot_name
+                    else "Wild Camp (1d6)"
+                )
+            )
+            mechanics_line = (
+                f"Rested until Day {day} Dawn ({heal_source}: rolled {heal_roll}, "
+                f"restored {healed_hp} HP -> {new_hp}/{working_char.max_hp} HP)."
+            )
+            event = {
+                "id": _event_id(generator),
+                "event_type": "camp",
+                "title": "Safe Haven Rest" if safe_haven else f"Camp Rest ({terrain_lbl})",
+                "terrain": terrain,
+                "terrain_label": terrain_lbl,
+                "hex_coord": hex_coord,
+                "day": day,
+                "watch": watch,
+                "watch_label": watch_label,
+                "flavor_line": flavor_line,
+                "mechanics_line": mechanics_line,
+                "resolved": True,
+                "choices": [],
+            }
 
     if manifested_mutations:
         mut_names = ", ".join(str(m.get("name", "")) for m in manifested_mutations)
@@ -2079,6 +2148,23 @@ def resolve_expedition_choice(
     hex_coord = format_hex_coord(cur_q, cur_r)
     sector_name = str(expedition.get("sector_name") or "the Gamma Sector")
     pending = copy.deepcopy(expedition.get("pending_event") or {})
+    if cleaned_choice != "dismiss" and bool(pending.get("resolved")):
+        raise ValueError("This expedition event has already been resolved.")
+    if cleaned_choice != "dismiss" and "choices" in pending:
+        raw_choices = pending.get("choices")
+        if isinstance(raw_choices, list):
+            if len(raw_choices) == 0:
+                raise ValueError("This expedition event has already been resolved.")
+            allowed_choice_ids = {
+                str(c.get("id") or "").strip().lower()
+                for c in raw_choices
+                if isinstance(c, dict) and c.get("id")
+            }
+            if cleaned_choice not in allowed_choice_ids:
+                raise ValueError(
+                    f"Choice '{cleaned_choice}' is not available for this expedition event."
+                )
+
     target_name = str(
         pending.get("target_name")
         or pending.get("creature_name")
@@ -2092,6 +2178,8 @@ def resolve_expedition_choice(
     resolved_event: dict[str, Any]
 
     if cleaned_choice == "breach_vault":
+        if current_hex.get("cleared") or expedition.get("objective_completed"):
+            raise ValueError("This Ancient Vault has already been breached.")
         xp_res, working_char = award_experience(
             working_char,
             500,
@@ -2163,6 +2251,8 @@ def resolve_expedition_choice(
             ],
         }
     elif cleaned_choice == "use_rejuv_bay":
+        if current_hex.get("cleared") and bool(pending.get("resolved")):
+            raise ValueError("This Ancient Medical Bunker has already been resolved.")
         med_res, working_char = apply_advanced_medical_device(
             data,
             working_char,
@@ -2194,6 +2284,8 @@ def resolve_expedition_choice(
             "choices": [],
         }
     elif cleaned_choice == "scavenge_bunker":
+        if current_hex.get("cleared") and bool(pending.get("resolved")):
+            raise ValueError("This Ancient Medical Bunker has already been resolved.")
         supply_name, supply_notes = generator.choice(
             (
                 ("Cur-In Dose", "Pre-Cataclysm universal poison cure scavenged from medical bunker."),
@@ -2241,6 +2333,8 @@ def resolve_expedition_choice(
             "choices": [],
         }
     elif cleaned_choice == "accept_aid":
+        if current_hex.get("cleared") and bool(pending.get("resolved")):
+            raise ValueError("This alliance encounter has already been resolved.")
         heal_roll = roll_dice(2, 6, rng=generator)
         old_hp = working_char.current_hp
         new_hp = min(working_char.max_hp, old_hp + heal_roll) if old_hp < working_char.max_hp else old_hp
@@ -2294,6 +2388,8 @@ def resolve_expedition_choice(
             "choices": [],
         }
     elif cleaned_choice == "trade_domars":
+        if current_hex.get("cleared") and bool(pending.get("resolved")):
+            raise ValueError("This trade encounter has already been resolved.")
         has_parley_bonus = bool(pending.get("parley_bonus"))
         domars_delta = (
             generator.randint(30, 70) if has_parley_bonus else generator.randint(15, 40)

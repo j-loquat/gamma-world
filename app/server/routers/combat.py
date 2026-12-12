@@ -107,6 +107,7 @@ class EquipRequest(BaseModel):
 class HealRequest(BaseModel):
     char_id: str = Field(..., min_length=1, max_length=120)
     mode: Literal["rest_day", "medi_kit", "stim_dose"]
+    referee_override: bool = False
     seed: int | None = None
 
 
@@ -126,6 +127,7 @@ class PlayerAttackRequest(BaseModel):
     target_ac: int = Field(..., ge=1, le=10)
     target_hp: int = Field(..., ge=0, le=9999)
     target_cn: int = Field(default=10, ge=3, le=18)
+    target_energy_screen_hp: int = Field(default=0, ge=0, le=9999)
     melee_round: int = Field(default=1, ge=1, le=200)
     fatigue_round: int | None = Field(default=None, ge=1, le=500)
     fatigue_relief: int = Field(default=0, ge=0, le=50)
@@ -136,6 +138,7 @@ class PlayerAttackRequest(BaseModel):
     will_force_active: bool = False
     mental_physical_double: bool = False
     intuition_active: bool = True
+    check_malfunction: bool = False
     save_ammo: bool = True
     seed: int | None = None
 
@@ -147,6 +150,7 @@ class PlayerPhysicalRequest(BaseModel):
     target_ac: int = Field(default=10, ge=1, le=10)
     target_hp: int = Field(default=10, ge=0, le=9999)
     target_cn: int = Field(default=10, ge=3, le=18)
+    target_energy_screen_hp: int = Field(default=0, ge=0, le=9999)
     target_name: str | None = Field(default=None, max_length=120)
     target_immunities: list[str] | None = None
     living_monsters: list[dict[str, Any]] | None = None
@@ -161,6 +165,7 @@ class PlayerMentalRequest(BaseModel):
     mutation_name: str = Field(..., min_length=1, max_length=160)
     target_ms: int = Field(..., ge=3, le=18)
     target_hp: int = Field(..., ge=0, le=9999)
+    target_energy_screen_hp: int = Field(default=0, ge=0, le=9999)
     melee_round: int = Field(default=1, ge=1, le=200)
     last_mental_blast_round: int | None = Field(default=None, ge=1, le=200)
     target_immunities: list[str] | None = None
@@ -203,6 +208,8 @@ class MonsterTurnRequest(BaseModel):
     regen_per_turn: int | None = Field(default=None, ge=0, le=50)
     incoming_damage_mult: float | None = Field(default=None, gt=0.0, le=10.0)
     companion_robot: dict[str, Any] | None = None
+    equipped_armor: dict[str, Any] | None = None
+    energy_absorption_per_turn: int | None = Field(default=None, ge=0, le=9999)
     save_hp: bool = False
     seed: int | None = None
 
@@ -211,6 +218,7 @@ class CompanionTurnRequest(BaseModel):
     companion_robot: dict[str, Any] | None = None
     living_monsters: list[dict[str, Any]] = Field(default_factory=list)
     target_index: int | None = None
+    target_energy_screen_hp: int | None = Field(default=None, ge=0, le=9999)
     explorer_name: str = Field(default="Explorer", max_length=120)
     explorer_hp: int = Field(default=10, ge=-999, le=9999)
     explorer_max_hp: int = Field(default=10, ge=1, le=9999)
@@ -230,6 +238,7 @@ class UseInventoryRequest(BaseModel):
     target_ac: int = Field(default=10, ge=1, le=10)
     target_hp: int = Field(default=10, ge=0, le=9999)
     target_cn: int = Field(default=10, ge=3, le=18)
+    target_energy_screen_hp: int = Field(default=0, ge=0, le=9999)
     melee_round: int = Field(default=1, ge=1, le=200)
     ps_bonus: int = Field(default=0, ge=-10, le=20)
     dx_bonus: int = Field(default=0, ge=-10, le=20)
@@ -318,18 +327,26 @@ async def api_heal_character(
     request: Request,
     payload: HealRequest,
 ) -> dict[str, Any]:
-    """Heal a saved character via Rest (1d6), Stim Dose (2d6), or Medi-Kit (3d6)."""
+    """Heal a saved character via Rest (1d6), Stim Dose (+3 PS/+1 DX), or Medi-Kit (3d6)."""
     store = _get_store(request)
     sheet = _load_character_or_404(store, payload.char_id)
 
     try:
-        result = heal_character(sheet, mode=payload.mode, rng=_make_rng(payload.seed))
+        result = heal_character(
+            sheet,
+            mode=payload.mode,
+            rng=_make_rng(payload.seed),
+            referee_override=payload.referee_override,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    update_kwargs: dict[str, Any] = {"current_hp": result["current_hp"]}
+    if result.get("medi_kit_consumed"):
+        update_kwargs["inventory"] = sheet.inventory
     saved = store.update_character(
         sheet.id or payload.char_id,
-        CharacterUpdateRequest(current_hp=result["current_hp"]),
+        CharacterUpdateRequest(**update_kwargs),
     )
     return {
         **result,
@@ -425,6 +442,8 @@ async def api_player_attack(
         will_force_active=payload.will_force_active,
         mental_physical_double=payload.mental_physical_double,
         intuition_active=payload.intuition_active,
+        target_energy_screen_hp=payload.target_energy_screen_hp,
+        check_malfunction=payload.check_malfunction,
         rng=_make_rng(payload.seed),
     )
 
@@ -478,6 +497,7 @@ async def api_player_physical(
         living_monsters=payload.living_monsters,
         melee_round=payload.melee_round,
         used_powers=payload.used_powers,
+        target_energy_screen_hp=payload.target_energy_screen_hp,
         rng=_make_rng(payload.seed),
     )
 
@@ -517,6 +537,7 @@ async def api_player_mental(
         ms_bonus=payload.ms_bonus,
         character_hp=payload.character_hp,
         character_max_hp=payload.character_max_hp,
+        target_energy_screen_hp=payload.target_energy_screen_hp,
         rng=_make_rng(payload.seed),
     )
 
@@ -618,6 +639,21 @@ async def api_monster_turn(
         or (stored_sheet.name if stored_sheet is not None else "the explorer")
     )
 
+    eff_equipped_armor = (
+        payload.equipped_armor
+        if payload.equipped_armor is not None
+        else (stored_sheet.equipped_armor if stored_sheet is not None else None)
+    )
+    eff_energy_abs = (
+        payload.energy_absorption_per_turn
+        if payload.energy_absorption_per_turn is not None
+        else (
+            int(stored_mods.get("energy_absorption_per_turn", 0))
+            if stored_mods is not None and payload.equipped_armor is None
+            else None
+        )
+    )
+
     result = resolve_monster_turn(
         data,
         creature=creature,
@@ -647,6 +683,8 @@ async def api_monster_turn(
         regen_per_turn=regen,
         incoming_damage_mult=dmg_mult,
         companion_robot=payload.companion_robot,
+        equipped_armor=eff_equipped_armor,
+        energy_absorption_per_turn=eff_energy_abs,
         rng=_make_rng(payload.seed),
     )
 
@@ -675,6 +713,7 @@ async def api_companion_turn(
         explorer_hp=payload.explorer_hp,
         explorer_max_hp=payload.explorer_max_hp,
         medical_patch_used=payload.medical_patch_used,
+        target_energy_screen_hp=payload.target_energy_screen_hp,
         rng=_make_rng(payload.seed),
     )
 
@@ -728,6 +767,7 @@ async def api_use_inventory_item(
             target_name=payload.target_name or "the target",
             living_monsters=payload.living_monsters,
             active_conditions=payload.active_conditions,
+            target_energy_screen_hp=payload.target_energy_screen_hp,
             check_malfunction=payload.check_malfunction,
             rng=_make_rng(payload.seed),
         )

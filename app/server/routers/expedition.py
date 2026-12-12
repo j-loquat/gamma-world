@@ -85,6 +85,7 @@ class SurvivalRadiationRequest(BaseModel):
     source: str = Field(default="Wasteland Radiation", max_length=120)
     immediate_manifest: bool = False
     use_anti_radiation_serum: bool = False
+    prebuilt_matrix_result: dict[str, Any] | None = None
     seed: int | None = None
 
 
@@ -93,6 +94,7 @@ class SurvivalPoisonRequest(BaseModel):
     intensity: int = Field(..., ge=3, le=18)
     source: str = Field(default="Wasteland Venom", max_length=120)
     paralytic: bool = False
+    prebuilt_matrix_result: dict[str, Any] | None = None
     seed: int | None = None
 
 
@@ -396,6 +398,7 @@ async def api_survival_radiation(
             source=payload.source,
             immediate_manifest=payload.immediate_manifest,
             use_anti_radiation_serum=payload.use_anti_radiation_serum,
+            prebuilt_matrix_result=payload.prebuilt_matrix_result,
             rng=rng,
         )
     except ValueError as exc:
@@ -445,6 +448,7 @@ async def api_survival_poison(
             payload.intensity,
             source=payload.source,
             paralytic=payload.paralytic,
+            prebuilt_matrix_result=payload.prebuilt_matrix_result,
             rng=rng,
         )
     except ValueError as exc:

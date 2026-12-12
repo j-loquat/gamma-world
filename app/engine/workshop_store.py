@@ -195,6 +195,37 @@ class WorkshopStore:
         path.unlink()
         return True
 
+    def update_robot_companion_state(
+        self,
+        slug: str,
+        companion_state: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Persist a companion robot's battle state onto its saved Workshop robot JSON record."""
+        existing = self.get_creature(slug)
+        if existing is None or existing.get("workshop_kind") != "robot":
+            return None
+
+        comp = normalize_companion_robot(companion_state)
+        max_hp = int(comp["max_hp"])
+        current_hp = int(comp["current_hp"])
+        quarter_thresh = max(1, int(comp.get("quarter_hp_threshold") or max(1, max_hp // 4)))
+        degradation_tier = min(3, max(0, max_hp - current_hp) // quarter_thresh)
+
+        updated = copy.deepcopy(existing)
+        updated["current_hp"] = current_hp
+        updated["max_hp"] = max_hp
+        updated["energy_screen_hp"] = int(comp["energy_screen_hp"])
+        updated["energy_screen_max_hp"] = int(comp["energy_screen_max_hp"])
+        updated["kills"] = int(comp["kills"])
+        updated["status"] = str(comp["status"])
+        updated["degradation_tier"] = degradation_tier
+        if comp.get("destroyed_at") is not None:
+            updated["destroyed_at"] = int(comp["destroyed_at"])
+        updated["updated_at"] = int(time.time())
+
+        _atomic_write_json(self._safe_entry_path(slug), updated)
+        return updated
+
 
 def assign_robot_to_character(
     character: CharacterSheet,
@@ -203,6 +234,13 @@ def assign_robot_to_character(
     """Attach or update a robotic companion on an explorer's CharacterSheet (1 active limit)."""
     if not isinstance(robot_entry, dict):
         raise ValueError("robot_entry must be a dictionary.")
+
+    entry_raw_status = str(robot_entry.get("status") or "").strip().lower()
+    entry_has_explicit_hp = robot_entry.get("current_hp") is not None
+    if entry_raw_status == "destroyed" or (
+        entry_has_explicit_hp and int(robot_entry["current_hp"]) <= 0
+    ):
+        raise ValueError("This robotic unit was destroyed and cannot be redeployed.")
 
     # Detect pre-built companion robot record (e.g. from roll_companion_robot)
     is_companion_record = (
@@ -219,6 +257,8 @@ def assign_robot_to_character(
         except ValueError:
             slug = _generate_unique_slug(str(robot_entry.get("name") or "companion"), fallback="companion")
         companion_base = normalize_companion_robot({**robot_entry, "id": slug, "slug": slug})
+        if companion_base["status"] == "destroyed" or companion_base["current_hp"] <= 0:
+            raise ValueError("This robotic unit was destroyed and cannot be redeployed.")
         companion_base["clearance"] = evaluate_robot_clearance(
             character, int(companion_base.get("security_stage") or 1)
         )
@@ -257,13 +297,26 @@ def assign_robot_to_character(
             profile.get("armor_class", stats.get("armor_class", source_stats.get("armor_class"))),
             default=3,
         )
-        max_hp = max(
-            1,
-            _parse_int_prefix(
-                source_stats.get("hit_points", source.get("hit_points", stats.get("hit_dice"))),
-                default=50,
-            ),
-        )
+        if normalized.get("max_hp") is not None:
+            max_hp = max(1, int(normalized["max_hp"]))
+        else:
+            max_hp = max(
+                1,
+                _parse_int_prefix(
+                    source_stats.get("hit_points", source.get("hit_points", stats.get("hit_dice"))),
+                    default=50,
+                ),
+            )
+        if normalized.get("current_hp") is not None:
+            current_hp = int(normalized["current_hp"])
+        else:
+            current_hp = max_hp
+
+        raw_status = str(normalized.get("status") or "active").strip().lower()
+        if raw_status == "destroyed" or current_hp <= 0:
+            raise ValueError("This robotic unit was destroyed and cannot be redeployed.")
+        current_hp = max(1, min(max_hp, current_hp))
+
         hit_dice = max(
             1,
             _parse_int_prefix(
@@ -271,16 +324,30 @@ def assign_robot_to_character(
                 default=max(1, max_hp // 5),
             ),
         )
-        energy_screen_hp = max(
-            0,
-            int(
-                normalized.get(
-                    "energy_screen_hp",
-                    source_stats.get("energy_screen_hp", source.get("energy_screen_hp", 0)),
-                )
-                or 0
-            ),
-        )
+        if normalized.get("energy_screen_max_hp") is not None:
+            energy_screen_max_hp = max(0, int(normalized["energy_screen_max_hp"]))
+        else:
+            energy_screen_max_hp = max(
+                0,
+                int(
+                    source_stats.get(
+                        "energy_screen_hp",
+                        source.get(
+                            "energy_screen_hp",
+                            normalized.get("energy_screen_hp", 0),
+                        ),
+                    )
+                    or 0
+                ),
+            )
+        if normalized.get("energy_screen_hp") is not None:
+            energy_screen_hp = max(
+                0, min(energy_screen_max_hp, int(normalized["energy_screen_hp"]))
+            )
+        else:
+            energy_screen_hp = energy_screen_max_hp
+
+        kills = max(0, int(normalized.get("kills") or 0))
         security_stage = int(normalized.get("security_stage") or 1)
         classification = str(
             source.get("classification")
@@ -329,18 +396,18 @@ def assign_robot_to_character(
                 "classification": classification,
                 "armor_class": armor_class,
                 "hit_dice": hit_dice,
-                "current_hp": max_hp,
+                "current_hp": current_hp,
                 "max_hp": max_hp,
-                "hit_points": max_hp,
+                "hit_points": current_hp,
                 "energy_screen_hp": energy_screen_hp,
-                "energy_screen_max_hp": energy_screen_hp,
+                "energy_screen_max_hp": energy_screen_max_hp,
                 "security_stage": security_stage,
                 "power_source": power_source,
                 "sensors": sensors,
                 "weapons": weapons,
                 "movement": movement,
                 "status": "active",
-                "kills": 0,
+                "kills": kills,
                 "image_url": str(normalized.get("image_url") or DEFAULT_ROBOT_IMAGE_URL),
                 "clearance": clearance,
             }
@@ -348,7 +415,7 @@ def assign_robot_to_character(
 
     # Enforce 1-active-companion rule:
     # - Active companion with a DIFFERENT slug -> reject with ValueError.
-    # - Active companion with the SAME slug -> update in place.
+    # - Active companion with the SAME slug -> update in place without free repair/kill erasure.
     # - Destroyed wreck (status == "destroyed" or current_hp <= 0) -> replace cleanly!
     existing_active = get_active_companion_robot(character)
     if existing_active is not None:
@@ -357,6 +424,21 @@ def assign_robot_to_character(
             raise ValueError(
                 "Explorer already has an active companion robot. "
                 "It must be destroyed in combat or released before assigning another."
+            )
+        if not entry_has_explicit_hp:
+            preserved_hp = min(int(companion_record["max_hp"]), int(existing_active["current_hp"]))
+            preserved_screen = min(
+                int(companion_record["energy_screen_max_hp"]),
+                int(existing_active["energy_screen_hp"]),
+            )
+            companion_record = normalize_companion_robot(
+                {
+                    **companion_record,
+                    "current_hp": preserved_hp,
+                    "hit_points": preserved_hp,
+                    "energy_screen_hp": preserved_screen,
+                    "kills": max(int(existing_active["kills"]), int(companion_record["kills"])),
+                }
             )
 
     updated_companions: list[dict[str, Any]] = [companion_record]

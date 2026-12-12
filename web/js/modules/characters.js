@@ -718,6 +718,31 @@ function hasInventoryItem(inventory, targetName) {
   );
 }
 
+function hasMediKit(inventory) {
+  return (
+    hasInventoryItem(inventory, "Medi-Kit") ||
+    hasInventoryItem(inventory, "Medikit") ||
+    hasInventoryItem(inventory, "Medical Kit")
+  );
+}
+
+function isSheetFallen(charData) {
+  if (!charData) return false;
+  if (Number(charData?.current_hp ?? 0) <= 0) {
+    return true;
+  }
+  const hazards = Array.isArray(charData?.active_hazards)
+    ? charData.active_hazards
+    : [];
+  return hazards.some(
+    (h) =>
+      h &&
+      (Boolean(h.fatal) ||
+        Boolean(h.lethal_expired) ||
+        h.note === "radiation_fatal")
+  );
+}
+
 function formatSurvivalBanner(res, fallback = "Survival action completed.") {
   const flavor = typeof res?.flavor_line === "string" ? res.flavor_line.trim() : "";
   const summary = typeof res?.summary === "string" ? res.summary.trim() : "";
@@ -1525,7 +1550,35 @@ export const charactersModule = {
     /* ---------------- ROSTER & PLAY SHEET TAB ---------------- */
 
     function renderPlaySheet(target, sheet) {
-      renderBanners(target);
+      const inlineErrorBannerEl = el("div", {
+        className: "char-inline-banner-host",
+        "aria-live": "polite",
+      });
+
+      function renderInlineBanners() {
+        clearEl(inlineErrorBannerEl);
+        if (state.errorBanner) {
+          inlineErrorBannerEl.append(
+            el(
+              "div",
+              { className: "char-banner char-banner-error", role: "alert" },
+              state.errorBanner
+            )
+          );
+        }
+        if (state.statusBanner) {
+          inlineErrorBannerEl.append(
+            el(
+              "div",
+              { className: "char-banner char-banner-ok", role: "status" },
+              state.statusBanner
+            )
+          );
+        }
+      }
+
+      renderInlineBanners();
+      target.append(inlineErrorBannerEl);
 
       const draft = structuredClone(sheet);
       let pendingPortraitB64 = null;
@@ -1622,6 +1675,7 @@ export const charactersModule = {
           onClick: async () => {
             state.errorBanner = "";
             state.statusBanner = "";
+            renderInlineBanners();
             saveChangesBtn.disabled = true;
             try {
               const updated = await apiJson(
@@ -1639,7 +1693,8 @@ export const charactersModule = {
               renderBody();
             } catch (err) {
               state.errorBanner = err.message;
-              renderBody();
+              state.statusBanner = "";
+              renderInlineBanners();
             } finally {
               saveChangesBtn.disabled = false;
             }
@@ -1672,7 +1727,9 @@ export const charactersModule = {
               renderBody();
             } catch (err) {
               state.errorBanner = err.message;
-              renderBody();
+              state.statusBanner = "";
+              renderInlineBanners();
+              deleteBtn.disabled = false;
             }
           },
         },
@@ -1693,15 +1750,21 @@ export const charactersModule = {
           "Upload, drag & drop, or click here and press Ctrl+V to paste a PNG, JPEG, or WebP portrait (max 8 MB).",
         onChange: (dataUrl) => {
           pendingPortraitB64 = dataUrl;
+          if (dataUrl && state.errorBanner) {
+            state.errorBanner = "";
+            renderInlineBanners();
+          }
         },
         onError: (msg) => {
           state.errorBanner = msg;
-          renderBody();
+          state.statusBanner = "";
+          renderInlineBanners();
         },
         quickSaveLabel: "Save Portrait Now",
         onQuickSave: async () => {
           state.errorBanner = "";
           state.statusBanner = "";
+          renderInlineBanners();
           try {
             const updated = await apiJson(
               `/api/characters/${encodeURIComponent(sheet.id)}`,
@@ -1718,7 +1781,8 @@ export const charactersModule = {
             renderBody();
           } catch (err) {
             state.errorBanner = err.message || "Failed to save portrait.";
-            renderBody();
+            state.statusBanner = "";
+            renderInlineBanners();
           }
         },
       });
@@ -1746,6 +1810,7 @@ export const charactersModule = {
         value: String(draft.current_hp),
         onInput: () => {
           draft.current_hp = Number(currentHpInput.value);
+          syncHealButtonsAvailability();
         },
       });
       const hpControl = el(
@@ -1763,6 +1828,7 @@ export const charactersModule = {
               onClick: () => {
                 draft.current_hp = Number(draft.current_hp) - 1;
                 currentHpInput.value = String(draft.current_hp);
+                syncHealButtonsAvailability();
               },
             },
             "-1"
@@ -1776,6 +1842,7 @@ export const charactersModule = {
               onClick: () => {
                 draft.current_hp = Number(draft.current_hp) + 1;
                 currentHpInput.value = String(draft.current_hp);
+                syncHealButtonsAvailability();
               },
             },
             "+1"
@@ -1801,6 +1868,27 @@ export const charactersModule = {
         { mode: "medi_kit", label: "Medi-Kit (3d6)" },
       ];
       const healButtons = [];
+      const healButtonsByMode = {};
+
+      function syncHealButtonsAvailability() {
+        const fallen = isSheetFallen(draft);
+        const ownsMediKit = hasMediKit(draft.inventory);
+        const restBtn = healButtonsByMode.rest_day;
+        if (restBtn) {
+          restBtn.disabled = !sheet.id || fallen;
+          restBtn.title = fallen
+            ? "Explorer is fallen (0 HP or fatal affliction). Stabilize with Rejuv-Chamber, Life Ray, or Medi-Kit."
+            : "Rest 1 full day to recover 1d6 HP.";
+        }
+        const mediBtn = healButtonsByMode.medi_kit;
+        if (mediBtn) {
+          mediBtn.disabled = !sheet.id || !ownsMediKit;
+          mediBtn.title = ownsMediKit
+            ? "Use a Medi-Kit from inventory to recover 3d6 HP."
+            : "Requires a Medi-Kit in inventory";
+        }
+      }
+
       for (const h of healModes) {
         const btn = el(
           "button",
@@ -1810,6 +1898,7 @@ export const charactersModule = {
             onClick: async () => {
               state.errorBanner = "";
               state.statusBanner = "";
+              renderInlineBanners();
               healButtons.forEach((b) => {
                 b.disabled = true;
               });
@@ -1829,14 +1918,18 @@ export const charactersModule = {
                 renderBody();
               } catch (err) {
                 state.errorBanner = err.message;
-                renderBody();
+                state.statusBanner = "";
+                renderInlineBanners();
+                syncHealButtonsAvailability();
               }
             },
           },
           h.label
         );
         healButtons.push(btn);
+        healButtonsByMode[h.mode] = btn;
       }
+      syncHealButtonsAvailability();
 
       const restHealBar = el(
         "div",
@@ -1856,6 +1949,7 @@ export const charactersModule = {
       async function runEquipAction(payload, successBuilder) {
         state.errorBanner = "";
         state.statusBanner = "";
+        renderInlineBanners();
         try {
           await flushDraftIfDirty();
           const updated = await apiJson("/api/combat/equip", {
@@ -1869,7 +1963,8 @@ export const charactersModule = {
           renderBody();
         } catch (err) {
           state.errorBanner = err.message;
-          renderBody();
+          state.statusBanner = "";
+          renderInlineBanners();
         }
       }
 
@@ -2311,7 +2406,9 @@ export const charactersModule = {
                   renderBody();
                 } catch (err) {
                   state.errorBanner = err.message || "Field repair failed.";
-                  renderBody();
+                  state.statusBanner = "";
+                  renderInlineBanners();
+                  repairBtn.disabled = false;
                 }
               },
             },
@@ -2343,7 +2440,9 @@ export const charactersModule = {
                 renderBody();
               } catch (err) {
                 state.errorBanner = err.message || "Failed to release companion robot.";
-                renderBody();
+                state.statusBanner = "";
+                renderInlineBanners();
+                releaseBtn.disabled = false;
               }
             },
           },
@@ -2492,7 +2591,9 @@ export const charactersModule = {
                         renderBody();
                       } catch (err) {
                         state.errorBanner = err.message || "Failed to clear wreck.";
-                        renderBody();
+                        state.statusBanner = "";
+                        renderInlineBanners();
+                        clearWreckBtn.disabled = false;
                       }
                     },
                   },
@@ -2630,7 +2731,8 @@ export const charactersModule = {
                 renderBody();
               } catch (err) {
                 state.errorBanner = err.message || "Failed to roll companion robot.";
-                renderBody();
+                state.statusBanner = "";
+                renderInlineBanners();
               } finally {
                 rollCompanionBtn.disabled = false;
               }
@@ -2718,7 +2820,15 @@ export const charactersModule = {
           renderBody();
         } catch (err) {
           state.errorBanner = err.message || "Survival action failed.";
-          renderBody();
+          state.statusBanner = "";
+          renderInlineBanners();
+          for (const btn of survivalActionButtons) {
+            btn.disabled = !sheet.id;
+          }
+          if (stasisBarBtn) {
+            stasisBarBtn.disabled = !sheet.id || inStasis;
+          }
+          syncCurInDoseAvailability();
         }
       }
 
@@ -3114,6 +3224,7 @@ export const charactersModule = {
       async function runInventoryTrade(payload) {
         state.errorBanner = "";
         state.statusBanner = "";
+        renderInlineBanners();
         try {
           await flushDraftIfDirty();
           const res = await apiJson("/api/artifacts/trade", {
@@ -3129,13 +3240,15 @@ export const charactersModule = {
           renderBody();
         } catch (err) {
           state.errorBanner = err.message;
-          renderBody();
+          state.statusBanner = "";
+          renderInlineBanners();
         }
       }
 
       const invListEl = el("ul", { className: "char-inv-list" });
       function renderInventoryList() {
         syncCurInDoseAvailability();
+        syncHealButtonsAvailability();
         clearEl(invListEl);
         if (!draft.inventory.length) {
           invListEl.append(el("li", { className: "muted" }, "No gear recorded yet."));
@@ -3563,7 +3676,9 @@ export const charactersModule = {
                 renderBody();
               } catch (err) {
                 state.errorBanner = err.message;
-                renderBody();
+                state.statusBanner = "";
+                renderInlineBanners();
+                rollBonusBtn.disabled = false;
               }
             },
           },
@@ -3628,12 +3743,14 @@ export const charactersModule = {
             const amount = Math.floor(Number(awardAmountInput.value));
             if (!Number.isFinite(amount) || amount < 1) {
               state.errorBanner = "Enter a positive XP amount to award.";
-              renderBody();
+              state.statusBanner = "";
+              renderInlineBanners();
               return;
             }
             const reason = awardReasonInput.value.trim();
             state.errorBanner = "";
             state.statusBanner = "";
+            renderInlineBanners();
             awardSubmitBtn.disabled = true;
             try {
               await flushDraftIfDirty();
@@ -3654,7 +3771,8 @@ export const charactersModule = {
               renderBody();
             } catch (err) {
               state.errorBanner = err.message;
-              renderBody();
+              state.statusBanner = "";
+              renderInlineBanners();
             } finally {
               awardSubmitBtn.disabled = false;
             }

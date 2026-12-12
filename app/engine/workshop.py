@@ -2072,6 +2072,8 @@ def normalize_companion_robot(raw: dict[str, Any]) -> dict[str, Any]:
     )
     hit_dice = max(1, int(data.get("hit_dice") or max(1, max_hp // 5)))
     quarter_hp_threshold = max(1, int(data.get("quarter_hp_threshold") or max(1, max_hp // 4)))
+    lost_hp = max(0, max_hp - current_hp)
+    degradation_tier = min(3, lost_hp // quarter_hp_threshold)
     security_stage = _clamp_int(int(data.get("security_stage") or 1), 1, 5)
 
     raw_attacks = data.get("attacks")
@@ -2166,6 +2168,7 @@ def normalize_companion_robot(raw: dict[str, Any]) -> dict[str, Any]:
         "energy_screen_hp": energy_screen_hp,
         "energy_screen_max_hp": energy_screen_max_hp,
         "quarter_hp_threshold": quarter_hp_threshold,
+        "degradation_tier": degradation_tier,
         "security_stage": security_stage,
         "power_source": power_source,
         "sensors": sensors,

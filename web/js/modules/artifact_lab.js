@@ -404,7 +404,11 @@ export async function mountArtifactLab(container, ctx) {
     mysteryPrompt: "",
     promptFeedback: "",
     labError: "",
+    explorerSwitchWarning: "",
     equippedOnCharId: null,
+    examinerCharId: null,
+    pendingInventoryIndex: null,
+    pendingRelicName: null,
     sourceInventoryIndex: null,
     sourceRelicName: null,
     claimFeedback: "",
@@ -424,7 +428,28 @@ export async function mountArtifactLab(container, ctx) {
 
   const initialActive = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
   if (initialActive) {
+    state.examinerCharId = initialActive.id || null;
     applyActiveCharacterToLab(initialActive);
+  }
+
+  function handleActiveExplorerSwitch(sheet) {
+    const nextId = sheet && sheet.id ? String(sheet.id) : null;
+    if (
+      state.examinerCharId &&
+      nextId !== state.examinerCharId &&
+      (state.pendingInventoryIndex !== null || state.pendingRelicName)
+    ) {
+      state.pendingInventoryIndex = null;
+      state.pendingRelicName = null;
+      state.sourceInventoryIndex = null;
+      state.sourceRelicName = null;
+      state.explorerSwitchWarning =
+        "Active Explorer changed — cleared the previous explorer's pack slot link so claims cannot target another explorer's inventory.";
+    }
+    state.examinerCharId = nextId;
+    if (sheet) {
+      applyActiveCharacterToLab(sheet);
+    }
   }
 
   function resetExamination(chartId) {
@@ -455,7 +480,7 @@ export async function mountArtifactLab(container, ctx) {
     item,
     conditionObj = null,
     enableMystery = false,
-    { sourceInventoryIndex = null, sourceRelicName = null } = {}
+    { sourceInventoryIndex = null, sourceRelicName = null, examinerCharId = undefined } = {}
   ) {
     state.selectedItem = item;
     if (conditionObj) {
@@ -464,11 +489,22 @@ export async function mountArtifactLab(container, ctx) {
     state.cloakedMystery = enableMystery;
     state.mysteryPrompt = "";
     state.promptFeedback = "";
-    state.sourceInventoryIndex =
+    state.explorerSwitchWarning = "";
+    const resolvedIdx =
       Number.isInteger(sourceInventoryIndex) && sourceInventoryIndex >= 0
         ? sourceInventoryIndex
         : null;
-    state.sourceRelicName = sourceRelicName ? String(sourceRelicName) : null;
+    const resolvedRelicName = sourceRelicName ? String(sourceRelicName) : null;
+    state.pendingInventoryIndex = resolvedIdx;
+    state.pendingRelicName = resolvedRelicName;
+    state.sourceInventoryIndex = resolvedIdx;
+    state.sourceRelicName = resolvedRelicName;
+    if (examinerCharId !== undefined) {
+      state.examinerCharId = examinerCharId ? String(examinerCharId) : null;
+    } else if (resolvedIdx !== null || resolvedRelicName) {
+      const current = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
+      state.examinerCharId = current && current.id ? String(current.id) : null;
+    }
     resetExamination(item.chart || "A");
   }
 
@@ -478,6 +514,7 @@ export async function mountArtifactLab(container, ctx) {
     notes = "",
     conditionObj = null,
     preferredChart = null,
+    examinerCharId = undefined,
   } = {}) {
     const combinedText = `${relicName || ""} ${notes || ""}`;
     const targetChart =
@@ -524,6 +561,7 @@ export async function mountArtifactLab(container, ctx) {
     selectArtifactForLab(chosenItem, parsedCond, true, {
       sourceInventoryIndex: inventoryIndex,
       sourceRelicName: relicName,
+      examinerCharId,
     });
   }
 
@@ -540,6 +578,11 @@ export async function mountArtifactLab(container, ctx) {
         }
       }
     }
+    const resolvedExaminerId =
+      pendingLab.examinerCharId ||
+      (ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id : null) ||
+      null;
+    state.examinerCharId = resolvedExaminerId ? String(resolvedExaminerId) : null;
     if (pendingLab.salvage) {
       state.salvageResult = pendingLab.salvage;
     }
@@ -559,6 +602,7 @@ export async function mountArtifactLab(container, ctx) {
       selectArtifactForLab(catalogMatch, targetCondition, pendingLab.cloaked !== false, {
         sourceInventoryIndex: pendingIdx,
         sourceRelicName: pendingRelicName,
+        examinerCharId: state.examinerCharId,
       });
     } else if (pendingRelicName || pendingIdx !== null) {
       const activeForNotes = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
@@ -571,6 +615,7 @@ export async function mountArtifactLab(container, ctx) {
         relicName: pendingRelicName || invSlot?.name || null,
         notes: invSlot?.notes || "",
         conditionObj: targetCondition,
+        examinerCharId: state.examinerCharId,
       });
     } else if (targetCondition) {
       state.condition = targetCondition;
@@ -681,7 +726,9 @@ export async function mountArtifactLab(container, ctx) {
             parseChartFromText(entry.name) || parseChartFromText(entry.notes) || "A";
           const parsedCond =
             parseConditionFromNotes(entry.notes) || parseConditionFromNotes(entry.name);
-          const isLoaded = state.sourceInventoryIndex === idx;
+          const isLoaded =
+            state.pendingInventoryIndex === idx &&
+            (!state.examinerCharId || state.examinerCharId === activeChar.id);
 
           const examRelicBtn = el(
             "button",
@@ -697,6 +744,7 @@ export async function mountArtifactLab(container, ctx) {
                     notes: entry.notes || "",
                     conditionObj: parsedCond,
                     preferredChart: parsedChart,
+                    examinerCharId: activeChar.id,
                   });
                   renderView();
                 } catch (err) {
@@ -798,9 +846,7 @@ export async function mountArtifactLab(container, ctx) {
           onChange: async (event) => {
             const cid = event.target.value;
             if (ctx.setActiveCharacter) {
-              const sheet = await ctx.setActiveCharacter(cid);
-              if (sheet) applyActiveCharacterToLab(sheet);
-              renderView();
+              await ctx.setActiveCharacter(cid);
             }
           },
         },
@@ -1136,6 +1182,13 @@ export async function mountArtifactLab(container, ctx) {
 
         async function handleClaim(action) {
           if (state.claimBusy || state.claimedThisSession) return;
+          if (state.examinerCharId && activeChar.id !== state.examinerCharId) {
+            state.pendingInventoryIndex = null;
+            state.pendingRelicName = null;
+            state.sourceInventoryIndex = null;
+            state.sourceRelicName = null;
+            state.examinerCharId = activeChar.id;
+          }
           state.claimBusy = true;
           state.labError = "";
           renderView(true);
@@ -1145,12 +1198,11 @@ export async function mountArtifactLab(container, ctx) {
               item_id_or_name: catalogItem.id || catalogItem.name,
               condition: condLabel,
               action,
+              inventory_index: state.pendingInventoryIndex,
+              expected_relic_name: state.pendingRelicName || null,
             };
-            if (state.sourceInventoryIndex !== null) {
-              payload.inventory_index = state.sourceInventoryIndex;
-            }
-            if (state.sourceRelicName) {
-              payload.relic_name = state.sourceRelicName;
+            if (state.pendingRelicName) {
+              payload.relic_name = state.pendingRelicName;
             }
             const res = await apiJson("/api/artifacts/claim-identified", {
               method: "POST",
@@ -1165,8 +1217,11 @@ export async function mountArtifactLab(container, ctx) {
             state.claimExperienceStatus = res.experience_status || null;
             state.claimRolledBonuses = [];
             state.claimedThisSession = true;
+            state.pendingInventoryIndex = null;
+            state.pendingRelicName = null;
             state.sourceInventoryIndex = null;
             state.sourceRelicName = null;
+            state.explorerSwitchWarning = "";
             if (ctx.setActiveCharacter) {
               await ctx.setActiveCharacter(activeChar.id);
             }
@@ -1346,8 +1401,8 @@ export async function mountArtifactLab(container, ctx) {
                   )
                 : null,
               el("span", { className: "badge badge-gold" }, `${condLabel} (${condChance}%)`),
-              state.sourceRelicName
-                ? el("span", { className: "badge" }, `Replaces: ${state.sourceRelicName}`)
+              state.pendingRelicName
+                ? el("span", { className: "badge" }, `Replaces: ${state.pendingRelicName}`)
                 : null
             )
           ),
@@ -1521,6 +1576,9 @@ export async function mountArtifactLab(container, ctx) {
           `${nodeDef.label} · ${shapeLabel(nodeDef.shape)}`
         )
       ),
+      state.explorerSwitchWarning
+        ? el("div", { className: "char-banner", role: "status", style: "margin-bottom: 12px;" }, state.explorerSwitchWarning)
+        : null,
       state.labError
         ? el("div", { className: "char-banner char-banner-error", style: "margin-bottom: 12px;" }, state.labError)
         : null,
@@ -1913,6 +1971,7 @@ export async function mountArtifactLab(container, ctx) {
                       relicName: entry.name,
                       notes: entry.notes || "",
                       conditionObj: parsedCond,
+                      examinerCharId: activeChar.id,
                     });
                     state.activeTab = "lab";
                     renderView();
@@ -2251,9 +2310,7 @@ export async function mountArtifactLab(container, ctx) {
 
   if (ctx.onActiveCharacterChange) {
     artifactLabModule._cleanup = ctx.onActiveCharacterChange((sheet) => {
-      if (sheet) {
-        applyActiveCharacterToLab(sheet);
-      }
+      handleActiveExplorerSwitch(sheet);
       if (state.activeTab === "lab" || state.activeTab === "exchange") {
         renderView(true);
       }

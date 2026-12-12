@@ -199,8 +199,14 @@ def _artifact_rule(
     barrier_dice: str | None = None,
     energy_damage_reduction: float = 0.0,
     force_field_per_turn: int = 0,
+    energy_absorption_per_turn: int | None = None,
     built_in_weapon: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    resolved_energy_absorption = (
+        int(energy_absorption_per_turn)
+        if energy_absorption_per_turn is not None
+        else int(force_field_per_turn)
+    )
     return {
         "id": item_id,
         "name": name,
@@ -231,6 +237,7 @@ def _artifact_rule(
         "barrier_dice": barrier_dice,
         "energy_damage_reduction": energy_damage_reduction,
         "force_field_per_turn": force_field_per_turn,
+        "energy_absorption_per_turn": resolved_energy_absorption,
         "built_in_weapon": dict(built_in_weapon) if built_in_weapon else None,
     }
 
@@ -1840,6 +1847,26 @@ def get_common_gear_combat_rule(identifier: str) -> dict[str, Any] | None:
     return None
 
 
+def get_equipped_armor_energy_absorption(equipped_armor: Any) -> int:
+    """Return per-turn energy absorption HP for equipped powered armor (1E force field armors)."""
+    if equipped_armor is None:
+        return 0
+    if isinstance(equipped_armor, dict):
+        is_powered = bool(equipped_armor.get("is_powered", False))
+        armor_id = str(equipped_armor.get("id") or "")
+        armor_name = str(equipped_armor.get("name") or "")
+    else:
+        is_powered = bool(getattr(equipped_armor, "is_powered", False))
+        armor_id = str(getattr(equipped_armor, "id", "") or "")
+        armor_name = str(getattr(equipped_armor, "name", "") or "")
+    if not is_powered:
+        return 0
+    rule = get_artifact_combat_rule(armor_id) or get_artifact_combat_rule(armor_name)
+    if not rule:
+        return 0
+    return max(0, int(rule.get("energy_absorption_per_turn") or rule.get("force_field_per_turn") or 0))
+
+
 def _mutation_name(entry: MutationEntry | dict[str, Any] | str) -> str:
     if isinstance(entry, str):
         return entry.strip()
@@ -2008,6 +2035,21 @@ def compute_character_combat_modifiers(character: CharacterSheet) -> dict[str, A
             }
         )
 
+    energy_absorption_per_turn = get_equipped_armor_energy_absorption(
+        getattr(character, "equipped_armor", None)
+    )
+    if energy_absorption_per_turn > 0:
+        passive_badges.append(
+            {
+                "label": f"Powered Armor Field ({energy_absorption_per_turn} Energy/Turn)",
+                "tone": "barrier",
+                "detail": (
+                    f"Equipped powered armor absorbs up to {energy_absorption_per_turn} HP of "
+                    "energy damage per melee turn before Force Field or HP."
+                ),
+            }
+        )
+
     return {
         "effective_ms": effective_ms,
         "ac_bonus": ac_bonus,
@@ -2020,6 +2062,7 @@ def compute_character_combat_modifiers(character: CharacterSheet) -> dict[str, A
         "melee_damage_flat": melee_damage_flat,
         "damage_per_die_bonus": damage_per_die_bonus,
         "incoming_damage_mult": incoming_damage_mult,
+        "energy_absorption_per_turn": energy_absorption_per_turn,
         "has_total_carapace": has_total_carapace,
         "has_physical_reflection": has_physical_reflection,
         "has_mental_reflection": has_mental_reflection,

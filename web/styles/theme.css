@@ -4380,12 +4380,310 @@ body.is-combat-active main.wrap {
   flex-wrap: wrap;
 }
 
+.expedition-fallen-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-width: 1px;
+  border-color: rgba(217, 117, 108, 0.72);
+  background: linear-gradient(135deg, rgba(217, 117, 108, 0.2), rgba(25, 37, 29, 0.94));
+}
+
+.expedition-fallen-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.expedition-fallen-copy strong {
+  color: #f8c6c1;
+  font-size: 0.92rem;
+}
+
+.char-inline-banner-host:empty {
+  display: none;
+}
+
+.char-inline-banner-host {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.char-sheet-details,
+.char-field,
+.panel,
+.expedition-map-panel,
+.expedition-side-col,
+.combat-panel {
+  min-width: 0;
+}
+
 @media (max-width: 980px) {
+  .site-header-inner {
+    gap: 10px;
+  }
+
+  .main-nav {
+    flex-wrap: wrap;
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .header-actions {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .active-explorer-picker {
+    flex: 1 1 150px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .active-explorer-select,
+  body.is-combat-active .active-explorer-select {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+    flex: 1 1 150px;
+  }
+
+  .char-sheet-layout,
+  .char-mutations-grid,
+  .char-gen-studio-grid,
+  .combat-setup-grid,
+  .combat-arena-grid,
   .expedition-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .expedition-journal-panel.is-compact .expedition-journal-list {
     max-height: 280px;
+  }
+}
+
+@media (max-width: 640px) {
+  .wrap {
+    width: calc(100% - 24px);
+    max-width: 100%;
+  }
+
+  .site-header-inner {
+    padding: 10px 0;
+    gap: 8px;
+  }
+
+  .brand {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .brand-title {
+    white-space: normal;
+  }
+
+  .main-nav {
+    flex-wrap: wrap;
+    gap: 4px;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .nav-tab {
+    padding: 5px 8px;
+    font-size: 0.8rem;
+  }
+
+  .header-actions {
+    width: 100%;
+    max-width: 100%;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .dice-tray-inner {
+    gap: 10px;
+  }
+
+  .dice-form,
+  .dice-output {
+    flex: 1 1 100%;
+    max-width: 100%;
+    justify-content: flex-start;
+    text-align: left;
+  }
+
+  .module-hero {
+    padding: 22px 0 16px;
+  }
+
+  .module-hero h1 {
+    font-size: clamp(1.65rem, 7vw, 2.2rem);
+    overflow-wrap: anywhere;
+  }
+
+  .panel {
+    padding: 14px 14px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .subtab-bar,
+  .toolbar,
+  .toolbar-inner,
+  .toolbar-controls {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .toolbar-controls {
+    flex: 1 1 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .field-inline,
+  .field-search,
+  .field-species {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 auto;
+  }
+
+  .btn,
+  input[type="text"],
+  input[type="search"],
+  input[type="number"],
+  select,
+  textarea {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .char-form-grid,
+  .char-inv-form,
+  .xp-award-row,
+  .companion-roll-form,
+  .ws-saved-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .char-play-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .char-play-grid .char-field label,
+  .char-sheet-stats .char-field label,
+  .xp-award-label,
+  .companion-roll-label {
+    white-space: normal;
+  }
+
+  .char-stat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .char-sheet-title {
+    font-size: 1.55rem;
+    overflow-wrap: anywhere;
+  }
+
+  .char-save-inline {
+    width: 100%;
+  }
+
+  .char-save-inline input {
+    flex: 1 1 160px;
+    width: 100%;
+  }
+
+  .char-inv-item {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .char-inv-item > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .active-char-bar {
+    padding: 10px 12px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .active-char-bar .char-field {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .data-table {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .combat-stat-pills {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .combat-mental-select,
+  .combat-power-select {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .combat-checkbox-label,
+  .combat-auto-toggle,
+  .combat-init-note,
+  .combat-exchange-mechanics,
+  .combat-clearance-summary {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .combat-target-grid {
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  }
+
+  .hex-map-svg {
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+  }
+
+  .expedition-picker-select,
+  .expedition-launch-form input[type="text"],
+  .expedition-new-sector-bar input[type="text"] {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .expedition-actions .btn {
+    flex: 1 1 100%;
+  }
+
+  .ws-saved-card,
+  .ws-archetype-card {
+    min-width: 0;
+    max-width: 100%;
   }
 }

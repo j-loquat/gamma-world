@@ -1,10 +1,10 @@
-import { artifactLabModule } from "/web/js/modules/artifact_lab.js?v=16";
-import { bestiaryModule } from "/web/js/modules/bestiary.js?v=16";
-import { charactersModule } from "/web/js/modules/characters.js?v=16";
-import { combatModule } from "/web/js/modules/combat.js?v=16";
-import { expeditionModule } from "/web/js/modules/expedition.js?v=16";
-import { refereeModule } from "/web/js/modules/referee.js?v=16";
-import { workshopModule } from "/web/js/modules/workshop.js?v=16";
+import { artifactLabModule } from "/web/js/modules/artifact_lab.js?v=17";
+import { bestiaryModule } from "/web/js/modules/bestiary.js?v=17";
+import { charactersModule } from "/web/js/modules/characters.js?v=17";
+import { combatModule } from "/web/js/modules/combat.js?v=17";
+import { expeditionModule } from "/web/js/modules/expedition.js?v=17";
+import { refereeModule } from "/web/js/modules/referee.js?v=17";
+import { workshopModule } from "/web/js/modules/workshop.js?v=17";
 
 /**
  * Safe DOM element builder — never uses innerHTML.

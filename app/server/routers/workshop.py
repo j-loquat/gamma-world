@@ -312,19 +312,24 @@ async def api_remove_robot_companion(
     if character is None:
         raise HTTPException(status_code=404, detail=f"Character '{safe_char_id}' not found")
 
-    remaining = [
-        comp
-        for comp in character.companions
-        if not (
-            isinstance(comp, dict)
-            and (comp.get("slug") == safe_robot_slug or comp.get("id") == safe_robot_slug)
-        )
-    ]
-    if len(remaining) == len(character.companions):
+    removed: list[dict[str, Any]] = []
+    remaining: list[dict[str, Any]] = []
+    for comp in character.companions:
+        if isinstance(comp, dict) and (
+            comp.get("slug") == safe_robot_slug or comp.get("id") == safe_robot_slug
+        ):
+            removed.append(comp)
+        else:
+            remaining.append(comp)
+    if not removed:
         raise HTTPException(
             status_code=404,
             detail=f"Companion robot '{safe_robot_slug}' not assigned to '{safe_char_id}'",
         )
+
+    workshop_store = getattr(request.app.state, "workshop_store", None)
+    if workshop_store is not None:
+        workshop_store.update_robot_companion_state(safe_robot_slug, removed[-1])
 
     updated = character.model_copy(update={"companions": remaining})
     saved = char_store.save_character(updated)
@@ -390,6 +395,16 @@ async def api_repair_companion_robot(
     try:
         result, updated_char = repair_companion_on_character(character, data)
         saved = char_store.save_character(updated_char)
+        workshop_store = getattr(request.app.state, "workshop_store", None)
+        repaired_comp = result.get("companion")
+        if workshop_store is not None and isinstance(repaired_comp, dict):
+            comp_slug = str(repaired_comp.get("slug") or repaired_comp.get("id") or "").strip()
+            if comp_slug:
+                try:
+                    safe_comp_slug = validate_workshop_slug(comp_slug)
+                    workshop_store.update_robot_companion_state(safe_comp_slug, repaired_comp)
+                except ValueError:
+                    pass
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

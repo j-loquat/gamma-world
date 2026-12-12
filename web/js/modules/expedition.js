@@ -183,6 +183,34 @@ function hasCurInDose(character) {
   );
 }
 
+function hasInventoryRelic(character, relicName) {
+  const target = String(relicName || "").trim().toLowerCase();
+  if (!target || !character || !Array.isArray(character.inventory)) {
+    return false;
+  }
+  return character.inventory.some(
+    (item) =>
+      item &&
+      Number(item.quantity ?? 0) > 0 &&
+      String(item.name || "").trim().toLowerCase() === target
+  );
+}
+
+function isExplorerFallen(char) {
+  if (!char) return false;
+  if (Number(char?.current_hp ?? 0) <= 0) {
+    return true;
+  }
+  const hazards = Array.isArray(char?.active_hazards) ? char.active_hazards : [];
+  return hazards.some(
+    (h) =>
+      h &&
+      (Boolean(h.fatal) ||
+        Boolean(h.lethal_expired) ||
+        h.note === "radiation_fatal")
+  );
+}
+
 function findFirstPoisonHazard(character) {
   const hazards = Array.isArray(character?.active_hazards)
     ? character.active_hazards
@@ -447,7 +475,7 @@ export const expeditionModule = {
 
     async function handleTravel(targetQ, targetR) {
       const char = state.character;
-      if (!char || !char.id) return;
+      if (!char || !char.id || isExplorerFallen(char)) return;
       await runExpeditionRequest(
         "/api/expedition/travel",
         { char_id: char.id, target_q: targetQ, target_r: targetR },
@@ -633,6 +661,9 @@ export const expeditionModule = {
       }
 
       if (choiceId === "examine_lab") {
+        if (ev.relic_name && !hasInventoryRelic(char, ev.relic_name)) {
+          return;
+        }
         ctx.launchArtifactLab({
           item: ev.matched_item || ev.salvage?.matched_item || null,
           salvage: ev.salvage || null,
@@ -1121,11 +1152,15 @@ export const expeditionModule = {
       const curR = Number(expedition.current_r ?? 0);
       const curHex = findCurrentHex(expedition);
       const activeComp = getActiveCompanion(char);
+      const fallenLocked = isExplorerFallen(char);
       const encounterLocked = isEncounterBlocking(state.activeEvent, expedition);
+      const travelLocked = fallenLocked || encounterLocked;
 
-      const defaultReadout = encounterLocked
-        ? "Encounter in progress! Resolve the active encounter before marching onward."
-        : formatHexReadout(curHex, expedition);
+      const defaultReadout = fallenLocked
+        ? "Explorer is fallen (0 HP / fatal affliction). Stabilize in Medical Bay or End Expedition."
+        : encounterLocked
+          ? "Encounter in progress! Resolve the active encounter before marching onward."
+          : formatHexReadout(curHex, expedition);
 
       const readoutEl = el(
         "p",
@@ -1147,7 +1182,7 @@ export const expeditionModule = {
         const r = Number(hex.r);
         const dist = hexDistance(curQ, curR, q, r);
         const isCurrent = dist === 0;
-        const isReachable = dist === 1 && !encounterLocked;
+        const isReachable = dist === 1 && !travelLocked;
         const isFog = !hex.scouted && !hex.visited;
         const { x, y } = axialToPixel(q, r);
 
@@ -1159,9 +1194,11 @@ export const expeditionModule = {
         if (isReachable) classes.push("is-reachable");
         if (isCurrent) classes.push("is-current");
 
-        const titleText = encounterLocked
-          ? "Resolve the active encounter before marching to another hex."
-          : formatHexReadout(hex, expedition);
+        const titleText = fallenLocked
+          ? "Explorer is fallen (0 HP / fatal affliction). Stabilize in Medical Bay or End Expedition."
+          : encounterLocked
+            ? "Resolve the active encounter before marching to another hex."
+            : formatHexReadout(hex, expedition);
         const gAttrs = {
           className: classes.join(" "),
           dataset: { q: String(q), r: String(r) },
@@ -1372,9 +1409,11 @@ export const expeditionModule = {
                 `${POI_META[curHex.poi]?.glyph || ""} ${curHex.poi_label || POI_META[curHex.poi]?.label || curHex.poi}`
               )
             : null,
-          encounterLocked
-            ? el("span", { className: "badge badge-danger" }, "Encounter Active · Travel Locked")
-            : null
+          fallenLocked
+            ? el("span", { className: "badge badge-danger" }, "Explorer Fallen · Travel Locked")
+            : encounterLocked
+              ? el("span", { className: "badge badge-danger" }, "Encounter Active · Travel Locked")
+              : null
         ),
         el("div", { className: "hex-map-stage" }, svgNode),
         readoutEl,
@@ -1656,7 +1695,24 @@ export const expeditionModule = {
         else if (style === "danger") btnClass = "btn btn-danger";
 
         const isCurIn = choice.id === "use_cur_in";
-        const disabled = state.loading || (isCurIn && !hasCurInDose(char));
+        const isExamineLab = choice.id === "examine_lab";
+        const relicAlreadyClaimed =
+          isExamineLab &&
+          Boolean(ev.relic_name) &&
+          !hasInventoryRelic(char, ev.relic_name);
+        const disabled =
+          state.loading ||
+          (isCurIn && !hasCurInDose(char)) ||
+          relicAlreadyClaimed;
+
+        let buttonLabel = choice.label || choice.id;
+        let buttonTitle;
+        if (isCurIn && !hasCurInDose(char)) {
+          buttonTitle = "Requires a Cur-In Dose in inventory";
+        } else if (relicAlreadyClaimed) {
+          buttonLabel = "Relic Already Claimed";
+          buttonTitle = "This relic has already been identified or removed from your pack.";
+        }
 
         return el(
           "button",
@@ -1664,13 +1720,10 @@ export const expeditionModule = {
             type: "button",
             className: btnClass,
             disabled,
-            title:
-              isCurIn && !hasCurInDose(char)
-                ? "Requires a Cur-In Dose in inventory"
-                : undefined,
+            title: buttonTitle,
             onClick: () => handleEventChoice(choice, ev),
           },
-          choice.label || choice.id
+          buttonLabel
         );
       });
 
@@ -1705,20 +1758,63 @@ export const expeditionModule = {
       );
     }
 
-    function renderFieldActionBar(expedition) {
+    function renderFallenCallout(char) {
+      if (!isExplorerFallen(char)) return null;
+      return el(
+        "div",
+        {
+          className: "expedition-banner is-danger expedition-fallen-callout",
+          role: "alert",
+        },
+        el(
+          "div",
+          { className: "expedition-fallen-copy" },
+          el("strong", {}, "Explorer Fallen — Travel, Scavenging & Camp Locked"),
+          el(
+            "span",
+            {},
+            `${char.name || "Explorer"} is fallen (0 HP / fatal affliction). Stabilize immediately via Rejuv-Chamber, Life Ray, or Medi-Kit in the Medical Bay, or End Expedition to return to base.`
+          )
+        ),
+        el(
+          "a",
+          {
+            className: "btn btn-primary btn-sm",
+            href: "#characters",
+          },
+          "Open Medical Bay (#characters)"
+        )
+      );
+    }
+
+    function renderFieldActionBar(char, expedition) {
       const curHex = findCurrentHex(expedition);
       const isSettlement = curHex?.poi === "settlement";
       const alreadyScavenged = Boolean(curHex?.scavenged);
+      const fallenLocked = isExplorerFallen(char);
       const encounterLocked = isEncounterBlocking(state.activeEvent, expedition);
-      const scavengeDisabled = state.loading || encounterLocked || isSettlement || alreadyScavenged;
+      const endExpeditionLocked = encounterLocked && !fallenLocked;
+      const scavengeDisabled =
+        state.loading || fallenLocked || encounterLocked || isSettlement || alreadyScavenged;
 
       let scavengeTitle = "Search current hex for Ancient relics, Domars, or supplies (+1 Watch)";
-      if (encounterLocked) {
+      if (fallenLocked) {
+        scavengeTitle =
+          "Explorer is fallen (0 HP / fatal affliction). Stabilize in Medical Bay or End Expedition.";
+      } else if (encounterLocked) {
         scavengeTitle = "Resolve the active encounter first before scavenging this hex.";
       } else if (isSettlement) {
         scavengeTitle = "Haven Outpost is a safe settlement — visit the Trading Post on your Character Sheet";
       } else if (alreadyScavenged) {
         scavengeTitle = "This hex has already been picked clean";
+      }
+
+      let campTitle = "Rest until Dawn (+1 Day, heals HP, ticks pending mutations)";
+      if (fallenLocked) {
+        campTitle =
+          "Cannot make camp while fallen (0 HP / fatal affliction). Stabilize in Medical Bay or End Expedition.";
+      } else if (encounterLocked) {
+        campTitle = "Resolve the active encounter first before making camp.";
       }
 
       return el(
@@ -1744,15 +1840,13 @@ export const expeditionModule = {
           {
             type: "button",
             className: "btn btn-secondary",
-            disabled: state.loading || encounterLocked,
-            title: encounterLocked
-              ? "Resolve the active encounter first before making camp."
-              : "Rest until Dawn (+1 Day, heals HP, ticks pending mutations)",
+            disabled: state.loading || fallenLocked || encounterLocked,
+            title: campTitle,
             onClick: handleCamp,
           },
           "Make Camp (Rest & Heal)"
         ),
-        state.confirmingEndExpedition && !encounterLocked
+        state.confirmingEndExpedition && !endExpeditionLocked
           ? el(
               "div",
               { className: "expedition-end-confirm" },
@@ -1785,8 +1879,8 @@ export const expeditionModule = {
               {
                 type: "button",
                 className: "btn btn-secondary",
-                disabled: state.loading || encounterLocked,
-                title: encounterLocked
+                disabled: state.loading || endExpeditionLocked,
+                title: endExpeditionLocked
                   ? "Resolve the active encounter first (or Fight in Combat Arena to Flee / Discard & End Expedition)."
                   : "Return to Haven Outpost and close this map. All XP, inventory, mutations, companion robot, and journal entries remain saved on your Character Sheet so you can launch a new sector whenever you want.",
                 onClick: () => {
@@ -1796,13 +1890,19 @@ export const expeditionModule = {
               },
               "End Expedition"
             ),
-        encounterLocked
+        fallenLocked
           ? el(
               "span",
               { className: "muted", style: "width: 100%; font-size: 0.8rem;" },
-              "Resolve the active encounter above before traveling, scavenging, camping, or ending the expedition."
+              "Explorer is fallen — stabilize in Medical Bay or End Expedition to return to Haven Outpost."
             )
-          : null
+          : encounterLocked
+            ? el(
+                "span",
+                { className: "muted", style: "width: 100%; font-size: 0.8rem;" },
+                "Resolve the active encounter above before traveling, scavenging, camping, or ending the expedition."
+              )
+            : null
       );
     }
 
@@ -1868,8 +1968,9 @@ export const expeditionModule = {
             "div",
             { className: "expedition-side-col" },
             renderExplorerStrip(char),
+            renderFallenCallout(char),
             renderEventCard(char, expedition),
-            renderFieldActionBar(expedition),
+            renderFieldActionBar(char, expedition),
             renderJournalSection(char, true)
           )
         )

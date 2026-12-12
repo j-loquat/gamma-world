@@ -284,6 +284,120 @@ def _append_note(existing: str, line: str) -> str:
     return combined[:10000]
 
 
+def _normalize_prebuilt_radiation_result(
+    raw: dict[str, Any],
+    intensity: int,
+    cn: int,
+) -> dict[str, Any] | None:
+    """Validate and normalize an already-rolled Radiation Matrix result from the Referee UI."""
+    if not isinstance(raw, dict):
+        return None
+    raw_outcome = str(raw.get("outcome") or "").strip().lower()
+    if raw_outcome not in {"no_effect", "damage", "mutation", "mutational_defect", "death"}:
+        return None
+
+    res = copy.deepcopy(raw)
+    res["matrix"] = str(res.get("matrix") or "radiation_matrix")
+    res["intensity"] = int(res["intensity"]) if res.get("intensity") is not None else intensity
+    res["constitution"] = (
+        int(res["constitution"]) if res.get("constitution") is not None else cn
+    )
+
+    if res.get("damage_total") is None and res.get("damage") is not None:
+        res["damage_total"] = int(res["damage"])
+    elif res.get("damage_total") is not None:
+        res["damage_total"] = int(res["damage_total"])
+
+    if raw_outcome == "mutational_defect" or bool(res.get("is_defect")):
+        res["outcome"] = "death" if res.get("result_code") == "D" else "mutational_defect"
+        res["result_code"] = str(res.get("result_code") or "D")
+        res["mutation_triggered"] = True
+        res["is_death"] = False
+        if res.get("death_check") is None and res.get("death_survival_roll") is not None:
+            res["death_check"] = {
+                "roll": int(res["death_survival_roll"]),
+                "defect_threshold": 20,
+                "result": "mutational_defect",
+            }
+    elif raw_outcome == "mutation":
+        res["outcome"] = "mutation"
+        res["result_code"] = str(res.get("result_code") or "M")
+        res["mutation_triggered"] = True
+        res["is_death"] = False
+    elif raw_outcome == "death":
+        death_check = res.get("death_check") if isinstance(res.get("death_check"), dict) else None
+        if death_check is None and res.get("death_survival_roll") is not None:
+            surv_roll = int(res["death_survival_roll"])
+            survived = surv_roll <= 20
+            death_check = {
+                "roll": surv_roll,
+                "defect_threshold": 20,
+                "result": "mutational_defect" if survived else "death",
+            }
+            res["death_check"] = death_check
+        survived_with_defect = (
+            bool(res.get("mutation_triggered"))
+            or bool(res.get("is_defect"))
+            or (
+                isinstance(death_check, dict)
+                and str(death_check.get("result") or "").strip().lower() == "mutational_defect"
+            )
+        )
+        res["outcome"] = "death"
+        res["result_code"] = str(res.get("result_code") or "D")
+        if survived_with_defect:
+            res["mutation_triggered"] = True
+            res["is_death"] = False
+        else:
+            res["mutation_triggered"] = False
+            res["is_death"] = bool(res.get("is_death", True))
+    elif raw_outcome == "damage":
+        res["outcome"] = "damage"
+        res["is_death"] = False
+        res["mutation_triggered"] = False
+        res["damage_total"] = max(0, int(res.get("damage_total") or 0))
+    else:
+        res["outcome"] = "no_effect"
+        res["is_death"] = False
+        res["mutation_triggered"] = False
+        res["damage_total"] = 0
+
+    return res
+
+
+def _normalize_prebuilt_poison_result(
+    raw: dict[str, Any],
+    intensity: int,
+    cn: int,
+) -> dict[str, Any] | None:
+    """Validate and normalize an already-rolled Poison Matrix result from the Referee UI."""
+    if not isinstance(raw, dict):
+        return None
+    raw_outcome = str(raw.get("outcome") or "").strip().lower()
+    if raw_outcome not in {"no_effect", "damage", "death"}:
+        return None
+
+    res = copy.deepcopy(raw)
+    res["matrix"] = str(res.get("matrix") or "poison_matrix")
+    res["intensity"] = int(res["intensity"]) if res.get("intensity") is not None else intensity
+    res["constitution"] = (
+        int(res["constitution"]) if res.get("constitution") is not None else cn
+    )
+    res["outcome"] = raw_outcome
+
+    if raw_outcome == "damage":
+        raw_dmg = res.get("damage_total") if res.get("damage_total") is not None else res.get("damage")
+        res["damage_total"] = max(0, int(raw_dmg or 0))
+        res["is_death"] = False
+    elif raw_outcome == "death":
+        res["is_death"] = True
+    else:
+        res["damage_total"] = 0
+        res["is_death"] = False
+
+    return res
+
+
 def apply_radiation_exposure(
     data: GameData,
     character: CharacterSheet,
@@ -292,6 +406,7 @@ def apply_radiation_exposure(
     source: str = "Wasteland Radiation",
     immediate_manifest: bool = False,
     use_anti_radiation_serum: bool = False,
+    prebuilt_matrix_result: dict[str, Any] | None = None,
     rng: random.Random | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
     """Resolve 1978 Gamma World radiation exposure against a character sheet."""
@@ -338,13 +453,21 @@ def apply_radiation_exposure(
 
     generator = _resolve_rng(rng)
     cn = _clamp_cn(character.attributes.constitution)
-    matrix_result = resolve_radiation(
-        data,
-        intensity,
-        cn,
-        roll_mutation_on_m=True,
-        rng=generator,
+    normalized_prebuilt = (
+        _normalize_prebuilt_radiation_result(prebuilt_matrix_result, intensity, cn)
+        if prebuilt_matrix_result is not None
+        else None
     )
+    if normalized_prebuilt is not None:
+        matrix_result = normalized_prebuilt
+    else:
+        matrix_result = resolve_radiation(
+            data,
+            intensity,
+            cn,
+            roll_mutation_on_m=True,
+            rng=generator,
+        )
 
     new_hp = character.current_hp
     damage_taken = 0
@@ -372,7 +495,11 @@ def apply_radiation_exposure(
             f"for {damage_taken} HP damage ({new_hp}/{character.max_hp} HP)."
         )
     elif mutation_triggered:
-        defects_only = matrix_result.get("result_code") == "D"
+        defects_only = (
+            matrix_result.get("result_code") == "D"
+            or bool(matrix_result.get("is_defect"))
+            or raw_outcome == "mutational_defect"
+        )
         rolled_mutation = _ensure_valid_rolled_mutation(
             data,
             character,
@@ -497,6 +624,7 @@ def apply_poison_exposure(
     *,
     source: str = "Wasteland Venom",
     paralytic: bool = False,
+    prebuilt_matrix_result: dict[str, Any] | None = None,
     rng: random.Random | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
     """Resolve 1978 Gamma World poison exposure including the 2-round Antidote Window."""
@@ -508,7 +636,15 @@ def apply_poison_exposure(
     combat_mods = compute_character_combat_modifiers(character)
     no_poison_resistance = bool(combat_mods.get("has_no_poison_resistance", False))
 
-    matrix_result = resolve_poison(data, intensity, cn, rng=generator)
+    normalized_prebuilt = (
+        _normalize_prebuilt_poison_result(prebuilt_matrix_result, intensity, cn)
+        if prebuilt_matrix_result is not None
+        else None
+    )
+    if normalized_prebuilt is not None:
+        matrix_result = normalized_prebuilt
+    else:
+        matrix_result = resolve_poison(data, intensity, cn, rng=generator)
     raw_outcome = str(matrix_result["outcome"])
 
     new_hp = character.current_hp
@@ -1055,6 +1191,9 @@ def tick_survival_day(
                 "paused_by_stasis": True,
                 "manifested_mutations": [],
                 "remaining_pending": remaining_pending,
+                "expired_poisons": [],
+                "cleared_hazards": [],
+                "new_hp": character.current_hp,
                 "new_armor_class": character.armor_class,
                 "summary": summary,
             },
@@ -1064,12 +1203,17 @@ def tick_survival_day(
     phys_mutations = [m.model_copy() for m in character.physical_mutations]
     ment_mutations = [m.model_copy() for m in character.mental_mutations]
     armor_class = character.armor_class
+    new_hp = character.current_hp
+    notes = character.notes
     manifested: list[dict[str, Any]] = []
     remaining_pending: list[dict[str, Any]] = []
+    expired_poisons: list[dict[str, Any]] = []
+    cleared_hazards: list[dict[str, Any]] = []
     new_hazards: list[dict[str, Any]] = []
 
     for hazard in hazards:
-        if hazard.get("kind") == "pending_mutation":
+        kind = hazard.get("kind")
+        if kind == "pending_mutation":
             days_left = int(hazard.get("days_remaining", 7)) - days
             if days_left <= 0:
                 mut_payload = hazard.get("mutation")
@@ -1087,29 +1231,62 @@ def tick_survival_day(
                 updated_hazard = {**hazard, "days_remaining": days_left}
                 new_hazards.append(updated_hazard)
                 remaining_pending.append(copy.deepcopy(updated_hazard))
+        elif kind == "poisoned" and bool(hazard.get("lethal_pending", False)):
+            new_hp = min(0, new_hp)
+            expired_hazard = {
+                **hazard,
+                "lethal_pending": False,
+                "rounds_remaining": 0,
+                "lethal_expired": True,
+                "fatal": True,
+            }
+            new_hazards.append(expired_hazard)
+            expired_poisons.append(copy.deepcopy(expired_hazard))
+            poison_intensity = hazard.get("intensity", "?")
+            poison_source = str(hazard.get("source") or "lethal toxin")
+            notes = _append_note(
+                notes,
+                f"[poison_fatal] Untreated Intensity {poison_intensity} poison from "
+                f"{poison_source} expired after the 2-round antidote window (HP reduced to {new_hp}).",
+            )
+        elif kind == "paralytic_poison" and int(hazard.get("rounds_remaining") or 0) > 0:
+            cleared_hazards.append(copy.deepcopy(hazard))
         else:
             new_hazards.append(hazard)
 
     updated_character = character.model_copy(
         deep=True,
         update={
+            "current_hp": new_hp,
             "armor_class": armor_class,
             "physical_mutations": phys_mutations,
             "mental_mutations": ment_mutations,
             "active_hazards": new_hazards,
+            "notes": notes,
         },
     )
 
+    summary_parts: list[str] = []
+    if expired_poisons:
+        summary_parts.append(
+            f"Untreated lethal poison expired during {days} day(s) of travel/rest "
+            f"({explorer_name} reduced to {new_hp}/{character.max_hp} HP)!"
+        )
+    if cleared_hazards:
+        summary_parts.append(
+            f"{len(cleared_hazards)} temporary paralytic toxin effect(s) wore off."
+        )
     if manifested:
         names_list = ", ".join(m["name"] for m in manifested)
-        default_summary = (
+        summary_parts.append(
             f"After {days} day(s) in the wasteland, {explorer_name} manifests: {names_list}!"
         )
-    else:
-        default_summary = (
+    if not summary_parts:
+        summary_parts.append(
             f"{days} day(s) elapse for {explorer_name}; {len(remaining_pending)} pending "
             f"mutation(s) continue incubating."
         )
+    default_summary = " ".join(summary_parts)
 
     summary = _optional_flavor(
         "survival_day_tick",
@@ -1128,6 +1305,9 @@ def tick_survival_day(
             "paused_by_stasis": False,
             "manifested_mutations": manifested,
             "remaining_pending": remaining_pending,
+            "expired_poisons": expired_poisons,
+            "cleared_hazards": cleared_hazards,
+            "new_hp": new_hp,
             "new_armor_class": armor_class,
             "summary": summary,
         },

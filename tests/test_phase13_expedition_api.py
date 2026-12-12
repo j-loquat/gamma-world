@@ -338,11 +338,21 @@ def test_resolve_choices_breach_vault_rejuv_bay_parley_and_evade(client: TestCli
     bunker = next(h for h in exp["hexes"] if h["poi"] == "medical_bunker")
     vault = next(h for h in exp["hexes"] if h["poi"] == "vault_objective")
 
-    # Position explorer on bunker with a poison hazard so use_rejuv_bay heals & purges it
+    # Position explorer on bunker with an unresolved medical_bunker event & poison hazard
     exp_at_bunker = {
         **exp,
         "current_q": bunker["q"],
         "current_r": bunker["r"],
+        "pending_event": {
+            "id": "evt-bunker-test",
+            "event_type": "medical_bunker",
+            "title": "Ancient Medical Bunker",
+            "resolved": False,
+            "choices": [
+                {"id": "use_rejuv_bay", "label": "Enter Rejuv-Chamber", "style": "primary"},
+                {"id": "scavenge_bunker", "label": "Scavenge Medical Supplies", "style": "secondary"},
+            ],
+        },
     }
     put_bunker = client.put(
         f"/api/characters/{char_id}",
@@ -373,11 +383,21 @@ def test_resolve_choices_breach_vault_rejuv_bay_parley_and_evade(client: TestCli
     assert rejuv_data["character"]["current_hp"] == 40
     assert rejuv_data["character"]["active_hazards"] == []
 
-    # Position explorer on Vault objective and breach it
+    # Position explorer on Vault objective with an unresolved vault_objective event and breach it
     exp_at_vault = {
         **rejuv_data["expedition"],
         "current_q": vault["q"],
         "current_r": vault["r"],
+        "pending_event": {
+            "id": "evt-vault-test",
+            "event_type": "vault_objective",
+            "title": "Ancient Vault Spire",
+            "resolved": False,
+            "choices": [
+                {"id": "breach_vault", "label": "Breach Ancient Vault", "style": "primary"},
+                {"id": "dismiss", "label": "Hold Back", "style": "secondary"},
+            ],
+        },
     }
     put_vault = client.put(
         f"/api/characters/{char_id}",
@@ -403,7 +423,22 @@ def test_resolve_choices_breach_vault_rejuv_bay_parley_and_evade(client: TestCli
         for item in vault_data["character"]["inventory"]
     )
 
-    # Test parley and evade resolution cleanly without soft-locking
+    # Test parley and evade resolution cleanly against active unresolved encounters
+    exp_parley = {
+        **vault_data["expedition"],
+        "pending_event": {
+            "id": "evt-parley-test",
+            "event_type": "encounter",
+            "title": "Encounter: Wasteland Tribesmen",
+            "target_name": "Wasteland Tribesmen",
+            "resolved": False,
+            "choices": [
+                {"id": "parley", "label": "Parley (CH Roll)", "style": "primary"},
+                {"id": "evade", "label": "Evade (DX Roll)", "style": "secondary"},
+            ],
+        },
+    }
+    assert client.put(f"/api/characters/{char_id}", json={"expedition_state": exp_parley}).status_code == 200
     parley_resp = client.post(
         "/api/expedition/resolve-choice",
         json={"char_id": char_id, "choice_id": "parley", "seed": 11},
@@ -411,6 +446,20 @@ def test_resolve_choices_breach_vault_rejuv_bay_parley_and_evade(client: TestCli
     assert parley_resp.status_code == 200
     assert parley_resp.json()["outcome"] in ("parley_success", "parley_failed")
 
+    exp_evade = {
+        **parley_resp.json()["expedition"],
+        "pending_event": {
+            "id": "evt-evade-test",
+            "event_type": "encounter",
+            "title": "Encounter: Wasteland Tribesmen",
+            "target_name": "Wasteland Tribesmen",
+            "resolved": False,
+            "choices": [
+                {"id": "evade", "label": "Evade (DX Roll)", "style": "secondary"},
+            ],
+        },
+    }
+    assert client.put(f"/api/characters/{char_id}", json={"expedition_state": exp_evade}).status_code == 200
     evade_resp = client.post(
         "/api/expedition/resolve-choice",
         json={"char_id": char_id, "choice_id": "evade", "seed": 12},
@@ -633,14 +682,6 @@ def test_watch_rollover_manifests_pending_mutation_and_alliance_choices(
                         "description": "See clearly in darkness.",
                     },
                 },
-                {
-                    "id": "haz-pois1",
-                    "kind": "poisoned",
-                    "intensity": 10,
-                    "lethal_pending": True,
-                    "rounds_remaining": 2,
-                    "source": "Marsh Venom",
-                },
             ],
         }
     )
@@ -668,7 +709,7 @@ def test_watch_rollover_manifests_pending_mutation_and_alliance_choices(
         m["name"] == "Night Vision" for m in tdata["character"]["physical_mutations"]
     )
 
-    # Set pending event to The Healers and verify accept_aid heals 2d6 and cures poison
+    # Set pending event to The Healers with a fresh poison affliction and verify accept_aid heals & cures
     healers_exp = {
         **tdata["expedition"],
         "pending_event": {
@@ -677,9 +718,26 @@ def test_watch_rollover_manifests_pending_mutation_and_alliance_choices(
             "title": "Cryptic Alliance: The Healers",
             "alliance": {"name": "The Healers"},
             "target_name": "The Healers",
+            "resolved": False,
         },
     }
-    client.put(f"/api/characters/{char_id}", json={"expedition_state": healers_exp})
+    client.put(
+        f"/api/characters/{char_id}",
+        json={
+            "current_hp": 20,
+            "expedition_state": healers_exp,
+            "active_hazards": [
+                {
+                    "id": "haz-pois1",
+                    "kind": "poisoned",
+                    "intensity": 10,
+                    "lethal_pending": True,
+                    "rounds_remaining": 2,
+                    "source": "Marsh Venom",
+                }
+            ],
+        },
+    )
 
     aid_resp = client.post(
         "/api/expedition/resolve-choice",
@@ -693,7 +751,21 @@ def test_watch_rollover_manifests_pending_mutation_and_alliance_choices(
         h.get("kind") == "poisoned" for h in aid_data["character"]["active_hazards"]
     )
 
-    # Verify trade_domars awards 15-40 domars
+    # Verify trade_domars awards 15-40 domars on an active unresolved trade encounter
+    trade_exp = {
+        **aid_data["expedition"],
+        "pending_event": {
+            "id": "evt-trade",
+            "event_type": "alliance",
+            "title": "Wasteland Caravan",
+            "target_name": "Wasteland Caravan",
+            "resolved": False,
+            "choices": [
+                {"id": "trade_domars", "label": "Trade Salvage (+15-40 Domars)", "style": "secondary"},
+            ],
+        },
+    }
+    assert client.put(f"/api/characters/{char_id}", json={"expedition_state": trade_exp}).status_code == 200
     domars_before = aid_data["character"]["domars"]
     trade_resp = client.post(
         "/api/expedition/resolve-choice",
@@ -705,6 +777,20 @@ def test_watch_rollover_manifests_pending_mutation_and_alliance_choices(
     assert trade_data["character"]["domars"] == domars_before + trade_data["domars_delta"]
 
     # Verify stage_override succeeds automatically with Stage 4 I.D. vs Stage 2 robot
+    robot_exp = {
+        **trade_data["expedition"],
+        "pending_event": {
+            "id": "evt-robot",
+            "event_type": "robot",
+            "title": "Ecology Bot Patrol",
+            "target_name": "Ecology Bot Patrol",
+            "resolved": False,
+            "choices": [
+                {"id": "stage_override", "label": "Issue Stage 4 Override", "style": "primary"},
+            ],
+        },
+    }
+    assert client.put(f"/api/characters/{char_id}", json={"expedition_state": robot_exp}).status_code == 200
     override_resp = client.post(
         "/api/expedition/resolve-choice",
         json={"char_id": char_id, "choice_id": "stage_override", "seed": 12},

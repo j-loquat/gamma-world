@@ -140,6 +140,19 @@ _EQUIPPABLE_WEAPON_CATEGORIES: frozenset[str] = frozenset(
     {"pistols", "rifles", "energy_weapons"}
 )
 _EQUIPPABLE_ARMOR_CATEGORIES: frozenset[str] = frozenset({"armor"})
+_KNOWN_SUPPLY_NAMES_LOWER: frozenset[str] = frozenset(
+    {
+        "medi-kit",
+        "medikit",
+        "medical kit",
+        "trail rations",
+        "field antidote",
+        "antidote",
+        "cur-in dose",
+        "anti-radiation serum",
+        "stim dose",
+    }
+)
 
 _CONDITION_LABEL_RE = re.compile(
     r"\b(obviously\s+broken|poor|fair|good|excellent|perfect)\b",
@@ -926,6 +939,44 @@ def _upgrade_condition_in_notes(
     return updated[:500]
 
 
+def _is_unidentified_relic_name(name: str) -> bool:
+    """Return True if an inventory item name represents an unidentified/cloaked Ancient relic."""
+    lower = (name or "").strip().lower()
+    if not lower:
+        return False
+    return lower.startswith("unidentified ancient relic") or (
+        "unidentified" in lower and "relic" in lower
+    )
+
+
+def _is_legacy_mystery_relic_slot(
+    entry: InventoryItem,
+    data: GameData | dict[str, Any] | None,
+) -> bool:
+    """Allow legacy mystery-description slots (e.g. 'Ribbed Palm Canister' with bare condition notes)."""
+    name = (entry.name or "").strip()
+    if not name:
+        return False
+    if name.lower() in _KNOWN_SUPPLY_NAMES_LOWER:
+        return False
+    if get_artifact_by_name_or_id(data, name) is not None:
+        return False
+    if _find_common_item(data, name) is not None:
+        return False
+    return (entry.notes or "").strip().lower() in _CONDITION_LOWER_MAP
+
+
+def _with_condition_note(existing_notes: str, condition: str, pct: int) -> str:
+    """Preserve 'Condition: <cond> (<pct>% works)' cleanly inside equipped weapon/armor notes."""
+    cond_tag = f"Condition: {condition} ({pct}% works)"
+    cleaned = (existing_notes or "").strip()
+    if not cleaned:
+        return cond_tag[:500]
+    if cond_tag.lower() in cleaned.lower():
+        return cleaned[:500]
+    return f"{cond_tag} · {cleaned}"[:500]
+
+
 def resolve_identified_relic_on_character(
     character: CharacterSheet,
     data: GameData,
@@ -934,6 +985,7 @@ def resolve_identified_relic_on_character(
     action: str = "stash",
     inventory_index: int | None = None,
     relic_name: str | None = None,
+    expected_relic_name: str | None = None,
     award_xp: bool = True,
 ) -> tuple[dict[str, Any], CharacterSheet]:
     """Resolve an identified artifact on a character sheet via stash, equip, or sell."""
@@ -950,18 +1002,43 @@ def resolve_identified_relic_on_character(
     norm_cond, pct = _normalize_condition(condition)
     inventory = [entry.model_copy() for entry in character.inventory]
 
+    missing_relic_msg = (
+        "That unidentified relic is no longer in this explorer's inventory "
+        "(it may already have been claimed or belong to another explorer)."
+    )
+    effective_expected = (expected_relic_name or "").strip() or (relic_name or "").strip()
     replaced_relic: str | None = None
-    if inventory_index is not None and 0 <= inventory_index < len(inventory):
-        replaced_relic = _decrement_inventory_slot(inventory, inventory_index)
-    if replaced_relic is None and relic_name and relic_name.strip():
-        target_relic = relic_name.strip().lower()
+
+    if inventory_index is not None or effective_expected:
+        if effective_expected:
+            expected_lower = effective_expected.lower()
+            if (
+                inventory_index is not None
+                and 0 <= inventory_index < len(inventory)
+                and inventory[inventory_index].name.strip().lower() == expected_lower
+            ):
+                replaced_relic = _decrement_inventory_slot(inventory, inventory_index)
+            else:
+                for idx, entry in enumerate(inventory):
+                    if entry.name.strip().lower() == expected_lower:
+                        replaced_relic = _decrement_inventory_slot(inventory, idx)
+                        break
+            if replaced_relic is None:
+                raise ValueError(missing_relic_msg)
+        else:
+            assert inventory_index is not None
+            if not (0 <= inventory_index < len(inventory)):
+                raise ValueError(missing_relic_msg)
+            slot_entry = inventory[inventory_index]
+            if _is_unidentified_relic_name(slot_entry.name) or _is_legacy_mystery_relic_slot(
+                slot_entry, data
+            ):
+                replaced_relic = _decrement_inventory_slot(inventory, inventory_index)
+            else:
+                raise ValueError(missing_relic_msg)
+    else:
         for idx, entry in enumerate(inventory):
-            if entry.name.strip().lower() == target_relic:
-                replaced_relic = _decrement_inventory_slot(inventory, idx)
-                break
-    if replaced_relic is None:
-        for idx, entry in enumerate(inventory):
-            if entry.name.strip().lower().startswith("unidentified ancient relic"):
+            if _is_unidentified_relic_name(entry.name):
                 replaced_relic = _decrement_inventory_slot(inventory, idx)
                 break
 
@@ -1001,6 +1078,32 @@ def resolve_identified_relic_on_character(
                 equipped_ok = False
 
         if equipped_ok:
+            item_id_str = str(item["id"])
+            if equip_mode == "equip_weapon":
+                patched_weapons = [
+                    (
+                        w.model_copy(
+                            update={"notes": _with_condition_note(w.notes, norm_cond, pct)}
+                        )
+                        if w.id == item_id_str
+                        else w
+                    )
+                    for w in updated_character.equipped_weapons
+                ]
+                updated_character = updated_character.model_copy(
+                    update={"equipped_weapons": patched_weapons}
+                )
+            elif equip_mode == "equip_armor" and updated_character.equipped_armor is not None:
+                patched_armor = updated_character.equipped_armor.model_copy(
+                    update={
+                        "notes": _with_condition_note(
+                            updated_character.equipped_armor.notes, norm_cond, pct
+                        )
+                    }
+                )
+                updated_character = updated_character.model_copy(
+                    update={"equipped_armor": patched_armor}
+                )
             message = (
                 f"Identified and equipped {item['name']} ({norm_cond}, {pct}% works) "
                 f"onto {character.name or 'explorer'}."

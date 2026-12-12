@@ -11,7 +11,7 @@ from app.engine.characters import (
     EquippedArmor,
     EquippedWeapon,
     MutationEntry,
-    compute_carapace_ac,
+    compute_initial_ac,
 )
 from app.engine.data_store import GameData
 from app.engine.dice import roll_individual
@@ -359,19 +359,39 @@ def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
     }
 
 
+def _compute_natural_mutation_ac(
+    physical_mutations: list[MutationEntry] | list[dict[str, Any]],
+) -> int:
+    """Return best (lowest) natural unarmored AC granted by physical mutations (1..10)."""
+    natural_ac = compute_initial_ac(physical_mutations)
+    for mutation in physical_mutations:
+        name = (
+            mutation.name
+            if isinstance(mutation, MutationEntry)
+            else str(mutation.get("name", ""))
+        ).strip().lower()
+        if "heightened dexterity" in name or "heightened agility" in name:
+            natural_ac = min(natural_ac, 4)
+        elif "total carapace" in name:
+            natural_ac = min(natural_ac, 4)
+        elif "partial carapace" in name or "thick hide" in name or "natural armor" in name or "carapace" in name:
+            natural_ac = min(natural_ac, 6)
+    return max(1, min(10, natural_ac))
+
+
 def compute_armor_class(
     equipped_armor: EquippedArmor | None,
     equipped_shield: bool,
     physical_mutations: list[MutationEntry] | list[dict[str, Any]],
 ) -> int:
-    """Compute Gamma World 1E Armor Class with carapace mutations and shield."""
+    """Compute Gamma World 1E Armor Class with natural mutation AC (Carapace, Heightened DX) and shield."""
     base_ac = equipped_armor.base_ac if equipped_armor is not None else 10
-    carapace_ac = compute_carapace_ac(physical_mutations)
+    natural_ac = _compute_natural_mutation_ac(physical_mutations)
 
-    effective_ac = min(base_ac, carapace_ac) if carapace_ac is not None else base_ac
+    effective_ac = min(base_ac, natural_ac)
     if equipped_shield:
         effective_ac -= 1
-    return max(1, effective_ac)
+    return max(1, min(10, effective_ac))
 
 
 def _find_catalog_weapon(catalog: dict[str, Any], item_id: str) -> dict[str, Any] | None:
@@ -507,10 +527,39 @@ def equip_item_on_character(
     )
 
 
+def _is_medi_kit_item_name(name: str) -> bool:
+    normalized = str(name or "").strip().lower()
+    return (
+        "medi-kit" in normalized
+        or "medikit" in normalized
+        or "medical kit" in normalized
+    )
+
+
+def _has_fatal_active_hazard(sheet: CharacterSheet) -> bool:
+    for hazard in sheet.active_hazards:
+        if isinstance(hazard, dict):
+            if bool(hazard.get("fatal")):
+                return True
+            if str(hazard.get("note") or "").strip().lower() == "radiation_fatal":
+                return True
+            if bool(hazard.get("lethal_expired")):
+                return True
+        else:
+            if bool(getattr(hazard, "fatal", False)):
+                return True
+            if str(getattr(hazard, "note", "") or "").strip().lower() == "radiation_fatal":
+                return True
+            if bool(getattr(hazard, "lethal_expired", False)):
+                return True
+    return False
+
+
 def heal_character(
     sheet: CharacterSheet,
     mode: str,
     rng: random.Random | None = None,
+    referee_override: bool = False,
 ) -> dict[str, Any]:
     """Heal a character using 1E rest (1d6) or Medi-Kit (3d6), or report 1E Stim Dose effects."""
     normalized = mode.strip().lower()
@@ -533,12 +582,42 @@ def heal_character(
             "dx_bonus": 1,
             "duration": "1 hour",
             "rest_warning": "Must rest 4 hours afterward or permanently lose 1 point of Physical Strength.",
+            "medi_kit_consumed": False,
+            "referee_override": bool(referee_override),
             "note": note,
         }
 
     if normalized not in _HEAL_MODES:
         valid = ", ".join(sorted([*_HEAL_MODES, "stim_dose"]))
         raise ValueError(f"Unknown healing mode {mode!r}. Expected one of: {valid}")
+
+    if normalized == "rest_day":
+        if sheet.current_hp <= 0 or _has_fatal_active_hazard(sheet):
+            raise ValueError(
+                "Fallen explorers at 0 HP or with fatal hazards cannot recover via ordinary rest — "
+                "use a Medi-Kit, Rejuv-Chamber, or Life Ray."
+            )
+
+    medi_kit_consumed = False
+    if normalized == "medi_kit" and not referee_override:
+        medi_idx = next(
+            (
+                idx
+                for idx, item in enumerate(sheet.inventory)
+                if item.quantity >= 1 and _is_medi_kit_item_name(item.name)
+            ),
+            None,
+        )
+        if medi_idx is None:
+            raise ValueError("Requires a Medi-Kit in inventory (or use Rest 1 Day).")
+        medi_item = sheet.inventory[medi_idx]
+        if medi_item.quantity > 1:
+            sheet.inventory[medi_idx] = medi_item.model_copy(
+                update={"quantity": medi_item.quantity - 1}
+            )
+        else:
+            sheet.inventory.pop(medi_idx)
+        medi_kit_consumed = True
 
     dice_count, label, dice_expr = _HEAL_MODES[normalized]
     generator = rng if rng is not None else random.Random()
@@ -567,5 +646,7 @@ def heal_character(
         "previous_hp": previous_hp,
         "current_hp": new_hp,
         "max_hp": sheet.max_hp,
+        "medi_kit_consumed": medi_kit_consumed,
+        "referee_override": bool(referee_override),
         "note": note,
     }
