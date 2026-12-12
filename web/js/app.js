@@ -1,10 +1,10 @@
-import { artifactLabModule } from "/web/js/modules/artifact_lab.js?v=17";
-import { bestiaryModule } from "/web/js/modules/bestiary.js?v=17";
-import { charactersModule } from "/web/js/modules/characters.js?v=17";
-import { combatModule } from "/web/js/modules/combat.js?v=17";
-import { expeditionModule } from "/web/js/modules/expedition.js?v=17";
-import { refereeModule } from "/web/js/modules/referee.js?v=17";
-import { workshopModule } from "/web/js/modules/workshop.js?v=17";
+import { artifactLabModule } from "/web/js/modules/artifact_lab.js?v=18";
+import { bestiaryModule } from "/web/js/modules/bestiary.js?v=18";
+import { charactersModule } from "/web/js/modules/characters.js?v=18";
+import { combatModule } from "/web/js/modules/combat.js?v=18";
+import { expeditionModule } from "/web/js/modules/expedition.js?v=18";
+import { refereeModule } from "/web/js/modules/referee.js?v=18";
+import { workshopModule } from "/web/js/modules/workshop.js?v=18";
 
 /**
  * Safe DOM element builder — never uses innerHTML.
@@ -376,30 +376,37 @@ const MODULE_HERO_ART = {
   bestiary: {
     src: "/assets/images/ui/web/bestiary-hero.webp",
     alt: "Wasteland beast illustration",
+    objectPosition: "center 8%",
   },
   characters: {
     src: "/assets/images/ui/web/characters-hero.webp",
     alt: "Wasteland explorer riding across the ruins",
+    objectPosition: "center 6%",
   },
   "artifact-lab": {
     src: "/assets/images/ui/web/artifacts-hero.webp",
     alt: "Explorer examining an Ancient relic",
+    objectPosition: "center 52%",
   },
   workshop: {
     src: "/assets/images/ui/web/workshop-hero.webp",
     alt: "Ancient robotic unit in the wastes",
+    objectPosition: "center 35%",
   },
   referee: {
     src: "/assets/images/ui/web/referee-hero.webp",
     alt: "Ruined Ancient shuttles across the wasteland",
+    objectPosition: "center 56%",
   },
   combat: {
     src: "/assets/images/ui/web/combat-hero.webp",
     alt: "Mutants clashing with Ancient robots",
+    objectPosition: "center 50%",
   },
   expedition: {
     src: "/assets/images/ui/web/expedition-hero.webp",
     alt: "Scout and companion robot overlooking the Gamma World wasteland",
+    objectPosition: "28% center",
   },
 };
 
@@ -419,6 +426,9 @@ function decorateModuleHero(routeId) {
     loading: "eager",
     decoding: "async",
   });
+  if (art.objectPosition) {
+    img.style.objectPosition = art.objectPosition;
+  }
   const wrap = el("div", { className: "module-hero-art-wrap" }, img);
   img.addEventListener("error", () => {
     wrap.hidden = true;

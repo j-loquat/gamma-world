@@ -6,6 +6,31 @@
 
 A local-first, modular web companion application faithful to the original TSR *Gamma World* 1st Edition rules. Runs 100% offline with zero external CDN dependencies and zero required API keys.
 
+## Interface Preview
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="assets/images/ui/screenshots/bestiary.png"><img src="assets/images/ui/screenshots/bestiary.png" alt="Gamma World Bestiary showing illustrated 1978 creatures" width="100%"></a><br>
+      <sub><strong>Bestiary</strong> — 48 illustrated 1978 creatures with search, species filters, encounter rolling, and Combat Arena launch.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="assets/images/ui/screenshots/characters.png"><img src="assets/images/ui/screenshots/characters.png" alt="Gamma World Character Sheet for Zora with portrait and 1978 stats" width="100%"></a><br>
+      <sub><strong>Characters &amp; Playable Sheets</strong> — Custom portraits, 1978 attributes, derived modifiers, Experience Bonus Matrix, and companion robots.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="assets/images/ui/screenshots/expedition.png"><img src="assets/images/ui/screenshots/expedition.png" alt="Wasteland Expedition 37-hex map with Fog of War and Campaign Journal" width="100%"></a><br>
+      <sub><strong>Wasteland Expedition</strong> — Interactive 37-hex sector map with Fog of War, companion scouting, encounters, and Campaign Journal.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="assets/images/ui/screenshots/combat.png"><img src="assets/images/ui/screenshots/combat.png" alt="Combat Arena showing Zora and Sentinel-12 fighting Ark" width="100%"></a><br>
+      <sub><strong>Combat Arena</strong> — Single-screen Explorer + Companion Robot vs. Monsters cockpit with live exchange feed and Matrix resolution.</sub>
+    </td>
+  </tr>
+</table>
+
 ## Modules Included
 
 1. **Bestiary (`#bestiary`)**: All 48 creatures from the 1978 rulebook (with Android Thinker, Worker, and Warrior fixed Hit Points verified against page 22), uncropped 1:1 portraits, instant search and species filtering, encounter HP rolling, and one-click launch into the Combat Arena.

@@ -284,6 +284,7 @@ function buildHeroWithArt(el, title, intro) {
     loading: "eager",
     decoding: "async",
   });
+  img.style.objectPosition = "28% center";
   const wrap = el("div", { className: "module-hero-art-wrap" }, img);
   img.addEventListener("error", () => {
     wrap.hidden = true;
