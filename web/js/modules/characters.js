@@ -3569,11 +3569,64 @@ export const charactersModule = {
         promptOutputBox
       );
 
+      const deployExpeditionBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-secondary",
+          onClick: async () => {
+            if (sheet.id && typeof ctx.setActiveCharacter === "function") {
+              await ctx.setActiveCharacter(sheet.id);
+            }
+            window.location.hash = "#expedition";
+          },
+        },
+        sheet.expedition_state ? "Resume Expedition" : "Deploy on Expedition"
+      );
+
       const topBar = el(
         "div",
         { className: "char-sheet-topbar" },
         backBtn,
-        el("div", { className: "char-sheet-top-actions" }, saveChangesBtn, deleteBtn)
+        el("div", { className: "char-sheet-top-actions" }, deployExpeditionBtn, saveChangesBtn, deleteBtn)
+      );
+
+      const earnedTitles = Array.isArray(sheet.explorer_titles) ? sheet.explorer_titles : [];
+      const factionEntries =
+        sheet.faction_reputation && typeof sheet.faction_reputation === "object"
+          ? Object.entries(sheet.faction_reputation)
+          : [];
+      const unlockedSlates = Array.isArray(sheet.discovered_lore)
+        ? sheet.discovered_lore.length + 3
+        : 3;
+
+      const legendStrip = el(
+        "div",
+        { className: "char-legend-strip" },
+        ...earnedTitles.map((t) => el("span", { className: "badge badge-gold" }, t)),
+        el("span", { className: "badge badge-barrier" }, `Lore Slates: ${unlockedSlates}/24`),
+        ...factionEntries.slice(0, 4).map(([fid, score]) =>
+          el(
+            "span",
+            {
+              className:
+                Number(score) >= 15
+                  ? "badge badge-ok"
+                  : Number(score) < 0
+                    ? "badge badge-danger"
+                    : "badge",
+            },
+            `${fid.replace(/-/g, " ")}: ${Number(score) >= 0 ? "+" : ""}${score}`
+          )
+        ),
+        el(
+          "a",
+          {
+            className: "badge char-world-link",
+            href: "#world",
+          },
+          "View Standing in World Codex →"
+        )
       );
 
       const sheetMain = el(
@@ -3589,6 +3642,7 @@ export const charactersModule = {
             { className: "muted" },
             `${draft.character_type}${draft.base_animal_species ? ` · ${draft.base_animal_species}` : ""}`
           ),
+          legendStrip,
           playFieldsGrid,
           restHealBar,
           renderAttributesAndModifiers(el, draft.attributes, draft.modifiers)

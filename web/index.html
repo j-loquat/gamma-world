@@ -5,33 +5,44 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Gamma World · First Edition Companion</title>
-  <link rel="stylesheet" href="/web/styles/theme.css?v=18">
+  <link rel="stylesheet" href="/web/styles/theme.css?v=19">
 </head>
 <body>
   <header class="site-header">
     <div class="wrap site-header-inner">
       <div class="brand">
-        <p class="eyebrow">Gamma World · First Edition</p>
-        <a class="brand-title" href="#bestiary">Field Companion</a>
+        <p class="eyebrow">Gamma World · 2471 AD</p>
+        <a class="brand-title" href="#expedition">Field Companion</a>
       </div>
 
       <nav class="main-nav" aria-label="Primary modules">
-        <a class="nav-tab" data-route="bestiary" href="#bestiary">Bestiary</a>
-        <a class="nav-tab" data-route="characters" href="#characters">Characters</a>
-        <a class="nav-tab" data-route="artifact-lab" href="#artifact-lab">Artifact Lab</a>
-        <a class="nav-tab" data-route="workshop" href="#workshop">Workshop</a>
-        <a class="nav-tab" data-route="referee" href="#referee">Referee Workbench</a>
-        <a class="nav-tab" data-route="combat" href="#combat">Combat Arena</a>
         <a class="nav-tab" data-route="expedition" href="#expedition">Expedition</a>
+        <a class="nav-tab" data-route="world" href="#world">World &amp; Lore</a>
+        <a class="nav-tab" data-route="characters" href="#characters">Characters</a>
+        <a class="nav-tab" data-route="combat" href="#combat">Combat Arena</a>
+        <a class="nav-tab" data-route="artifact-lab" href="#artifact-lab">Artifact Lab</a>
+        <a class="nav-tab" data-route="bestiary" href="#bestiary">Bestiary</a>
+        <a class="nav-tab" data-route="workshop" href="#workshop">Workshop</a>
+        <a class="nav-tab" data-route="referee" href="#referee">Referee</a>
       </nav>
 
       <div class="header-actions">
         <div class="active-explorer-picker">
+          <div id="header-explorer-avatar" class="header-explorer-avatar" hidden></div>
           <label class="sr-only" for="active-character-select">Active Explorer</label>
           <select id="active-character-select" class="active-explorer-select" title="Active character from roster">
             <option value="">Explorer: Manual</option>
           </select>
         </div>
+        <button
+          id="sound-toggle-btn"
+          class="btn btn-secondary btn-sound"
+          type="button"
+          aria-pressed="false"
+          title="Toggle procedural wasteland ambience and RPG sound effects"
+        >
+          Sound: Off
+        </button>
         <button
           id="dice-tray-toggle"
           class="btn btn-secondary"
@@ -87,7 +98,7 @@
     </div>
   </footer>
 
-  <dialog id="app-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-subtitle">
+  <dialog id="app-dialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-subtitle">
     <div class="modal-header">
       <div>
         <h2 id="dialog-title"></h2>
@@ -105,6 +116,6 @@
     <div id="dialog-body" class="modal-body"></div>
   </dialog>
 
-  <script type="module" src="/web/js/app.js?v=18"></script>
+  <script type="module" src="/web/js/app.js?v=19"></script>
 </body>
 </html>

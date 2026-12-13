@@ -27,6 +27,7 @@ from app.server.routers.combat import router as combat_router
 from app.server.routers.expedition import router as expedition_router
 from app.server.routers.referee import router as referee_router
 from app.server.routers.workshop import router as workshop_router
+from app.server.routers.world import router as world_router
 
 _SAFE_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
@@ -178,6 +179,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(referee_router)
     app.include_router(combat_router)
     app.include_router(expedition_router)
+    app.include_router(world_router)
 
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:

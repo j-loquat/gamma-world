@@ -1,0 +1,393 @@
+"""Phase 15 tests: Living World 2471 AD, Lore Codex, Faction Standing, Signature Choices,
+Weird Wasteland Vignettes, Haven Outpost Hub, Campfire Moments, and Scene Assets.
+"""
+
+from __future__ import annotations
+
+import random
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.engine.characters import (
+    Attributes,
+    CharacterSheet,
+    CharacterType,
+    DerivedModifiers,
+    EquippedWeapon,
+    InventoryItem,
+    MutationCategory,
+    MutationEntry,
+    compute_derived_modifiers,
+)
+from app.engine.data_store import load_game_data
+from app.engine.expedition import generate_expedition_map
+from app.engine.workshop import roll_companion_robot
+from app.engine.world_lore import (
+    LORE_CODEX,
+    SCENE_IMAGE_BY_POI,
+    SCENE_IMAGE_BY_TERRAIN,
+    WORLD_ATLAS_HERO_IMAGE,
+    appraise_curiosity_item,
+    evaluate_alliance_standing,
+    get_signature_field_choices,
+    parse_salvage_domar_pouch,
+)
+from app.server.app import create_app
+from app.server.config import APP_ROOT, REPO_ROOT, Settings
+
+
+@pytest.fixture(scope="module")
+def game_data():
+    return load_game_data(REPO_ROOT / "data")
+
+
+@pytest.fixture()
+def client(tmp_path: Path):
+    settings = Settings(
+        app_root=APP_ROOT,
+        repo_root=REPO_ROOT,
+        data_dir=REPO_ROOT / "data",
+        web_dir=REPO_ROOT / "web",
+        characters_dir=tmp_path / "characters",
+        workshop_dir=tmp_path / "workshop",
+        legacy_characters_dir=None,
+        images_dir=REPO_ROOT / "assets" / "images",
+    )
+    app = create_app(settings)
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def _make_hero(
+    *,
+    name: str = "Zora Vanguard",
+    char_type: CharacterType = CharacterType.HUMANOID,
+    species: str | None = None,
+    domars: int = 160,
+    physical_mutations: list[MutationEntry] | None = None,
+    mental_mutations: list[MutationEntry] | None = None,
+    equipped_weapons: list[EquippedWeapon] | None = None,
+    inventory: list[InventoryItem] | None = None,
+    companions: list[dict[str, Any]] | None = None,
+) -> CharacterSheet:
+    attrs = Attributes(
+        mental_strength=14,
+        intelligence=15,
+        dexterity=14,
+        charisma=15,
+        constitution=14,
+        physical_strength=14,
+    )
+    mods = compute_derived_modifiers(attrs, char_type)
+    return CharacterSheet(
+        name=name,
+        character_type=char_type,
+        base_animal_species=species,
+        attributes=attrs,
+        modifiers=DerivedModifiers.model_validate(mods.model_dump()),
+        max_hp=44,
+        current_hp=38,
+        armor_class=5,
+        domars=domars,
+        physical_mutations=physical_mutations or [],
+        mental_mutations=mental_mutations or [],
+        equipped_weapons=equipped_weapons or [],
+        inventory=inventory or [],
+        companions=companions or [],
+        backstory="Raised beside the shattered monorail towers of Sector 7.",
+    )
+
+
+def _save_hero(client: TestClient, sheet: CharacterSheet) -> dict[str, Any]:
+    resp = client.post("/api/characters", json={"character": sheet.model_dump(mode="json")})
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def test_all_13_custom_scene_artworks_exist_and_serve(client: TestClient) -> None:
+    scene_urls = {
+        *SCENE_IMAGE_BY_TERRAIN.values(),
+        *SCENE_IMAGE_BY_POI.values(),
+        WORLD_ATLAS_HERO_IMAGE,
+    }
+    assert len(scene_urls) == 13
+    for url in sorted(scene_urls):
+        resp = client.get(url)
+        assert resp.status_code == 200, f"Missing scene art: {url}"
+        assert resp.headers["content-type"].startswith("image/")
+        assert len(resp.content) > 10_000
+
+
+def test_map_living_landmarks_weather_highway_and_contracts(game_data) -> None:
+    exp = generate_expedition_map(game_data, sector_name="Sector 7: The Shattered Spire", seed=9090)
+    assert len(exp["hexes"]) == 37
+    assert exp["weather"]["id"]
+    assert exp["weather"]["label"]
+    assert len(exp["duralloy_highway"]) >= 2
+    assert len(exp["contracts"]) == 3
+    for hex_entry in exp["hexes"]:
+        assert hex_entry["landmark_name"]
+        assert hex_entry["landmark_hook"]
+        assert hex_entry["scene_image"].startswith("/assets/images/scenes/")
+
+
+def test_salvage_domar_pouch_parser_and_curiosity_appraiser() -> None:
+    rolled = parse_salvage_domar_pouch(
+        "Leather pouch - containing 10-60 domars (10d6)",
+        rng=random.Random(7),
+    )
+    assert rolled is not None
+    assert 10 <= rolled <= 60
+    assert parse_salvage_domar_pouch("Microwave oven - fair condition", rng=random.Random(7)) is None
+
+    appraised = appraise_curiosity_item("Microwave oven - fair condition", "Ruin cache salvage (d100=24)")
+    assert appraised is not None
+    assert appraised["offer_domars"] >= 20
+    assert "Rustjaw" in appraised["appraisal_quote"]
+    assert appraise_curiosity_item("Unidentified Ancient Relic (Chart A, d100=90)", "Ruin cache") is None
+    assert appraise_curiosity_item("Medi-Kit", "Field trauma kit") is None
+
+
+def test_faction_standing_evaluates_1978_lore_accurately(game_data) -> None:
+    alliances = {a["id"]: a for a in game_data.alliances["alliances"]}
+
+    psh = _make_hero(name="Sneaky Steve", char_type=CharacterType.PSH)
+    humanoid = _make_hero(name="Zora", char_type=CharacterType.HUMANOID)
+    cat = _make_hero(name="Felix", char_type=CharacterType.MUTATED_ANIMAL, species="Cat")
+
+    # Knights of Genetic Purity love PSH, hate Humanoids, hilariously overlook Mutated Animals
+    assert evaluate_alliance_standing(alliances["knights-of-genetic-purity"], psh)["reaction_mod"] > 0
+    assert evaluate_alliance_standing(alliances["knights-of-genetic-purity"], humanoid)["reaction_mod"] < 0
+    assert evaluate_alliance_standing(alliances["knights-of-genetic-purity"], cat)["reaction_mod"] == 0
+
+    # Iron Society despises PSH, welcomes mutants
+    assert evaluate_alliance_standing(alliances["the-iron-society"], psh)["reaction_mod"] < 0
+    assert evaluate_alliance_standing(alliances["the-iron-society"], humanoid)["reaction_mod"] > 0
+
+    # Powered tech enrages Seekers; Companion Robot awes Followers of the Voice
+    bot = roll_companion_robot(game_data, character=humanoid, tier="security", name="Sentinel-12", rng=random.Random(5))
+    tech_hero = _make_hero(
+        name="Tech Zora",
+        equipped_weapons=[
+            EquippedWeapon(
+                id="laser-pistol",
+                name="Laser Pistol",
+                weapon_class=13,
+                damage_dice="5d6",
+                is_ranged=True,
+                is_powered=True,
+                shots_remaining=10,
+                max_shots=10,
+            )
+        ],
+        companions=[bot],
+    )
+    assert evaluate_alliance_standing(alliances["seekers"], tech_hero)["reaction_mod"] <= -5
+    assert evaluate_alliance_standing(alliances["the-followers-of-the-voice"], tech_hero)["reaction_mod"] >= 3
+
+
+def test_signature_mutation_choices_inject_and_resolve(client: TestClient) -> None:
+    hero = _make_hero(
+        name="Zora Prime",
+        mental_mutations=[
+            MutationEntry(
+                number=38,
+                name="Repulsion Field",
+                category=MutationCategory.MENTAL,
+                is_defect=False,
+                description="Force barrier up to 15m.",
+            )
+        ],
+    )
+    sigs = get_signature_field_choices(hero, "vault_objective")
+    assert len(sigs) == 1
+    assert sigs[0]["id"] == "sig_force_barrier"
+    assert "Repulsion Field" in sigs[0]["label"]
+
+    saved = _save_hero(client, hero)
+    char_id = saved["id"]
+    start = client.post("/api/expedition/start", json={"char_id": char_id, "seed": 808})
+    assert start.status_code == 200
+    exp = start.json()["expedition"]
+    vault = next(h for h in exp["hexes"] if h["poi"] == "vault_objective")
+
+    # Place explorer on Vault with signature choice ready
+    exp_vault = {
+        **exp,
+        "current_q": vault["q"],
+        "current_r": vault["r"],
+        "pending_event": {
+            "id": "evt-sig-vault",
+            "event_type": "vault_objective",
+            "title": "Ancient Vault Spire",
+            "resolved": False,
+            "choices": [
+                sigs[0],
+                {"id": "breach_vault", "label": "Breach Ancient Vault", "style": "primary"},
+            ],
+        },
+    }
+    assert client.put(f"/api/characters/{char_id}", json={"expedition_state": exp_vault}).status_code == 200
+
+    res = client.post(
+        "/api/expedition/resolve-choice",
+        json={"char_id": char_id, "choice_id": "sig_force_barrier", "seed": 21},
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["outcome"] == "vault_breached"
+    assert body["xp_awarded"] >= 550
+    assert body["domars_delta"] > 0
+    assert body["expedition"]["objective_completed"] is True
+    assert "slate-vault-echoes" in body["character"]["discovered_lore"]
+    assert "Vault Breacher" in body["character"]["explorer_titles"]
+
+
+def test_weird_vignette_resolution_and_world_codex_api(client: TestClient) -> None:
+    hero = _make_hero(name="Dara Lorehunter")
+    saved = _save_hero(client, hero)
+    char_id = saved["id"]
+
+    codex_before = client.get(f"/api/world/codex?char_id={char_id}")
+    assert codex_before.status_code == 200
+    codex_data = codex_before.json()
+    assert codex_data["year"] == 2471
+    assert len(codex_data["eras"]) == 5
+    assert len(codex_data["alliances"]) == 13
+    assert codex_data["total_lore_count"] == len(LORE_CODEX) == 24
+    assert codex_data["unlocked_count"] == 3
+
+    start = client.post("/api/expedition/start", json={"char_id": char_id, "seed": 313})
+    assert start.status_code == 200
+    exp = start.json()["expedition"]
+
+    # Inject a Mech-Land vignette and resolve primary choice
+    exp_vig = {
+        **exp,
+        "pending_event": {
+            "id": "evt-mech-test",
+            "event_type": "vignette",
+            "vignette_id": "mech_land_farm",
+            "title": "Automated Mech-Land Farm #19",
+            "lore_id": "slate-mech-land-directive",
+            "resolved": False,
+            "choices": [
+                {"id": "vig_primary", "label": "Reprogram Dispenser Terminal", "style": "primary"},
+                {"id": "vig_safe", "label": "Wave Peacefully", "style": "secondary"},
+            ],
+        },
+    }
+    assert client.put(f"/api/characters/{char_id}", json={"expedition_state": exp_vig}).status_code == 200
+
+    vig_resp = client.post(
+        "/api/expedition/resolve-choice",
+        json={"char_id": char_id, "choice_id": "vig_primary", "seed": 42},
+    )
+    assert vig_resp.status_code == 200, vig_resp.text
+    vig_data = vig_resp.json()
+    assert vig_data["outcome"] in ("vignette_success", "vignette_twist")
+    assert "slate-mech-land-directive" in vig_data["character"]["discovered_lore"]
+
+    codex_after = client.get(f"/api/world/codex?char_id={char_id}").json()
+    assert codex_after["unlocked_count"] == 4
+
+
+def test_haven_outpost_hub_full_loop_and_campfire_compass(client: TestClient, game_data) -> None:
+    bot = roll_companion_robot(game_data, tier="security", name="Sentinel-12", rng=random.Random(9))
+    bot["current_hp"] = max(1, int(bot["max_hp"]) - 6)
+    hero = _make_hero(
+        name="Mara Trader",
+        domars=200,
+        inventory=[
+            InventoryItem(name="Microwave oven - fair condition", quantity=1, notes="Ruin cache salvage (d100=24)."),
+        ],
+        companions=[bot],
+    )
+    saved = _save_hero(client, hero)
+    char_id = saved["id"]
+
+    start = client.post("/api/expedition/start", json={"char_id": char_id, "seed": 707})
+    assert start.status_code == 200
+
+    haven_get = client.get(f"/api/expedition/{char_id}/haven")
+    assert haven_get.status_code == 200
+    hdata = haven_get.json()
+    assert hdata["at_haven"] is True
+    assert len(hdata["npcs"]) == 4
+    assert len(hdata["curiosities"]) == 1
+    assert hdata["companion_repair"]["needs_repair"] is True
+
+    # 1. Talk to Shaman Orla -> unlocks a Lore Slate!
+    talk = client.post(
+        "/api/expedition/haven-action",
+        json={"char_id": char_id, "action": "talk_npc", "npc_id": "shaman-orla", "seed": 1},
+    )
+    assert talk.status_code == 200, talk.text
+    assert talk.json()["unlocked_lore"] is not None
+
+    # 2. Buy a Sector Rumor -> reveals an unvisited POI hex with rumor beacon!
+    rumor = client.post(
+        "/api/expedition/haven-action",
+        json={"char_id": char_id, "action": "hear_rumor", "seed": 2},
+    )
+    assert rumor.status_code == 200, rumor.text
+    assert rumor.json()["domars_delta"] == -15
+    revealed = rumor.json()["revealed_hex"]
+    assert revealed is not None
+    assert revealed["scouted"] is True
+    assert revealed["rumored"] is True
+
+    # 3. Sell Microwave Oven to Old Rustjaw -> Domars + curiosity lore slate!
+    sell = client.post(
+        "/api/expedition/haven-action",
+        json={"char_id": char_id, "action": "sell_curiosity", "inventory_index": 0, "seed": 3},
+    )
+    assert sell.status_code == 200, sell.text
+    assert sell.json()["domars_delta"] >= 20
+    assert "slate-curiosity-value" in sell.json()["character"]["discovered_lore"]
+
+    # 4. Buy Medi-Kit from Doc Vex & repair damaged Companion Robot
+    buy = client.post(
+        "/api/expedition/haven-action",
+        json={"char_id": char_id, "action": "buy_supply", "item_id": "medi-kit", "seed": 4},
+    )
+    assert buy.status_code == 200, buy.text
+    assert any(i["name"] == "Medi-Kit" for i in buy.json()["character"]["inventory"])
+
+    rep = client.post(
+        "/api/expedition/haven-action",
+        json={"char_id": char_id, "action": "repair_companion", "seed": 5},
+    )
+    assert rep.status_code == 200, rep.text
+    assert rep.json()["haven"]["companion_repair"]["needs_repair"] is False
+
+    # 5. Star-chart compass & campfire reflection
+    compass = client.post(
+        "/api/expedition/campfire-moment",
+        json={"char_id": char_id, "mode": "star_chart", "seed": 6},
+    )
+    assert compass.status_code == 200, compass.text
+    assert compass.json()["compass"]["distance"] == 3
+
+    reflect = client.post(
+        "/api/expedition/campfire-moment",
+        json={"char_id": char_id, "mode": "reflect", "seed": 7},
+    )
+    assert reflect.status_code == 200, reflect.text
+    assert reflect.json()["reflection"]
+    assert reflect.json()["companion_banter"]["speaker"] == "Sentinel-12"
+
+    # 6. Leave Haven Outpost -> Haven services must return 400 until returning to (0, 0)
+    move = client.post(
+        "/api/expedition/travel",
+        json={"char_id": char_id, "target_q": 1, "target_r": 0, "seed": 8},
+    )
+    assert move.status_code == 200
+    away_resp = client.post(
+        "/api/expedition/haven-action",
+        json={"char_id": char_id, "action": "buy_supply", "item_id": "trail-rations"},
+    )
+    assert away_resp.status_code == 400

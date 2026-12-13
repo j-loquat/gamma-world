@@ -4313,6 +4313,7 @@ export const combatModule = {
           method: "POST",
           body: JSON.stringify(payload),
         });
+        ctx.audio?.playSfx(weapon?.is_powered ? "laser" : "hit");
 
         const nextScreenHp = res.target_new_energy_screen_hp ?? res.new_energy_screen_hp;
         if (nextScreenHp !== undefined && nextScreenHp !== null) {
@@ -4594,6 +4595,7 @@ export const combatModule = {
           method: "POST",
           body: JSON.stringify(payload),
         });
+        ctx.audio?.playSfx("signature");
 
         if (res.blocked_reason || res.cooldown_blocked || res.on_cooldown || res.can_attack === false) {
           pushLogEntry({
@@ -5353,6 +5355,7 @@ export const combatModule = {
           method: "POST",
           body: JSON.stringify(payload),
         });
+        ctx.audio?.playSfx("victory");
 
         state.aftermath = res;
         if (state.fromExpedition && state.explorer?.id && !state.expeditionReturnSynced) {

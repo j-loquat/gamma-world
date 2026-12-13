@@ -160,6 +160,9 @@ class CharacterSheet(BaseModel):
     active_hazards: list[dict[str, Any]] = Field(default_factory=list)
     campaign_journal: list[dict[str, Any]] = Field(default_factory=list)
     expedition_state: dict[str, Any] | None = None
+    faction_reputation: dict[str, int] = Field(default_factory=dict)
+    discovered_lore: list[str] = Field(default_factory=list)
+    explorer_titles: list[str] = Field(default_factory=list)
     notes: str = Field(default="", max_length=10000)
     backstory: str = Field(default="", max_length=20000)
     portrait_url: str | None = None

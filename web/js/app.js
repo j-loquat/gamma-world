@@ -1,10 +1,12 @@
-import { artifactLabModule } from "/web/js/modules/artifact_lab.js?v=18";
-import { bestiaryModule } from "/web/js/modules/bestiary.js?v=18";
-import { charactersModule } from "/web/js/modules/characters.js?v=18";
-import { combatModule } from "/web/js/modules/combat.js?v=18";
-import { expeditionModule } from "/web/js/modules/expedition.js?v=18";
-import { refereeModule } from "/web/js/modules/referee.js?v=18";
-import { workshopModule } from "/web/js/modules/workshop.js?v=18";
+import { wastelandAudio } from "/web/js/audio.js?v=19";
+import { artifactLabModule } from "/web/js/modules/artifact_lab.js?v=19";
+import { bestiaryModule } from "/web/js/modules/bestiary.js?v=19";
+import { charactersModule } from "/web/js/modules/characters.js?v=19";
+import { combatModule } from "/web/js/modules/combat.js?v=19";
+import { expeditionModule } from "/web/js/modules/expedition.js?v=19";
+import { refereeModule } from "/web/js/modules/referee.js?v=19";
+import { workshopModule } from "/web/js/modules/workshop.js?v=19";
+import { worldModule } from "/web/js/modules/world.js?v=19";
 
 /**
  * Safe DOM element builder — never uses innerHTML.
@@ -155,6 +157,7 @@ registerModule("workshop", workshopModule);
 registerModule("referee", refereeModule);
 registerModule("combat", combatModule);
 registerModule("expedition", expeditionModule);
+registerModule("world", worldModule);
 
 /* Hash Router */
 const moduleRoot = document.getElementById("module-root");
@@ -165,14 +168,56 @@ let activeModule = null;
 function parseRouteFromHash() {
   const raw = window.location.hash.replace(/^#\/?/, "").trim().toLowerCase();
   const route = raw.split("/")[0];
-  return modules.has(route) ? route : "bestiary";
+  return modules.has(route) ? route : "expedition";
 }
 
 /* Shared Active Explorer (Roster Character) Store */
 const activeCharSelectEl = document.getElementById("active-character-select");
+const headerExplorerAvatarEl = document.getElementById("header-explorer-avatar");
+const soundToggleBtn = document.getElementById("sound-toggle-btn");
 let rosterSummaries = [];
 let activeCharacterSheet = null;
 const activeCharListeners = new Set();
+
+function renderHeaderExplorerAvatar() {
+  if (!headerExplorerAvatarEl) return;
+  clearEl(headerExplorerAvatarEl);
+  if (!activeCharacterSheet || !activeCharacterSheet.id) {
+    headerExplorerAvatarEl.hidden = true;
+    return;
+  }
+  headerExplorerAvatarEl.hidden = false;
+  if (activeCharacterSheet.portrait_url) {
+    headerExplorerAvatarEl.append(
+      el("img", {
+        className: "header-avatar-img",
+        src: activeCharacterSheet.portrait_url,
+        alt: activeCharacterSheet.name || "Active Explorer",
+      })
+    );
+  } else {
+    const initials = String(activeCharacterSheet.name || "EX")
+      .trim()
+      .slice(0, 2)
+      .toUpperCase();
+    headerExplorerAvatarEl.append(
+      el("span", { className: "header-avatar-initials" }, initials)
+    );
+  }
+}
+
+if (soundToggleBtn) {
+  const syncSoundBtn = (enabled) => {
+    soundToggleBtn.textContent = enabled ? "Sound: On" : "Sound: Off";
+    soundToggleBtn.setAttribute("aria-pressed", String(Boolean(enabled)));
+    soundToggleBtn.classList.toggle("is-sound-on", Boolean(enabled));
+  };
+  wastelandAudio.onChange(syncSoundBtn);
+  syncSoundBtn(wastelandAudio.isEnabled());
+  soundToggleBtn.addEventListener("click", () => {
+    wastelandAudio.toggle();
+  });
+}
 
 function notifyActiveCharListeners() {
   for (const listener of activeCharListeners) {
@@ -192,11 +237,12 @@ function renderActiveCharSelect() {
   clearEl(activeCharSelectEl);
   activeCharSelectEl.append(el("option", { value: "" }, "Explorer: Manual"));
   for (const c of rosterSummaries) {
-    const label = `${c.name} (${c.character_type})`;
+    const label = `${c.name} · HP ${c.current_hp}/${c.max_hp}`;
     activeCharSelectEl.append(
       el("option", { value: c.id, selected: c.id === currentId }, label)
     );
   }
+  renderHeaderExplorerAvatar();
 }
 
 async function refreshRoster() {
@@ -370,6 +416,7 @@ const appContext = {
   consumePendingCombat,
   launchArtifactLab,
   consumePendingArtifactLab,
+  audio: wastelandAudio,
 };
 
 const MODULE_HERO_ART = {
@@ -485,6 +532,7 @@ async function runDiceRoll(expression) {
   clearEl(diceOutputEl);
   diceOutputEl.append(el("span", { className: "muted" }, "Rolling…"));
   try {
+    wastelandAudio.playSfx("dice");
     const result = await apiJson("/api/dice/roll", {
       method: "POST",
       body: JSON.stringify({ expression: trimmed }),
@@ -527,6 +575,10 @@ async function loadHealthStatus() {
 }
 
 loadHealthStatus();
-refreshRoster().finally(() => {
+refreshRoster().then(async (list) => {
+  if (!activeCharacterSheet && Array.isArray(list) && list.length > 0) {
+    await setActiveCharacter(list[0].id);
+  }
+}).finally(() => {
   renderRoute();
 });

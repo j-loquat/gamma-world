@@ -59,6 +59,9 @@ class CharacterUpdateRequest(BaseModel):
     active_hazards: list[dict[str, Any]] | None = None
     campaign_journal: list[dict[str, Any]] | None = None
     expedition_state: dict[str, Any] | None = None
+    faction_reputation: dict[str, int] | None = None
+    discovered_lore: list[str] | None = None
+    explorer_titles: list[str] | None = None
     notes: str | None = Field(default=None, max_length=10000)
     backstory: str | None = Field(default=None, max_length=20000)
     portrait_url: str | None = None
@@ -444,6 +447,9 @@ class CharacterStore:
             "companions",
             "active_hazards",
             "campaign_journal",
+            "faction_reputation",
+            "discovered_lore",
+            "explorer_titles",
             "notes",
             "backstory",
         }

@@ -3832,31 +3832,31 @@ body.is-combat-active main.wrap {
 }
 
 .hex-tile.terrain-clear .hex-poly {
-  fill: #4f5e42;
+  fill: url(#grad-terrain-clear);
 }
 
 .hex-tile.terrain-forest .hex-poly {
-  fill: #274730;
+  fill: url(#grad-terrain-forest);
 }
 
 .hex-tile.terrain-mountains .hex-poly {
-  fill: #58554c;
+  fill: url(#grad-terrain-mountains);
 }
 
 .hex-tile.terrain-desert .hex-poly {
-  fill: #7b6641;
+  fill: url(#grad-terrain-desert);
 }
 
 .hex-tile.terrain-water_areas .hex-poly {
-  fill: #2a4c57;
+  fill: url(#grad-terrain-water_areas);
 }
 
 .hex-tile.terrain-ruins .hex-poly {
-  fill: #5b4852;
+  fill: url(#grad-terrain-ruins);
 }
 
 .hex-tile.terrain-radioactive_zones .hex-poly {
-  fill: #5a5926;
+  fill: url(#grad-terrain-radioactive_zones);
 }
 
 /* Fog of War, Visited, Cleared, Reachable, Current */
@@ -4685,5 +4685,885 @@ body.is-combat-active main.wrap {
   .ws-archetype-card {
     min-width: 0;
     max-width: 100%;
+  }
+}
+
+/* =========================================================================
+ * Mega Living World 2471 AD — Header Avatar, Soundscape, Illustrated Scenes,
+ * Hex Map 2.0, Signature Choices, Haven Outpost Hub, & World Lore Codex
+ * ========================================================================= */
+
+.active-explorer-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.header-explorer-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(215, 180, 120, 0.72);
+  overflow: hidden;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-2);
+}
+
+.header-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.header-avatar-initials {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.btn-sound.is-sound-on {
+  border-color: rgba(120, 196, 148, 0.72);
+  color: #bcebd0;
+  background: rgba(120, 196, 148, 0.14);
+}
+
+/* Dynamic Watch & Weather Atmospheric Tints */
+
+.expedition-cockpit {
+  position: relative;
+}
+
+.expedition-cockpit.watch-dawn .expedition-cockpit-header {
+  border-color: rgba(232, 166, 122, 0.45);
+  background: linear-gradient(125deg, rgba(232, 166, 122, 0.12), var(--panel));
+}
+
+.expedition-cockpit.watch-midday .expedition-cockpit-header {
+  border-color: rgba(215, 180, 120, 0.52);
+  background: linear-gradient(125deg, rgba(215, 180, 120, 0.14), var(--panel));
+}
+
+.expedition-cockpit.watch-dusk .expedition-cockpit-header {
+  border-color: rgba(206, 122, 114, 0.48);
+  background: linear-gradient(125deg, rgba(196, 102, 112, 0.14), var(--panel));
+}
+
+.expedition-cockpit.watch-night .expedition-cockpit-header {
+  border-color: rgba(122, 212, 226, 0.45);
+  background: linear-gradient(125deg, rgba(64, 118, 134, 0.2), #111c18);
+}
+
+.expedition-weather-badge {
+  border-color: rgba(122, 212, 226, 0.42);
+  color: #c9ecf2;
+  background: rgba(122, 212, 226, 0.1);
+}
+
+.expedition-weather-line {
+  margin: 6px 0 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+/* Launch Sector Atlas Cards */
+
+.expedition-launch-hero-id {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sector-atlas-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.sector-atlas-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.sector-atlas-card:hover:not(:disabled),
+.sector-atlas-card:focus-visible:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--gold);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+.sector-atlas-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  display: block;
+  border-bottom: 1px solid var(--line);
+}
+
+.sector-atlas-copy {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sector-atlas-copy strong {
+  color: var(--gold);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 0.96rem;
+}
+
+.sector-atlas-copy .muted {
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+/* Hex Map 2.0 Overlays & Compass Bar */
+
+.hex-topo-art {
+  pointer-events: none;
+}
+
+.hex-duralloy-road {
+  stroke: rgba(215, 180, 120, 0.45);
+  stroke-width: 2.6;
+  stroke-dasharray: 6 5;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.hex-visited-trail {
+  fill: none;
+  stroke: rgba(120, 196, 148, 0.52);
+  stroke-width: 2;
+  stroke-dasharray: 3 4;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+@keyframes rumor-ping {
+  0%, 100% {
+    opacity: 0.9;
+    stroke-width: 2.2;
+  }
+  50% {
+    opacity: 0.3;
+    stroke-width: 4.2;
+  }
+}
+
+.hex-rumor-beacon {
+  fill: rgba(255, 223, 140, 0.12);
+  stroke: #ffdf8c;
+  stroke-width: 2.2;
+  stroke-dasharray: 5 3;
+  pointer-events: none;
+  animation: rumor-ping 2s ease-in-out infinite;
+}
+
+@keyframes sensor-sweep {
+  0% {
+    opacity: 0.52;
+    r: 18;
+  }
+  100% {
+    opacity: 0;
+    r: 36;
+  }
+}
+
+.hex-sensor-sweep {
+  fill: none;
+  stroke: #7ad4e2;
+  stroke-width: 1.5;
+  pointer-events: none;
+  animation: sensor-sweep 2.8s ease-out infinite;
+}
+
+.expedition-compass-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.expedition-compass-label {
+  margin: 0;
+  font-size: 0.68rem;
+}
+
+.expedition-compass-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.expedition-compass-btn {
+  font-size: 0.76rem;
+  padding: 4px 9px;
+}
+
+.expedition-compass-btn.is-rumored {
+  border-color: rgba(255, 223, 140, 0.72);
+  color: #ffdf8c;
+}
+
+/* Illustrated Panoramic Event Stage */
+
+.expedition-scene-stage {
+  position: relative;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(215, 180, 120, 0.36);
+  background: #0c130e;
+}
+
+.expedition-scene-img {
+  width: 100%;
+  aspect-ratio: 16 / 7.5;
+  object-fit: cover;
+  display: block;
+  transition: filter 0.3s ease;
+}
+
+.expedition-cockpit.watch-night .expedition-scene-img {
+  filter: brightness(0.76) saturate(0.88) hue-rotate(8deg);
+}
+
+.expedition-cockpit.watch-dusk .expedition-scene-img {
+  filter: sepia(0.18) contrast(1.05);
+}
+
+.expedition-scene-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 26px 12px 9px;
+  background: linear-gradient(180deg, rgba(11, 18, 14, 0) 0%, rgba(11, 18, 14, 0.88) 60%, rgba(11, 18, 14, 0.96) 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.expedition-scene-caption-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.expedition-scene-landmark {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 0.96rem;
+  color: #f8e4bc;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+.expedition-scene-hook {
+  margin: 0;
+  font-size: 0.78rem;
+  color: #d7d4c6;
+  line-height: 1.35;
+}
+
+/* NPC / Envoy / Think-Tank Dialogue Box */
+
+.expedition-dialogue-box {
+  margin: 0;
+  padding: 10px 13px;
+  border-radius: 7px;
+  border: 1px solid rgba(215, 180, 120, 0.38);
+  border-left: 4px solid var(--gold);
+  background: rgba(215, 180, 120, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.expedition-dialogue-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.84rem;
+}
+
+.expedition-emblem-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(215, 180, 120, 0.6);
+  background: rgba(16, 25, 20, 0.9);
+  color: var(--gold);
+  font-size: 0.85rem;
+}
+
+.expedition-dialogue-quote {
+  margin: 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-size: 0.94rem;
+  line-height: 1.5;
+  color: #f6efe0;
+}
+
+/* Companion Robot Radio Comms */
+
+.expedition-robot-comms {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 7px;
+  border: 1px solid rgba(122, 212, 226, 0.32);
+  background: rgba(28, 54, 62, 0.28);
+}
+
+.expedition-comms-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid rgba(122, 212, 226, 0.55);
+  flex-shrink: 0;
+}
+
+.expedition-comms-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.expedition-comms-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  color: #8ee0ec;
+  text-transform: uppercase;
+}
+
+.expedition-comms-line {
+  margin: 0;
+  font-size: 0.83rem;
+  color: #dceef2;
+  line-height: 1.38;
+}
+
+/* Campfire Reflections */
+
+.expedition-campfire-note,
+.expedition-campfire-overlay {
+  padding: 11px 13px;
+  border-radius: 7px;
+  border: 1px solid rgba(232, 166, 122, 0.42);
+  background: linear-gradient(135deg, rgba(232, 166, 122, 0.1), rgba(25, 37, 29, 0.92));
+}
+
+.expedition-campfire-note p {
+  margin: 4px 0 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 0.9rem;
+  line-height: 1.48;
+  color: #f4e6d2;
+}
+
+/* Signature Mutation & Trait Hero Choice Button */
+
+.btn-signature {
+  background: linear-gradient(135deg, rgba(215, 180, 120, 0.24), rgba(120, 196, 148, 0.22));
+  border: 1px solid rgba(246, 220, 156, 0.82);
+  color: #fff3d6;
+  box-shadow: 0 0 12px rgba(215, 180, 120, 0.22);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.btn-signature:hover:not(:disabled),
+.btn-signature:focus-visible:not(:disabled) {
+  background: linear-gradient(135deg, rgba(215, 180, 120, 0.36), rgba(120, 196, 148, 0.34));
+  border-color: #ffeaaf;
+  box-shadow: 0 0 16px rgba(215, 180, 120, 0.38);
+}
+
+.signature-choice-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(16, 25, 20, 0.78);
+  color: #ffdf8c;
+}
+
+/* Living Haven Outpost Hub */
+
+.haven-hub-panel {
+  padding: 13px 15px;
+  border-color: rgba(215, 180, 120, 0.44);
+  background: linear-gradient(180deg, rgba(215, 180, 120, 0.06), var(--panel));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.haven-hub-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.haven-hub-header h3 {
+  margin: 2px 0 0;
+  font-size: 1.08rem;
+  color: var(--gold);
+}
+
+.haven-hub-content,
+.haven-tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.haven-subtabs {
+  margin: 0;
+  gap: 6px;
+}
+
+.haven-rumor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid rgba(215, 180, 120, 0.35);
+  background: var(--panel-2);
+}
+
+.haven-rumor-bar p {
+  margin: 3px 0 0;
+  font-size: 0.82rem;
+}
+
+.haven-npc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 9px;
+}
+
+.haven-npc-card {
+  padding: 10px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.haven-npc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.haven-npc-glyph {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(215, 180, 120, 0.55);
+  background: var(--bg);
+  color: var(--gold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.haven-npc-head strong {
+  display: block;
+  font-size: 0.9rem;
+}
+
+.haven-npc-head .muted,
+.haven-npc-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.haven-contract-card {
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.haven-contract-card.is-complete {
+  border-color: rgba(215, 180, 120, 0.65);
+}
+
+.haven-contract-head,
+.haven-contract-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.haven-contract-card p {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.haven-contract-track {
+  height: 6px;
+}
+
+.haven-subhead {
+  margin: 4px 0 0;
+  font-size: 0.92rem;
+  color: var(--gold);
+}
+
+.haven-supply-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.haven-supply-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.haven-supply-row p {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+}
+
+/* Explorer Dossier Dialog & Characters Legend Strip */
+
+.dossier-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dossier-top-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.dossier-portrait {
+  width: 96px;
+  height: 96px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid rgba(215, 180, 120, 0.55);
+  flex-shrink: 0;
+}
+
+.dossier-summary h3 {
+  margin: 2px 0 6px;
+  color: var(--gold);
+}
+
+.dossier-block h4 {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+  color: var(--gold);
+}
+
+.char-legend-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 12px;
+}
+
+.char-world-link {
+  text-decoration: none;
+  border-color: rgba(215, 180, 120, 0.52);
+  color: var(--gold);
+}
+
+/* World & Lore Atlas (#world) */
+
+.world-spotlight-panel {
+  margin-bottom: 16px;
+  border-color: rgba(215, 180, 120, 0.42);
+  background: linear-gradient(125deg, rgba(215, 180, 120, 0.08), var(--panel));
+}
+
+.world-spotlight-grid {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.world-spotlight-portrait {
+  width: 132px;
+  height: 132px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid rgba(215, 180, 120, 0.6);
+  flex-shrink: 0;
+}
+
+.world-spotlight-copy {
+  flex: 1 1 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.world-spotlight-copy h2 {
+  margin: 0;
+  color: var(--gold);
+}
+
+.world-spotlight-bio {
+  margin: 0;
+}
+
+.world-main-tabs {
+  margin-bottom: 16px;
+}
+
+.world-tab-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.world-era-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 14px;
+}
+
+.world-era-card {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.world-era-img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  display: block;
+  border-bottom: 1px solid var(--line);
+}
+
+.world-era-body {
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.world-era-body h3 {
+  margin: 0;
+  color: var(--gold);
+  font-size: 1.12rem;
+}
+
+.world-alliance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+  gap: 14px;
+}
+
+.world-alliance-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.world-alliance-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.world-alliance-emblem {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(215, 180, 120, 0.62);
+  background: var(--bg);
+  color: var(--gold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.05rem;
+  flex-shrink: 0;
+}
+
+.world-alliance-title {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.world-alliance-title h3 {
+  margin: 0;
+  font-size: 1.08rem;
+  color: var(--gold);
+}
+
+.world-alliance-meta p {
+  margin: 0 0 5px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.world-alliance-meta strong {
+  color: var(--ink);
+}
+
+.world-rep-box {
+  padding: 9px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.world-rep-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.world-rep-track {
+  height: 6px;
+}
+
+.world-verdict-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.world-slate-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+
+.world-slate-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.world-slate-card.is-unlocked {
+  border-color: rgba(215, 180, 120, 0.45);
+  background: linear-gradient(160deg, rgba(215, 180, 120, 0.07), var(--panel));
+}
+
+.world-slate-card.is-locked {
+  opacity: 0.72;
+  border-style: dashed;
+}
+
+.world-slate-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+}
+
+.world-slate-card h3 {
+  margin: 0;
+  font-size: 1.02rem;
+  color: var(--gold);
+}
+
+.world-slate-excerpt {
+  margin: 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: #efe5d1;
+}
+
+.world-slate-hint {
+  margin: 0;
+  font-size: 0.82rem;
+  font-style: italic;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hex-explorer-pulse,
+  .hex-rumor-beacon,
+  .hex-sensor-sweep {
+    animation: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .world-alliance-grid,
+  .world-era-grid,
+  .world-slate-grid,
+  .sector-atlas-grid,
+  .haven-npc-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .world-spotlight-portrait {
+    width: 88px;
+    height: 88px;
   }
 }

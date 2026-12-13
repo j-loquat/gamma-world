@@ -17,11 +17,14 @@ from app.engine.expedition import (
     camp_and_rest,
     end_expedition,
     format_hex_coord,
+    get_haven_outpost_state,
+    perform_haven_action,
     record_expedition_combat_return,
     resolve_expedition_choice,
     scavenge_current_hex,
     start_expedition,
     travel_to_hex,
+    trigger_campfire_moment,
 )
 from app.engine.expedition_flavor import (
     narrate_advanced_medical,
@@ -37,6 +40,7 @@ from app.engine.survival import (
     apply_poison_exposure,
     apply_radiation_exposure,
 )
+from app.engine.world_lore import ensure_expedition_living_fields
 
 router = APIRouter(prefix="/api/expedition", tags=["expedition"])
 
@@ -118,6 +122,30 @@ class SurvivalMedicalRequest(BaseModel):
     seed: int | None = None
 
 
+class HavenActionRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=96)
+    action: Literal[
+        "talk_npc",
+        "hear_rumor",
+        "accept_contract",
+        "claim_contract",
+        "buy_supply",
+        "sell_curiosity",
+        "repair_companion",
+    ]
+    npc_id: str | None = Field(default=None, max_length=64)
+    item_id: str | None = Field(default=None, max_length=64)
+    inventory_index: int | None = Field(default=None, ge=0, le=500)
+    contract_id: str | None = Field(default=None, max_length=64)
+    seed: int | None = None
+
+
+class CampfireMomentRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=96)
+    mode: Literal["reflect", "star_chart"] = "reflect"
+    seed: int | None = None
+
+
 def _get_game_data(request: Request) -> GameData:
     return request.app.state.game_data
 
@@ -182,17 +210,91 @@ def _record_survival_journal(
 
 @router.get("/{char_id}")
 async def api_get_expedition(request: Request, char_id: str) -> dict[str, Any]:
-    """Return active expedition state, survival hazards, and campaign journal for a character."""
+    """Return active expedition state, survival hazards, Haven Outpost snapshot, and campaign journal."""
+    data = _get_game_data(request)
     store = _get_store(request)
     sheet = _load_character_or_404(store, char_id)
+    expedition = (
+        ensure_expedition_living_fields(copy.deepcopy(sheet.expedition_state))
+        if isinstance(sheet.expedition_state, dict)
+        else None
+    )
+    if expedition is not None:
+        sheet = sheet.model_copy(update={"expedition_state": expedition})
     return {
         "char_id": sheet.id or char_id,
-        "has_expedition": sheet.expedition_state is not None,
-        "expedition": sheet.expedition_state,
+        "has_expedition": expedition is not None,
+        "expedition": expedition,
+        "haven": get_haven_outpost_state(data, sheet),
         "active_hazards": sheet.active_hazards,
         "campaign_journal": sheet.campaign_journal,
         "experience_status": get_experience_status(sheet),
         "character": sheet.model_dump(mode="json"),
+    }
+
+
+@router.get("/{char_id}/haven")
+async def api_get_haven_outpost(request: Request, char_id: str) -> dict[str, Any]:
+    """Return Haven Outpost NPCs, rumors, contracts, supplies, curiosities, and companion repair info."""
+    data = _get_game_data(request)
+    store = _get_store(request)
+    sheet = _load_character_or_404(store, char_id)
+    return get_haven_outpost_state(data, sheet)
+
+
+@router.post("/haven-action")
+async def api_haven_action(
+    request: Request,
+    payload: HavenActionRequest,
+) -> dict[str, Any]:
+    """Execute a Haven Outpost service (talk NPC, hear rumor, accept/claim contract, buy supply, sell curiosity, repair)."""
+    data = _get_game_data(request)
+    store = _get_store(request)
+    sheet = _load_character_or_404(store, payload.char_id)
+    try:
+        result, updated = perform_haven_action(
+            data,
+            sheet,
+            payload.action,
+            npc_id=payload.npc_id,
+            item_id=payload.item_id,
+            inventory_index=payload.inventory_index,
+            contract_id=payload.contract_id,
+            rng=_make_rng(payload.seed),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated)
+    return {
+        **result,
+        "character": saved.model_dump(mode="json"),
+    }
+
+
+@router.post("/campfire-moment")
+async def api_campfire_moment(
+    request: Request,
+    payload: CampfireMomentRequest,
+) -> dict[str, Any]:
+    """Trigger an explorer campfire reflection or wasteland star-chart Vault compass check."""
+    data = _get_game_data(request)
+    store = _get_store(request)
+    sheet = _load_character_or_404(store, payload.char_id)
+    try:
+        result, updated = trigger_campfire_moment(
+            data,
+            sheet,
+            mode=payload.mode,
+            rng=_make_rng(payload.seed),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated) if payload.mode == "reflect" else updated
+    return {
+        **result,
+        "character": saved.model_dump(mode="json"),
     }
 
 
