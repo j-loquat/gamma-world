@@ -1,0 +1,134 @@
+"""Phase 19 tests: Permanent automated cross-module frontend regression suite.
+
+Boots an isolated live FastAPI server on an ephemeral port backed strictly by
+``tmp_path`` for CharacterStore, WorkshopStore, and CampaignStore (never touching
+real ``characters/``, ``workshop_creatures/``, or ``campaigns/``), then runs
+``node tests/frontend_regression.mjs <base_url>`` which imports and executes the
+ACTUAL unmodified production ES modules from ``web/js/`` across all 7 critical
+cross-module browser workflows.
+"""
+
+from __future__ import annotations
+
+import shutil
+import socket
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import uvicorn
+
+from app.server.app import create_app
+from app.server.config import REPO_ROOT, Settings
+
+
+def _wait_for_health(base_url: str, timeout_seconds: float = 15.0) -> None:
+    """Poll /api/health until the ephemeral local server is ready."""
+    deadline = time.monotonic() + timeout_seconds
+    health_url = f"{base_url}/api/health"
+    last_err: Exception | None = None
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(health_url, timeout=1.5) as resp:
+                if resp.status == 200:
+                    return
+        except (urllib.error.URLError, OSError) as exc:
+            last_err = exc
+        time.sleep(0.05)
+    raise RuntimeError(f"Isolated FastAPI server did not become healthy at {health_url}: {last_err}")
+
+
+def test_phase19_cross_module_frontend_regressions(tmp_path: Path) -> None:
+    """Run all 7 live cross-module frontend workflows against an isolated FastAPI server."""
+    node_bin = shutil.which("node")
+    assert node_bin is not None, "Node.js is required to execute tests/frontend_regression.mjs"
+
+    script_path = REPO_ROOT / "tests" / "frontend_regression.mjs"
+    assert script_path.is_file(), f"Missing frontend regression harness: {script_path}"
+
+    settings = Settings(
+        data_dir=REPO_ROOT / "data",
+        characters_dir=tmp_path / "characters",
+        workshop_dir=tmp_path / "workshop",
+        campaigns_dir=tmp_path / "campaigns",
+        web_dir=REPO_ROOT / "web",
+        images_dir=REPO_ROOT / "assets" / "images",
+    )
+    app = create_app(settings)
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", 0))
+    port = int(sock.getsockname()[1])
+    sock.listen(64)
+
+    config = uvicorn.Config(
+        app=app,
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        access_log=False,
+        ws="none",
+    )
+    server = uvicorn.Server(config=config)
+    thread = threading.Thread(
+        target=server.run,
+        kwargs={"sockets": [sock]},
+        daemon=True,
+    )
+    thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        _wait_for_health(base_url)
+
+        proc = subprocess.run(
+            [node_bin, str(script_path), base_url],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=90,
+            check=False,
+        )
+        assert proc.returncode == 0, (
+            f"frontend_regression.mjs failed (exit {proc.returncode}).\n"
+            f"--- STDOUT ---\n{proc.stdout}\n"
+            f"--- STDERR ---\n{proc.stderr}"
+        )
+        assert "ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (7/7)" in proc.stdout, (
+            f"Expected all 7 workflows to pass.\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        )
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10.0)
+        sock.close()
+
+
+def test_phase19_static_frontend_syntax_and_print_css() -> None:
+    """Verify JS syntax across all web/js modules, balanced CSS braces, and print isolation."""
+    node_bin = shutil.which("node")
+    assert node_bin is not None, "Node.js is required for syntax validation"
+
+    js_files = sorted((REPO_ROOT / "web" / "js").rglob("*.js"))
+    assert len(js_files) >= 12, f"Expected at least 12 JS modules, found {len(js_files)}"
+
+    for js_file in js_files:
+        proc = subprocess.run(
+            [node_bin, "--check", str(js_file)],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        assert proc.returncode == 0, f"node --check failed for {js_file}:\n{proc.stderr}"
+
+    css_text = (REPO_ROOT / "web" / "styles" / "theme.css").read_text(encoding="utf-8")
+    assert css_text.count("{") == css_text.count("}"), "Unbalanced braces in web/styles/theme.css"
+    assert "@media print" in css_text
+    assert "body.is-printing-packet > *:not(#gw-print-packet-root)" in css_text
+    assert ".print-page-break" in css_text

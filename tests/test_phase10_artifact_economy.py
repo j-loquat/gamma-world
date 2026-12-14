@@ -475,6 +475,7 @@ def test_api_market_claim_and_trade_lifecycle(
             "item_id_or_name": "laser-pistol",
             "condition": "Poor",
             "action": "stash",
+            "inventory_index": 0,
         },
     )
     assert claim_stash.status_code == 200
@@ -498,7 +499,7 @@ def test_api_market_claim_and_trade_lifecycle(
     assert repair_body["domars_delta"] == -30
     assert repair_body["new_domars"] == 270
 
-    # POST /api/artifacts/claim-identified (equip grenade -> fallback stash)
+    # POST /api/artifacts/claim-identified (equip grenade -> fallback stash via referee_override)
     claim_grenade = client.post(
         "/api/artifacts/claim-identified",
         json={
@@ -506,6 +507,7 @@ def test_api_market_claim_and_trade_lifecycle(
             "item_id_or_name": "stun-grenade",
             "condition": "Fair",
             "action": "equip",
+            "referee_override": True,
         },
     )
     assert claim_grenade.status_code == 200
@@ -513,7 +515,7 @@ def test_api_market_claim_and_trade_lifecycle(
     assert grenade_body["resolved_action"] == "stash"
     assert grenade_body["fallback_stashed"] is True
 
-    # POST /api/artifacts/claim-identified (sell)
+    # POST /api/artifacts/claim-identified (sell via referee_override)
     claim_sell = client.post(
         "/api/artifacts/claim-identified",
         json={
@@ -521,6 +523,7 @@ def test_api_market_claim_and_trade_lifecycle(
             "item_id_or_name": "vibro-blade",
             "condition": "Good",
             "action": "sell",
+            "referee_override": True,
         },
     )
     assert claim_sell.status_code == 200

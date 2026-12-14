@@ -4,53 +4,54 @@
   <img src="assets/images/ui/cover-art-readme.png" alt="Gamma World 1st Edition Field Companion" width="380">
 </p>
 
-A local-first, modular web companion application faithful to the original TSR *Gamma World* 1st Edition rules. Runs 100% offline with zero external CDN dependencies and zero required API keys.
+A local-first, unified two-mode web companion faithful to the original 1978 TSR *Gamma World* 1st Edition rules. Runs 100% offline with zero external CDN dependencies and zero required API keys.
+
+## Two Focused Modes
+
+### Play & Explore (Default Solo Wasteland RPG)
+- **Explorer Creation & Onboarding (`#explorer`)**: Full 1978 character generator (Pure Strain Human, Humanoid, Mutated Animal; 3d6 or 4d6-drop-lowest; Method 1 random d100 tables and Method 2 pick-any with defect assignment; automatic derived IN, DX, PS, and CH modifiers), offline 1978 Wasteland Origin & Backstory generator, one-time Haven Frontier Starter Kit, persistent Explorer Command HUD, 1978 Experience Bonus Matrix, custom portrait upload/paste studio, and live play sheets.
+- **Living Haven Outpost (`#haven`)**: Always-home frontier base organized into 5 districts (Cantina, Market, Artifact Bench, Med & Robot Bays, Frontier Gate) with 4 illustrated voiced NPCs (Tilda, Doc Vex, Old Rustjaw, Shaman Orla), Homecoming Debrief celebration cards after each expedition, Pre-Departure Readiness strip, Old Rustjaw's Curiosity Appraiser + inline Wasteland Trading Post, and Doc Vex's Med-Bay & Companion Robot Bay.
+- **8-Sector 37-Hex Wasteland Exploration (`#wasteland`)**: 8 distinct Frontier Sectors with 13 vintage 1978 panoramic scene illustrations, 84+ named landmarks, fog of war, duralloy highways, 6 mechanical weather states, 16 bespoke Wasteland Vignettes, Signature Mutation & Trait choices, Companion Robot radio banter, Sector Contracts, Campfire Reflections, and 1978 Radiation/Poison/Antidote survival protocols.
+- **Integrated Wasteland Combat (`#combat`)**: Single-screen Explorer + Companion Robot vs. Monsters cockpit inheriting sector scene art and weather, Physical Matrices I & II, Mental Attack Matrix, Powered Armor & Energy Screen absorption, weapon fatigue & Catch Breath, persistent mid-combat continuity, and inline post-combat salvage & relic examination.
+- **Inline 1978 Artifact Flowchart Examination**: Interactive Charts A, B, and C embedded directly inside Haven, Wasteland, Combat, and Explorer Sheet, supporting Genius Capability, Molecular Understanding, server-locked mystery relics, spoiler-free 2471 sensory prompts, and official p.42 Identification XP.
+- **2471 World Atlas & Lore Codex (`#world`)**: 8 Frontier Sector profiles with completion badges and one-click deploy handoff, illustrated 5-era Chronicle, 13 Cryptic Alliances standing board with canonical 1978 trait verdicts, and 24 collectible Ancient Data-Slates.
+- **Procedural Zero-CDN Web Audio**: Optional synthesized Haven hearth, wasteland biome ambience, combat cues, and tactile UI sound effects with zero external audio files.
+
+### Referee Tools (Discrete Physical Tabletop Companion)
+Toggle **Referee Tools** in the top bar to switch into a dark drafting-board workspace built for running physical-dice 1978 tabletop sessions:
+- **Run the Table (`#referee/live`)**: Full interactive 1978 Referee Screen (Physical Matrices I & II, Mental Attack Matrix, Radiation & Poison Matrices, Cross-Type Charisma, 2d6 Reaction Roller, Weapons Damage & Fatigue, Encumbrance, 5-Stage Robot I.D., Artifact Condition), Persistent Live Encounter & Paper-Dice HP Tracker (auto-persisted across browser reloads, confirmation guard before overwriting active combat, direct encounter loading from Session Prep Packets, Energy Screen & combatant notes), Multi-PC Group Radiation/Poison Resolver, Quick Mutation & 1d100 Salvage Roller, and Batch Session XP Awarder.
+- **Campaign Prep (`#referee/prep`)**: 1978 Wasteland Location & Fortification Generator (with canonical 25% Defense/Attack Borg guard checks), Treasure Hoards & Spoiler-Free 2471 Player Handouts, Tabletop NPC & Cryptic Alliance Envoy Forge, Reference Library (48 illustrated Bestiary creatures, 1–10 generation Mutant & Robot Workshop with 44 plant mutations and 18 illustrated robotic archetypes feeding straight into the Live HP Tracker, 80-item Artifact Vault, 13 Cryptic Alliances GM Dossier), and Persistent Session Prep Packets Binder with Markdown export and clean split-page printing (Referee Eyes Only + page-broken Spoiler-Free Player Handouts).
 
 ## Interface Preview
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <a href="assets/images/ui/screenshots/bestiary.png"><img src="assets/images/ui/screenshots/bestiary.png" alt="Gamma World Bestiary showing illustrated 1978 creatures" width="100%"></a><br>
-      <sub><strong>Bestiary</strong> — 48 illustrated 1978 creatures with search, species filters, encounter rolling, and Combat Arena launch.</sub>
+      <a href="assets/images/ui/screenshots/expedition.png"><img src="assets/images/ui/screenshots/expedition.png" alt="Wasteland Expedition with illustrated 1978 scenes, 37-hex map, weather, radio comms, and signature mutation choices" width="100%"></a><br>
+      <sub><strong>Wasteland Exploration</strong> — Illustrated 1978 scenes, living 37-hex SVG map, mechanical weather, Companion Radio Comms, and Signature Mutation choices.</sub>
     </td>
     <td width="50%" valign="top">
-      <a href="assets/images/ui/screenshots/characters.png"><img src="assets/images/ui/screenshots/characters.png" alt="Gamma World Character Sheet for Zora with portrait and 1978 stats" width="100%"></a><br>
-      <sub><strong>Characters &amp; Playable Sheets</strong> — Custom portraits, 1978 attributes, derived modifiers, Experience Bonus Matrix, and companion robots.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <a href="assets/images/ui/screenshots/expedition.png"><img src="assets/images/ui/screenshots/expedition.png" alt="Wasteland Expedition 2.0 with illustrated scenes, Hex Map 2.0, weather, radio comms, and signature mutation choices" width="100%"></a><br>
-      <sub><strong>Wasteland Expedition 2.0</strong> — Illustrated 1978 scenes, living Hex Map 2.0 with explorer portrait token, dynamic weather, Companion Radio Comms, Haven Outpost hub, and Signature Mutation choices.</sub>
-    </td>
-    <td width="50%" valign="top">
-      <a href="assets/images/ui/screenshots/world.png"><img src="assets/images/ui/screenshots/world.png" alt="World & Lore Atlas showing Explorer Spotlight, titles, and 2471 AD Chronicle" width="100%"></a><br>
-      <sub><strong>World &amp; Lore Atlas (2471 AD)</strong> — Explorer Spotlight with earned titles, illustrated 5-era Chronicle, 13 Cryptic Alliances standing board, and 24 collectible Ancient Data-Slates.</sub>
+      <a href="assets/images/ui/screenshots/characters.png"><img src="assets/images/ui/screenshots/characters.png" alt="Gamma World Explorer Sheet with portrait, 1978 stats, and companion robot" width="100%"></a><br>
+      <sub><strong>Explorer Sheets &amp; Roster</strong> — Custom portraits, 1978 attributes, derived modifiers, Experience Bonus Matrix, and companion robots.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="assets/images/ui/screenshots/combat.png"><img src="assets/images/ui/screenshots/combat.png" alt="Combat Arena showing Zora and Sentinel-12 fighting Ark" width="100%"></a><br>
-      <sub><strong>Combat Arena</strong> — Single-screen Explorer + Companion Robot vs. Monsters cockpit with live exchange feed, procedural SFX, and Matrix resolution.</sub>
+      <a href="assets/images/ui/screenshots/combat.png"><img src="assets/images/ui/screenshots/combat.png" alt="Integrated Wasteland Combat Arena showing Explorer and Companion Robot vs. Monsters" width="100%"></a><br>
+      <sub><strong>Integrated Wasteland Combat</strong> — Single-screen Explorer + Companion Robot vs. Monsters cockpit with Matrix I/II resolution and live exchange feed.</sub>
     </td>
     <td width="50%" valign="top">
-      <a href="assets/images/ui/screenshots/bestiary.png"><img src="assets/images/ui/screenshots/bestiary.png" alt="Gamma World Bestiary showing illustrated 1978 creatures" width="100%"></a><br>
-      <sub><strong>Bestiary</strong> — 48 illustrated 1978 creatures with search, species filters, encounter rolling, and Combat Arena launch.</sub>
+      <a href="assets/images/ui/screenshots/world.png"><img src="assets/images/ui/screenshots/world.png" alt="2471 AD World Atlas showing Explorer Spotlight, Chronicle, Cryptic Alliances, and Data-Slates" width="100%"></a><br>
+      <sub><strong>2471 AD World Atlas &amp; Codex</strong> — 8 Frontier Sectors, illustrated 5-era Chronicle, 13 Cryptic Alliances standing board, and 24 Ancient Data-Slates.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center" valign="top">
+      <a href="assets/images/ui/screenshots/bestiary.png"><img src="assets/images/ui/screenshots/bestiary.png" alt="Gamma World Bestiary Reference Library showing illustrated 1978 creatures" width="60%"></a><br>
+      <sub><strong>Referee Reference Library &amp; Bestiary</strong> — All 48 illustrated 1978 creatures with encounter HP rolling and one-click Live HP Tracker handoff.</sub>
     </td>
   </tr>
 </table>
-
-## Modules Included
-
-1. **Bestiary (`#bestiary`)**: All 48 creatures from the 1978 rulebook (with Android Thinker, Worker, and Warrior fixed Hit Points verified against page 22), uncropped 1:1 portraits, instant search and species filtering, encounter HP rolling, and one-click launch into the Combat Arena.
-2. **Characters & Playable Sheets (`#characters`)**: Full 1978 character generator (Pure Strain Human, Humanoid, Mutated Animal; 3d6 or 4d6-drop-lowest; Method 1 random d100 tables and Method 2 player choice with defect assignment; automatic derived IN, DX, PS, and CH modifiers), searchable roster, editable play sheets, 1978 Experience Bonus Matrix, Companion Robot ally management, Survival & Medical Bay, Gear Outfitter & Armory, and a Backstory & Portrait Studio supporting tailored prompt copying, pasting generated backstories, and uploading, dragging, or pasting PNG, JPEG, or WebP portraits directly onto character sheets.
-3. **Artifact Examination Lab (`#artifact-lab`)**: Interactive 1978 Examination Flowcharts (Charts A, B, and C), 2d6 Artifact Condition rolls, 100-item Salvage table, Cloaked Mystery Mode with spoiler-free 2471 prompts, Roll Until Result, 80-item Artifact Catalog, Wasteland Trading Post, and one-click inventory/equip handoff to the active explorer.
-4. **Mutant Creature & Robot Workshop (`#workshop`)**: 1-to-10 generation mutant animal, humanoid, and sentient plant builder (using all 44 vegetable mutations), searchable Plant Mutations reference, all 18 classic Robotic Unit archetypes, 5-Stage I.D. security hierarchy, and a Custom Robot Designer with 1978 KPH-to-meters/turn conversion.
-5. **Referee Workbench (`#referee`)**: 7-terrain Wilderness Encounter Runner with creature artwork and Combat Arena handoff, Reaction Roll resolver with Charisma and Inter-Type modifiers, Physical Attack Matrices I & II, Mental Attack Matrix, Poison Matrix, Radiation Matrix (with automatic mutation rolls on `M` and one-click application to the active explorer), and all 13 Cryptic Alliances.
-6. **Combat Arena (`#combat`)**: Two-column Explorer vs. Monsters cockpit with live HP bars, automatic Companion Robot escort combat, individual clickable monster targets, Physical Matrix I weapon attacks (with weapon fatigue, Catch Breath recovery, and ammo tracking), Mental and Physical mutation powers, Matrix II monster turns, chronological combat log, and post-combat XP & salvage aftermath.
-7. **Wasteland Expedition (`#expedition`)**: Living 37-hex frontier adventure featuring 13 vintage 1978 panoramic scene illustrations, 84+ named wasteland landmarks, dynamic Watch lighting and 6 atmospheric weather states, living SVG Hex Map 2.0 (portrait avatar token, duralloy highway, visited trail, sensor sweep, and rumor beacons), weird interactive Gamma World vignettes (Automated Mech-Land Farms, Civic Think-Tank Kiosks, Frozen Duralloy Convoys, Orbital Shuttle Pods, Android Impostors), character-aware Signature Mutation & Trait choices, faction-aware Cryptic Alliance envoys, Companion Robot radio banter, a full Haven Outpost hub (4 NPCs, rumor broker, Sector Contracts, Old Rustjaw's Curiosity Appraiser, Doc Vex's Field Apothecary & Robot Bay), Campfire Reflections, Star-Chart Vault bearings, and an optional zero-CDN procedural Web Audio wasteland soundscape.
-8. **World & Lore Atlas (`#world`)**: Interactive 2471 AD Chronicle (5 illustrated eras from the Golden Age to Present Day), Active Explorer Story Spotlight with earned wasteland titles, all 13 Cryptic Alliances with live explorer reputation bars and canonical 1978 trait verdicts, and 24 collectible Ancient Data-Slates unlocked across your expeditions.
 
 ## Quick Start
 
@@ -60,7 +61,7 @@ Requires Python 3.12+ and [`uv`](https://docs.astral.sh/uv/).
 uv run python run.py
 ```
 
-Then open **http://127.0.0.1:8000** in your browser.
+Then open **http://127.0.0.1:8000** in your browser (Swagger API docs at `/docs`).
 
 Optional flags:
 
@@ -68,22 +69,21 @@ Optional flags:
 uv run python run.py --port 8080 --reload
 ```
 
-## Backstory & Portrait Studio (Zero API Cost)
+## Zero Required API Keys (100% Offline)
 
-Every character sheet and newly rolled character includes ready-to-copy 1978 backstory and portrait concept prompts. Copy a prompt into Gemini or any AI tool of your choice, paste the generated backstory straight back into the character sheet, and upload, drag-and-drop, or paste a PNG, JPEG, or WebP portrait image directly into the portrait box (stored alongside your saved character sheets in `characters/portraits/`).
-
-Optional BYOK Gemini API support is also isolated in `app/server/ai_bridge.py` if `GOOGLE_API_KEY` is set in `.env`. Without a key, the app boots cleanly and uses the Copy-Prompt and Paste workflow everywhere.
+No API keys are required. Character origins, 1978 backstories, spoiler-free 2471 artifact read-alouds, and copy-ready backstory/portrait prompts run locally offline, and PNG/JPEG/WebP portraits can be uploaded, dragged, or pasted straight onto character sheets (`characters/portraits/`). Optional BYOK Gemini API support is isolated in `app/server/ai_bridge.py` if `GOOGLE_API_KEY` is configured in `.env`.
 
 ## Project Layout
 
 - `run.py` — Local server entrypoint (`uv run python run.py`).
-- `app/engine/` — Pure, deterministic 1978 rules modules with injectable RNG (`dice.py`, `data_store.py`, `creatures.py`, `characters.py`, `character_store.py`, `equipment.py`, `artifacts.py`, `workshop.py`, `workshop_store.py`, `matrices.py`, `encounters.py`, `combat.py`, `combat_catalog.py`, `combat_flavor.py`, `experience.py`, `survival.py`, `expedition.py`, `expedition_flavor.py`).
+- `app/engine/` — Pure, deterministic 1978 rules modules with injectable RNG (`dice.py`, `data_store.py`, `creatures.py`, `characters.py`, `character_store.py`, `equipment.py`, `artifacts.py`, `workshop.py`, `workshop_store.py`, `matrices.py`, `encounters.py`, `combat.py`, `combat_catalog.py`, `combat_flavor.py`, `experience.py`, `survival.py`, `expedition.py`, `expedition_flavor.py`, `world_lore.py`, `referee_prep.py`, `campaign_store.py`).
 - `app/server/` — Lean FastAPI web server (`app.py`, `config.py`, `ai_bridge.py`, `routers/`).
-- `data/` — Verified 1978 1st Edition JSON datasets and lore.
-- `web/` — Zero-build, zero-CDN dark forest and gold vanilla HTML/CSS/ES modules frontend.
-- `assets/images/` — Organized artwork (`creatures/`, `characters/`, `robots/`, `ui/`, `items/`).
-- `characters/` — Saved character sheets (JSON) and uploaded portraits (`characters/portraits/`).
-- `tests/` — Automated pytest suite (`uv run pytest tests`).
+- `data/` — Verified 1978 1st Edition JSON datasets and `backstory.md`.
+- `web/` — Zero-build, zero-CDN dark forest & gold vanilla HTML/CSS/ES modules frontend (`index.html`, `styles/theme.css`, `js/app.js`, `js/ui_shared.js`, `js/audio.js`, `js/modules/*.js`).
+- `assets/images/` — Organized artwork (`creatures/`, `characters/`, `npcs/`, `robots/`, `scenes/`, `ui/`, `items/`).
+- `characters/` — Saved explorer sheets (JSON) and uploaded portraits (`characters/portraits/`).
+- `campaigns/` — Saved Referee Session Prep Packets (JSON, never mounted as static files).
+- `tests/` — Automated pytest suite (`uv run pytest tests -v`).
 
 ## Development & Verification
 

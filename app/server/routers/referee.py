@@ -40,8 +40,13 @@ from app.engine.referee_prep import (
     get_full_reference_matrices,
     resolve_group_hazard,
     roll_quick_mutations,
+    summarize_group_hazard_results,
 )
-from app.engine.survival import apply_poison_exposure, apply_radiation_exposure
+from app.engine.survival import (
+    apply_poison_exposure,
+    apply_radiation_exposure,
+    get_character_hazard_traits,
+)
 
 router = APIRouter(prefix="/api/referee", tags=["referee"])
 
@@ -441,8 +446,11 @@ async def api_resolve_group_hazard(
         cn = target.constitution
         name = target.name
         char_id = target.char_id.strip() if isinstance(target.char_id, str) and target.char_id.strip() else None
+        no_poison_resistance = False
+        poison_immune = False
+        radiation_immune = False
 
-        if char_id and char_store is not None and (cn is None or not name):
+        if char_id and char_store is not None:
             try:
                 safe_id = validate_char_id(char_id)
                 sheet = char_store.get_character(safe_id)
@@ -451,6 +459,10 @@ async def api_resolve_group_hazard(
                         cn = int(sheet.attributes.constitution)
                     if not name:
                         name = sheet.name
+                    traits = get_character_hazard_traits(sheet)
+                    no_poison_resistance = traits["has_no_poison_resistance"]
+                    poison_immune = traits["has_poison_immunity"]
+                    radiation_immune = traits["has_radiation_immunity"]
             except ValueError:
                 pass
 
@@ -466,6 +478,9 @@ async def api_resolve_group_hazard(
                 "name": name or f"Target #{idx}",
                 "constitution": cn,
                 "anti_rad_serum": target.anti_rad_serum,
+                "no_poison_resistance": no_poison_resistance,
+                "poison_immune": poison_immune,
+                "radiation_immune": radiation_immune,
             }
         )
 
@@ -475,6 +490,7 @@ async def api_resolve_group_hazard(
             hazard_type=payload.hazard_type,
             intensity=payload.intensity,
             targets=resolved_targets,
+            paralytic=payload.paralytic,
             rng=rng,
         )
     except ValueError as exc:
@@ -523,14 +539,22 @@ async def api_resolve_group_hazard(
                             )
                             saved = store.save_character(updated)
                             entry["applied_to_sheet"] = True
+                            entry["outcome"] = "immune"
+                            entry["result_code"] = "SERUM"
+                            entry["damage_total"] = 0
+                            entry["fatal"] = False
+                            entry["is_death"] = False
+                            entry["mutation_triggered"] = False
+                            entry["rolled_mutation"] = None
                             entry["new_hp"] = saved.current_hp
                             entry["max_hp"] = saved.max_hp
                             entry["survival_summary"] = surv_res["summary"]
+                            entry["note"] = surv_res["summary"]
                             sheets_updated.append(
                                 {
                                     "char_id": saved.id,
                                     "name": saved.name,
-                                    "outcome": surv_res["outcome"],
+                                    "outcome": "immune",
                                     "new_hp": saved.current_hp,
                                     "max_hp": saved.max_hp,
                                     "summary": surv_res["summary"],
@@ -542,9 +566,17 @@ async def api_resolve_group_hazard(
                                 "(not in digital inventory; HP unchanged)."
                             )
                             entry["applied_to_sheet"] = True
+                            entry["outcome"] = "immune"
+                            entry["result_code"] = "SERUM"
+                            entry["damage_total"] = 0
+                            entry["fatal"] = False
+                            entry["is_death"] = False
+                            entry["mutation_triggered"] = False
+                            entry["rolled_mutation"] = None
                             entry["new_hp"] = sheet.current_hp
                             entry["max_hp"] = sheet.max_hp
                             entry["survival_summary"] = override_note
+                            entry["note"] = override_note
                             sheets_updated.append(
                                 {
                                     "char_id": sheet.id,
@@ -566,15 +598,30 @@ async def api_resolve_group_hazard(
                             rng=rng,
                         )
                         saved = store.save_character(updated)
+                        surv_outcome = str(surv_res["outcome"])
+                        is_fatal = bool(surv_res.get("is_death", False))
+                        mut_triggered = surv_outcome in ("mutation", "mutational_defect")
                         entry["applied_to_sheet"] = True
+                        entry["outcome"] = surv_outcome
+                        entry["damage_total"] = int(surv_res.get("damage_taken") or 0)
+                        entry["fatal"] = is_fatal
+                        entry["is_death"] = is_fatal
+                        entry["mutation_triggered"] = mut_triggered
+                        entry["rolled_mutation"] = surv_res.get("rolled_mutation")
+                        if surv_outcome == "immune":
+                            entry["result_code"] = "IMMUNE"
+                            entry["label"] = "Immune to Radiation"
+                        elif surv_outcome == "mutational_defect":
+                            entry["label"] = "Mutational Defect"
                         entry["new_hp"] = saved.current_hp
                         entry["max_hp"] = saved.max_hp
                         entry["survival_summary"] = surv_res["summary"]
+                        entry["note"] = surv_res["summary"]
                         sheets_updated.append(
                             {
                                 "char_id": saved.id,
                                 "name": saved.name,
-                                "outcome": surv_res["outcome"],
+                                "outcome": surv_outcome,
                                 "new_hp": saved.current_hp,
                                 "max_hp": saved.max_hp,
                                 "summary": surv_res["summary"],
@@ -591,15 +638,73 @@ async def api_resolve_group_hazard(
                         rng=rng,
                     )
                     saved = store.save_character(updated)
+                    surv_outcome = str(surv_res["outcome"])
+                    escalated = bool(surv_res.get("escalated_no_poison_resistance", False))
                     entry["applied_to_sheet"] = True
+                    entry["escalated_no_poison_resistance"] = escalated
+                    entry["antidote_window_rounds"] = int(
+                        surv_res.get("antidote_window_rounds") or 0
+                    )
+                    entry["hazard_added"] = surv_res.get("hazard_added")
+                    if surv_outcome == "paralytic":
+                        display_outcome = "paralyzed"
+                        entry["outcome"] = "paralyzed"
+                        entry["fatal"] = False
+                        entry["is_death"] = False
+                        entry["damage_total"] = 0
+                        entry["damage_dice"] = None
+                        entry["damage_rolls"] = []
+                        esc_suffix = " (escalated by No Resistance to Poison)" if escalated else ""
+                        entry["label"] = (
+                            f"Paralyzed (3 melee rounds — paralytic poison){esc_suffix}"
+                        )
+                    elif surv_outcome == "death_window":
+                        display_outcome = "death"
+                        entry["outcome"] = "death"
+                        entry["result_code"] = "D"
+                        entry["fatal"] = True
+                        entry["is_death"] = True
+                        entry["damage_total"] = 0
+                        entry["damage_dice"] = None
+                        entry["damage_rolls"] = []
+                        if escalated:
+                            entry["label"] = (
+                                "Lethal — 2-round Antidote Window (escalated by No Resistance to Poison)"
+                            )
+                    elif surv_outcome == "immune":
+                        display_outcome = "immune"
+                        entry["outcome"] = "immune"
+                        entry["result_code"] = "IMMUNE"
+                        entry["label"] = "Immune to Poison"
+                        entry["fatal"] = False
+                        entry["is_death"] = False
+                        entry["damage_total"] = 0
+                        entry["damage_dice"] = None
+                        entry["damage_rolls"] = []
+                    elif surv_outcome == "damage":
+                        display_outcome = "damage"
+                        entry["outcome"] = "damage"
+                        entry["fatal"] = False
+                        entry["is_death"] = False
+                        entry["damage_total"] = int(surv_res.get("damage_taken") or 0)
+                    else:
+                        display_outcome = "no_effect"
+                        entry["outcome"] = "no_effect"
+                        entry["fatal"] = False
+                        entry["is_death"] = False
+                        entry["damage_total"] = 0
+                        entry["damage_dice"] = None
+                        entry["damage_rolls"] = []
+
                     entry["new_hp"] = saved.current_hp
                     entry["max_hp"] = saved.max_hp
                     entry["survival_summary"] = surv_res["summary"]
+                    entry["note"] = surv_res["summary"]
                     sheets_updated.append(
                         {
                             "char_id": saved.id,
                             "name": saved.name,
-                            "outcome": surv_res["outcome"],
+                            "outcome": display_outcome,
                             "new_hp": saved.current_hp,
                             "max_hp": saved.max_hp,
                             "summary": surv_res["summary"],
@@ -608,6 +713,12 @@ async def api_resolve_group_hazard(
             except ValueError as exc:
                 entry["applied_to_sheet"] = False
                 sheets_skipped.append({"char_id": safe_id, "reason": str(exc)})
+
+        result["summary"] = summarize_group_hazard_results(
+            payload.hazard_type,
+            payload.intensity,
+            result["results"],
+        )
 
     return {
         **result,

@@ -489,6 +489,7 @@ def test_survival_rest_endpoints_radiation_poison_antidote_and_medical(client: T
         inventory=[
             InventoryItem(name="Anti-Radiation Serum", quantity=1, notes="1 dose"),
             InventoryItem(name="Cur-In Dose", quantity=1, notes="1 dose"),
+            InventoryItem(name="Field Antidote", quantity=1, notes="1 dose"),
         ],
     )
     saved = _save_explorer(client, explorer)

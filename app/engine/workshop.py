@@ -2187,6 +2187,32 @@ def normalize_companion_robot(raw: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
+def merge_companion_runtime_state(
+    robot_entry: dict[str, Any],
+    saved_state: dict[str, Any],
+) -> dict[str, Any]:
+    """Overlay latest persisted companion battle state (HP, Energy Screen, kills, status) onto a robot entry."""
+    merged = copy.deepcopy(robot_entry)
+    norm_saved = normalize_companion_robot(saved_state)
+    max_hp = int(norm_saved["max_hp"])
+    current_hp = int(norm_saved["current_hp"])
+    screen_max = int(norm_saved["energy_screen_max_hp"])
+    screen_hp = int(norm_saved["energy_screen_hp"])
+    merged["max_hp"] = max_hp
+    merged["current_hp"] = current_hp
+    merged["hit_points"] = current_hp
+    merged["energy_screen_max_hp"] = screen_max
+    merged["energy_screen_hp"] = screen_hp
+    merged["kills"] = int(norm_saved["kills"])
+    merged["status"] = str(norm_saved["status"])
+    merged["degradation_tier"] = int(norm_saved["degradation_tier"])
+    if norm_saved.get("destroyed_at") is not None:
+        merged["destroyed_at"] = int(norm_saved["destroyed_at"])
+    else:
+        merged.pop("destroyed_at", None)
+    return merged
+
+
 def roll_companion_robot(
     data: GameData,
     character: CharacterSheet | None = None,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import random
 import uuid
 from typing import Any, Literal
@@ -49,7 +50,7 @@ from app.engine.equipment import (
 )
 from app.engine.experience import get_experience_status
 from app.engine.workshop import build_combat_creature_from_robot
-from app.engine.workshop_store import sync_companion_combat_state
+from app.engine.workshop_store import sync_companion_combat_state, validate_workshop_slug
 from app.engine.world_lore import parse_salvage_domar_pouch, refresh_explorer_titles
 
 router = APIRouter(prefix="/api/combat", tags=["combat"])
@@ -112,6 +113,23 @@ def _resolve_creature_or_404(request: Request, slug: str) -> dict[str, Any]:
     raise HTTPException(status_code=404, detail=f"Creature '{slug}' not found")
 
 
+def _sync_companions_to_workshop(request: Request, character: CharacterSheet) -> None:
+    workshop_store = getattr(request.app.state, "workshop_store", None)
+    if workshop_store is None or not character.companions:
+        return
+    for comp in character.companions:
+        if not isinstance(comp, dict):
+            continue
+        comp_slug = str(comp.get("slug") or comp.get("id") or "").strip()
+        if not comp_slug:
+            continue
+        try:
+            safe_slug = validate_workshop_slug(comp_slug)
+            workshop_store.update_robot_companion_state(safe_slug, comp)
+        except ValueError:
+            pass
+
+
 class EquipRequest(BaseModel):
     char_id: str = Field(..., min_length=1, max_length=120)
     action: Literal[
@@ -119,6 +137,7 @@ class EquipRequest(BaseModel):
         "unequip_weapon",
         "equip_armor",
         "unequip_armor",
+        "equip_shield",
         "toggle_shield",
     ]
     item_id: str | None = Field(default=None, max_length=120)
@@ -272,6 +291,7 @@ class UseInventoryRequest(BaseModel):
     target_name: str | None = Field(default=None, max_length=120)
     living_monsters: list[dict[str, Any]] | None = None
     active_conditions: list[str] | None = None
+    current_combat_hp: int | None = Field(default=None, ge=-999, le=9999)
     check_malfunction: bool = False
     save_changes: bool = True
     seed: int | None = None
@@ -310,6 +330,7 @@ class RestTurnRequest(BaseModel):
 class AftermathRequest(BaseModel):
     defeated_max_hps: list[int] = Field(default_factory=list)
     char_id: str | None = Field(default=None, max_length=120)
+    combat_id: str | None = Field(default=None, max_length=64)
     remaining_hp: int | None = Field(default=None, ge=-999, le=9999)
     companion_robot_state: dict[str, Any] | None = None
     roll_salvage: bool = True
@@ -389,12 +410,13 @@ async def api_heal_character(
             mode=payload.mode,
             rng=_make_rng(payload.seed),
             referee_override=payload.referee_override,
+            require_stim_inventory=True,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     update_kwargs: dict[str, Any] = {"current_hp": result["current_hp"]}
-    if result.get("medi_kit_consumed"):
+    if result.get("medi_kit_consumed") or result.get("stim_dose_consumed"):
         update_kwargs["inventory"] = sheet.inventory
     saved = store.update_character(
         sheet.id or payload.char_id,
@@ -780,6 +802,7 @@ async def api_sync_companion_state(
     sheet = _load_character_or_404(store, payload.char_id)
     updated = sync_companion_combat_state(sheet, payload.companion_robot_state)
     saved = store.save_character(updated)
+    _sync_companions_to_workshop(request, saved)
     return {"character": saved.model_dump(mode="json")}
 
 
@@ -820,6 +843,7 @@ async def api_use_inventory_item(
             living_monsters=payload.living_monsters,
             active_conditions=payload.active_conditions,
             target_energy_screen_hp=payload.target_energy_screen_hp,
+            current_combat_hp=payload.current_combat_hp,
             check_malfunction=payload.check_malfunction,
             rng=_make_rng(payload.seed),
         )
@@ -937,6 +961,28 @@ async def api_combat_aftermath(
     data = _get_game_data(request)
     store = _get_store(request)
 
+    clean_combat_id = (payload.combat_id or "").strip()
+    target_sheet: CharacterSheet | None = None
+    claimed_ids: list[str] = []
+    haven_state: dict[str, Any] = {}
+    if payload.char_id and payload.save_to_character:
+        target_sheet = _load_character_or_404(store, payload.char_id)
+        haven_state = (
+            copy.deepcopy(target_sheet.haven_state)
+            if isinstance(target_sheet.haven_state, dict)
+            else {}
+        )
+        claimed_ids = [
+            str(cid).strip()
+            for cid in (haven_state.get("claimed_combat_ids") or [])
+            if str(cid).strip()
+        ]
+        if clean_combat_id and clean_combat_id in claimed_ids:
+            raise HTTPException(
+                status_code=409,
+                detail="Combat aftermath for this encounter has already been claimed.",
+            )
+
     aftermath = resolve_combat_aftermath(
         data,
         defeated_max_hps=payload.defeated_max_hps,
@@ -984,8 +1030,8 @@ async def api_combat_aftermath(
             )
 
     saved_sheet: CharacterSheet | None = None
-    if payload.char_id and payload.save_to_character:
-        sheet = _load_character_or_404(store, payload.char_id)
+    if target_sheet is not None:
+        sheet = target_sheet
         inventory = list(sheet.inventory)
         new_domars = int(sheet.domars) + domars_found
 
@@ -993,7 +1039,8 @@ async def api_combat_aftermath(
             matched = salvage.get("matched_item")
             cond = salvage["condition"]["condition"]
             if matched:
-                chart_label = matched.get("chart") or "A"
+                chart_label = str(matched.get("chart") or "A").strip().upper()
+                artifact_id = str(matched.get("id") or "").strip()
                 item_name = f"Unidentified Ancient Relic (Chart {chart_label}, d100={salvage['roll']})"
                 relic_name = item_name
                 item_notes = (
@@ -1001,16 +1048,26 @@ async def api_combat_aftermath(
                     f"({salvage['condition']['chance_of_functioning']}% works). "
                     f"Examine in Artifact Lab to identify."
                 )
+                inventory.append(
+                    InventoryItem(
+                        name=item_name,
+                        quantity=1,
+                        notes=item_notes,
+                        relic_artifact_id=artifact_id[:120],
+                        relic_condition=str(cond)[:80],
+                        relic_chart=chart_label[:8],
+                    )
+                )
             else:
                 item_name = str(salvage["description"])[:160]
                 item_notes = f"Combat salvage (d100={salvage['roll']}, Condition: {cond})."
-            inventory.append(
-                InventoryItem(
-                    name=item_name,
-                    quantity=1,
-                    notes=item_notes,
+                inventory.append(
+                    InventoryItem(
+                        name=item_name,
+                        quantity=1,
+                        notes=item_notes,
+                    )
                 )
-            )
             added_inv_index = len(inventory) - 1
 
         new_hp = (
@@ -1051,6 +1108,10 @@ async def api_combat_aftermath(
         }
         updated_journal = [journal_entry, *list(sheet.campaign_journal or [])][:120]
 
+        if clean_combat_id:
+            claimed_ids.append(clean_combat_id)
+            haven_state["claimed_combat_ids"] = claimed_ids[-40:]
+
         updated = sheet.model_copy(
             update={
                 "xp": sheet.xp + int(aftermath["xp_awarded"]),
@@ -1059,15 +1120,19 @@ async def api_combat_aftermath(
                 "inventory": inventory,
                 "campaign_stats": stats,
                 "campaign_journal": updated_journal,
+                "haven_state": haven_state,
             }
         )
         if payload.companion_robot_state is not None:
             updated = sync_companion_combat_state(updated, payload.companion_robot_state)
         updated = refresh_explorer_titles(updated)
         saved_sheet = store.save_character(updated)
+        if payload.companion_robot_state is not None:
+            _sync_companions_to_workshop(request, saved_sheet)
 
     response: dict[str, Any] = {
         **aftermath,
+        "combat_id": clean_combat_id or None,
         "domars_found": domars_found,
         "inventory_index": added_inv_index,
         "relic_name": relic_name,

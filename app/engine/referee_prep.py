@@ -1137,11 +1137,72 @@ def generate_encounter_card(
     }
 
 
+def summarize_group_hazard_results(
+    hazard_type: str,
+    intensity: int,
+    results: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compute canonical Group Hazard summary counters and headline directly from resolved entries."""
+    hazard_norm = str(hazard_type or "poison").strip().lower()
+    unaffected_count = 0
+    damaged_count = 0
+    mutation_count = 0
+    paralyzed_count = 0
+    fatal_count = 0
+    total_damage = 0
+
+    for entry in results:
+        is_fatal = bool(entry.get("fatal")) or bool(entry.get("is_death"))
+        outcome = str(entry.get("outcome") or "").strip().lower()
+        mut_triggered = bool(entry.get("mutation_triggered"))
+        dmg = int(entry.get("damage_total") or 0)
+
+        if is_fatal:
+            fatal_count += 1
+        elif outcome in ("paralyzed", "paralytic"):
+            paralyzed_count += 1
+        elif mut_triggered or outcome in ("mutation", "mutational_defect"):
+            mutation_count += 1
+        elif outcome == "damage":
+            damaged_count += 1
+            total_damage += dmg
+        else:
+            unaffected_count += 1
+
+    parts: list[str] = []
+    if fatal_count:
+        parts.append(f"{fatal_count} fatal")
+    if paralyzed_count:
+        parts.append(f"{paralyzed_count} paralyzed")
+    if mutation_count:
+        parts.append(f"{mutation_count} mutation{'s' if mutation_count != 1 else ''}")
+    if damaged_count:
+        parts.append(f"{damaged_count} damaged ({total_damage} HP total)")
+    if unaffected_count:
+        parts.append(f"{unaffected_count} unaffected")
+    headline = (
+        f"{hazard_norm.title()} Intensity {intensity} vs {len(results)} "
+        f"target{'s' if len(results) != 1 else ''}: {', '.join(parts)}."
+    )
+    return {
+        "total_targets": len(results),
+        "unaffected_count": unaffected_count,
+        "damaged_count": damaged_count,
+        "mutation_count": mutation_count,
+        "paralyzed_count": paralyzed_count,
+        "fatal_count": fatal_count,
+        "total_damage": total_damage,
+        "headline": headline,
+    }
+
+
 def resolve_group_hazard(
     game_data: GameData,
     hazard_type: str,
     intensity: int,
     targets: list[dict[str, Any]],
+    *,
+    paralytic: bool = False,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
     """Resolve a 1978 Poison or Radiation Matrix hit across 1 to 10 tabletop targets."""
@@ -1157,11 +1218,6 @@ def resolve_group_hazard(
 
     generator = _resolve_rng(rng)
     results: list[dict[str, Any]] = []
-    unaffected_count = 0
-    damaged_count = 0
-    mutation_count = 0
-    fatal_count = 0
-    total_damage = 0
 
     for idx, target in enumerate(targets, start=1):
         if not isinstance(target, dict):
@@ -1175,10 +1231,12 @@ def resolve_group_hazard(
         name = str(target.get("name") or f"Target #{idx}").strip() or f"Target #{idx}"
         char_id = target.get("char_id")
         anti_rad_serum = bool(target.get("anti_rad_serum", False))
+        no_poison_resistance = bool(target.get("no_poison_resistance", False))
+        poison_immune = bool(target.get("poison_immune", False))
+        radiation_immune = bool(target.get("radiation_immune", False))
 
         if hazard_norm == "radiation":
             if anti_rad_serum:
-                unaffected_count += 1
                 results.append(
                     {
                         "index": idx,
@@ -1204,6 +1262,32 @@ def resolve_group_hazard(
                 )
                 continue
 
+            if radiation_immune:
+                results.append(
+                    {
+                        "index": idx,
+                        "char_id": char_id,
+                        "name": name,
+                        "constitution": raw_cn,
+                        "effective_constitution": effective_cn,
+                        "anti_rad_serum": False,
+                        "result_code": "IMMUNE",
+                        "outcome": "immune",
+                        "label": "Immune to Radiation",
+                        "damage_dice": None,
+                        "damage_rolls": [],
+                        "damage_total": 0,
+                        "fatal": False,
+                        "is_death": False,
+                        "mutation_triggered": False,
+                        "rolled_mutation": None,
+                        "death_check": None,
+                        "note": "Radiation Immunity neutralizes the radiation exposure.",
+                        "matrix_result": None,
+                    }
+                )
+                continue
+
             mat = resolve_radiation(
                 game_data,
                 intensity=intensity,
@@ -1219,16 +1303,6 @@ def resolve_group_hazard(
                 else str(mat["outcome"])
             )
             dmg = int(mat["damage_total"] or 0)
-
-            if is_fatal:
-                fatal_count += 1
-            elif mut_triggered:
-                mutation_count += 1
-            elif outcome == "damage":
-                damaged_count += 1
-                total_damage += dmg
-            else:
-                unaffected_count += 1
 
             results.append(
                 {
@@ -1254,23 +1328,91 @@ def resolve_group_hazard(
                 }
             )
         else:
+            if poison_immune and not no_poison_resistance:
+                results.append(
+                    {
+                        "index": idx,
+                        "char_id": char_id,
+                        "name": name,
+                        "constitution": raw_cn,
+                        "effective_constitution": effective_cn,
+                        "anti_rad_serum": False,
+                        "paralytic": bool(paralytic),
+                        "escalated_no_poison_resistance": False,
+                        "antidote_window_rounds": 0,
+                        "result_code": "IMMUNE",
+                        "outcome": "immune",
+                        "label": "Immune to Poison",
+                        "damage_dice": None,
+                        "damage_rolls": [],
+                        "damage_total": 0,
+                        "fatal": False,
+                        "is_death": False,
+                        "mutation_triggered": False,
+                        "rolled_mutation": None,
+                        "death_check": None,
+                        "antidote_rule": "",
+                        "note": "Poison Immunity neutralizes the poison exposure.",
+                        "matrix_result": None,
+                    }
+                )
+                continue
+
             mat = resolve_poison(
                 game_data,
                 intensity=intensity,
                 constitution=effective_cn,
                 rng=generator,
             )
-            is_fatal = bool(mat["is_death"])
-            dmg = int(mat["damage_total"] or 0)
-            outcome = str(mat["outcome"])
+            raw_is_death = bool(mat["is_death"])
+            escalated = bool(no_poison_resistance and not raw_is_death)
+            is_severe = raw_is_death or no_poison_resistance
 
-            if is_fatal:
-                fatal_count += 1
-            elif outcome == "damage":
-                damaged_count += 1
-                total_damage += dmg
+            if is_severe and paralytic:
+                outcome = "paralyzed"
+                is_fatal = False
+                dmg = 0
+                result_code = "D" if raw_is_death else str(mat["result_code"])
+                esc_suffix = " (escalated by No Resistance to Poison)" if escalated else ""
+                label = f"Paralyzed (3 melee rounds — paralytic poison){esc_suffix}"
+                note = (
+                    f"Paralytic toxin immobilizes target for 3 melee rounds (non-fatal){esc_suffix}."
+                )
+                antidote_rounds = 3
+            elif is_severe:
+                outcome = "death"
+                is_fatal = True
+                dmg = 0
+                result_code = "D"
+                esc_suffix = " (escalated by No Resistance to Poison)" if escalated else ""
+                label = (
+                    f"Lethal — 2-round Antidote Window{esc_suffix}"
+                    if escalated
+                    else str(mat["label"])
+                )
+                note = (
+                    f"No Resistance to Poison defect escalates Intensity {intensity} exposure to lethal "
+                    "(2 melee rounds for antidote)."
+                    if escalated
+                    else str(mat.get("note", ""))
+                )
+                antidote_rounds = 2
+            elif str(mat["outcome"]) == "damage":
+                outcome = "damage"
+                is_fatal = False
+                dmg = int(mat["damage_total"] or 0)
+                result_code = str(mat["result_code"])
+                label = str(mat["label"])
+                note = str(mat.get("note", ""))
+                antidote_rounds = 0
             else:
-                unaffected_count += 1
+                outcome = "no_effect"
+                is_fatal = False
+                dmg = 0
+                result_code = str(mat["result_code"])
+                label = str(mat["label"])
+                note = str(mat.get("note", ""))
+                antidote_rounds = 0
 
             results.append(
                 {
@@ -1280,11 +1422,14 @@ def resolve_group_hazard(
                     "constitution": raw_cn,
                     "effective_constitution": effective_cn,
                     "anti_rad_serum": False,
-                    "result_code": str(mat["result_code"]),
+                    "paralytic": bool(paralytic),
+                    "escalated_no_poison_resistance": escalated,
+                    "antidote_window_rounds": antidote_rounds,
+                    "result_code": result_code,
                     "outcome": outcome,
-                    "label": str(mat["label"]),
-                    "damage_dice": mat.get("damage_dice"),
-                    "damage_rolls": list(mat.get("damage_rolls") or []),
+                    "label": label,
+                    "damage_dice": mat.get("damage_dice") if outcome == "damage" else None,
+                    "damage_rolls": list(mat.get("damage_rolls") or []) if outcome == "damage" else [],
                     "damage_total": dmg,
                     "fatal": is_fatal,
                     "is_death": is_fatal,
@@ -1292,39 +1437,19 @@ def resolve_group_hazard(
                     "rolled_mutation": None,
                     "death_check": None,
                     "antidote_rule": str(mat.get("antidote_rule", "")),
-                    "note": str(mat.get("note", "")),
+                    "note": note,
                     "matrix_result": mat,
                 }
             )
 
-    parts: list[str] = []
-    if fatal_count:
-        parts.append(f"{fatal_count} fatal")
-    if mutation_count:
-        parts.append(f"{mutation_count} mutation{'s' if mutation_count != 1 else ''}")
-    if damaged_count:
-        parts.append(f"{damaged_count} damaged ({total_damage} HP total)")
-    if unaffected_count:
-        parts.append(f"{unaffected_count} unaffected")
-    headline = (
-        f"{hazard_norm.title()} Intensity {intensity} vs {len(results)} "
-        f"target{'s' if len(results) != 1 else ''}: {', '.join(parts)}."
-    )
-
+    summary = summarize_group_hazard_results(hazard_norm, intensity, results)
     return {
         "hazard_type": hazard_norm,
         "intensity": intensity,
+        "paralytic": bool(paralytic),
         "target_count": len(results),
         "results": results,
-        "summary": {
-            "total_targets": len(results),
-            "unaffected_count": unaffected_count,
-            "damaged_count": damaged_count,
-            "mutation_count": mutation_count,
-            "fatal_count": fatal_count,
-            "total_damage": total_damage,
-            "headline": headline,
-        },
+        "summary": summary,
     }
 
 

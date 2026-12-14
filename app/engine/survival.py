@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import random
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from app.engine.characters import (
@@ -43,6 +44,71 @@ VALID_MEDICAL_DEVICE_MODES: tuple[str, ...] = (
     "life_ray",
     "manifest_mutations",
 )
+HAVEN_MEDICAL_BAY_MODES: frozenset[str] = frozenset(
+    {"rejuv_chamber", "stasis_chamber", "life_ray"}
+)
+
+
+def get_character_hazard_traits(character: CharacterSheet) -> dict[str, bool]:
+    """Extract canonical 1978 poison and radiation immunity/vulnerability traits from a character."""
+    combat_mods = compute_character_combat_modifiers(character)
+    non_defect_names = {
+        m.name.strip().lower()
+        for m in (*character.physical_mutations, *character.mental_mutations)
+        if not m.is_defect
+    }
+    has_poison_immunity = any(
+        tok in name
+        for name in non_defect_names
+        for tok in ("poison immunity", "immunity to poison", "immune to poison")
+    )
+    has_radiation_immunity = any(
+        tok in name
+        for name in non_defect_names
+        for tok in ("radiation immunity", "immunity to radiation", "immune to radiation")
+    )
+    return {
+        "has_no_poison_resistance": bool(combat_mods.get("has_no_poison_resistance", False)),
+        "has_poison_immunity": has_poison_immunity,
+        "has_radiation_immunity": has_radiation_immunity,
+    }
+
+
+def is_at_medical_facility(character: CharacterSheet) -> bool:
+    """Return True iff the explorer is home at Haven Outpost (0,0) or on an Ancient Medical Bunker POI."""
+    exp = character.expedition_state
+    if not isinstance(exp, dict):
+        return True
+    cur_q = int(exp.get("current_q", 0))
+    cur_r = int(exp.get("current_r", 0))
+    if cur_q == 0 and cur_r == 0:
+        return True
+    for hex_tile in exp.get("hexes", []):
+        if (
+            isinstance(hex_tile, dict)
+            and int(hex_tile.get("q", 999)) == cur_q
+            and int(hex_tile.get("r", 999)) == cur_r
+        ):
+            poi = str(hex_tile.get("poi") or "").strip().lower()
+            return poi in ("settlement", "medical_bunker")
+    return False
+
+
+def is_cur_in_item_name(name: str) -> bool:
+    norm = str(name or "").strip().lower()
+    return norm in ("cur-in dose", "cur-in", "cur in dose") or norm.startswith("cur-in")
+
+
+def is_antidote_item_name(name: str) -> bool:
+    norm = str(name or "").strip().lower()
+    if not norm or is_cur_in_item_name(norm):
+        return False
+    return (
+        norm in ("field antidote", "antidote")
+        or norm.startswith("field antidote")
+        or norm.startswith("antidote")
+        or norm.endswith(" antidote")
+    )
 
 
 def _resolve_rng(rng: random.Random | None) -> random.Random:
@@ -104,6 +170,35 @@ def _consume_inventory_item(
     if match_index is None:
         if required:
             raise ValueError(f"Required item '{item_name}' is not in character inventory.")
+        return copied, None
+
+    slot = copied[match_index]
+    consumed_name = slot.name
+    if slot.quantity > 1:
+        copied[match_index] = slot.model_copy(update={"quantity": slot.quantity - 1})
+    else:
+        copied.pop(match_index)
+    return copied, consumed_name
+
+
+def _consume_matching_inventory_item(
+    inventory: list[InventoryItem],
+    matcher: Callable[[str], bool],
+    *,
+    required: bool = True,
+    missing_label: str = "Antidote",
+) -> tuple[list[InventoryItem], str | None]:
+    """Consume 1 unit of the first inventory item matching ``matcher``."""
+    copied = [item.model_copy() for item in inventory]
+    match_index: int | None = None
+    for idx, entry in enumerate(copied):
+        if entry.quantity > 0 and matcher(entry.name):
+            match_index = idx
+            break
+
+    if match_index is None:
+        if required:
+            raise ValueError(f"Required item '{missing_label}' is not in character inventory.")
         return copied, None
 
     slot = copied[match_index]
@@ -456,6 +551,38 @@ def apply_radiation_exposure(
             updated_character,
         )
 
+    traits = get_character_hazard_traits(character)
+    if traits["has_radiation_immunity"]:
+        updated_character = character.model_copy(deep=True)
+        default_summary = (
+            f"{explorer_name}'s Radiation Immunity neutralizes Intensity {intensity} "
+            f"radiation from {source} with zero ill effects."
+        )
+        summary = _optional_flavor(
+            "radiation_immune",
+            {"character_name": explorer_name, "intensity": intensity, "source": source},
+            default_summary,
+        )
+        return (
+            {
+                "matrix_result": None,
+                "outcome": "immune",
+                "intensity": intensity,
+                "source": source,
+                "damage_taken": 0,
+                "new_hp": updated_character.current_hp,
+                "mutation_pending": None,
+                "mutation_manifested": None,
+                "rolled_mutation": None,
+                "blocked_by_serum": False,
+                "immune_by_trait": True,
+                "is_death": False,
+                "radiation_fatal": False,
+                "summary": summary,
+            },
+            updated_character,
+        )
+
     generator = _resolve_rng(rng)
     cn = _clamp_cn(character.attributes.constitution)
     normalized_prebuilt = (
@@ -638,8 +765,31 @@ def apply_poison_exposure(
     explorer_name = character.name or "Explorer"
     cn = _clamp_cn(character.attributes.constitution)
 
-    combat_mods = compute_character_combat_modifiers(character)
-    no_poison_resistance = bool(combat_mods.get("has_no_poison_resistance", False))
+    traits = get_character_hazard_traits(character)
+    no_poison_resistance = bool(traits["has_no_poison_resistance"])
+
+    if traits["has_poison_immunity"] and not no_poison_resistance:
+        updated_character = character.model_copy(deep=True)
+        default_summary = (
+            f"{explorer_name}'s Poison Immunity neutralizes Intensity {intensity} "
+            f"poison from {source} with zero ill effects."
+        )
+        return (
+            {
+                "matrix_result": None,
+                "outcome": "immune",
+                "intensity": intensity,
+                "source": source,
+                "damage_taken": 0,
+                "new_hp": updated_character.current_hp,
+                "hazard_added": None,
+                "antidote_window_rounds": 0,
+                "escalated_no_poison_resistance": False,
+                "immune_by_trait": True,
+                "summary": default_summary,
+            },
+            updated_character,
+        )
 
     normalized_prebuilt = (
         _normalize_prebuilt_poison_result(prebuilt_matrix_result, intensity, cn)
@@ -751,6 +901,8 @@ def apply_antidote_treatment(
     antidote_intensity: int | None = None,
     use_cur_in_dose: bool = False,
     hazard_id: str | None = None,
+    require_inventory: bool = False,
+    referee_override: bool = False,
     rng: random.Random | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
     """Treat an active poison hazard using Cur-In Dose or a 1978 intensity-matched Antidote."""
@@ -780,11 +932,16 @@ def apply_antidote_treatment(
     )
 
     if use_cur_in_dose:
-        updated_inventory, consumed_name = _consume_inventory_item(
-            character.inventory,
-            "Cur-In Dose",
-            required=True,
-        )
+        if referee_override:
+            updated_inventory = [item.model_copy() for item in character.inventory]
+            consumed_name: str | None = None
+        else:
+            updated_inventory, consumed_name = _consume_matching_inventory_item(
+                character.inventory,
+                is_cur_in_item_name,
+                required=True,
+                missing_label="Cur-In Dose",
+            )
         updated_character = character.model_copy(
             deep=True,
             update={
@@ -793,7 +950,7 @@ def apply_antidote_treatment(
             },
         )
         default_summary = (
-            f"{explorer_name} takes {consumed_name}, completely neutralizing the "
+            f"{explorer_name} takes {consumed_name or 'Cur-In Dose'}, completely neutralizing the "
             f"Intensity {poison_intensity} poison with 0 damage."
         )
         summary = _optional_flavor(
@@ -814,6 +971,7 @@ def apply_antidote_treatment(
                 "new_hp": updated_character.current_hp,
                 "used_cur_in": True,
                 "consumed_inventory_item": consumed_name,
+                "referee_override": bool(referee_override),
                 "hazard_cleared": target_hazard,
                 "antidote_rule": antidote_rule,
                 "summary": summary,
@@ -827,13 +985,16 @@ def apply_antidote_treatment(
         else _validate_intensity(antidote_intensity, name="antidote_intensity")
     )
 
-    # Optionally consume an Antidote from inventory if present (never required).
-    updated_inventory, consumed_name = _consume_inventory_item(
-        character.inventory,
-        "Antidote",
-        required=False,
-        prefix_match=True,
-    )
+    if referee_override:
+        updated_inventory = [item.model_copy() for item in character.inventory]
+        consumed_name = None
+    else:
+        updated_inventory, consumed_name = _consume_matching_inventory_item(
+            character.inventory,
+            is_antidote_item_name,
+            required=require_inventory,
+            missing_label="Field Antidote",
+        )
 
     matched_intensity = resolved_intensity == poison_intensity
     roll: int | None = None
@@ -930,6 +1091,7 @@ def apply_advanced_medical_device(
     device_mode: str,
     *,
     consume_from_inventory: bool = False,
+    referee_override: bool = False,
     rng: random.Random | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
     """Operate an Ancient high-tech medical device or force pending mutations to manifest."""
@@ -939,6 +1101,15 @@ def apply_advanced_medical_device(
         raise ValueError(
             f"Unsupported device_mode {device_mode!r}. "
             f"Expected one of: {', '.join(VALID_MEDICAL_DEVICE_MODES)}."
+        )
+
+    if (
+        mode in HAVEN_MEDICAL_BAY_MODES
+        and not referee_override
+        and not is_at_medical_facility(character)
+    ):
+        raise ValueError(
+            "Ancient medical bays are only available at Haven Outpost or an Ancient Medical Bunker."
         )
 
     explorer_name = character.name or "Explorer"

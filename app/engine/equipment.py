@@ -505,6 +505,7 @@ def equip_item_on_character(
     armor = sheet.equipped_armor
     shield_equipped = sheet.equipped_shield
     domars = sheet.domars
+    inventory = [entry.model_copy() for entry in sheet.inventory]
 
     if normalized_action == "equip_weapon":
         if not item_id:
@@ -563,6 +564,10 @@ def equip_item_on_character(
                 )
             domars -= cost
 
+        if armor is not None:
+            prev_tag = _extract_condition_tag(armor.notes) or "Stowed equipped armor"
+            inventory = _stack_supply_item(inventory, armor.name, notes=prev_tag, quantity=1)
+
         armor = EquippedArmor(
             id=str(found["id"]),
             name=str(found["name"]),
@@ -574,6 +579,21 @@ def equip_item_on_character(
 
     elif normalized_action == "unequip_armor":
         armor = None
+
+    elif normalized_action == "equip_shield":
+        if spend_domars:
+            shield_cost = int(catalog["shield"]["domars_cost"])
+            if domars < shield_cost:
+                raise ValueError(
+                    f"Insufficient Domars: Shield costs {shield_cost} domars, "
+                    f"character only has {domars}."
+                )
+            domars -= shield_cost
+        if shield_equipped:
+            inventory = _stack_supply_item(
+                inventory, "Shield", notes="Stowed equipped shield", quantity=1
+            )
+        shield_equipped = True
 
     elif normalized_action == "toggle_shield":
         new_shield = not shield_equipped
@@ -590,12 +610,13 @@ def equip_item_on_character(
     else:
         raise ValueError(
             f"Unsupported equip action {action!r}. Expected one of: "
-            "equip_weapon, unequip_weapon, equip_armor, unequip_armor, toggle_shield."
+            "equip_weapon, unequip_weapon, equip_armor, unequip_armor, equip_shield, toggle_shield."
         )
 
     new_ac = compute_armor_class(armor, shield_equipped, sheet.physical_mutations)
     return sheet.model_copy(
         update={
+            "inventory": inventory,
             "equipped_weapons": weapons,
             "equipped_armor": armor,
             "equipped_shield": shield_equipped,
@@ -611,6 +632,15 @@ def _is_medi_kit_item_name(name: str) -> bool:
         "medi-kit" in normalized
         or "medikit" in normalized
         or "medical kit" in normalized
+    )
+
+
+def _is_stim_dose_item_name(name: str) -> bool:
+    normalized = str(name or "").strip().lower()
+    return (
+        "stim dose" in normalized
+        or "stim-dose" in normalized
+        or normalized == "stim"
     )
 
 
@@ -638,10 +668,31 @@ def heal_character(
     mode: str,
     rng: random.Random | None = None,
     referee_override: bool = False,
+    require_stim_inventory: bool = False,
 ) -> dict[str, Any]:
     """Heal a character using 1E rest (1d6) or Medi-Kit (3d6), or report 1E Stim Dose effects."""
     normalized = mode.strip().lower()
     if normalized == "stim_dose":
+        stim_dose_consumed = False
+        if not referee_override and require_stim_inventory:
+            stim_idx = next(
+                (
+                    idx
+                    for idx, item in enumerate(sheet.inventory)
+                    if item.quantity >= 1 and _is_stim_dose_item_name(item.name)
+                ),
+                None,
+            )
+            if stim_idx is None:
+                raise ValueError("Requires a Stim Dose in inventory.")
+            stim_item = sheet.inventory[stim_idx]
+            if stim_item.quantity > 1:
+                sheet.inventory[stim_idx] = stim_item.model_copy(
+                    update={"quantity": stim_item.quantity - 1}
+                )
+            else:
+                sheet.inventory.pop(stim_idx)
+            stim_dose_consumed = True
         note = (
             "Stim Dose (1978 1E rule): +3 Physical Strength and +1 Dexterity for 1 hour "
             "(does not restore HP). Patient must rest 4 hours afterward or permanently lose 1 PS."
@@ -661,6 +712,7 @@ def heal_character(
             "duration": "1 hour",
             "rest_warning": "Must rest 4 hours afterward or permanently lose 1 point of Physical Strength.",
             "medi_kit_consumed": False,
+            "stim_dose_consumed": stim_dose_consumed,
             "referee_override": bool(referee_override),
             "note": note,
         }
@@ -840,7 +892,10 @@ def equip_inventory_item_on_character(
         message = f"Equipped {armor.name} (base AC {armor.base_ac}) from pack."
     else:
         if shield_equipped:
-            raise ValueError("A Shield is already equipped.")
+            stowed_previous = "Shield"
+            inventory = _stack_supply_item(
+                inventory, "Shield", notes="Stowed equipped shield", quantity=1
+            )
         shield_equipped = True
         message = "Equipped Shield (-1 AC) from pack."
 

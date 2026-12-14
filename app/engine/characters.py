@@ -105,6 +105,9 @@ class InventoryItem(BaseModel):
     name: str = Field(..., min_length=1, max_length=160)
     quantity: int = Field(default=1, ge=0, le=99999)
     notes: str = Field(default="", max_length=500)
+    relic_artifact_id: str = Field(default="", max_length=120)
+    relic_condition: str = Field(default="", max_length=80)
+    relic_chart: str = Field(default="", max_length=8)
 
 
 class EquippedWeapon(BaseModel):

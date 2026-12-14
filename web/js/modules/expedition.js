@@ -24,6 +24,10 @@ import {
   showToast,
 } from "/web/js/ui_shared.js?v=20";
 import { openFieldArtifactExaminerModal } from "/web/js/modules/artifact_lab.js?v=20";
+import {
+  buildCombatEncounterKey,
+  getActivePlayCombatSnapshot,
+} from "/web/js/modules/combat.js?v=20";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const MAP_WIDTH = 560;
@@ -357,6 +361,37 @@ function hasCurInDose(character) {
   );
 }
 
+function hasFieldAntidote(character) {
+  if (!character || !Array.isArray(character.inventory)) return false;
+  return character.inventory.some((item) => {
+    if (!item || Number(item.quantity ?? 0) <= 0) return false;
+    const lower = String(item.name || "").trim().toLowerCase();
+    return lower === "field antidote" || lower === "antidote" || lower.includes("antidote");
+  });
+}
+
+function getActiveCombatForHex(character, expedition, ev = null) {
+  if (!character?.id || !expedition) return null;
+  const targetEv = ev || expedition.pending_event || null;
+  const creatureSlug = targetEv?.creature_slug || targetEv?.encounter?.creature_slug || "";
+  const encounterKey = buildCombatEncounterKey({
+    charId: character.id,
+    sectorName: expedition.sector_name || "",
+    q: expedition.current_q,
+    r: expedition.current_r,
+    creatureSlug,
+    encounterType: targetEv?.event_type || "",
+  });
+  return getActivePlayCombatSnapshot({
+    charId: character.id,
+    encounterKey,
+    sectorName: expedition.sector_name || "",
+    q: expedition.current_q,
+    r: expedition.current_r,
+    creatureSlug,
+  });
+}
+
 function hasInventoryRelic(character, relicName) {
   const target = String(relicName || "").trim().toLowerCase();
   if (!target || !character || !Array.isArray(character.inventory)) {
@@ -561,6 +596,7 @@ export const expeditionModule = {
       activeEvent: null,
       experienceStatus: null,
       loadedCharId: null,
+      loadSeq: 0,
       loading: false,
       busyAction: "",
       errorMessage: null,
@@ -620,6 +656,12 @@ export const expeditionModule = {
     }
 
     async function syncCharacterFromResponse(res, fallbackCharId) {
+      const activeIdNow = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+      const expectedId = fallbackCharId || state.loadedCharId || state.character?.id || null;
+      if (!state.mounted || (expectedId && activeIdNow && expectedId !== activeIdNow)) {
+        return;
+      }
+
       if (res && res.experience_status) {
         state.experienceStatus = res.experience_status;
       }
@@ -650,9 +692,14 @@ export const expeditionModule = {
           if (typeof ctx.refreshRoster === "function") {
             await ctx.refreshRoster();
           }
+          const activeAfterRoster = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+          if (!state.mounted || (activeAfterRoster && activeAfterRoster !== targetId)) {
+            return;
+          }
           if (typeof ctx.setActiveCharacter === "function") {
             const refreshed = await ctx.setActiveCharacter(targetId);
-            if (refreshed && state.mounted) {
+            const activeAfterSet = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+            if (refreshed && state.mounted && (!activeAfterSet || activeAfterSet === targetId)) {
               state.character = refreshed;
               if (!res?.ended && refreshed.expedition_state) {
                 state.expedition = refreshed.expedition_state;
@@ -663,15 +710,22 @@ export const expeditionModule = {
           // Keep local response state if background roster refresh fails
         }
       }
-      syncAtmosphereAndHud(state.character);
+      if (state.mounted) {
+        syncAtmosphereAndHud(state.character);
+      }
     }
 
     async function reloadExpeditionStateQuietly() {
-      const charId = state.character?.id;
-      if (!charId || !state.mounted) return;
+      const targetCharId = state.loadedCharId || state.character?.id;
+      if (!targetCharId || !state.mounted) return;
+      const seq = ++state.loadSeq;
       try {
-        const res = await apiJson(`/api/expedition/${encodeURIComponent(charId)}`);
-        if (!state.mounted || state.loadedCharId !== charId) return;
+        const res = await apiJson(`/api/expedition/${encodeURIComponent(targetCharId)}`);
+        const activeId = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!state.mounted || seq !== state.loadSeq || (activeId && activeId !== targetCharId)) {
+          return;
+        }
+        state.loadedCharId = targetCharId;
         if (res.character) state.character = res.character;
         state.expedition = res.has_expedition ? res.expedition : null;
         state.haven = res.haven || state.haven;
@@ -680,11 +734,14 @@ export const expeditionModule = {
         syncAtmosphereAndHud(state.character);
         render();
       } catch {
-        render();
+        if (state.mounted && seq === state.loadSeq) {
+          render();
+        }
       }
     }
 
     async function loadExpeditionForCharacter(charSheet) {
+      const seq = ++state.loadSeq;
       if (!charSheet || !charSheet.id) {
         state.character = null;
         state.expedition = null;
@@ -694,21 +751,28 @@ export const expeditionModule = {
         state.confirmingEndExpedition = false;
         state.loadedCharId = null;
         state.errorMessage = null;
+        state.loading = false;
+        state.busyAction = "";
         syncAtmosphereAndHud(null);
         render();
         return;
       }
 
+      const targetCharId = charSheet.id;
       state.character = charSheet;
-      state.loadedCharId = charSheet.id;
+      state.loadedCharId = null;
       state.loading = true;
       state.busyAction = "Loading sector telemetry…";
       state.errorMessage = null;
       render();
 
       try {
-        const res = await apiJson(`/api/expedition/${encodeURIComponent(charSheet.id)}`);
-        if (!state.mounted || state.loadedCharId !== charSheet.id) return;
+        const res = await apiJson(`/api/expedition/${encodeURIComponent(targetCharId)}`);
+        const activeId = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!state.mounted || seq !== state.loadSeq || (activeId && activeId !== targetCharId)) {
+          return;
+        }
+        state.loadedCharId = targetCharId;
         if (res.character) {
           state.character = res.character;
         }
@@ -719,12 +783,16 @@ export const expeditionModule = {
         state.confirmingEndExpedition = false;
         syncAtmosphereAndHud(state.character);
       } catch (err) {
-        if (!state.mounted) return;
+        const activeId = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!state.mounted || seq !== state.loadSeq || (activeId && activeId !== targetCharId)) {
+          return;
+        }
+        state.loadedCharId = targetCharId;
         state.errorMessage = err.message || "Could not load expedition state.";
         state.expedition = charSheet.expedition_state || null;
         state.activeEvent = state.expedition?.pending_event || null;
       } finally {
-        if (state.mounted) {
+        if (state.mounted && seq === state.loadSeq) {
           state.loading = false;
           state.busyAction = "";
           render();
@@ -734,6 +802,21 @@ export const expeditionModule = {
 
     async function runExpeditionRequest(url, payload, busyLabel, onSuccess) {
       if (state.loading) return null;
+      const activeChar = ctx.getActiveCharacter ? ctx.getActiveCharacter() : state.character;
+      const activeId = activeChar?.id || null;
+      const actionCharId = state.loadedCharId;
+      if (!actionCharId || !activeId || actionCharId !== activeId) {
+        if (activeChar && activeChar.id && state.mounted) {
+          showToast("Active explorer changed — refreshing sector view.", "warn", 2600);
+          loadExpeditionForCharacter(activeChar);
+        }
+        return null;
+      }
+      const boundPayload =
+        payload && typeof payload === "object" && "char_id" in payload
+          ? { ...payload, char_id: actionCharId }
+          : payload;
+
       state.loading = true;
       state.busyAction = busyLabel;
       state.errorMessage = null;
@@ -742,18 +825,24 @@ export const expeditionModule = {
       try {
         const res = await apiJson(url, {
           method: "POST",
-          body: JSON.stringify(payload),
+          body: JSON.stringify(boundPayload),
         });
         response = res;
-        if (!state.mounted) return res;
+        const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!state.mounted || (activeAfter && activeAfter !== actionCharId)) {
+          return res;
+        }
         onSuccess(res);
-        await syncCharacterFromResponse(res, payload.char_id);
+        await syncCharacterFromResponse(res, actionCharId);
       } catch (err) {
-        if (!state.mounted) return null;
+        const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!state.mounted || (activeAfter && activeAfter !== actionCharId)) {
+          return null;
+        }
         state.errorMessage = err.message || "Expedition action failed.";
         ctx.audio?.playSfx("hazard_alarm");
       } finally {
-        if (state.mounted) {
+        if (state.mounted && state.loadedCharId === actionCharId) {
           state.loading = false;
           state.busyAction = "";
           render();
@@ -786,6 +875,15 @@ export const expeditionModule = {
     async function handleTravel(targetQ, targetR) {
       const char = state.character;
       if (!char || !char.id || isExplorerFallen(char)) return;
+      const activeCombat = getActiveCombatForHex(char, state.expedition, state.activeEvent);
+      if (activeCombat) {
+        showToast(
+          `Combat in progress (Round ${activeCombat.meleeRound || 1}) — resume combat to finish or flee first!`,
+          "warn",
+          3200
+        );
+        return;
+      }
       ctx.audio?.playSfx("step");
       await runExpeditionRequest(
         "/api/expedition/travel",
@@ -827,6 +925,15 @@ export const expeditionModule = {
     async function handleScavenge() {
       const char = state.character;
       if (!char || !char.id) return;
+      const activeCombat = getActiveCombatForHex(char, state.expedition, state.activeEvent);
+      if (activeCombat) {
+        showToast(
+          `Combat in progress (Round ${activeCombat.meleeRound || 1}) — resume combat first!`,
+          "warn",
+          3200
+        );
+        return;
+      }
       await runExpeditionRequest(
         "/api/expedition/scavenge",
         { char_id: char.id },
@@ -854,6 +961,15 @@ export const expeditionModule = {
     async function handleCamp() {
       const char = state.character;
       if (!char || !char.id) return;
+      const activeCombat = getActiveCombatForHex(char, state.expedition, state.activeEvent);
+      if (activeCombat) {
+        showToast(
+          `Combat in progress (Round ${activeCombat.meleeRound || 1}) — resume combat first!`,
+          "warn",
+          3200
+        );
+        return;
+      }
       await runExpeditionRequest(
         "/api/expedition/camp",
         { char_id: char.id },
@@ -1038,8 +1154,6 @@ export const expeditionModule = {
         character: char,
         inventoryIndex: resolvedIndex,
         expectedRelicName: expectedRelicName || ev?.relic_name || char.inventory?.[resolvedIndex]?.name || null,
-        item: ev?.matched_item || ev?.salvage?.matched_item || null,
-        salvage: ev?.salvage || null,
         condition: ev?.salvage?.condition || null,
         locationLabel: "Field Inspection",
         allowSell: false,
@@ -1070,6 +1184,15 @@ export const expeditionModule = {
     async function handleEndExpedition() {
       const char = state.character;
       if (!char || !char.id) return;
+      const activeCombat = getActiveCombatForHex(char, state.expedition, state.activeEvent);
+      if (activeCombat && !isExplorerFallen(char)) {
+        showToast(
+          `Combat in progress (Round ${activeCombat.meleeRound || 1}) — finish or flee combat before ending the expedition.`,
+          "warn",
+          3200
+        );
+        return;
+      }
       const res = await runExpeditionRequest(
         "/api/expedition/end",
         { char_id: char.id },
@@ -1136,12 +1259,21 @@ export const expeditionModule = {
         } catch {
           // ignore storage errors
         }
+        const encounterKey = buildCombatEncounterKey({
+          charId: char.id,
+          sectorName: exp?.sector_name || "",
+          q: Number(exp?.current_q ?? 0),
+          r: Number(exp?.current_r ?? 0),
+          creatureSlug: slug,
+          encounterType: ev?.event_type || "encounter",
+        });
         ctx.audio?.playSfx("hazard_alarm");
         ctx.launchCombat({
           creatureSlug: slug,
           individuals: ev.encounter_roll?.individuals || null,
           fromExpedition: true,
           expeditionSector: exp?.sector_name || null,
+          encounterKey,
           mode: "play",
           returnRoute: "#wasteland",
           returnLabel: "Return to Wasteland",
@@ -1381,6 +1513,7 @@ export const expeditionModule = {
       const hazards = Array.isArray(char?.active_hazards) ? char.active_hazards : [];
       if (hazards.length === 0) return null;
       const curInAvailable = hasCurInDose(char);
+      const antidoteAvailable = hasFieldAntidote(char);
 
       const cards = hazards.map((hazard) => {
         const kind = String(hazard.kind || "hazard");
@@ -1410,7 +1543,10 @@ export const expeditionModule = {
                 {
                   type: "button",
                   className: "btn btn-secondary btn-sm",
-                  disabled: state.loading,
+                  disabled: state.loading || !antidoteAvailable,
+                  title: antidoteAvailable
+                    ? "Consume 1 Field Antidote from pack to treat poison"
+                    : "Requires a Field Antidote in Explorer inventory",
                   onClick: () =>
                     handleAntidote({
                       useCurIn: false,
@@ -1762,7 +1898,13 @@ export const expeditionModule = {
       const activeComp = getActiveCompanion(char);
       const hasSensorRing = companionHasFeature(activeComp, "sensor_targeting");
       const fallenLocked = isExplorerFallen(char);
-      const encounterLocked = isEncounterBlocking(state.activeEvent, expedition);
+      const activeCombat = getActiveCombatForHex(
+        char,
+        expedition,
+        state.activeEvent || expedition.pending_event
+      );
+      const combatLocked = Boolean(activeCombat);
+      const encounterLocked = isEncounterBlocking(state.activeEvent, expedition) || combatLocked;
       const travelLocked = fallenLocked || encounterLocked;
       const atHaven = isStandingAtHavenHex(expedition);
       const vaultBreached = Boolean(expedition.objective_completed);
@@ -1770,9 +1912,11 @@ export const expeditionModule = {
 
       const defaultReadout = fallenLocked
         ? "Explorer is fallen (0 HP / fatal affliction). Evacuate to Haven Med-Bay or End Expedition."
-        : encounterLocked
-          ? "Encounter in progress! Resolve the active encounter on the right before marching onward."
-          : formatHexReadout(curHex, expedition);
+        : combatLocked
+          ? `Combat in progress (Round ${activeCombat.meleeRound || 1})! Resume active combat on the right before marching onward.`
+          : encounterLocked
+            ? "Encounter in progress! Resolve the active encounter on the right before marching onward."
+            : formatHexReadout(curHex, expedition);
 
       const readoutEl = el(
         "p",
@@ -2292,9 +2436,15 @@ export const expeditionModule = {
             : el("span", { className: "badge" }, formatTerrainLabel(curHex?.terrain)),
           fallenLocked
             ? el("span", { className: "badge badge-danger" }, "Explorer Fallen · Travel Locked")
-            : encounterLocked
-              ? el("span", { className: "badge badge-danger" }, "Encounter Active · Travel Locked")
-              : null
+            : combatLocked
+              ? renderStatusPill(
+                  `Combat In Progress — Round ${activeCombat.meleeRound || 1}`,
+                  "warn",
+                  () => ctx.navigate("#combat")
+                )
+              : encounterLocked
+                ? el("span", { className: "badge badge-danger" }, "Encounter Active · Travel Locked")
+                : null
         ),
         el("div", { className: "hex-map-stage" }, svgNode),
         readoutEl,
@@ -2307,6 +2457,8 @@ export const expeditionModule = {
     function renderEventCard(char, expedition) {
       const curHex = findCurrentHex(expedition);
       const ev = state.activeEvent || expedition.pending_event || null;
+      const activeCombat = getActiveCombatForHex(char, expedition, ev);
+      const activeCombatRound = activeCombat ? Math.max(1, Number(activeCombat.meleeRound || 1)) : 0;
       const watchTxt = formatWatchLabel(expedition.watch, expedition.watch_label);
       const sceneUrl = resolveSceneUrl(ev, curHex);
       const landmarkName = ev?.landmark_name || curHex?.landmark_name || formatTerrainLabel(curHex?.terrain);
@@ -2349,12 +2501,23 @@ export const expeditionModule = {
           "section",
           { className: "panel expedition-event-card" },
           sceneBanner,
+          activeCombat
+            ? el(
+                "div",
+                { className: "card-meta", style: "margin-bottom: 8px;" },
+                renderStatusPill(`Combat In Progress — Round ${activeCombatRound}`, "warn", () =>
+                  ctx.navigate("#combat")
+                )
+              )
+            : null,
           el(
             "p",
             { className: "expedition-event-flavor" },
-            "The wasteland stretches quiet under the broken sky of 2471 AD. Select an adjacent hex on the sector chart to press onward, scavenge this sector, or pitch camp."
+            activeCombat
+              ? `Live combat against ${activeCombat.creature?.name || "hostile forces"} is underway on this hex (Round ${activeCombatRound}). Resume the fight to resolve or flee.`
+              : "The wasteland stretches quiet under the broken sky of 2471 AD. Select an adjacent hex on the sector chart to press onward, scavenge this sector, or pitch camp."
           ),
-          packRelics > 0
+          activeCombat
             ? el(
                 "div",
                 { className: "expedition-choice-row" },
@@ -2362,13 +2525,27 @@ export const expeditionModule = {
                   "button",
                   {
                     type: "button",
-                    className: "btn btn-primary btn-sm",
-                    onClick: (e) => openInlineFieldExaminer({ trigger: e.currentTarget }),
+                    className: "btn btn-primary",
+                    onClick: () => ctx.navigate("#combat"),
                   },
-                  `❖ Examine Relic in Field (Chart A/B/C) · ${packRelics} in Pack`
+                  `⚔ Resume Active Combat (Round ${activeCombatRound})`
                 )
               )
-            : null
+            : packRelics > 0
+              ? el(
+                  "div",
+                  { className: "expedition-choice-row" },
+                  el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-primary btn-sm",
+                      onClick: (e) => openInlineFieldExaminer({ trigger: e.currentTarget }),
+                    },
+                    `❖ Examine Relic in Field (Chart A/B/C) · ${packRelics} in Pack`
+                  )
+                )
+              : null
         );
       }
 
@@ -2493,10 +2670,14 @@ export const expeditionModule = {
         : null;
 
       let hasActiveExamineChoice = false;
+      let hasFightChoice = false;
       const choiceButtons = choices.map((choice) => {
         const style = String(choice.style || "secondary").toLowerCase();
+        const isFightChoice = choice.id === "fight_arena";
+        if (isFightChoice) hasFightChoice = true;
         let btnClass = "btn btn-secondary";
-        if (style === "primary") btnClass = "btn btn-primary";
+        if (isFightChoice && activeCombat) btnClass = "btn btn-primary";
+        else if (style === "primary") btnClass = "btn btn-primary";
         else if (style === "danger") btnClass = "btn btn-danger";
         else if (style === "signature") btnClass = "btn btn-signature";
 
@@ -2509,14 +2690,21 @@ export const expeditionModule = {
         if (isExamineLab && !relicAlreadyClaimed) {
           hasActiveExamineChoice = true;
         }
+        const blockedByActiveCombat = Boolean(activeCombat && !isFightChoice);
         const disabled =
           state.loading ||
+          blockedByActiveCombat ||
           (isCurIn && !hasCurInDose(char)) ||
           relicAlreadyClaimed;
 
         let buttonLabel = choice.label || choice.id;
         let buttonTitle;
-        if (isExamineLab && !relicAlreadyClaimed) {
+        if (isFightChoice && activeCombat) {
+          buttonLabel = `⚔ Resume Active Combat (Round ${activeCombatRound})`;
+          buttonTitle = `Resume your live Round ${activeCombatRound} combat with current HP, ammo, status effects, and companion state intact.`;
+        } else if (blockedByActiveCombat) {
+          buttonTitle = `Combat In Progress — Round ${activeCombatRound}. Resume active combat to finish or flee.`;
+        } else if (isExamineLab && !relicAlreadyClaimed) {
           buttonLabel = "❖ Examine Relic in Field (Chart A/B/C)";
           buttonTitle = "Inspect this Ancient relic right here in the field without leaving your hex.";
         } else if (isCurIn && !hasCurInDose(char)) {
@@ -2547,8 +2735,28 @@ export const expeditionModule = {
         );
       });
 
+      if (activeCombat && !hasFightChoice) {
+        choiceButtons.unshift(
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary",
+              disabled: state.loading,
+              onClick: () => ctx.navigate("#combat"),
+            },
+            `⚔ Resume Active Combat (Round ${activeCombatRound})`
+          )
+        );
+      }
+
       // Offer quick inline relic examination if explorer carries unidentified relics & event isn't blocking combat
-      if (packRelics > 0 && !hasActiveExamineChoice && !isEncounterBlocking(ev, expedition)) {
+      if (
+        packRelics > 0 &&
+        !hasActiveExamineChoice &&
+        !activeCombat &&
+        !isEncounterBlocking(ev, expedition)
+      ) {
         choiceButtons.push(
           el(
             "button",
@@ -2576,6 +2784,11 @@ export const expeditionModule = {
           el(
             "div",
             { className: "card-meta" },
+            activeCombat
+              ? renderStatusPill(`Combat In Progress — Round ${activeCombatRound}`, "warn", () =>
+                  ctx.navigate("#combat")
+                )
+              : null,
             eventTerrain ? el("span", { className: "badge" }, formatTerrainLabel(eventTerrain)) : null
           )
         ),
@@ -2660,7 +2873,12 @@ export const expeditionModule = {
       const isSettlement = curHex?.poi === "settlement";
       const alreadyScavenged = Boolean(curHex?.scavenged);
       const fallenLocked = isExplorerFallen(char);
-      const encounterLocked = isEncounterBlocking(state.activeEvent, expedition);
+      const activeCombat = getActiveCombatForHex(
+        char,
+        expedition,
+        state.activeEvent || expedition.pending_event
+      );
+      const encounterLocked = isEncounterBlocking(state.activeEvent, expedition) || Boolean(activeCombat);
       const scavengeDisabled =
         state.loading || fallenLocked || encounterLocked || isSettlement || alreadyScavenged;
 
@@ -3092,6 +3310,11 @@ export const expeditionModule = {
       const weatherBadge = formatWeatherMechanicBadge(weather);
       const contracts = Array.isArray(expedition.contracts) ? expedition.contracts : [];
       const readyClaims = contracts.filter((c) => c.completed && !c.claimed).length;
+      const activeCombat = getActiveCombatForHex(
+        state.character,
+        expedition,
+        state.activeEvent || expedition.pending_event
+      );
 
       return el(
         "header",
@@ -3108,6 +3331,13 @@ export const expeditionModule = {
           el(
             "div",
             { className: "expedition-cockpit-badges" },
+            activeCombat
+              ? renderStatusPill(
+                  `Combat In Progress — Round ${activeCombat.meleeRound || 1}`,
+                  "warn",
+                  () => ctx.navigate("#combat")
+                )
+              : null,
             renderStatusPill(difficulty, difficultyTone(difficulty)),
             renderStatusPill(`Day ${expedition.day ?? 1} · ${watchTxt}`, "gold"),
             weatherBadge
@@ -3208,7 +3438,8 @@ export const expeditionModule = {
     state.unsubscribeChar = ctx.onActiveCharacterChange((nextChar) => {
       if (!state.mounted) return;
       const nextId = nextChar?.id || null;
-      if (nextId !== state.loadedCharId) {
+      const currentTargetId = state.loadedCharId || state.character?.id || null;
+      if (nextId !== currentTargetId) {
         state.activeEvent = null;
         state.noticeBanner = null;
         state.errorMessage = null;

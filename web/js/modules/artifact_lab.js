@@ -103,6 +103,68 @@ function findCatalogArtifact(catalog, idOrName) {
   );
 }
 
+function normalizeConditionObject(rawCond, fallbackText = "") {
+  if (rawCond && typeof rawCond === "object" && rawCond.condition) {
+    const label = String(rawCond.condition);
+    const info = CONDITION_INFO[label] || CONDITION_INFO.Fair;
+    return {
+      roll: rawCond.roll ?? 8,
+      dice: Array.isArray(rawCond.dice) ? rawCond.dice : [4, 4],
+      condition: label,
+      chance_of_functioning:
+        rawCond.chance_of_functioning !== undefined && rawCond.chance_of_functioning !== null
+          ? Number(rawCond.chance_of_functioning)
+          : info.chance,
+    };
+  }
+  if (typeof rawCond === "string" && rawCond.trim()) {
+    const trimmed = rawCond.trim();
+    const matchedKey =
+      Object.keys(CONDITION_INFO).find(
+        (k) => k.toLowerCase() === trimmed.toLowerCase()
+      ) || null;
+    if (matchedKey) {
+      return {
+        roll: 8,
+        dice: [4, 4],
+        condition: matchedKey,
+        chance_of_functioning: CONDITION_INFO[matchedKey].chance,
+      };
+    }
+    const parsedFromStr = parseConditionFromNotes(trimmed);
+    if (parsedFromStr) return parsedFromStr;
+  }
+  const parsedFallback = parseConditionFromNotes(fallbackText);
+  if (parsedFallback) return parsedFallback;
+  return {
+    roll: 8,
+    dice: [4, 4],
+    condition: "Fair",
+    chance_of_functioning: 40,
+  };
+}
+
+function extractRevealedArtifact(rawRevealed, catalog) {
+  if (!rawRevealed || typeof rawRevealed !== "object") return null;
+  const inner =
+    rawRevealed.artifact && typeof rawRevealed.artifact === "object"
+      ? rawRevealed.artifact
+      : rawRevealed.item && typeof rawRevealed.item === "object"
+        ? rawRevealed.item
+        : rawRevealed;
+  const match =
+    findCatalogArtifact(catalog, inner.id) ||
+    findCatalogArtifact(catalog, inner.name);
+  const merged = match ? { ...match, ...inner } : { ...inner };
+  if (
+    rawRevealed.identification_xp !== undefined &&
+    rawRevealed.identification_xp !== null
+  ) {
+    merged.identification_xp = Number(rawRevealed.identification_xp);
+  }
+  return merged;
+}
+
 function findMarketArtifact(market, idOrName) {
   if (!market || !Array.isArray(market.artifacts) || !idOrName) return null;
   const target = String(idOrName).trim().toLowerCase();
@@ -402,6 +464,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
 
   const state = {
     selectedItem: null,
+    ownedRelicMeta: null, // Server-locked metadata from POST /api/artifacts/inspect-relic
     condition: { roll: 8, dice: [4, 4], condition: "Fair", chance_of_functioning: 40 },
     cloakedMystery: options.cloaked !== undefined ? Boolean(options.cloaked) : !isRefereeMode,
     chartId: "A",
@@ -433,6 +496,17 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
     claimBusy: false,
     showPracticeControls: allowManualSelect,
   };
+
+  function isOwnedRelicSession(activeChar = getActiveChar()) {
+    return Boolean(
+      !isRefereeMode &&
+        activeChar &&
+        activeChar.id &&
+        Number.isInteger(state.pendingInventoryIndex) &&
+        state.pendingInventoryIndex >= 0 &&
+        (!state.examinerCharId || String(state.examinerCharId) === String(activeChar.id))
+    );
+  }
 
   function getActiveChar() {
     if (ctx.getActiveCharacter) {
@@ -480,100 +554,109 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
     state.claimedThisSession = false;
   }
 
-  function selectArtifactForBench(
-    item,
-    conditionObj = null,
-    enableMystery = true,
-    { sourceInventoryIndex = null, sourceRelicName = null, examinerCharId = undefined } = {}
-  ) {
+  function selectArtifactForBench(item, conditionObj = null, enableMystery = true) {
     state.selectedItem = item;
+    state.ownedRelicMeta = null;
     if (conditionObj) {
-      state.condition = conditionObj;
+      state.condition = normalizeConditionObject(conditionObj);
     }
     state.cloakedMystery = Boolean(enableMystery);
     state.mysteryPrompt = "";
     state.promptFeedback = "";
     state.explorerSwitchWarning = "";
-    const resolvedIdx =
-      Number.isInteger(sourceInventoryIndex) && sourceInventoryIndex >= 0
-        ? sourceInventoryIndex
-        : null;
-    state.pendingInventoryIndex = resolvedIdx;
-    state.pendingRelicName = sourceRelicName ? String(sourceRelicName) : null;
-    if (examinerCharId !== undefined) {
-      state.examinerCharId = examinerCharId ? String(examinerCharId) : null;
-    } else if (resolvedIdx !== null || state.pendingRelicName) {
-      const active = getActiveChar();
-      state.examinerCharId = active?.id ? String(active.id) : null;
-    }
+    state.pendingInventoryIndex = null;
+    state.pendingRelicName = null;
     resetExamination(item?.chart || "A");
   }
 
-  async function loadMysteryRelicFromPack({
+  async function loadOwnedRelicFromServer({
+    charId = null,
     inventoryIndex = null,
     relicName = null,
     notes = "",
     conditionObj = null,
     preferredChart = null,
-    examinerCharId = undefined,
   } = {}) {
-    const combinedText = `${relicName || ""} ${notes || ""}`;
-    const targetChart =
-      (preferredChart && String(preferredChart).toUpperCase()) ||
-      parseChartFromText(relicName) ||
-      parseChartFromText(notes) ||
-      null;
-    const parsedCond =
-      conditionObj ||
-      parseConditionFromNotes(notes) ||
-      parseConditionFromNotes(relicName) || {
-        roll: 8,
-        dice: [4, 4],
-        condition: "Fair",
-        chance_of_functioning: 40,
-      };
-
-    let chosenItem = null;
-    if (/\bd100\s*=\s*90\b/i.test(combinedText)) {
-      chosenItem = findCatalogArtifact(catalog, "mark-v-blaster");
+    const active = getActiveChar();
+    const resolvedCharId = charId || active?.id || null;
+    if (!resolvedCharId || !Number.isInteger(inventoryIndex) || inventoryIndex < 0) {
+      throw new Error("A valid owned Unidentified Ancient Relic slot is required.");
     }
 
-    if (!chosenItem) {
-      try {
-        const rolled = await apiJson("/api/artifacts/roll-random", {
-          method: "POST",
-          body: JSON.stringify({}),
-        });
-        const rolledCatalog = findCatalogArtifact(catalog, rolled?.item?.id);
-        if (
-          rolledCatalog &&
-          (!targetChart || String(rolledCatalog.chart).toUpperCase() === targetChart)
-        ) {
-          chosenItem = rolledCatalog;
-        }
-      } catch {
-        // Fallback to local chart-matched catalog selection below
-      }
-    }
-
-    if (!chosenItem) {
-      const pool = targetChart
-        ? catalog.items.filter((i) => String(i.chart || "A").toUpperCase() === targetChart)
-        : catalog.items;
-      const sourcePool = pool.length > 0 ? pool : catalog.items;
-      chosenItem =
-        sourcePool[Math.floor(Math.random() * sourcePool.length)] || catalog.items[0];
-    }
-
-    state.salvageResult = null;
-    selectArtifactForBench(chosenItem, parsedCond, true, {
-      sourceInventoryIndex: inventoryIndex,
-      sourceRelicName: relicName,
-      examinerCharId,
+    const res = await apiJson("/api/artifacts/inspect-relic", {
+      method: "POST",
+      body: JSON.stringify({
+        char_id: resolvedCharId,
+        inventory_index: inventoryIndex,
+      }),
     });
+
+    const resolvedIdx = Number.isInteger(res?.inventory_index)
+      ? res.inventory_index
+      : inventoryIndex;
+    const resolvedChart = String(
+      res?.chart ||
+        preferredChart ||
+        parseChartFromText(res?.relic_label || relicName) ||
+        parseChartFromText(notes) ||
+        "A"
+    ).toUpperCase();
+    const resolvedLabel =
+      res?.relic_label || relicName || "Unidentified Ancient Relic";
+    const resolvedCond = normalizeConditionObject(
+      typeof res?.condition === "string" && res?.condition_chance !== undefined
+        ? {
+            condition: res.condition,
+            chance_of_functioning: Number(res.condition_chance),
+          }
+        : res?.condition || conditionObj,
+      `${relicName || ""} ${notes || ""}`
+    );
+
+    state.selectedItem = null; // Identity remains strictly sealed server-side until terminal F!
+    state.ownedRelicMeta = {
+      inventory_index: resolvedIdx,
+      relic_label: resolvedLabel,
+      chart: resolvedChart,
+      complexity: res?.complexity ? String(res.complexity) : "",
+      mystery_prompt: res?.mystery_prompt ? String(res.mystery_prompt) : "",
+      locked: Boolean(res?.locked ?? true),
+    };
+    state.pendingInventoryIndex = resolvedIdx;
+    state.pendingRelicName = resolvedLabel;
+    state.examinerCharId = String(resolvedCharId);
+    state.condition = resolvedCond;
+    state.cloakedMystery = true;
+    state.salvageResult = null;
+    state.mysteryPrompt = "";
+    state.promptFeedback = "";
+    state.explorerSwitchWarning = "";
+    if (typeof res?.intelligence === "number" && Number.isFinite(res.intelligence)) {
+      state.inScore = res.intelligence;
+    }
+    if (typeof res?.has_genius_capability === "boolean") {
+      state.hasGenius = res.has_genius_capability;
+    }
+    if (typeof res?.has_molecular_understanding === "boolean") {
+      state.hasMolecular = res.has_molecular_understanding;
+    }
+    if (!isRefereeMode) {
+      state.manualOverride = false;
+    }
+    resetExamination(resolvedChart);
   }
 
-  // Initialize starting artifact or pack relic
+  async function startNewPracticeChart() {
+    state.labError = "";
+    const res = await apiJson("/api/artifacts/roll-random", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    state.salvageResult = null;
+    selectArtifactForBench(res.item, res.condition, !isRefereeMode);
+  }
+
+  // Initialize starting artifact or server-locked pack relic
   async function initializeSelection() {
     const active = getActiveChar();
     const explicitItem = options.item || options.salvage?.matched_item || null;
@@ -584,20 +667,8 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
         : null;
     const explicitRelicName = options.expectedRelicName || options.relicName || null;
 
-    if (explicitItem) {
-      const match =
-        findCatalogArtifact(catalog, explicitItem.id) ||
-        findCatalogArtifact(catalog, explicitItem.name) ||
-        explicitItem;
-      selectArtifactForBench(match, explicitCond, state.cloakedMystery, {
-        sourceInventoryIndex: explicitIdx,
-        sourceRelicName: explicitRelicName,
-        examinerCharId: active?.id || null,
-      });
-      return;
-    }
-
-    if (active && Array.isArray(active.inventory)) {
+    // Prioritize owned pack relic via server-locked POST /api/artifacts/inspect-relic
+    if (!isRefereeMode && active && active.id && Array.isArray(active.inventory)) {
       const packRelics = getUnidentifiedRelics(active);
       let chosenEntry = null;
       if (explicitIdx !== null) {
@@ -610,34 +681,42 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
             (r) => String(r.entry.name || "").trim().toLowerCase() === lowerTarget
           ) || null;
       }
-      if (!chosenEntry && !isRefereeMode && packRelics.length > 0) {
+      if (!chosenEntry && !explicitItem && packRelics.length > 0) {
         chosenEntry = packRelics[0];
       }
 
       if (chosenEntry) {
-        await loadMysteryRelicFromPack({
-          inventoryIndex: chosenEntry.idx,
-          relicName: chosenEntry.entry.name,
-          notes: chosenEntry.entry.notes || "",
-          conditionObj: explicitCond,
-          examinerCharId: active.id,
-        });
-        return;
+        try {
+          await loadOwnedRelicFromServer({
+            charId: active.id,
+            inventoryIndex: chosenEntry.idx,
+            relicName: chosenEntry.entry.name,
+            notes: chosenEntry.entry.notes || "",
+            conditionObj: explicitCond,
+          });
+          return;
+        } catch (err) {
+          state.labError = err.message || "Could not inspect unidentified relic.";
+          return;
+        }
       }
     }
 
-    if (explicitRelicName) {
-      await loadMysteryRelicFromPack({
-        inventoryIndex: explicitIdx,
-        relicName: explicitRelicName,
-        conditionObj: explicitCond,
-        examinerCharId: active?.id || null,
-      });
+    if (explicitItem) {
+      const match =
+        findCatalogArtifact(catalog, explicitItem.id) ||
+        findCatalogArtifact(catalog, explicitItem.name) ||
+        explicitItem;
+      selectArtifactForBench(match, explicitCond, state.cloakedMystery);
       return;
     }
 
     if (isRefereeMode || allowManualSelect) {
-      selectArtifactForBench(catalog.items[0] || null, explicitCond, isRefereeMode ? false : state.cloakedMystery);
+      selectArtifactForBench(
+        catalog.items[0] || null,
+        explicitCond,
+        isRefereeMode ? false : state.cloakedMystery
+      );
     }
   }
 
@@ -652,6 +731,9 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
 
     const activeChar = getActiveChar();
     const packRelics = !isRefereeMode && activeChar ? getUnidentifiedRelics(activeChar) : [];
+    const isOwnedRelicActive = isOwnedRelicSession(activeChar);
+    const isOwnedRelic = isOwnedRelicActive || Boolean(!isRefereeMode && state.claimedThisSession);
+    const isPractice = !isOwnedRelic;
     const chartDef = charts.charts[state.chartId] || charts.charts.A;
     const nodeDef = chartDef.nodes[state.currentNode] || chartDef.nodes[chartDef.start_node];
     const mods = computeExaminationModifiers(
@@ -687,13 +769,13 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
               loadBtn.disabled = true;
               ctx.audio?.playSfx("panel_shift");
               try {
-                await loadMysteryRelicFromPack({
+                await loadOwnedRelicFromServer({
+                  charId: activeChar.id,
                   inventoryIndex: idx,
                   relicName: entry.name,
                   notes: entry.notes || "",
                   conditionObj: parsedCond,
                   preferredChart: parsedChart,
-                  examinerCharId: activeChar.id,
                 });
                 render();
               } catch (err) {
@@ -772,8 +854,8 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
       );
     }
 
-    // Empty Bench Callout when explorer has 0 unidentified relics and no item selected
-    if (!isRefereeMode && !state.selectedItem && packRelics.length === 0) {
+    // Empty Bench Callout when explorer has 0 unidentified relics and no item/relic selected
+    if (!isRefereeMode && !state.selectedItem && !state.ownedRelicMeta && packRelics.length === 0) {
       const emptyPanel = el(
         "section",
         { className: "panel" },
@@ -783,8 +865,8 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
           "p",
           { className: "muted" },
           activeChar
-            ? `${activeChar.name} carries no unidentified Ancient relics right now. Salvage Pre-Collapse ruins on a Wasteland Expedition to haul mysterious tech back to Haven, or open the Practice Salvage Bench below to test the 1978 Examination Charts.`
-            : "Select an Explorer to inspect unidentified relics from their pack, or open the Practice Salvage Bench below."
+            ? `${activeChar.name} carries no unidentified Ancient relics right now. Salvage Pre-Collapse ruins on a Wasteland Expedition to haul mysterious tech back to Haven, or open the Practice Simulator below to rehearse the 1978 Examination Charts (no permanent loot or XP).`
+            : "Select an Explorer to inspect unidentified relics from their pack, or open the Practice Simulator below."
         ),
         el(
           "div",
@@ -797,12 +879,8 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
               onClick: async () => {
                 ctx.audio?.playSfx("dice_clack");
                 try {
-                  const res = await apiJson("/api/artifacts/roll-random", {
-                    method: "POST",
-                    body: JSON.stringify({}),
-                  });
                   state.showPracticeControls = true;
-                  selectArtifactForBench(res.item, res.condition, true);
+                  await startNewPracticeChart();
                   render();
                 } catch (err) {
                   state.labError = err.message;
@@ -810,7 +888,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
                 }
               },
             },
-            "Salvage Practice Relic (Cloaked)"
+            "Open Practice Chart Simulator (No Loot/XP)"
           ),
           allowSell
             ? el(
@@ -901,7 +979,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
         : null
     );
 
-    if (state.showPracticeControls || isRefereeMode || !activeChar) {
+    if ((state.showPracticeControls && !isOwnedRelic) || isRefereeMode || !activeChar) {
       const isCloakedActive = state.cloakedMystery && state.lastOutcome !== "figured_out";
       const itemSelect = isCloakedActive
         ? el("input", {
@@ -1058,7 +1136,18 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
         el(
           "section",
           { className: "panel" },
-          el("h2", { style: "margin-top: 0;" }, isRefereeMode ? "Referee Flowchart Setup" : "Bench Setup & Salvage Tester"),
+          el(
+            "div",
+            { className: "char-sheet-header", style: "margin-bottom: 10px;" },
+            el(
+              "h2",
+              { style: "margin: 0;" },
+              isRefereeMode ? "Referee Flowchart Setup" : "Practice Flowchart Simulator (No Loot / XP)"
+            ),
+            !isRefereeMode
+              ? el("span", { className: "badge badge-warn" }, "Practice Mode")
+              : null
+          ),
           el(
             "div",
             { className: "char-form-grid" },
@@ -1100,14 +1189,29 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
     }
 
     // 3. Active Relic Stage Banner (Cloaked vs Celebratory Revealed)
-    const isRevealed = !state.cloakedMystery || state.lastOutcome === "figured_out";
+    const isRevealed = isOwnedRelic
+      ? Boolean(state.terminal && state.lastOutcome === "figured_out" && state.selectedItem)
+      : Boolean(!state.cloakedMystery || state.lastOutcome === "figured_out");
+    const hasStageTarget = Boolean(state.selectedItem || state.ownedRelicMeta);
+
     const mysteryBtn = el(
       "button",
       {
         type: "button",
         className: "btn btn-secondary btn-sm",
-        disabled: !state.selectedItem,
+        disabled: !hasStageTarget,
         onClick: async () => {
+          if (!hasStageTarget) return;
+          if (isOwnedRelic && !isRevealed && state.ownedRelicMeta?.mystery_prompt) {
+            state.mysteryPrompt = state.ownedRelicMeta.mystery_prompt;
+            const copied = await copyTextToClipboard(state.mysteryPrompt).catch(() => false);
+            state.promptFeedback = copied
+              ? "2471 mystery description prompt copied to clipboard."
+              : "2471 mystery description prompt ready below.";
+            ctx.audio?.playSfx("artifact_ping");
+            render();
+            return;
+          }
           if (!state.selectedItem) return;
           state.promptFeedback = "Scanning Pre-Collapse casing for tribal impressions…";
           render();
@@ -1134,13 +1238,14 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
       "2471 Inspection Clue"
     );
 
-    if (state.selectedItem) {
-      const revealIcon = isRevealed
-        ? buildItemIcon(state.selectedItem, categoryFallbackKind(state.selectedItem.category), "is-lg")
-        : buildItemIcon({ name: "Unidentified Ancient Relic", image_url: MYSTERY_ICON_URL }, "relic", "is-lg");
+    if (hasStageTarget) {
+      const revealIcon =
+        isRevealed && state.selectedItem
+          ? buildItemIcon(state.selectedItem, categoryFallbackKind(state.selectedItem.category), "is-lg")
+          : buildItemIcon({ name: "Unidentified Ancient Relic", image_url: MYSTERY_ICON_URL }, "relic", "is-lg");
 
       const revealedStats = [];
-      if (isRevealed) {
+      if (isRevealed && state.selectedItem) {
         if (state.selectedItem.weapon_class !== null && state.selectedItem.weapon_class !== undefined) {
           revealedStats.push(renderStatusPill(`WC ${state.selectedItem.weapon_class}`, "gold"));
         }
@@ -1166,6 +1271,14 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
           ? "debrief-card"
           : "panel";
 
+      const stageEyebrow = isRevealed
+        ? isPractice && !isRefereeMode
+          ? `Practice Simulation Revealed · ${locationLabel}`
+          : `Identified Pre-Collapse Artifact · ${locationLabel}`
+        : isOwnedRelic
+          ? `Owned Pack Relic (Server-Locked) · ${locationLabel}`
+          : `Practice Simulation Relic · ${locationLabel}`;
+
       stack.append(
         el(
           "section",
@@ -1180,24 +1293,22 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
               el(
                 "div",
                 {},
-                el(
-                  "p",
-                  { className: "eyebrow", style: "margin: 0 0 3px;" },
-                  isRevealed ? `Identified Pre-Collapse Artifact · ${locationLabel}` : `Cloaked Ancient Relic · ${locationLabel}`
-                ),
+                el("p", { className: "eyebrow", style: "margin: 0 0 3px;" }, stageEyebrow),
                 el(
                   "h2",
                   { style: "margin: 0 0 6px;" },
-                  isRevealed
+                  isRevealed && state.selectedItem
                     ? state.selectedItem.name
                     : state.pendingRelicName || "Unidentified Pre-Collapse Gadget"
                 ),
                 el(
                   "p",
                   { className: "muted", style: "margin: 0; line-height: 1.48;" },
-                  isRevealed
+                  isRevealed && state.selectedItem
                     ? state.selectedItem.description || "Ancient technology ready for field deployment."
-                    : "Modern identity concealed. Step through the 1978 Examination Flowchart below to determine how this Pre-Collapse artifact operates."
+                    : isOwnedRelic
+                      ? "Identity sealed server-side until terminal node F. Step through the 1978 Examination Flowchart below to determine how this Pre-Collapse relic operates."
+                      : "Modern identity concealed in Practice Simulation mode. Step through the 1978 Examination Flowchart below to rehearse identification."
                 ),
                 revealedStats.length > 0
                   ? el("div", { className: "card-meta", style: "margin-top: 8px;" }, ...revealedStats)
@@ -1210,7 +1321,16 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
               el(
                 "div",
                 { className: "card-meta" },
+                !isRefereeMode && isPractice
+                  ? el("span", { className: "badge badge-warn" }, "Practice Mode")
+                  : null,
+                isOwnedRelic && state.ownedRelicMeta?.locked
+                  ? el("span", { className: "badge badge-ok" }, "Identity Locked")
+                  : null,
                 el("span", { className: chartBadgeClass(state.chartId) }, `Chart ${state.chartId}`),
+                state.ownedRelicMeta?.complexity
+                  ? el("span", { className: "badge" }, state.ownedRelicMeta.complexity)
+                  : null,
                 state.condition
                   ? el(
                       "span",
@@ -1222,7 +1342,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
               mysteryBtn
             )
           ),
-          !state.showPracticeControls && !isRefereeMode ? modPills : null,
+          (!state.showPracticeControls || isOwnedRelic) && !isRefereeMode ? modPills : null,
           state.promptFeedback
             ? el("p", { className: "muted", style: "margin: 8px 0 0; font-size: 0.82rem;" }, state.promptFeedback)
             : null,
@@ -1265,7 +1385,8 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
     if (state.terminal && state.lastOutcome === "figured_out") {
       const explorerPrefix = activeChar ? `${activeChar.name} has` : "You have";
       const catalogItem = state.selectedItem
-        ? findCatalogArtifact(catalog, state.selectedItem.id || state.selectedItem.name)
+        ? findCatalogArtifact(catalog, state.selectedItem.id || state.selectedItem.name) ||
+          state.selectedItem
         : null;
       const condLabel = (state.condition && state.condition.condition) || "Fair";
       const condChance =
@@ -1273,7 +1394,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
           ? state.condition.chance_of_functioning
           : CONDITION_INFO[condLabel]?.chance ?? 40;
       const identificationXp = Number(
-        catalogItem?.identification_xp ?? state.selectedItem?.identification_xp ?? 0
+        state.selectedItem?.identification_xp ?? catalogItem?.identification_xp ?? 0
       );
 
       outcomeBanner = el(
@@ -1281,20 +1402,106 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
         { className: "char-banner char-banner-ok", role: "status", style: "margin-bottom: 12px;" },
         el("strong", {}, "Figured Out (F)! "),
         state.selectedItem
-          ? `${explorerPrefix} mastered the ${state.selectedItem.name}. Roll ${condChance}% condition check when activating it. Official 1978 p.42 Identification XP is awarded even if inoperative.`
+          ? isPractice && !isRefereeMode
+            ? `Practice simulation solved: ${state.selectedItem.name} (${condChance}% condition check).`
+            : `${explorerPrefix} mastered the ${state.selectedItem.name}. Roll ${condChance}% condition check when activating it. Official 1978 p.42 Identification XP is awarded even if inoperative.`
           : `${explorerPrefix} determined how to operate this artifact!`
       );
 
-      if (!isRefereeMode && activeChar && activeChar.id && catalogItem) {
+      if (!isRefereeMode && isPractice) {
+        // PRACTICE / SIMULATOR MODE: Strictly NO claim buttons and NO calls to /api/artifacts/claim-identified!
+        const practiceActions = [
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary btn-sm",
+              onClick: async () => {
+                ctx.audio?.playSfx("dice_clack");
+                try {
+                  await startNewPracticeChart();
+                  render();
+                } catch (err) {
+                  state.labError = err.message;
+                  render();
+                }
+              },
+            },
+            "Roll Another Practice Chart"
+          ),
+        ];
+
+        if (activeChar && packRelics.length > 0) {
+          const firstPackRelic = packRelics[0];
+          practiceActions.push(
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-secondary btn-sm",
+                onClick: async () => {
+                  ctx.audio?.playSfx("panel_shift");
+                  try {
+                    await loadOwnedRelicFromServer({
+                      charId: activeChar.id,
+                      inventoryIndex: firstPackRelic.idx,
+                      relicName: firstPackRelic.entry.name,
+                      notes: firstPackRelic.entry.notes || "",
+                    });
+                    render();
+                  } catch (err) {
+                    state.labError = err.message;
+                    render();
+                  }
+                },
+              },
+              `Examine Owned Pack Relic (${packRelics.length})`
+            )
+          );
+        }
+
+        claimActionBox = el(
+          "div",
+          {
+            className: "char-slot-card lab-practice-complete-box",
+            style: "margin-bottom: 14px; border-color: rgba(230, 169, 92, 0.55);",
+          },
+          el(
+            "div",
+            { className: "char-sheet-header", style: "margin-bottom: 8px;" },
+            el(
+              "div",
+              {},
+              el(
+                "strong",
+                { style: "color: var(--gold);" },
+                "Practice Simulation Complete — No Permanent Loot or XP Awarded"
+              ),
+              el(
+                "p",
+                { className: "muted", style: "margin: 4px 0 0; font-size: 0.84rem;" },
+                "Bench practice runs let you rehearse the 1978 Examination Flowcharts risk-free without modifying your pack, Domars, or XP. Salvage Unidentified Ancient Relics during Wasteland Expeditions to claim permanent gear and XP."
+              )
+            ),
+            el("span", { className: "badge badge-warn" }, "Simulation Only")
+          ),
+          el("div", { className: "char-form-actions" }, ...practiceActions)
+        );
+      } else if (!isRefereeMode && isOwnedRelic && activeChar && activeChar.id && catalogItem) {
         const estSell = estimateSellDomars(catalogItem, condLabel, market);
         const canEquip = isEquippableArtifact(catalogItem);
 
         async function handleClaim(action) {
           if (state.claimBusy || state.claimedThisSession) return;
-          if (state.examinerCharId && activeChar.id !== state.examinerCharId) {
-            state.pendingInventoryIndex = null;
-            state.pendingRelicName = null;
-            state.examinerCharId = activeChar.id;
+          if (
+            !Number.isInteger(state.pendingInventoryIndex) ||
+            state.pendingInventoryIndex < 0 ||
+            (state.examinerCharId && activeChar.id !== state.examinerCharId)
+          ) {
+            state.labError =
+              "Active explorer or pack slot link changed — reload the owned relic before claiming.";
+            render();
+            return;
           }
           state.claimBusy = true;
           state.labError = "";
@@ -1324,6 +1531,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
             state.claimExperienceStatus = res.experience_status || null;
             state.claimRolledBonuses = [];
             state.claimedThisSession = true;
+            state.ownedRelicMeta = null;
             state.pendingInventoryIndex = null;
             state.pendingRelicName = null;
             state.explorerSwitchWarning = "";
@@ -1520,14 +1728,18 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
                     parseConditionFromNotes(nextR.entry.notes) ||
                     parseConditionFromNotes(nextR.entry.name);
                   ctx.audio?.playSfx("panel_shift");
-                  await loadMysteryRelicFromPack({
-                    inventoryIndex: nextR.idx,
-                    relicName: nextR.entry.name,
-                    notes: nextR.entry.notes || "",
-                    conditionObj: nextCond,
-                    preferredChart: nextChart,
-                    examinerCharId: activeChar.id,
-                  });
+                  try {
+                    await loadOwnedRelicFromServer({
+                      charId: activeChar.id,
+                      inventoryIndex: nextR.idx,
+                      relicName: nextR.entry.name,
+                      notes: nextR.entry.notes || "",
+                      conditionObj: nextCond,
+                      preferredChart: nextChart,
+                    });
+                  } catch (err) {
+                    state.labError = err.message;
+                  }
                   render();
                 },
               },
@@ -1605,6 +1817,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
     // 5. Interactive Flowchart Stepper Panel
     async function executeOneStep() {
       const active = getActiveChar();
+      const ownedSessionNow = isOwnedRelicSession(active);
       const bodyPayload = {
         chart_id: state.chartId,
         current_node: state.currentNode,
@@ -1612,7 +1825,10 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
         has_genius_capability: state.hasGenius,
         has_molecular_understanding: state.hasMolecular,
       };
-      if (!state.manualOverride && active?.id) {
+      if (ownedSessionNow && active?.id) {
+        bodyPayload.char_id = active.id;
+        bodyPayload.inventory_index = state.pendingInventoryIndex;
+      } else if (!state.manualOverride && active?.id) {
         bodyPayload.char_id = active.id;
       }
 
@@ -1620,10 +1836,25 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
         method: "POST",
         body: JSON.stringify(bodyPayload),
       });
+      if (res.chart_id) {
+        state.chartId = String(res.chart_id).toUpperCase();
+      }
       state.lastStep = res;
       state.currentNode = res.next_node;
       state.terminal = res.terminal;
       state.lastOutcome = res.outcome;
+      if (res.terminal && res.outcome === "figured_out" && res.revealed_artifact) {
+        const revealed = extractRevealedArtifact(res.revealed_artifact, catalog);
+        if (revealed) {
+          state.selectedItem = revealed;
+        }
+        if (res.revealed_artifact.condition) {
+          state.condition = normalizeConditionObject(
+            res.revealed_artifact.condition,
+            state.condition?.condition || ""
+          );
+        }
+      }
       state.trail.push({
         id: res.next_node,
         label: res.next_label,
@@ -1710,6 +1941,10 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
       {
         type: "button",
         className: "btn btn-secondary",
+        disabled: Boolean(
+          state.claimedThisSession ||
+            (isOwnedRelicActive && state.terminal && state.lastOutcome === "figured_out")
+        ),
         onClick: () => {
           ctx.audio?.playSfx("panel_shift");
           resetExamination(state.chartId);
@@ -1776,7 +2011,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
     );
 
     const stepperActions = [rollStepBtn, rollUntilBtn, restartBtn];
-    if (!isRefereeMode && !allowManualSelect) {
+    if (!isRefereeMode && !allowManualSelect && !isOwnedRelic) {
       stepperActions.push(
         el(
           "button",
@@ -1788,7 +2023,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
               render();
             },
           },
-          state.showPracticeControls ? "Hide Salvage Controls" : "Salvage / Chart Options"
+          state.showPracticeControls ? "Hide Practice Controls" : "Practice Chart Options"
         )
       );
     }
@@ -1865,10 +2100,12 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
       if (
         state.examinerCharId &&
         nextId !== state.examinerCharId &&
-        (state.pendingInventoryIndex !== null || state.pendingRelicName)
+        (state.pendingInventoryIndex !== null || state.pendingRelicName || state.ownedRelicMeta)
       ) {
+        state.ownedRelicMeta = null;
         state.pendingInventoryIndex = null;
         state.pendingRelicName = null;
+        state.selectedItem = null;
         state.explorerSwitchWarning =
           "Active Explorer changed — cleared the previous explorer's pack slot link so claims stay safe.";
       }
@@ -1896,7 +2133,15 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
       render();
     },
     async loadRelic(opts) {
-      await loadMysteryRelicFromPack(opts);
+      const active = getActiveChar();
+      await loadOwnedRelicFromServer({
+        charId: opts?.examinerCharId || active?.id || null,
+        inventoryIndex: opts?.inventoryIndex ?? null,
+        relicName: opts?.relicName || null,
+        notes: opts?.notes || "",
+        conditionObj: opts?.conditionObj || null,
+        preferredChart: opts?.preferredChart || null,
+      });
       render();
     },
     refreshCharacter(sheet) {

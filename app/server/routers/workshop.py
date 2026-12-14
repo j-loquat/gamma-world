@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import random
 from typing import Any, Literal
 
@@ -14,8 +15,11 @@ from app.engine.workshop import (
     build_combat_creature_from_robot,
     build_custom_robot,
     generate_mutant_creature,
+    get_active_companion_robot,
     list_plant_mutations,
     list_robot_archetypes,
+    merge_companion_runtime_state,
+    normalize_companion_robot,
     roll_companion_robot,
 )
 from app.engine.workshop_store import (
@@ -246,19 +250,39 @@ async def api_assign_robot_companion(
     if character is None:
         raise HTTPException(status_code=404, detail=f"Character '{safe_char_id}' not found")
 
+    haven_state = (
+        copy.deepcopy(character.haven_state)
+        if isinstance(character.haven_state, dict)
+        else {}
+    )
+    released_map = (
+        {
+            str(k): v
+            for k, v in haven_state.get("released_companions", {}).items()
+            if isinstance(v, dict)
+        }
+        if isinstance(haven_state.get("released_companions"), dict)
+        else {}
+    )
+
     robot_entry: dict[str, Any] | None = None
+    from_workshop_store = False
+    candidate_slug = ""
     if payload.robot_slug:
         try:
             safe_robot_slug = validate_workshop_slug(payload.robot_slug)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        candidate_slug = safe_robot_slug
         robot_entry = workshop_store.get_creature(safe_robot_slug)
-        if robot_entry is not None and robot_entry.get("workshop_kind") != "robot":
-            raise HTTPException(
-                status_code=400,
-                detail=f"Workshop entry '{safe_robot_slug}' is not a robotic unit.",
-            )
+        if robot_entry is not None:
+            if robot_entry.get("workshop_kind") != "robot":
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Workshop entry '{safe_robot_slug}' is not a robotic unit.",
+                )
+            from_workshop_store = True
         if robot_entry is None and isinstance(data.robots, dict):
             archetype = next(
                 (
@@ -270,21 +294,55 @@ async def api_assign_robot_companion(
             )
             if archetype is not None:
                 robot_entry = build_combat_creature_from_robot(archetype, slug=safe_robot_slug)
+        if robot_entry is None and safe_robot_slug in released_map:
+            robot_entry = copy.deepcopy(released_map[safe_robot_slug])
         if robot_entry is None:
             raise HTTPException(
                 status_code=404, detail=f"Robot '{safe_robot_slug}' not found"
             )
     elif payload.robot_data is not None:
-        robot_entry = payload.robot_data
+        robot_entry = copy.deepcopy(payload.robot_data)
+        raw_slug = str(robot_entry.get("slug") or robot_entry.get("id") or "").strip().lower()
+        if raw_slug:
+            try:
+                candidate_slug = validate_workshop_slug(raw_slug)
+            except ValueError:
+                candidate_slug = ""
+        if candidate_slug:
+            stored_ws = workshop_store.get_creature(candidate_slug)
+            if stored_ws is not None and stored_ws.get("workshop_kind") == "robot":
+                from_workshop_store = True
+                if robot_entry.get("current_hp") is None and stored_ws.get("current_hp") is not None:
+                    robot_entry = merge_companion_runtime_state(robot_entry, stored_ws)
     else:
         raise HTTPException(
             status_code=400,
             detail="Either robot_slug or robot_data must be provided.",
         )
 
+    existing_active = get_active_companion_robot(character)
+    active_slug = (
+        str(existing_active.get("slug") or existing_active.get("id") or "").strip().lower()
+        if existing_active is not None
+        else ""
+    )
+    if existing_active is not None and candidate_slug and active_slug == candidate_slug:
+        # Preserve live HP, Energy Screen, kills, and repairs when re-assigning the active unit.
+        robot_entry = merge_companion_runtime_state(robot_entry, existing_active)
+    elif not from_workshop_store and candidate_slug and candidate_slug in released_map:
+        # Restore exact battle state of a previously released archetype or rolled companion.
+        robot_entry = merge_companion_runtime_state(robot_entry, released_map[candidate_slug])
+
     try:
         companion_rec, updated_char = assign_robot_to_character(character, robot_entry)
+        assigned_slug = str(companion_rec.get("slug") or companion_rec.get("id") or "").strip()
+        if assigned_slug and assigned_slug in released_map:
+            released_map.pop(assigned_slug, None)
+            haven_state["released_companions"] = released_map
+            updated_char = updated_char.model_copy(update={"haven_state": haven_state})
         saved = char_store.save_character(updated_char)
+        if from_workshop_store and assigned_slug:
+            workshop_store.update_robot_companion_state(assigned_slug, companion_rec)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -300,7 +358,7 @@ async def api_remove_robot_companion(
     char_id: str,
     robot_slug: str,
 ) -> dict[str, Any]:
-    """Remove an assigned companion robot from a saved explorer and persist the sheet."""
+    """Remove an assigned companion robot from a saved explorer and persist its latest state."""
     char_store = _get_character_store(request)
     try:
         safe_char_id = validate_char_id(char_id)
@@ -327,11 +385,35 @@ async def api_remove_robot_companion(
             detail=f"Companion robot '{safe_robot_slug}' not assigned to '{safe_char_id}'",
         )
 
+    released_snapshot = normalize_companion_robot(removed[-1])
     workshop_store = getattr(request.app.state, "workshop_store", None)
     if workshop_store is not None:
-        workshop_store.update_robot_companion_state(safe_robot_slug, removed[-1])
+        workshop_store.update_robot_companion_state(safe_robot_slug, released_snapshot)
 
-    updated = character.model_copy(update={"companions": remaining})
+    haven_state = (
+        copy.deepcopy(character.haven_state)
+        if isinstance(character.haven_state, dict)
+        else {}
+    )
+    released_map = (
+        {
+            str(k): v
+            for k, v in haven_state.get("released_companions", {}).items()
+            if isinstance(v, dict)
+        }
+        if isinstance(haven_state.get("released_companions"), dict)
+        else {}
+    )
+    released_map[safe_robot_slug] = released_snapshot
+    if len(released_map) > 20:
+        # Keep the 20 most recently released companion snapshots
+        for old_key in list(released_map.keys())[:-20]:
+            released_map.pop(old_key, None)
+    haven_state["released_companions"] = released_map
+
+    updated = character.model_copy(
+        update={"companions": remaining, "haven_state": haven_state}
+    )
     saved = char_store.save_character(updated)
     return saved.model_dump(mode="json")
 

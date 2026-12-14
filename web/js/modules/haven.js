@@ -32,6 +32,7 @@ import {
   renderHavenTradingPostPanel,
   renderInlineArtifactExaminer,
 } from "/web/js/modules/artifact_lab.js?v=20";
+import { clearPlayCombatSnapshotForChar } from "/web/js/modules/combat.js?v=20";
 
 const VALID_TABS = new Set(["cantina", "market", "bench", "bays", "gate"]);
 const SELECTED_SECTOR_STORAGE_KEY = "gw_selected_sector_v1";
@@ -321,6 +322,8 @@ export async function mountHaven(container, ctx) {
   const initialSub = normalizeName(ctx.subroute);
   const state = {
     charId: char.id,
+    loadedCharId: null,
+    loadSeq: 0,
     char,
     activeTab: VALID_TABS.has(initialSub) ? initialSub : "cantina",
     haven: null,
@@ -368,7 +371,26 @@ export async function mountHaven(container, ctx) {
     activeBenchHandle = null;
   }
 
-  async function loadAllData() {
+  function guardActionChar() {
+    const activeId = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+    const actionCharId = state.loadedCharId;
+    if (!actionCharId || !activeId || actionCharId !== activeId) {
+      if (activeId && isMounted) {
+        showToast("Active explorer changed — reloading Haven Outpost.", "warn", 2600);
+        loadHaven(activeId);
+      }
+      return null;
+    }
+    return actionCharId;
+  }
+
+  async function loadHaven(charId = state.charId) {
+    const seq = ++state.loadSeq;
+    const targetCharId = charId || (ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null);
+    if (!targetCharId) return;
+
+    state.charId = targetCharId;
+    state.loadedCharId = null;
     teardownBenchHandle();
     clearEl(chromeSlot);
     clearEl(districtSlot);
@@ -381,7 +403,7 @@ export async function mountHaven(container, ctx) {
     );
 
     try {
-      const charIdEnc = encodeURIComponent(state.charId);
+      const charIdEnc = encodeURIComponent(targetCharId);
       const [freshChar, havenRes, codexRes, outfitterRes] = await Promise.all([
         ctx.apiJson(`/api/characters/${charIdEnc}`).catch(() => state.char),
         ctx.apiJson(`/api/expedition/${charIdEnc}/haven`),
@@ -391,8 +413,13 @@ export async function mountHaven(container, ctx) {
           : ctx.apiJson("/api/combat/outfitter").catch(() => null),
       ]);
 
-      if (!isMounted) return;
-      if (freshChar && freshChar.id) {
+      const activeIdNow = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+      if (!isMounted || seq !== state.loadSeq || (activeIdNow && targetCharId !== activeIdNow)) {
+        return;
+      }
+
+      state.loadedCharId = targetCharId;
+      if (freshChar && freshChar.id === targetCharId) {
         state.char = freshChar;
         if (ctx.refreshActiveExplorerHud) {
           ctx.refreshActiveExplorerHud(freshChar);
@@ -418,7 +445,10 @@ export async function mountHaven(container, ctx) {
 
       renderStage();
     } catch (err) {
-      if (!isMounted) return;
+      const activeIdNow = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+      if (!isMounted || seq !== state.loadSeq || (activeIdNow && targetCharId !== activeIdNow)) {
+        return;
+      }
       clearEl(chromeSlot);
       clearEl(districtSlot);
       chromeSlot.append(
@@ -435,7 +465,7 @@ export async function mountHaven(container, ctx) {
             {
               type: "button",
               className: "btn btn-primary",
-              onClick: () => loadAllData(),
+              onClick: () => loadHaven(targetCharId),
             },
             "Retry"
           )
@@ -450,26 +480,33 @@ export async function mountHaven(container, ctx) {
     preserveScroll = true,
     preserveBench = false,
   } = {}) {
+    const targetCharId = state.loadedCharId || state.charId;
+    const activeIdBefore = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+    if (!targetCharId || (activeIdBefore && targetCharId !== activeIdBefore)) {
+      return;
+    }
+    const seq = ++state.loadSeq;
     const savedY = preserveScroll ? window.scrollY : null;
     try {
-      const charIdEnc = encodeURIComponent(state.charId);
+      const charIdEnc = encodeURIComponent(targetCharId);
+      let nextChar =
+        updatedChar && updatedChar.id === targetCharId ? updatedChar : null;
+      let nextHaven =
+        updatedHaven && typeof updatedHaven === "object" ? updatedHaven : null;
       const tasks = [];
-      if (updatedChar && updatedChar.id) {
-        state.char = updatedChar;
-      } else {
+
+      if (!nextChar) {
         tasks.push(
           ctx.apiJson(`/api/characters/${charIdEnc}`).then((sheet) => {
-            if (sheet && sheet.id) state.char = sheet;
+            if (sheet && sheet.id === targetCharId) nextChar = sheet;
           })
         );
       }
 
-      if (updatedHaven && typeof updatedHaven === "object") {
-        state.haven = updatedHaven;
-      } else {
+      if (!nextHaven) {
         tasks.push(
           ctx.apiJson(`/api/expedition/${charIdEnc}/haven`).then((h) => {
-            if (h) state.haven = h;
+            if (h) nextHaven = h;
           })
         );
       }
@@ -478,7 +515,19 @@ export async function mountHaven(container, ctx) {
         await Promise.all(tasks);
       }
 
-      if (!isMounted) return;
+      const activeIdAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+      if (
+        !isMounted ||
+        seq !== state.loadSeq ||
+        (activeIdAfter && targetCharId !== activeIdAfter)
+      ) {
+        return;
+      }
+
+      state.loadedCharId = targetCharId;
+      if (nextChar) state.char = nextChar;
+      if (nextHaven) state.haven = nextHaven;
+
       if (ctx.refreshActiveExplorerHud && state.char) {
         ctx.refreshActiveExplorerHud(state.char);
       }
@@ -492,7 +541,14 @@ export async function mountHaven(container, ctx) {
         window.scrollTo({ top: savedY, behavior: "instant" });
       }
     } catch (err) {
-      if (!isMounted) return;
+      const activeIdAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+      if (
+        !isMounted ||
+        seq !== state.loadSeq ||
+        (activeIdAfter && targetCharId !== activeIdAfter)
+      ) {
+        return;
+      }
       state.errorBanner = err.message || "Could not refresh Haven Outpost.";
       renderChrome();
     }
@@ -524,6 +580,9 @@ export async function mountHaven(container, ctx) {
 
   async function runHavenAction(payload, { sfx = "panel_shift", toastVariant = "ok", showDialogue = false, npcHint = null } = {}) {
     if (state.busy) return null;
+    const actionCharId = guardActionChar();
+    if (!actionCharId) return null;
+
     state.busy = true;
     state.errorBanner = "";
     renderStage({ keepDistrict: state.activeTab === "bench" && activeBenchHandle !== null });
@@ -531,8 +590,14 @@ export async function mountHaven(container, ctx) {
     try {
       const res = await ctx.apiJson("/api/expedition/haven-action", {
         method: "POST",
-        body: JSON.stringify({ char_id: state.charId, ...payload }),
+        body: JSON.stringify({ char_id: actionCharId, ...payload }),
       });
+
+      const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+      if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+        state.busy = false;
+        return null;
+      }
 
       if (res.character) {
         state.char = res.character;
@@ -577,6 +642,11 @@ export async function mountHaven(container, ctx) {
       });
       return res;
     } catch (err) {
+      const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+      if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+        state.busy = false;
+        return null;
+      }
       state.busy = false;
       state.errorBanner = err.message || "Haven action failed.";
       playSfx(ctx, "hazard_alarm");
@@ -588,14 +658,22 @@ export async function mountHaven(container, ctx) {
 
   async function claimStarterKit() {
     if (state.busy) return;
+    const actionCharId = guardActionChar();
+    if (!actionCharId) return;
+
     state.busy = true;
     state.errorBanner = "";
     renderStage({ keepDistrict: state.activeTab === "bench" && activeBenchHandle !== null });
     try {
       const res = await ctx.apiJson(
-        `/api/characters/${encodeURIComponent(state.charId)}/starter-kit`,
+        `/api/characters/${encodeURIComponent(actionCharId)}/starter-kit`,
         { method: "POST" }
       );
+      const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+      if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+        state.busy = false;
+        return;
+      }
       playSfx(ctx, "coin_clink");
       const msg = res.message || "Haven Frontier Starter Kit claimed!";
       showToast(msg, "gold", 4200);
@@ -605,6 +683,11 @@ export async function mountHaven(container, ctx) {
         preserveBench: state.activeTab === "bench",
       });
     } catch (err) {
+      const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+      if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+        state.busy = false;
+        return;
+      }
       state.busy = false;
       state.errorBanner = err.message || "Could not claim Starter Kit.";
       showToast(state.errorBanner, "danger", 3600);
@@ -1812,14 +1895,22 @@ export async function mountHaven(container, ctx) {
 
     async function doEquipApi(endpoint, payload, sfx = "panel_shift") {
       if (state.busy) return;
+      const actionCharId = guardActionChar();
+      if (!actionCharId) return;
+
       state.busy = true;
       state.errorBanner = "";
       renderStage();
       try {
         const res = await ctx.apiJson(endpoint, {
           method: "POST",
-          body: JSON.stringify({ char_id: state.charId, ...payload }),
+          body: JSON.stringify({ char_id: actionCharId, ...payload }),
         });
+        const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+          state.busy = false;
+          return;
+        }
         const updatedSheet = res?.character || (res?.id ? res : null);
         playSfx(ctx, sfx);
         const msg =
@@ -1829,6 +1920,11 @@ export async function mountHaven(container, ctx) {
         state.busy = false;
         await refreshHaven({ updatedChar: updatedSheet });
       } catch (err) {
+        const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+          state.busy = false;
+          return;
+        }
         state.busy = false;
         state.errorBanner = err.message || "Could not equip item.";
         showToast(state.errorBanner, "danger", 3600);
@@ -2310,6 +2406,8 @@ export async function mountHaven(container, ctx) {
       glyph: "✚",
     };
     const lockMsg = servicesLockedReason();
+    const remoteMedLocked = Boolean(h.in_active_expedition && !h.at_haven);
+    const remoteMedHint = "Available when standing at Haven Outpost (0,0)";
     const med = h.medical_status || {};
     const curHp = Number(c.current_hp ?? med.current_hp ?? 0);
     const maxHp = Math.max(1, Number(c.max_hp ?? med.max_hp ?? 1));
@@ -2319,20 +2417,31 @@ export async function mountHaven(container, ctx) {
       countOwnedItem(c.inventory, "Medi-Kit") +
       countOwnedItem(c.inventory, "Medikit") +
       countOwnedItem(c.inventory, "Medical Kit");
+    const antidoteOwned =
+      countOwnedItem(c.inventory, "Field Antidote") +
+      countOwnedItem(c.inventory, "Antidote");
     const curInOwned = countOwnedItem(c.inventory, "Cur-In Dose");
     const activeHazards = Array.isArray(c.active_hazards) ? c.active_hazards : [];
     const inStasis = activeHazards.some((hz) => hz && normalizeName(hz.kind) === "stasis");
 
     async function runMedicalEndpoint(endpoint, payload, sfx = "heal_chime") {
       if (state.busy) return;
+      const actionCharId = guardActionChar();
+      if (!actionCharId) return;
+
       state.busy = true;
       state.errorBanner = "";
       renderStage();
       try {
         const res = await ctx.apiJson(endpoint, {
           method: "POST",
-          body: JSON.stringify({ char_id: state.charId, ...payload }),
+          body: JSON.stringify({ char_id: actionCharId, ...payload }),
         });
+        const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+          state.busy = false;
+          return;
+        }
         playSfx(ctx, sfx);
         const msg =
           res?.flavor_line || res?.note || res?.summary || "Medical treatment completed.";
@@ -2340,6 +2449,11 @@ export async function mountHaven(container, ctx) {
         state.busy = false;
         await refreshHaven({ updatedChar: res?.character || null });
       } catch (err) {
+        const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+          state.busy = false;
+          return;
+        }
         state.busy = false;
         state.errorBanner = err.message || "Medical treatment failed.";
         playSfx(ctx, "hazard_alarm");
@@ -2379,7 +2493,11 @@ export async function mountHaven(container, ctx) {
               {
                 type: "button",
                 className: "btn btn-primary btn-sm",
-                disabled: state.busy,
+                disabled: state.busy || antidoteOwned <= 0,
+                title:
+                  antidoteOwned > 0
+                    ? "Consume 1 Field Antidote from pack"
+                    : "Buy Field Antidote in Market tab",
                 onClick: () =>
                   runMedicalEndpoint("/api/expedition/survival/antidote", {
                     antidote_intensity: Math.max(3, Math.min(18, Number(intInput.value) || pInt)),
@@ -2387,7 +2505,7 @@ export async function mountHaven(container, ctx) {
                     ...(hz.id ? { hazard_id: hz.id } : {}),
                   }),
               },
-              "Antidote"
+              `Antidote (${antidoteOwned})`
             ),
             el(
               "button",
@@ -2452,7 +2570,8 @@ export async function mountHaven(container, ctx) {
             {
               type: "button",
               className: "btn btn-secondary btn-sm",
-              disabled: state.busy,
+              disabled: state.busy || remoteMedLocked,
+              title: remoteMedLocked ? remoteMedHint : "Exit Stasis Chamber",
               onClick: () =>
                 runMedicalEndpoint("/api/expedition/survival/medical", {
                   device_mode: "stasis_chamber",
@@ -2511,9 +2630,9 @@ export async function mountHaven(container, ctx) {
           {
             type: "button",
             className: "btn btn-primary btn-sm",
-            disabled: state.busy || Boolean(lockMsg) || (!fallen && curHp >= maxHp),
+            disabled: state.busy || remoteMedLocked || Boolean(lockMsg) || (!fallen && curHp >= maxHp),
             title:
-              lockMsg ||
+              (remoteMedLocked ? remoteMedHint : lockMsg) ||
               (!fallen && curHp >= maxHp
                 ? "Explorer is already at full HP"
                 : inExp
@@ -2561,7 +2680,12 @@ export async function mountHaven(container, ctx) {
       el(
         "div",
         { style: "margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line);" },
-        el("p", { className: "eyebrow", style: "margin: 0 0 8px;" }, "Ancient Medical Protocols"),
+        el(
+          "div",
+          { className: "card-meta", style: "justify-content: space-between; align-items: center; margin-bottom: 8px;" },
+          el("p", { className: "eyebrow", style: "margin: 0;" }, "Ancient Medical Protocols"),
+          remoteMedLocked ? renderStatusPill(remoteMedHint, "warn") : null
+        ),
         el(
           "div",
           { className: "survival-actions" },
@@ -2570,7 +2694,8 @@ export async function mountHaven(container, ctx) {
             {
               type: "button",
               className: "btn btn-secondary btn-sm",
-              disabled: state.busy,
+              disabled: state.busy || remoteMedLocked,
+              title: remoteMedLocked ? remoteMedHint : "Full heal and purge hazards at Haven Med-Bay",
               onClick: () =>
                 runMedicalEndpoint("/api/expedition/survival/medical", {
                   device_mode: "rejuv_chamber",
@@ -2583,7 +2708,8 @@ export async function mountHaven(container, ctx) {
             {
               type: "button",
               className: "btn btn-secondary btn-sm",
-              disabled: state.busy || inStasis,
+              disabled: state.busy || inStasis || remoteMedLocked,
+              title: remoteMedLocked ? remoteMedHint : "Pause hazard timers in Haven Stasis Chamber",
               onClick: () =>
                 runMedicalEndpoint("/api/expedition/survival/medical", {
                   device_mode: "stasis_chamber",
@@ -2596,7 +2722,8 @@ export async function mountHaven(container, ctx) {
             {
               type: "button",
               className: fallen ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm",
-              disabled: state.busy,
+              disabled: state.busy || remoteMedLocked,
+              title: remoteMedLocked ? remoteMedHint : "Revive or restore explorer at Haven Med-Bay",
               onClick: () =>
                 runMedicalEndpoint("/api/expedition/survival/medical", {
                   device_mode: "life_ray",
@@ -2732,19 +2859,31 @@ export async function mountHaven(container, ctx) {
                   renderStage();
                   return;
                 }
+                const actionCharId = guardActionChar();
+                if (!actionCharId) return;
                 state.busy = true;
                 state.confirmReleaseCompanion = false;
                 renderStage();
                 try {
                   const updated = await ctx.apiJson(
-                    `/api/workshop/assign-robot/${encodeURIComponent(state.charId)}/${encodeURIComponent(robotSlug)}`,
+                    `/api/workshop/assign-robot/${encodeURIComponent(actionCharId)}/${encodeURIComponent(robotSlug)}`,
                     { method: "DELETE" }
                   );
+                  const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+                  if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+                    state.busy = false;
+                    return;
+                  }
                   playSfx(ctx, "panel_shift");
                   showToast(`Released companion "${activeComp.name}". Bay slot unlocked.`, "gold", 3400);
                   state.busy = false;
                   await refreshHaven({ updatedChar: updated });
                 } catch (err) {
+                  const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+                  if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+                    state.busy = false;
+                    return;
+                  }
                   state.busy = false;
                   state.errorBanner = err.message || "Could not release companion.";
                   showToast(state.errorBanner, "danger", 3400);
@@ -2937,7 +3076,7 @@ export async function mountHaven(container, ctx) {
               el(
                 "p",
                 { className: "muted", style: "margin: 4px 0 0; font-size: 0.85rem;" },
-                "Step back onto your active 37-hex chart to finish your run (or end the expedition from the Wasteland screen before launching a new sector)."
+                "Blind new-sector deployment is locked while an expedition is active. Resume your active 37-hex chart below, or explicitly confirm abandoning it to deploy elsewhere."
               )
             ),
             el(
@@ -2950,7 +3089,7 @@ export async function mountHaven(container, ctx) {
                   ctx.navigate("#wasteland");
                 },
               },
-              "← Step Back Into Active Sector"
+              "← Resume Active Expedition"
             )
           )
         )
@@ -3025,9 +3164,67 @@ export async function mountHaven(container, ctx) {
       }
     }
 
-    async function launchSelectedSector(sectorObj) {
-      if (!sectorObj || state.busy || inExp) return;
-      if (isExplorerFallen(c)) {
+    function openAbandonAndDeployDialog(sectorObj, triggerEl = null) {
+      if (!sectorObj) return;
+      const activeSectorName = c.expedition_state?.sector_name || "your active sector";
+      const dialogContent = el(
+        "div",
+        { className: "haven-stage", style: "gap: 12px;" },
+        el(
+          "p",
+          { style: "margin: 0; line-height: 1.5;" },
+          `You currently have an active expedition in ${activeSectorName}. Abandoning it will replace your current 37-hex map and deploy fresh into ${sectorObj.name}.`
+        ),
+        el(
+          "p",
+          { className: "muted", style: "margin: 0; font-size: 0.85rem;" },
+          "Tip: If you want to keep your chart or settle contracts via Homecoming Debrief, choose Cancel and return to your active expedition instead."
+        ),
+        el(
+          "div",
+          { className: "card-meta", style: "justify-content: flex-end; gap: 8px;" },
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary",
+              onClick: () => {
+                if (typeof ctx.closeDialog === "function") ctx.closeDialog();
+              },
+            },
+            "Cancel"
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-danger",
+              onClick: () => {
+                if (typeof ctx.closeDialog === "function") ctx.closeDialog();
+                launchSelectedSector(sectorObj, { forceReplace: true });
+              },
+            },
+            `Abandon ${activeSectorName} & Deploy`
+          )
+        )
+      );
+
+      if (typeof ctx.openDialog === "function") {
+        ctx.openDialog({
+          title: "Abandon Current Expedition?",
+          subtitle: `Replace ${activeSectorName} with ${sectorObj.name}`,
+          content: dialogContent,
+          trigger: triggerEl,
+        });
+      }
+    }
+
+    async function launchSelectedSector(sectorObj, { forceReplace = false } = {}) {
+      if (!sectorObj || state.busy) return;
+      if (inExp && !forceReplace) return;
+      const actionCharId = guardActionChar();
+      if (!actionCharId) return;
+      if (isExplorerFallen(state.char)) {
         showToast("Stabilize your Fallen explorer at Doc Vex's Clinic before marching out!", "danger", 3800);
         switchTab("bays");
         return;
@@ -3036,13 +3233,25 @@ export async function mountHaven(container, ctx) {
       state.errorBanner = "";
       renderStage();
       try {
+        const startBody = {
+          char_id: actionCharId,
+          sector_name: sectorObj.name,
+        };
+        if (forceReplace) {
+          startBody.force_replace = true;
+        }
         const res = await ctx.apiJson("/api/expedition/start", {
           method: "POST",
-          body: JSON.stringify({
-            char_id: state.charId,
-            sector_name: sectorObj.name,
-          }),
+          body: JSON.stringify(startBody),
         });
+        const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+          state.busy = false;
+          return;
+        }
+        if (forceReplace) {
+          clearPlayCombatSnapshotForChar(actionCharId);
+        }
         try {
           sessionStorage.removeItem(SELECTED_SECTOR_STORAGE_KEY);
         } catch {
@@ -3062,7 +3271,19 @@ export async function mountHaven(container, ctx) {
         state.busy = false;
         ctx.navigate("#wasteland");
       } catch (err) {
+        const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+          state.busy = false;
+          return;
+        }
         state.busy = false;
+        if (err?.status === 409) {
+          state.errorBanner =
+            err.message || "An expedition is already active. Resume it or explicitly confirm abandoning it.";
+          showToast(state.errorBanner, "warn", 4000);
+          await refreshHaven();
+          return;
+        }
         state.errorBanner = err.message || "Failed to launch expedition.";
         playSfx(ctx, "hazard_alarm");
         showToast(state.errorBanner, "danger", 3600);
@@ -3071,7 +3292,46 @@ export async function mountHaven(container, ctx) {
     }
 
     // Selected Sector Launch Bar
-    if (selectedSector && !inExp) {
+    if (selectedSector) {
+      const launchActions = inExp
+        ? el(
+            "div",
+            { className: "card-meta" },
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-primary",
+                onClick: () => {
+                  playSfx(ctx, "panel_shift");
+                  ctx.navigate("#wasteland");
+                },
+              },
+              "← Resume Active Expedition"
+            ),
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-secondary btn-sm",
+                disabled: state.busy || isExplorerFallen(c),
+                onClick: (ev) => openAbandonAndDeployDialog(selectedSector, ev.currentTarget),
+              },
+              "Abandon Current Expedition & Deploy Here"
+            )
+          )
+        : el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary",
+              style: "padding: 11px 20px; font-size: 0.96rem;",
+              disabled: state.busy || isExplorerFallen(c),
+              onClick: () => launchSelectedSector(selectedSector),
+            },
+            state.busy ? "Charting 37 Hexes…" : `Venture Into ${selectedSector.name} →`
+          );
+
       nodes.push(
         el(
           "section",
@@ -3085,7 +3345,11 @@ export async function mountHaven(container, ctx) {
             el(
               "div",
               {},
-              el("p", { className: "eyebrow", style: "margin: 0;" }, "Selected Frontier Destination"),
+              el(
+                "p",
+                { className: "eyebrow", style: "margin: 0;" },
+                inExp ? "Selected Frontier Destination (Active Expedition Guard)" : "Selected Frontier Destination"
+              ),
               el("h2", { style: "margin: 2px 0 4px; font-size: 1.3rem;" }, selectedSector.name),
               el(
                 "div",
@@ -3100,17 +3364,7 @@ export async function mountHaven(container, ctx) {
                 getSectorCompletionBadge(c.completed_sectors, selectedSector)
               )
             ),
-            el(
-              "button",
-              {
-                type: "button",
-                className: "btn btn-primary",
-                style: "padding: 11px 20px; font-size: 0.96rem;",
-                disabled: state.busy || isExplorerFallen(c),
-                onClick: () => launchSelectedSector(selectedSector),
-              },
-              state.busy ? "Charting 37 Hexes…" : `Venture Into ${selectedSector.name} →`
-            )
+            launchActions
           )
         )
       );
@@ -3324,13 +3578,14 @@ export async function mountHaven(container, ctx) {
         ctx.navigate("#explorer/welcome");
         return;
       }
-      if (nextSheet.id !== state.charId) {
+      if (nextSheet.id !== state.charId || nextSheet.id !== state.loadedCharId) {
         state.charId = nextSheet.id;
         state.char = nextSheet;
         state.dialogueCard = null;
         state.confirmReleaseCompanion = false;
         state.errorBanner = "";
-        loadAllData();
+        state.busy = false;
+        loadHaven(nextSheet.id);
       }
     });
   }
@@ -3344,7 +3599,7 @@ export async function mountHaven(container, ctx) {
     }
   };
 
-  await loadAllData();
+  await loadHaven(state.charId);
 }
 
 export const havenModule = {

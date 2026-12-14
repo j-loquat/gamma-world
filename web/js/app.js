@@ -17,17 +17,23 @@ import {
 import { artifactLabModule } from "/web/js/modules/artifact_lab.js?v=20";
 import { bestiaryModule } from "/web/js/modules/bestiary.js?v=20";
 import { charactersModule } from "/web/js/modules/characters.js?v=20";
-import { combatModule } from "/web/js/modules/combat.js?v=20";
+import {
+  buildCombatEncounterKey,
+  combatModule,
+  getActivePlayCombatSnapshot,
+} from "/web/js/modules/combat.js?v=20";
 import { expeditionModule } from "/web/js/modules/expedition.js?v=20";
 import { refereeModule } from "/web/js/modules/referee.js?v=20";
 import { workshopModule } from "/web/js/modules/workshop.js?v=20";
 import { worldModule } from "/web/js/modules/world.js?v=20";
 
-export { clearEl, el, showToast };
+export { buildCombatEncounterKey, clearEl, el, getActivePlayCombatSnapshot, showToast };
 
 const ACTIVE_EXPLORER_STORAGE_KEY = "gw_active_explorer_v1";
 const APP_MODE_STORAGE_KEY = "gw_app_mode_v1";
-const ACTIVE_COMBAT_STORAGE_KEY = "gw_active_combat_v1";
+const ACTIVE_COMBAT_PLAY_STORAGE_KEY = "gw_active_combat_play_v1";
+const ACTIVE_COMBAT_REFEREE_STORAGE_KEY = "gw_active_combat_referee_v1";
+const ACTIVE_COMBAT_LEGACY_STORAGE_KEY = "gw_active_combat_v1";
 const RETURN_CTX_STORAGE_KEY = "gw_return_ctx_v1";
 
 export async function apiJson(url, options = {}) {
@@ -47,7 +53,10 @@ export async function apiJson(url, options = {}) {
   }
   if (!response.ok) {
     const message = (data && data.detail) || `Request failed (${response.status})`;
-    throw new Error(message);
+    const err = new Error(message);
+    err.status = response.status;
+    err.data = data;
+    throw err;
   }
   return data;
 }
@@ -890,6 +899,7 @@ export function launchCombat({
   fromExpedition = false,
   expeditionSector = null,
   expeditionContext = null,
+  encounterKey = "",
   returnRoute = null,
   returnLabel = null,
   mode = null,
@@ -919,12 +929,34 @@ export function launchCombat({
     mode: resolvedMode,
   });
 
+  const resolvedEncounterKey =
+    encounterKey ||
+    buildCombatEncounterKey({
+      charId: activeCharacterSheet?.id || "",
+      sectorName:
+        expeditionContext?.sector_name ||
+        expeditionSector ||
+        activeCharacterSheet?.expedition_state?.sector_name ||
+        "",
+      q:
+        expeditionContext?.q !== undefined && expeditionContext?.q !== null
+          ? expeditionContext.q
+          : activeCharacterSheet?.expedition_state?.current_q,
+      r:
+        expeditionContext?.r !== undefined && expeditionContext?.r !== null
+          ? expeditionContext.r
+          : activeCharacterSheet?.expedition_state?.current_r,
+      creatureSlug,
+      encounterType: expeditionContext?.encounter_type || "",
+    });
+
   pendingCombatLaunch = {
     creatureSlug: String(creatureSlug),
     wild: Boolean(wild),
     fromExpedition: Boolean(fromExpedition),
     expeditionSector: expeditionSector ? String(expeditionSector) : null,
     expeditionContext: expeditionContext ? { ...expeditionContext } : null,
+    encounterKey: resolvedEncounterKey,
     returnRoute: resolvedReturnRoute,
     returnLabel: resolvedReturnLabel,
     mode: resolvedMode,
@@ -970,17 +1002,23 @@ export function launchArtifactLab({
   clearCombat = true,
   targetHash = null,
 } = {}) {
-  // Prevent stale finished combat snapshots from persisting in localStorage when leaving combat for Artifact Bench
+  const currentHash = window.location.hash || "#haven";
+  const resolvedMode = mode || appMode;
+
+  // Prevent stale finished combat snapshots from persisting in localStorage when leaving combat for Artifact Bench,
+  // while never wiping an unresolved active Play Mode fight.
   if (clearCombat) {
     try {
-      localStorage.removeItem(ACTIVE_COMBAT_STORAGE_KEY);
+      if (resolvedMode === "referee") {
+        localStorage.removeItem(ACTIVE_COMBAT_REFEREE_STORAGE_KEY);
+      } else if (!getActivePlayCombatSnapshot()) {
+        localStorage.removeItem(ACTIVE_COMBAT_PLAY_STORAGE_KEY);
+      }
+      localStorage.removeItem(ACTIVE_COMBAT_LEGACY_STORAGE_KEY);
     } catch {
       // ignore storage errors
     }
   }
-
-  const currentHash = window.location.hash || "#haven";
-  const resolvedMode = mode || appMode;
   const inferredReturnRoute =
     returnRoute ||
     (activeRoute === "combat"
@@ -1122,6 +1160,8 @@ const appContext = {
   launchCombat,
   consumePendingCombat,
   consumePendingCombatLaunch: consumePendingCombat,
+  getActivePlayCombatSnapshot,
+  buildCombatEncounterKey,
   launchArtifactLab,
   consumePendingArtifactLab,
   consumePendingArtifactLaunch: consumePendingArtifactLab,

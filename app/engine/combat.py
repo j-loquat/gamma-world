@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 import re
 import time
+import uuid
 from typing import Any
 
 from app.engine.artifacts import parse_condition_from_notes, roll_salvage
@@ -1676,6 +1677,7 @@ def start_combat(
         )
 
     return {
+        "combat_id": uuid.uuid4().hex[:16],
         "creature": creature,
         "is_custom": bool(creature.get("is_custom", False)),
         "workshop_kind": creature.get("workshop_kind"),
@@ -5203,6 +5205,7 @@ def resolve_inventory_item_use(
     living_monsters: list[dict[str, Any]] | None = None,
     active_conditions: list[str] | None = None,
     target_energy_screen_hp: int = 0,
+    current_combat_hp: int | None = None,
     check_malfunction: bool = False,
     rng: random.Random | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
@@ -5233,6 +5236,11 @@ def resolve_inventory_item_use(
     catalog_id = str(matched["catalog_id"])
     safe_cn = _clamp(target_cn, 3, 18)
     safe_screen_hp = max(0, int(target_energy_screen_hp or 0))
+    base_hp = (
+        max(0, min(character.max_hp, int(current_combat_hp)))
+        if current_combat_hp is not None
+        else character.current_hp
+    )
 
     condition_label, condition_chance = parse_condition_from_notes(inv_item.notes)
     mal_roll: int | None = None
@@ -5285,7 +5293,9 @@ def resolve_inventory_item_use(
                 "buff_applied": {},
                 "force_field_hp_gained": 0,
                 "healed_hp": 0,
-                "new_character_hp": updated_char.current_hp,
+                "new_character_hp": base_hp,
+                "new_combat_hp": base_hp,
+                "current_hp": base_hp,
                 "log": mal_log,
                 "summary": mal_summary,
                 "flavor_line": mal_log,
@@ -5307,7 +5317,7 @@ def resolve_inventory_item_use(
     buff_applied: dict[str, Any] = {}
     force_field_hp_gained = 0
     healed_hp = 0
-    new_character_hp = updated_char.current_hp
+    new_character_hp = base_hp
 
     rule = get_artifact_combat_rule(catalog_id) or get_common_gear_combat_rule(catalog_id)
 
@@ -5524,8 +5534,9 @@ def resolve_inventory_item_use(
             log_line = action_result["log_line"]
 
     elif usable_type == "medi_kit":
+        healing_subject = character.model_copy(update={"current_hp": base_hp})
         action_result = heal_character(
-            character, mode="medi_kit", rng=generator, referee_override=True
+            healing_subject, mode="medi_kit", rng=generator, referee_override=True
         )
         healed_hp = int(action_result["healed"])
         new_character_hp = int(action_result["current_hp"])
@@ -5544,8 +5555,8 @@ def resolve_inventory_item_use(
     elif usable_type == "medical_heal":
         heal_expr = str(rule.get("heal_dice") or "1d10") if rule else "1d10"
         rolled = parse_and_roll(heal_expr, rng=generator)
-        new_character_hp = min(character.max_hp, character.current_hp + rolled.total)
-        healed_hp = max(0, new_character_hp - character.current_hp)
+        new_character_hp = min(character.max_hp, base_hp + rolled.total)
+        healed_hp = min(character.max_hp - base_hp, rolled.total)
         updated_char = updated_char.model_copy(update={"current_hp": new_character_hp})
         action_result = {
             "mode": catalog_id,
@@ -5553,7 +5564,7 @@ def resolve_inventory_item_use(
             "rolls": list(rolled.rolls),
             "rolled_total": rolled.total,
             "healed": healed_hp,
-            "previous_hp": character.current_hp,
+            "previous_hp": base_hp,
             "current_hp": new_character_hp,
             "max_hp": character.max_hp,
         }
@@ -5568,12 +5579,14 @@ def resolve_inventory_item_use(
         )
         mechanics_line = (
             f"{display_name} ({heal_expr} {list(rolled.rolls)} = {rolled.total}): "
-            f"healed +{healed_hp} HP ({character.current_hp} -> {new_character_hp}/{character.max_hp})."
+            f"healed +{healed_hp} HP ({base_hp} -> {new_character_hp}/{character.max_hp})."
         )
         log_line = f"{actor_name} uses {display_name} from pack -> {mechanics_line}"
 
     elif usable_type == "stim_dose":
-        action_result = heal_character(character, mode="stim_dose", rng=generator)
+        action_result = heal_character(
+            character, mode="stim_dose", rng=generator, referee_override=True
+        )
         buff_applied = {
             "ps_bonus": int(action_result.get("ps_bonus", 3)),
             "dx_bonus": int(action_result.get("dx_bonus", 1)),
@@ -5799,6 +5812,8 @@ def resolve_inventory_item_use(
         "force_field_hp_gained": force_field_hp_gained,
         "healed_hp": healed_hp,
         "new_character_hp": new_character_hp,
+        "new_combat_hp": new_character_hp,
+        "current_hp": new_character_hp,
         "flavor_line": flavor_line,
         "mechanics_line": mechanics_line,
         "log_line": log_line,

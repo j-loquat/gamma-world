@@ -43,6 +43,22 @@ const ALLOWED_PORTRAIT_MIME_TYPES = new Set([
   "image/gif",
 ]);
 
+const PLAY_EDITABLE_FIELDS = new Set(["name", "origin", "backstory", "notes", "stage_id"]);
+const REFEREE_EDITABLE_FIELDS = new Set([
+  "name",
+  "origin",
+  "backstory",
+  "notes",
+  "stage_id",
+  "current_hp",
+  "max_hp",
+  "armor_class",
+  "xp",
+  "domars",
+  "gold",
+  "inventory",
+]);
+
 const OUTFITTER_CATEGORIES = [
   { key: "primitive_weapons", label: "Primitive Weapons", isArmor: false },
   { key: "primitive_armors", label: "Primitive Armor", isArmor: true },
@@ -611,8 +627,11 @@ export const charactersModule = {
       searchQuery: "",
       typeFilter: "",
       selectedSheet: null,
+      loadedCharId: null,
+      loadSeq: 0,
       draft: null,
       draftCharId: null,
+      dirtyFields: new Set(),
       pendingPortraitB64: null,
       outfitterOpen: false,
       outfitterCategory: "primitive_weapons",
@@ -678,19 +697,117 @@ export const charactersModule = {
       if (tasks.length > 0) await Promise.all(tasks);
     }
 
+    function isRefereeMode() {
+      return Boolean(
+        (ctx.getAppMode && ctx.getAppMode() === "referee") || ctx.mode === "referee"
+      );
+    }
+
     function setLoadedSheet(sheet) {
       state.selectedSheet = sheet;
+      state.loadedCharId = sheet?.id || null;
       state.draft = sheet ? structuredClone(sheet) : null;
       state.draftCharId = sheet?.id || null;
+      state.dirtyFields = new Set();
       state.pendingPortraitB64 = null;
       state.confirmDelete = false;
     }
 
-    async function syncAfterSheetMutation(updatedSheet, { refreshGlobalRoster = true } = {}) {
+    function mergeServerSheetPreservingOtherDirty(updatedSheet, clearedKeys = []) {
+      if (!updatedSheet || !updatedSheet.id) return;
+      const prevDraft =
+        state.draft && state.draftCharId === updatedSheet.id ? state.draft : null;
+      const nextDirty = new Set(state.dirtyFields);
+      for (const key of clearedKeys) {
+        nextDirty.delete(key);
+        if (key === "portrait_base64") {
+          state.pendingPortraitB64 = null;
+        }
+      }
+      const nextDraft = structuredClone(updatedSheet);
+      if (prevDraft) {
+        for (const key of nextDirty) {
+          if (key === "portrait_base64") continue;
+          if (key in prevDraft) {
+            nextDraft[key] =
+              typeof prevDraft[key] === "object" && prevDraft[key] !== null
+                ? structuredClone(prevDraft[key])
+                : prevDraft[key];
+          }
+        }
+      }
+      state.selectedSheet = updatedSheet;
+      state.loadedCharId = updatedSheet.id;
+      state.draft = nextDraft;
+      state.draftCharId = updatedSheet.id;
+      state.dirtyFields = nextDirty;
+      state.confirmDelete = false;
+      if (ctx.refreshActiveExplorerHud) {
+        ctx.refreshActiveExplorerHud(updatedSheet);
+      }
+    }
+
+    async function loadSheetForChar(charId, fallbackSheet = null) {
+      if (!charId) {
+        setLoadedSheet(null);
+        renderBody();
+        return null;
+      }
+      const seq = ++state.loadSeq;
+      const targetCharId = charId;
+      state.loadedCharId = null;
+      try {
+        const fresh = await apiJson(`/api/characters/${encodeURIComponent(targetCharId)}`).catch(
+          () => fallbackSheet
+        );
+        const activeIdNow = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!isMounted || seq !== state.loadSeq || (activeIdNow && activeIdNow !== targetCharId)) {
+          return null;
+        }
+        if (fresh && fresh.id === targetCharId) {
+          setLoadedSheet(fresh);
+          if (ctx.refreshActiveExplorerHud) {
+            ctx.refreshActiveExplorerHud(fresh);
+          }
+        }
+        renderBody();
+        return fresh;
+      } catch (err) {
+        const activeIdNow = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!isMounted || seq !== state.loadSeq || (activeIdNow && activeIdNow !== targetCharId)) {
+          return null;
+        }
+        state.errorBanner = err.message || "Failed to load explorer sheet.";
+        renderBody();
+        return null;
+      }
+    }
+
+    function guardSheetActionChar(expectedCharId) {
+      const activeId = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+      const actionCharId = state.loadedCharId || expectedCharId || null;
+      if (!actionCharId || (activeId && actionCharId !== activeId)) {
+        if (activeId && isMounted) {
+          showToast("Active explorer changed — reloading Explorer Sheet.", "warn", 2600);
+          loadSheetForChar(activeId, ctx.getActiveCharacter ? ctx.getActiveCharacter() : null);
+        }
+        return null;
+      }
+      return actionCharId;
+    }
+
+    async function syncAfterSheetMutation(
+      updatedSheet,
+      { refreshGlobalRoster = true, clearedKeys = null } = {}
+    ) {
       if (updatedSheet && updatedSheet.id) {
-        setLoadedSheet(updatedSheet);
-        if (ctx.refreshActiveExplorerHud) {
-          ctx.refreshActiveExplorerHud(updatedSheet);
+        if (Array.isArray(clearedKeys)) {
+          mergeServerSheetPreservingOtherDirty(updatedSheet, clearedKeys);
+        } else {
+          setLoadedSheet(updatedSheet);
+          if (ctx.refreshActiveExplorerHud) {
+            ctx.refreshActiveExplorerHud(updatedSheet);
+          }
         }
       }
       if (refreshGlobalRoster && ctx.refreshRoster) {
@@ -1866,82 +1983,143 @@ export const charactersModule = {
       if (!state.draft || state.draftCharId !== sheet.id) {
         state.draft = structuredClone(sheet);
         state.draftCharId = sheet.id;
+        state.dirtyFields = new Set();
       }
       const draft = state.draft;
+      const refMode = isRefereeMode();
+      const allowedEditableKeys = refMode ? REFEREE_EDITABLE_FIELDS : PLAY_EDITABLE_FIELDS;
 
-      function buildDraftPayload() {
-        const clampedAc = Math.max(1, Math.min(10, Number(draft.armor_class) || 10));
-        draft.armor_class = clampedAc;
-        const payload = {
-          name: draft.name,
-          origin: draft.origin ?? "",
-          current_hp: Number(draft.current_hp),
-          max_hp: Number(draft.max_hp),
-          armor_class: clampedAc,
-          xp: Number(draft.xp),
-          domars: Number(draft.domars),
-          gold: Number(draft.gold),
-          stage_id:
-            draft.stage_id === "" || draft.stage_id === null
-              ? null
-              : Number(draft.stage_id),
-          inventory: draft.inventory,
-          notes: draft.notes,
-          backstory: draft.backstory,
-        };
-        if (state.pendingPortraitB64) {
-          payload.portrait_base64 = state.pendingPortraitB64;
+      function normalizeFieldValue(key, rawVal) {
+        if (key === "armor_class") {
+          const clamped = Math.max(1, Math.min(10, Number(rawVal) || 10));
+          draft.armor_class = clamped;
+          return clamped;
         }
-        return payload;
+        if (key === "stage_id") {
+          return rawVal === "" || rawVal === null || rawVal === undefined
+            ? null
+            : Number(rawVal);
+        }
+        if (
+          key === "current_hp" ||
+          key === "max_hp" ||
+          key === "xp" ||
+          key === "domars" ||
+          key === "gold"
+        ) {
+          return Number(rawVal);
+        }
+        if (key === "origin" || key === "notes" || key === "backstory") {
+          return rawVal ?? "";
+        }
+        if (key === "name") {
+          return String(rawVal || "").trim();
+        }
+        return rawVal;
       }
 
-      function hasUnsavedDraftChanges() {
-        if (state.pendingPortraitB64) return true;
-        const keys = [
-          "name",
-          "origin",
-          "current_hp",
-          "max_hp",
-          "armor_class",
-          "xp",
-          "domars",
-          "gold",
-          "stage_id",
-          "notes",
-          "backstory",
-        ];
-        for (const k of keys) {
-          const prevVal = sheet[k] ?? null;
-          const nextVal = draft[k] === "" ? null : (draft[k] ?? null);
-          if (String(prevVal) !== String(nextVal)) return true;
+      function markDirty(key) {
+        if (allowedEditableKeys.has(key)) {
+          state.dirtyFields.add(key);
         }
-        return JSON.stringify(sheet.inventory || []) !== JSON.stringify(draft.inventory || []);
       }
 
-      async function flushDraftIfDirty() {
-        if (!hasUnsavedDraftChanges()) return sheet;
-        const updated = await apiJson(`/api/characters/${encodeURIComponent(sheet.id)}`, {
-          method: "PUT",
-          body: JSON.stringify(buildDraftPayload()),
+      function buildPartialPatch(explicitKeys = null, { includeStagedPortrait = true } = {}) {
+        const patch = {};
+        const candidateKeys = Array.isArray(explicitKeys)
+          ? explicitKeys
+          : Array.from(state.dirtyFields);
+
+        for (const key of candidateKeys) {
+          if (!allowedEditableKeys.has(key)) continue;
+          const nextVal = normalizeFieldValue(key, draft[key]);
+          if (key === "name" && !nextVal) continue;
+          if (explicitKeys) {
+            patch[key] = nextVal;
+          } else {
+            const prevVal = sheet[key] ?? null;
+            if (key === "inventory") {
+              if (JSON.stringify(sheet.inventory || []) !== JSON.stringify(draft.inventory || [])) {
+                patch.inventory = draft.inventory;
+              }
+            } else if (String(prevVal) !== String(nextVal ?? null)) {
+              patch[key] = nextVal;
+            }
+          }
+        }
+
+        if (includeStagedPortrait && state.pendingPortraitB64) {
+          patch.portrait_base64 = state.pendingPortraitB64;
+        }
+        return patch;
+      }
+
+      async function persistPartialPatch(
+        patch,
+        { showFeedback = true, successLabel = null, rerender = true } = {}
+      ) {
+        const actionCharId = guardSheetActionChar(sheet.id);
+        if (!actionCharId) return null;
+        if (!patch || Object.keys(patch).length === 0) {
+          return state.selectedSheet;
+        }
+
+        const updated =
+          typeof ctx.updateCharacterById === "function"
+            ? await ctx.updateCharacterById(actionCharId, patch)
+            : await apiJson(`/api/characters/${encodeURIComponent(actionCharId)}`, {
+                method: "PUT",
+                body: JSON.stringify(patch),
+              });
+
+        const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+          return updated;
+        }
+
+        const clearedKeys = Object.keys(patch);
+        await syncAfterSheetMutation(updated, {
+          refreshGlobalRoster: typeof ctx.updateCharacterById !== "function",
+          clearedKeys,
         });
-        await syncAfterSheetMutation(updated);
+        if (showFeedback) {
+          playSfx(ctx, "panel_shift");
+          state.statusBanner = successLabel || `Saved "${updated.name}".`;
+          showToast(state.statusBanner, "ok", 2600);
+        }
+        if (rerender) {
+          renderBody();
+        }
         return updated;
       }
 
-      async function saveSheetNow() {
+      async function flushDraftIfDirty() {
+        const safeKeys = Array.from(state.dirtyFields).filter((k) =>
+          PLAY_EDITABLE_FIELDS.has(k)
+        );
+        const patch = buildPartialPatch(safeKeys.length > 0 ? safeKeys : [], {
+          includeStagedPortrait: true,
+        });
+        if (Object.keys(patch).length === 0) return state.selectedSheet || sheet;
+        return await persistPartialPatch(patch, { showFeedback: false, rerender: false });
+      }
+
+      async function saveSectionNow(explicitKeys = null, { includeStagedPortrait = true, successLabel = null } = {}) {
+        const patch = buildPartialPatch(explicitKeys, { includeStagedPortrait });
+        if (Object.keys(patch).length === 0) {
+          showToast("No unsaved changes to save.", "gold", 2200);
+          return;
+        }
         state.errorBanner = "";
         state.statusBanner = "";
         state.busy = true;
         renderBody();
         try {
-          const updated = await apiJson(`/api/characters/${encodeURIComponent(sheet.id)}`, {
-            method: "PUT",
-            body: JSON.stringify(buildDraftPayload()),
+          await persistPartialPatch(patch, {
+            showFeedback: true,
+            successLabel,
+            rerender: false,
           });
-          await syncAfterSheetMutation(updated);
-          playSfx(ctx, "panel_shift");
-          state.statusBanner = `Saved "${updated.name}".`;
-          showToast(state.statusBanner, "ok", 2600);
         } catch (err) {
           state.errorBanner = err.message;
           showToast(state.errorBanner, "danger", 3400);
@@ -1949,6 +2127,10 @@ export const charactersModule = {
           state.busy = false;
           renderBody();
         }
+      }
+
+      async function saveSheetNow() {
+        await saveSectionNow(null, { includeStagedPortrait: true });
       }
 
       const xpStatus = computeLocalExperienceStatus(sheet);
@@ -2146,7 +2328,7 @@ export const charactersModule = {
           )
         );
 
-        // Editable Play Vitals
+        // Editable Play Vitals (Referee Mode) vs Read-Only Vitals + Identity (Play Mode)
         function numField(label, key, min = 0, max = null) {
           const attrs = {
             type: "number",
@@ -2154,6 +2336,7 @@ export const charactersModule = {
             value: draft[key] ?? "",
             onInput: () => {
               draft[key] = input.value === "" ? null : Number(input.value);
+              markDirty(key);
             },
           };
           if (max !== null && max !== undefined) attrs.max = String(max);
@@ -2161,11 +2344,39 @@ export const charactersModule = {
           return el("div", { className: "char-field" }, el("label", {}, label), input);
         }
 
+        function readonlyVitalCard(label, valueText) {
+          return el(
+            "div",
+            { className: "char-field" },
+            el("label", {}, label),
+            el(
+              "div",
+              {
+                className: "char-mod-pill",
+                style: "justify-content: space-between; min-height: 36px; align-items: center;",
+              },
+              el("strong", { className: "char-mod-val" }, String(valueText))
+            )
+          );
+        }
+
+        const nameInputField = el("input", {
+          type: "text",
+          id: "sheet-name-input",
+          value: draft.name || "",
+          placeholder: "Explorer Name",
+          onInput: () => {
+            draft.name = nameInputField.value;
+            markDirty("name");
+          },
+        });
+
         const currentHpInput = el("input", {
           type: "number",
           value: String(draft.current_hp),
           onInput: () => {
             draft.current_hp = Number(currentHpInput.value);
+            markDirty("current_hp");
           },
         });
 
@@ -2184,6 +2395,7 @@ export const charactersModule = {
                 onClick: () => {
                   draft.current_hp = Number(draft.current_hp) - 1;
                   currentHpInput.value = String(draft.current_hp);
+                  markDirty("current_hp");
                 },
               },
               "-1"
@@ -2197,6 +2409,7 @@ export const charactersModule = {
                 onClick: () => {
                   draft.current_hp = Number(draft.current_hp) + 1;
                   currentHpInput.value = String(draft.current_hp);
+                  markDirty("current_hp");
                 },
               },
               "+1"
@@ -2205,6 +2418,8 @@ export const charactersModule = {
         );
 
         async function runQuickHeal(mode) {
+          const actionCharId = guardSheetActionChar(sheet.id);
+          if (!actionCharId) return;
           state.errorBanner = "";
           state.statusBanner = "";
           state.busy = true;
@@ -2213,13 +2428,18 @@ export const charactersModule = {
             await flushDraftIfDirty();
             const res = await apiJson("/api/combat/heal", {
               method: "POST",
-              body: JSON.stringify({ char_id: sheet.id, mode }),
+              body: JSON.stringify({ char_id: actionCharId, mode }),
             });
+            const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+            if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+              state.busy = false;
+              return;
+            }
             playSfx(ctx, "heal_chime");
             const msg = res.note || `Healed +${res.healed} HP (${res.current_hp}/${res.max_hp}).`;
             state.statusBanner = msg;
             showToast(msg, "ok", 3200);
-            await syncAfterSheetMutation(res.character || null);
+            await syncAfterSheetMutation(res.character || null, { clearedKeys: [] });
           } catch (err) {
             state.errorBanner = err.message;
             showToast(state.errorBanner, "danger", 3400);
@@ -2265,17 +2485,40 @@ export const charactersModule = {
               campaignStatsGrid
             )
           ),
-          el(
-            "div",
-            { className: "char-play-grid", style: "margin-top: 14px;" },
-            hpControl,
-            numField("Max HP", "max_hp", 1),
-            numField("Armor Class (1-10)", "armor_class", 1, 10),
-            numField("Experience (XP)", "xp", 0),
-            numField("Domars", "domars", 0),
-            numField("Gold", "gold", 0),
-            numField("Stage ID", "stage_id", 0)
-          ),
+          refMode
+            ? el(
+                "div",
+                { className: "char-play-grid", style: "margin-top: 14px;" },
+                el(
+                  "div",
+                  { className: "char-field" },
+                  el("label", { for: "sheet-name-input" }, "Explorer Name"),
+                  nameInputField
+                ),
+                hpControl,
+                numField("Max HP", "max_hp", 1),
+                numField("Armor Class (1-10)", "armor_class", 1, 10),
+                numField("Experience (XP)", "xp", 0),
+                numField("Domars", "domars", 0),
+                numField("Gold", "gold", 0),
+                numField("Stage ID", "stage_id", 0)
+              )
+            : el(
+                "div",
+                { className: "char-play-grid", style: "margin-top: 14px;" },
+                el(
+                  "div",
+                  { className: "char-field" },
+                  el("label", { for: "sheet-name-input" }, "Explorer Name"),
+                  nameInputField
+                ),
+                numField("Stage ID", "stage_id", 0, 5),
+                readonlyVitalCard("Hit Points", `${sheet.current_hp ?? 0} / ${sheet.max_hp ?? 1}`),
+                readonlyVitalCard("Armor Class", `AC ${sheet.armor_class ?? 10}`),
+                readonlyVitalCard("Experience", `${formatXpNumber(sheet.xp)} XP`),
+                readonlyVitalCard("Domars", `${formatXpNumber(sheet.domars)} d`),
+                readonlyVitalCard("Gold", `${formatXpNumber(sheet.gold)} gp`)
+              ),
           el(
             "div",
             { className: "char-form-actions", style: "margin-top: 12px;" },
@@ -2283,8 +2526,22 @@ export const charactersModule = {
               "button",
               {
                 type: "button",
+                className: "btn btn-primary btn-sm",
+                disabled: state.busy,
+                onClick: () =>
+                  saveSectionNow(["name", "stage_id"], {
+                    includeStagedPortrait: false,
+                    successLabel: "Saved Explorer Identity.",
+                  }),
+              },
+              "Save Identity"
+            ),
+            el(
+              "button",
+              {
+                type: "button",
                 className: "btn btn-secondary btn-sm",
-                disabled: state.busy || isExplorerFallen(draft),
+                disabled: state.busy || isExplorerFallen(sheet),
                 onClick: () => runQuickHeal("rest_day"),
               },
               "Rest 1 Day (1d6)"
@@ -2294,7 +2551,7 @@ export const charactersModule = {
               {
                 type: "button",
                 className: "btn btn-secondary btn-sm",
-                disabled: state.busy || !hasMediKit(draft.inventory),
+                disabled: state.busy || !hasMediKit(sheet.inventory),
                 onClick: () => runQuickHeal("medi_kit"),
               },
               "Use Medi-Kit (3d6)"
@@ -2361,25 +2618,32 @@ export const charactersModule = {
               className: "btn btn-primary",
               disabled: state.busy,
               onClick: async () => {
+                const actionCharId = guardSheetActionChar(sheet.id);
+                if (!actionCharId) return;
                 state.errorBanner = "";
                 state.busy = true;
                 renderBody();
                 try {
                   await flushDraftIfDirty();
                   const res = await apiJson(
-                    `/api/characters/${encodeURIComponent(sheet.id)}/experience/roll-bonus`,
+                    `/api/characters/${encodeURIComponent(actionCharId)}/experience/roll-bonus`,
                     { method: "POST", body: JSON.stringify({}) }
                   );
+                  const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+                  if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+                    state.busy = false;
+                    return;
+                  }
                   playSfx(ctx, "fanfare_milestone");
                   if (res.bonus) {
-                    state.xpBonusNotice = { charId: sheet.id, bonus: res.bonus };
+                    state.xpBonusNotice = { charId: actionCharId, bonus: res.bonus };
                     showToast(
                       `1978 XP Bonus (1d10 = ${res.bonus.roll}): ${res.bonus.summary || res.bonus.effect}`,
                       "gold",
                       4800
                     );
                   }
-                  await syncAfterSheetMutation(res.character || null);
+                  await syncAfterSheetMutation(res.character || null, { clearedKeys: [] });
                 } catch (err) {
                   state.errorBanner = err.message;
                   showToast(state.errorBanner, "danger", 3400);
@@ -2420,56 +2684,67 @@ export const charactersModule = {
           );
         }
 
-        const awardAmountInput = el("input", {
-          type: "number",
-          min: "1",
-          step: "1",
-          placeholder: "XP amount (e.g. 500)",
-        });
-        const awardReasonInput = el("input", {
-          type: "text",
-          placeholder: "Reason (optional)",
-        });
-        const xpAwardForm = el(
-          "form",
-          {
-            className: "xp-award-row",
-            onSubmit: async (ev) => {
-              ev.preventDefault();
-              const amount = Math.floor(Number(awardAmountInput.value));
-              if (!Number.isFinite(amount) || amount < 1) {
-                state.errorBanner = "Enter a positive XP amount to award.";
-                renderBody();
-                return;
-              }
-              state.busy = true;
-              renderBody();
-              try {
-                await flushDraftIfDirty();
-                const res = await apiJson(
-                  `/api/characters/${encodeURIComponent(sheet.id)}/experience/award`,
-                  {
-                    method: "POST",
-                    body: JSON.stringify({ amount, reason: awardReasonInput.value.trim() }),
-                  }
-                );
-                playSfx(ctx, "fanfare_milestone");
-                state.statusBanner = `Awarded +${formatXpNumber(res.xp_awarded)} XP (Total: ${formatXpNumber(res.new_xp)} XP).`;
-                showToast(state.statusBanner, "gold", 3200);
-                await syncAfterSheetMutation(res.character || null);
-              } catch (err) {
-                state.errorBanner = err.message;
-              } finally {
-                state.busy = false;
-                renderBody();
-              }
-            },
-          },
-          el("span", { className: "xp-award-label" }, "Manual / Tabletop XP"),
-          awardAmountInput,
-          awardReasonInput,
-          el("button", { type: "submit", className: "btn btn-secondary btn-sm", disabled: state.busy }, "Award XP")
-        );
+        const xpAwardForm = refMode
+          ? (() => {
+              const awardAmountInput = el("input", {
+                type: "number",
+                min: "1",
+                step: "1",
+                placeholder: "XP amount (e.g. 500)",
+              });
+              const awardReasonInput = el("input", {
+                type: "text",
+                placeholder: "Reason (optional)",
+              });
+              return el(
+                "form",
+                {
+                  className: "xp-award-row",
+                  onSubmit: async (ev) => {
+                    ev.preventDefault();
+                    const actionCharId = guardSheetActionChar(sheet.id);
+                    if (!actionCharId) return;
+                    const amount = Math.floor(Number(awardAmountInput.value));
+                    if (!Number.isFinite(amount) || amount < 1) {
+                      state.errorBanner = "Enter a positive XP amount to award.";
+                      renderBody();
+                      return;
+                    }
+                    state.busy = true;
+                    renderBody();
+                    try {
+                      await flushDraftIfDirty();
+                      const res = await apiJson(
+                        `/api/characters/${encodeURIComponent(actionCharId)}/experience/award`,
+                        {
+                          method: "POST",
+                          body: JSON.stringify({ amount, reason: awardReasonInput.value.trim() }),
+                        }
+                      );
+                      const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+                      if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+                        state.busy = false;
+                        return;
+                      }
+                      playSfx(ctx, "fanfare_milestone");
+                      state.statusBanner = `Awarded +${formatXpNumber(res.xp_awarded)} XP (Total: ${formatXpNumber(res.new_xp)} XP).`;
+                      showToast(state.statusBanner, "gold", 3200);
+                      await syncAfterSheetMutation(res.character || null, { clearedKeys: [] });
+                    } catch (err) {
+                      state.errorBanner = err.message;
+                    } finally {
+                      state.busy = false;
+                      renderBody();
+                    }
+                  },
+                },
+                el("span", { className: "xp-award-label" }, "Award Referee XP"),
+                awardAmountInput,
+                awardReasonInput,
+                el("button", { type: "submit", className: "btn btn-secondary btn-sm", disabled: state.busy }, "Award XP")
+              );
+            })()
+          : null;
 
         const xpHistoryBlock =
           xpStatus.bonus_history.length > 0
@@ -2545,19 +2820,26 @@ export const charactersModule = {
                   className: "btn btn-primary btn-sm",
                   disabled: state.busy,
                   onClick: async () => {
+                    const actionCharId = guardSheetActionChar(sheet.id);
+                    if (!actionCharId) return;
                     state.busy = true;
                     renderBody();
                     try {
                       await flushDraftIfDirty();
                       const res = await apiJson(
-                        `/api/characters/${encodeURIComponent(sheet.id)}/starter-kit`,
+                        `/api/characters/${encodeURIComponent(actionCharId)}/starter-kit`,
                         { method: "POST" }
                       );
+                      const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+                      if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+                        state.busy = false;
+                        return;
+                      }
                       playSfx(ctx, "coin_clink");
                       const msg = res.message || "Starter Kit claimed!";
                       state.statusBanner = msg;
                       showToast(msg, "gold", 4000);
-                      await syncAfterSheetMutation(res.character || null);
+                      await syncAfterSheetMutation(res.character || null, { clearedKeys: [] });
                     } catch (err) {
                       state.errorBanner = err.message;
                       showToast(state.errorBanner, "danger", 3400);
@@ -2574,6 +2856,8 @@ export const charactersModule = {
         }
 
         async function runEquipAction(endpoint, payload, sfx = "panel_shift") {
+          const actionCharId = guardSheetActionChar(sheet.id);
+          if (!actionCharId) return;
           state.errorBanner = "";
           state.statusBanner = "";
           state.busy = true;
@@ -2582,8 +2866,13 @@ export const charactersModule = {
             await flushDraftIfDirty();
             const res = await apiJson(endpoint, {
               method: "POST",
-              body: JSON.stringify({ char_id: sheet.id, ...payload }),
+              body: JSON.stringify({ char_id: actionCharId, ...payload }),
             });
+            const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+            if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
+              state.busy = false;
+              return;
+            }
             const updated = res?.character || (res?.id ? res : null);
             playSfx(ctx, sfx);
             const msg =
@@ -2591,7 +2880,7 @@ export const charactersModule = {
               (updated ? `Gear updated — Effective AC ${updated.armor_class}.` : "Gear updated.");
             state.statusBanner = msg;
             showToast(msg, "ok", 3000);
-            await syncAfterSheetMutation(updated);
+            await syncAfterSheetMutation(updated, { clearedKeys: [] });
           } catch (err) {
             state.errorBanner = err.message;
             showToast(state.errorBanner, "danger", 3400);
@@ -2665,17 +2954,19 @@ export const charactersModule = {
           el(
             "div",
             { className: "card-meta" },
-            el(
-              "button",
-              {
-                type: "button",
-                className: "btn btn-secondary btn-sm",
-                disabled: state.busy,
-                onClick: () =>
-                  runEquipAction("/api/combat/equip", { action: "toggle_shield", spend_domars: false }),
-              },
-              shieldEquipped ? "Unequip Shield" : "Equip Shield (Owned)"
-            ),
+            shieldEquipped || refMode
+              ? el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-secondary btn-sm",
+                    disabled: state.busy,
+                    onClick: () =>
+                      runEquipAction("/api/combat/equip", { action: "toggle_shield", spend_domars: false }),
+                  },
+                  shieldEquipped ? "Unequip Shield" : "Equip Shield (Referee)"
+                )
+              : null,
             !shieldEquipped
               ? el(
                   "button",
@@ -2882,21 +3173,26 @@ export const charactersModule = {
                     ),
                 },
                 "Sell"
-              ),
-              el(
-                "button",
-                {
-                  type: "button",
-                  className: "btn btn-chip btn-sm",
-                  disabled: state.busy,
-                  onClick: () => {
-                    draft.inventory.splice(idx, 1);
-                    renderBody();
-                  },
-                },
-                "Remove"
               )
             );
+            if (refMode) {
+              rowBtns.push(
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-chip btn-sm",
+                    disabled: state.busy,
+                    onClick: () => {
+                      draft.inventory.splice(idx, 1);
+                      markDirty("inventory");
+                      renderBody();
+                    },
+                  },
+                  "Remove"
+                )
+              );
+            }
 
             invListEl.append(
               el(
@@ -2937,32 +3233,48 @@ export const charactersModule = {
           });
         }
 
-        const invNameIn = el("input", { type: "text", placeholder: "Add custom item (e.g. Blaster Pistol)" });
-        const invQtyIn = el("input", { type: "number", min: "1", value: "1", className: "char-inv-qty" });
-        const invNotesIn = el("input", { type: "text", placeholder: "Notes (charges, condition…)" });
-        const invAddForm = el(
-          "form",
-          {
-            className: "char-inv-form",
-            onSubmit: (ev) => {
-              ev.preventDefault();
-              const nm = invNameIn.value.trim();
-              if (!nm) return;
-              draft.inventory.push({
-                name: nm,
-                quantity: Math.max(1, Number(invQtyIn.value) || 1),
-                notes: invNotesIn.value.trim(),
+        const invAddForm = refMode
+          ? (() => {
+              const invNameIn = el("input", {
+                type: "text",
+                placeholder: "Add custom item (e.g. Blaster Pistol)",
               });
-              renderBody();
-            },
-          },
-          invNameIn,
-          invQtyIn,
-          invNotesIn,
-          el("button", { type: "submit", className: "btn btn-secondary btn-sm" }, "Add to Pack")
-        );
+              const invQtyIn = el("input", {
+                type: "number",
+                min: "1",
+                value: "1",
+                className: "char-inv-qty",
+              });
+              const invNotesIn = el("input", {
+                type: "text",
+                placeholder: "Notes (charges, condition…)",
+              });
+              return el(
+                "form",
+                {
+                  className: "char-inv-form",
+                  onSubmit: (ev) => {
+                    ev.preventDefault();
+                    const nm = invNameIn.value.trim();
+                    if (!nm) return;
+                    draft.inventory.push({
+                      name: nm,
+                      quantity: Math.max(1, Number(invQtyIn.value) || 1),
+                      notes: invNotesIn.value.trim(),
+                    });
+                    markDirty("inventory");
+                    renderBody();
+                  },
+                },
+                invNameIn,
+                invQtyIn,
+                invNotesIn,
+                el("button", { type: "submit", className: "btn btn-secondary btn-sm" }, "Add to Pack (Referee)")
+              );
+            })()
+          : null;
 
-        // Collapsible Quick Outfitter Drawer (tabletop convenience)
+        // Collapsible Quick Outfitter Drawer (Referee free-grant hidden in Play Mode)
         const outfitterHost = el("div", { style: "margin-top: 10px;" });
         const paintOutfitter = () => {
           clearEl(outfitterHost);
@@ -3016,7 +3328,7 @@ export const charactersModule = {
                         : el("span", { className: "badge badge-gold" }, `WC ${it.weapon_class} · ${it.damage_dice}`),
                       it.domars_cost > 0
                         ? el("span", { className: "badge" }, `${it.domars_cost}d`)
-                        : null
+                        : el("span", { className: "badge" }, "Salvage Only")
                     )
                   ),
                   el(
@@ -3038,22 +3350,26 @@ export const charactersModule = {
                           },
                           `Buy (${it.domars_cost}d)`
                         )
-                      : null,
-                    el(
-                      "button",
-                      {
-                        type: "button",
-                        className: "btn btn-secondary btn-sm",
-                        disabled: state.busy,
-                        onClick: () =>
-                          runEquipAction("/api/combat/equip", {
-                            action: actName,
-                            item_id: it.id,
-                            spend_domars: false,
-                          }),
-                      },
-                      "Equip (Found)"
-                    )
+                      : !refMode
+                        ? el("span", { className: "muted", style: "font-size: 0.78rem;" }, "Salvage in Ruins / Haven Trade")
+                        : null,
+                    refMode
+                      ? el(
+                          "button",
+                          {
+                            type: "button",
+                            className: "btn btn-secondary btn-sm",
+                            disabled: state.busy,
+                            onClick: () =>
+                              runEquipAction("/api/combat/equip", {
+                                action: actName,
+                                item_id: it.id,
+                                spend_domars: false,
+                              }),
+                          },
+                          "Equip (Found)"
+                        )
+                      : null
                   )
                 );
               })
@@ -3064,7 +3380,11 @@ export const charactersModule = {
         const outfitterDetails = el(
           "details",
           { className: "panel char-log-drawer", open: state.outfitterOpen },
-          el("summary", { style: "cursor: pointer; color: var(--gold); font-weight: 600;" }, "Quick 1978 Gear Outfitter Catalog"),
+          el(
+            "summary",
+            { style: "cursor: pointer; color: var(--gold); font-weight: 600;" },
+            refMode ? "Quick 1978 Gear Outfitter Catalog (Referee)" : "Haven Quartermaster Standard Gear (Buy with Domars)"
+          ),
           outfitterHost
         );
         outfitterDetails.addEventListener("toggle", () => {
@@ -3080,7 +3400,9 @@ export const charactersModule = {
             "div",
             { className: "char-sheet-header", style: "margin-bottom: 10px;" },
             el("h2", { style: "margin: 0; font-size: 1.15rem;" }, `Explorer's Pack (${invItems.length} slot${invItems.length === 1 ? "" : "s"})`),
-            el("span", { className: "muted", style: "font-size: 0.8rem;" }, "Click Save Changes after adding/removing custom tabletop items.")
+            refMode
+              ? el("span", { className: "muted", style: "font-size: 0.8rem;" }, "Click Save Changes after adding/removing custom tabletop items.")
+              : el("span", { className: "muted", style: "font-size: 0.8rem;" }, "Equip owned gear, examine Ancient relics, or trade at Haven Market.")
           ),
           invListEl,
           invAddForm
@@ -3110,6 +3432,7 @@ export const charactersModule = {
           placeholder: "e.g. Former Archivist Scribe · River-City Outrider",
           onInput: () => {
             draft.origin = originInput.value;
+            markDirty("origin");
           },
         });
 
@@ -3121,6 +3444,7 @@ export const charactersModule = {
             placeholder: "Write or generate your explorer's 2471 AD Gamma World backstory…",
             onInput: () => {
               draft.backstory = backstoryTextarea.value;
+              markDirty("backstory");
             },
           },
           draft.backstory || ""
@@ -3134,6 +3458,7 @@ export const charactersModule = {
             placeholder: "Campaign notes, contacts, secrets…",
             onInput: () => {
               draft.notes = notesTextarea.value;
+              markDirty("notes");
             },
           },
           draft.notes || ""
@@ -3171,6 +3496,15 @@ export const charactersModule = {
             className: "btn btn-primary btn-sm",
             disabled: state.busy,
             onClick: async () => {
+              const actionCharId = guardSheetActionChar(sheet.id);
+              if (!actionCharId) return;
+              // Capture live unsaved notes DOM value BEFORE calling generate-bio so it is never discarded
+              const liveNotesValue = notesTextarea.value;
+              draft.notes = liveNotesValue;
+              if (liveNotesValue !== (state.selectedSheet?.notes || "")) {
+                markDirty("notes");
+              }
+
               genOfflineBioBtn.disabled = true;
               aiFeedback.textContent = "Generating & saving offline 1978 Bio…";
               try {
@@ -3178,15 +3512,29 @@ export const charactersModule = {
                 const res = await apiJson("/api/characters/generate-bio", {
                   method: "POST",
                   body: JSON.stringify({
-                    char_id: sheet.id,
-                    apply_to_character: true,
+                    char_id: actionCharId,
+                    apply_to_character: false,
                   }),
                 });
-                if (res.character) {
-                  await syncAfterSheetMutation(res.character);
-                } else {
-                  draft.origin = res.origin || draft.origin;
-                  draft.backstory = res.backstory || draft.backstory;
+                const activeAfterGen = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+                if (!isMounted || (activeAfterGen && activeAfterGen !== actionCharId)) {
+                  return;
+                }
+                const nextOrigin = res.origin || draft.origin || "";
+                const nextBackstory = res.backstory || draft.backstory || "";
+                draft.origin = nextOrigin;
+                draft.backstory = nextBackstory;
+
+                // Persist ONLY { origin, backstory } via partial PUT while keeping unsaved notes intact
+                await persistPartialPatch(
+                  { origin: nextOrigin, backstory: nextBackstory },
+                  {
+                    showFeedback: false,
+                    rerender: false,
+                  }
+                );
+                if (state.draft) {
+                  state.draft.notes = liveNotesValue;
                 }
                 const msg = res.quirk
                   ? `Saved Offline 1978 Bio! Quirk: ${res.quirk}`
@@ -3218,8 +3566,13 @@ export const charactersModule = {
             renderBody();
           },
           quickSaveLabel: "Save Portrait Now",
-          onQuickSave: async () => {
-            await saveSheetNow();
+          onQuickSave: async (stagedDataUrl) => {
+            if (!stagedDataUrl) return;
+            state.pendingPortraitB64 = stagedDataUrl;
+            await saveSectionNow([], {
+              includeStagedPortrait: true,
+              successLabel: `Saved portrait for "${sheet.name}".`,
+            });
           },
         });
 
@@ -3235,10 +3588,12 @@ export const charactersModule = {
                 renderBody();
                 return;
               }
+              const actionCharId = guardSheetActionChar(sheet.id);
+              if (!actionCharId) return;
               state.busy = true;
               renderBody();
               try {
-                await apiJson(`/api/characters/${encodeURIComponent(sheet.id)}`, {
+                await apiJson(`/api/characters/${encodeURIComponent(actionCharId)}`, {
                   method: "DELETE",
                 });
                 setLoadedSheet(null);
@@ -3319,8 +3674,9 @@ export const charactersModule = {
                         const clip = await readTextFromClipboard();
                         if (clip && clip.trim()) {
                           draft.backstory = clip.trim();
+                          markDirty("backstory");
                           backstoryTextarea.value = draft.backstory;
-                          aiFeedback.textContent = "Pasted backstory from clipboard! Click Save Changes to persist.";
+                          aiFeedback.textContent = "Pasted backstory from clipboard! Click Save Origin, Bio & Notes to persist.";
                           return;
                         }
                       } catch {
@@ -3348,8 +3704,9 @@ export const charactersModule = {
                         const data = await resp.json();
                         if (resp.ok && data.backstory) {
                           draft.backstory = data.backstory;
+                          markDirty("backstory");
                           backstoryTextarea.value = data.backstory;
-                          aiFeedback.textContent = `Generated via ${data.model}. Click Save Changes to persist.`;
+                          aiFeedback.textContent = `Generated via ${data.model}. Click Save Origin, Bio & Notes to persist.`;
                         } else {
                           aiFeedback.textContent =
                             data.detail || "API key not configured — use Offline 1978 Bio or Copy Prompt.";
@@ -3370,7 +3727,20 @@ export const charactersModule = {
                 { className: "char-form-actions" },
                 el(
                   "button",
-                  { type: "button", className: "btn btn-primary btn-sm", disabled: state.busy, onClick: saveSheetNow },
+                  {
+                    type: "button",
+                    className: "btn btn-primary btn-sm",
+                    disabled: state.busy,
+                    onClick: () => {
+                      draft.origin = originInput.value;
+                      draft.backstory = backstoryTextarea.value;
+                      draft.notes = notesTextarea.value;
+                      saveSectionNow(["origin", "backstory", "notes"], {
+                        includeStagedPortrait: true,
+                        successLabel: `Saved Origin, Bio & Notes for "${sheet.name}".`,
+                      });
+                    },
+                  },
                   "Save Origin, Bio & Notes"
                 )
               ),
@@ -3578,10 +3948,15 @@ export const charactersModule = {
     if (ctx.onActiveCharacterChange) {
       unsubscribeChar = ctx.onActiveCharacterChange((nextSheet) => {
         if (!isMounted) return;
-        if (nextSheet && nextSheet.id && nextSheet.id !== state.selectedSheet?.id) {
-          setLoadedSheet(nextSheet);
-          if (state.view === "sheet" || state.view === "roster") {
-            renderBody();
+        const nextId = nextSheet?.id || null;
+        if (nextId && nextId !== state.selectedSheet?.id) {
+          if (state.view === "sheet") {
+            loadSheetForChar(nextId, nextSheet);
+          } else {
+            setLoadedSheet(nextSheet);
+            if (state.view === "roster") {
+              renderBody();
+            }
           }
         }
       });
@@ -3607,14 +3982,8 @@ export const charactersModule = {
       const activeChar = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
       if (state.view === "sheet") {
         if (activeChar && activeChar.id) {
-          const fresh = await apiJson(`/api/characters/${encodeURIComponent(activeChar.id)}`).catch(
-            () => activeChar
-          );
-          if (!isMounted) return;
-          setLoadedSheet(fresh);
-          if (ctx.refreshActiveExplorerHud && fresh?.id) {
-            ctx.refreshActiveExplorerHud(fresh);
-          }
+          await loadSheetForChar(activeChar.id, activeChar);
+          return;
         } else if (state.roster.length > 0) {
           state.view = "roster";
         } else {

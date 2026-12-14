@@ -13,6 +13,7 @@ from app.engine.character_store import CharacterStore, validate_char_id
 from app.engine.characters import CharacterSheet
 from app.engine.data_store import GameData
 from app.engine.expedition import (
+    ExpeditionAlreadyActiveError,
     append_journal_entry,
     camp_and_rest,
     end_expedition,
@@ -40,6 +41,7 @@ from app.engine.survival import (
     apply_poison_exposure,
     apply_radiation_exposure,
 )
+from app.engine.workshop_store import validate_workshop_slug
 from app.engine.world_lore import ensure_expedition_living_fields
 
 router = APIRouter(prefix="/api/expedition", tags=["expedition"])
@@ -48,6 +50,7 @@ router = APIRouter(prefix="/api/expedition", tags=["expedition"])
 class ExpeditionStartRequest(BaseModel):
     char_id: str = Field(..., min_length=1, max_length=96)
     sector_name: str | None = Field(default=None, max_length=120)
+    force_replace: bool = False
     seed: int | None = None
 
 
@@ -107,6 +110,7 @@ class SurvivalAntidoteRequest(BaseModel):
     antidote_intensity: int | None = Field(default=None, ge=3, le=18)
     use_cur_in_dose: bool = False
     hazard_id: str | None = Field(default=None, max_length=64)
+    referee_override: bool = False
     seed: int | None = None
 
 
@@ -119,6 +123,7 @@ class SurvivalMedicalRequest(BaseModel):
         "manifest_mutations",
     ]
     consume_from_inventory: bool = False
+    referee_override: bool = False
     seed: int | None = None
 
 
@@ -275,6 +280,19 @@ async def api_haven_action(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     saved = store.save_character(updated)
+    if payload.action == "repair_companion":
+        workshop_store = getattr(request.app.state, "workshop_store", None)
+        if workshop_store is not None and saved.companions:
+            for comp in saved.companions:
+                if not isinstance(comp, dict):
+                    continue
+                comp_slug = str(comp.get("slug") or comp.get("id") or "").strip()
+                if comp_slug:
+                    try:
+                        safe_comp_slug = validate_workshop_slug(comp_slug)
+                        workshop_store.update_robot_companion_state(safe_comp_slug, comp)
+                    except ValueError:
+                        pass
     return {
         **result,
         "character": saved.model_dump(mode="json"),
@@ -321,9 +339,12 @@ async def api_start_expedition(
             data,
             sheet,
             sector_name=payload.sector_name,
+            force_replace=payload.force_replace,
             seed=payload.seed,
             rng=_make_rng(payload.seed),
         )
+    except ExpeditionAlreadyActiveError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -473,6 +494,7 @@ async def api_expedition_combat_return(
     payload: ExpeditionCombatReturnRequest,
 ) -> dict[str, Any]:
     """Record a Victory, Flee, or Defeat return from an expedition-wrapped Combat Arena battle."""
+    data = _get_game_data(request)
     store = _get_store(request)
     sheet = _load_character_or_404(store, payload.char_id)
     try:
@@ -482,6 +504,7 @@ async def api_expedition_combat_return(
             creature_name=payload.creature_name,
             xp_awarded=payload.xp_awarded,
             rng=_make_rng(payload.seed),
+            data=data,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -610,6 +633,8 @@ async def api_survival_antidote(
             antidote_intensity=payload.antidote_intensity,
             use_cur_in_dose=payload.use_cur_in_dose,
             hazard_id=payload.hazard_id,
+            require_inventory=True,
+            referee_override=payload.referee_override,
             rng=rng,
         )
     except ValueError as exc:
@@ -666,6 +691,7 @@ async def api_survival_medical(
             sheet,
             payload.device_mode,
             consume_from_inventory=payload.consume_from_inventory,
+            referee_override=payload.referee_override,
             rng=rng,
         )
     except ValueError as exc:

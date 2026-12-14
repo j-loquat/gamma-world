@@ -545,6 +545,7 @@ def test_experience_rest_api_endpoints_and_aftermath(
             "item_id_or_name": "mark-vii-blaster-rifle",
             "condition": "Good",
             "action": "stash",
+            "inventory_index": 0,
         },
     )
     assert claim_resp.status_code == 200

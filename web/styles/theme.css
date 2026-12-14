@@ -7127,14 +7127,102 @@ body.is-combat-active .hud-title-badge {
   }
 }
 
-@media (max-width: 640px) {
+/* Dedicated Printable Session Prep Packet Root (hidden on screen) */
+#gw-print-packet-root,
+.print-packet-root {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .site-header,
+  .topbar,
+  .explorer-hud {
+    position: static !important;
+    top: auto !important;
+  }
+
+  .site-header-inner {
+    padding: 8px 0;
+    gap: 6px;
+  }
+
+  .brand .eyebrow {
+    font-size: 0.64rem;
+    letter-spacing: 0.14em;
+    margin-bottom: 1px;
+  }
+
+  .brand-title {
+    font-size: 1rem;
+  }
+
+  .main-nav,
+  .nav-group {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .nav-tab {
+    padding: 4px 7px;
+    font-size: 0.78rem;
+  }
+
+  .header-actions {
+    gap: 6px;
+  }
+
+  .header-actions .btn,
+  .mode-toggle-btn {
+    padding: 5px 9px;
+    font-size: 0.76rem;
+  }
+
   .explorer-hud-inner {
-    gap: 8px;
+    padding: 6px 0;
+    gap: 6px;
+  }
+
+  .hud-identity {
+    padding: 2px 4px 2px 2px;
+    gap: 7px;
   }
 
   .hud-avatar {
-    width: 38px;
-    height: 38px;
+    width: 34px;
+    height: 34px;
+  }
+
+  .hud-vitals {
+    gap: 6px;
+  }
+
+  .hud-stat-chips {
+    gap: 4px;
+  }
+
+  .hud-right {
+    gap: 6px;
+  }
+
+  .ref-workspace-head {
+    margin: 10px 0;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .ref-workspace-head h1 {
+    font-size: 1.25rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .explorer-hud-inner {
+    gap: 6px;
+  }
+
+  .hud-avatar {
+    width: 34px;
+    height: 34px;
   }
 
   .hud-subtitle {
@@ -7152,10 +7240,15 @@ body.is-combat-active .hud-title-badge {
 }
 
 @media print {
+  html,
+  html.modal-open,
   body,
   body[data-mode="referee"] {
     background: #ffffff !important;
     color: #111111 !important;
+    background-image: none !important;
+    overflow: visible !important;
+    height: auto !important;
   }
 
   .site-header,
@@ -7164,8 +7257,290 @@ body.is-combat-active .hud-title-badge {
   .toast-region,
   .ref-subnav,
   .btn,
-  dialog {
+  dialog:not([open]) {
     display: none !important;
+  }
+
+  /* Bulletproof isolated Session Prep Packet print root */
+  body.is-printing-packet {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  body.is-printing-packet > *:not(#gw-print-packet-root),
+  body.is-printing-packet dialog,
+  body.is-printing-packet dialog[open],
+  body.is-printing-packet .modal-dialog[open] {
+    display: none !important;
+  }
+
+  body.is-printing-packet > #gw-print-packet-root,
+  body.is-printing-packet #gw-print-packet-root {
+    display: block !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+    padding: 0;
+    margin: 0;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 10.5pt;
+    line-height: 1.45;
+  }
+
+  #gw-print-packet-root * {
+    color: #111111 !important;
+    box-shadow: none !important;
+  }
+
+  .print-doc-header {
+    border-bottom: 2px solid #111111;
+    padding-bottom: 8px;
+    margin-bottom: 14px;
+  }
+
+  .print-kicker {
+    margin: 0 0 2px;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 8pt;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+
+  .print-doc-title {
+    margin: 0 0 4px;
+    font-size: 18pt;
+    line-height: 1.15;
+  }
+
+  .print-doc-meta {
+    margin: 0;
+    font-size: 9.5pt;
+  }
+
+  .print-section-banner {
+    border: 1.5px solid #111111;
+    border-left: 6px solid #111111;
+    padding: 8px 12px;
+    margin: 0 0 12px;
+    background: #f5f5f5 !important;
+    break-after: avoid;
+  }
+
+  .print-section-banner h2 {
+    margin: 0 0 2px;
+    font-size: 13pt;
+    letter-spacing: 0.04em;
+  }
+
+  .print-section-banner p {
+    margin: 0;
+    font-size: 9pt;
+  }
+
+  .print-subhead {
+    margin: 14px 0 6px;
+    padding-bottom: 3px;
+    border-bottom: 1px solid #444444;
+    font-size: 11.5pt;
+    break-after: avoid;
+  }
+
+  .print-card {
+    border: 1px solid #444444;
+    border-radius: 4px;
+    padding: 9px 11px;
+    margin-bottom: 9px;
+    background: #ffffff !important;
+    break-inside: avoid;
+  }
+
+  .print-card h3,
+  .print-card h4 {
+    margin: 0 0 5px;
+    font-size: 10.5pt;
+  }
+
+  .print-readaloud-card {
+    border: 1.5px solid #222222;
+    border-left: 5px solid #222222;
+    border-radius: 4px;
+    padding: 10px 14px;
+    margin-bottom: 11px;
+    background: #ffffff !important;
+    break-inside: avoid;
+  }
+
+  .print-readaloud-card h4 {
+    margin: 0 0 5px;
+    font-style: normal;
+    font-size: 10.5pt;
+  }
+
+  .print-readaloud-card p {
+    margin: 0;
+    font-style: italic;
+    line-height: 1.5;
+  }
+
+  .print-list {
+    margin: 4px 0 6px;
+    padding-left: 18px;
+    font-size: 9.5pt;
+  }
+
+  .print-list li {
+    margin-bottom: 2px;
+  }
+
+  .print-small {
+    margin: 4px 0;
+    font-size: 9.5pt;
+  }
+
+  .print-muted {
+    margin: 4px 0 8px;
+    font-style: italic;
+    font-size: 9.5pt;
+  }
+
+  .print-prewrap,
+  .print-markdown-block {
+    margin: 4px 0 0;
+    white-space: pre-wrap;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 9.5pt;
+  }
+
+  .print-subblock {
+    margin-top: 6px;
+  }
+
+  .print-hp-list {
+    margin: 6px 0;
+  }
+
+  .print-hp-row {
+    border-top: 1px dashed #666666;
+    padding: 5px 0;
+    break-inside: avoid;
+  }
+
+  .print-hp-row-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+    font-size: 9.5pt;
+  }
+
+  .print-hp-summary {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 8.5pt;
+  }
+
+  .print-hp-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    align-items: center;
+  }
+
+  .print-hp-screen-row {
+    margin-top: 3px;
+  }
+
+  .print-meta-label {
+    font-size: 8.5pt;
+    font-weight: 700;
+    margin-right: 4px;
+  }
+
+  .print-hp-checkbox {
+    display: inline-block;
+    border: 1px solid #222222;
+    padding: 1px 4px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 8pt;
+    line-height: 1.2;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  .print-page-break {
+    break-before: page;
+    page-break-before: always;
+    height: 0;
+    margin: 0;
+    padding: 0;
+  }
+
+  /* Also support Ctrl+P directly while an export <dialog open> is visible */
+  html.modal-open body:not(.is-printing-packet) {
+    display: block !important;
+  }
+
+  html.modal-open body:not(.is-printing-packet) > *:not(dialog[open]):not(.modal-dialog[open]) {
+    display: none !important;
+  }
+
+  body:not(.is-printing-packet) dialog[open],
+  body:not(.is-printing-packet) .modal-dialog[open] {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  body:not(.is-printing-packet) dialog[open]::backdrop,
+  body:not(.is-printing-packet) .modal-dialog[open]::backdrop {
+    display: none !important;
+  }
+
+  body:not(.is-printing-packet) dialog[open] .modal-header,
+  body:not(.is-printing-packet) .modal-dialog[open] .modal-header {
+    position: static !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+    border-bottom: 2px solid #222222 !important;
+    padding: 0 0 8px !important;
+  }
+
+  body:not(.is-printing-packet) dialog[open] .modal-header h2,
+  body:not(.is-printing-packet) dialog[open] .modal-header p,
+  body:not(.is-printing-packet) .modal-dialog[open] .modal-header h2,
+  body:not(.is-printing-packet) .modal-dialog[open] .modal-header p {
+    color: #111111 !important;
+  }
+
+  body:not(.is-printing-packet) dialog[open] .modal-header .close,
+  body:not(.is-printing-packet) dialog[open] .char-form-actions,
+  body:not(.is-printing-packet) .modal-dialog[open] .modal-header .close,
+  body:not(.is-printing-packet) .modal-dialog[open] .char-form-actions {
+    display: none !important;
+  }
+
+  body:not(.is-printing-packet) dialog[open] .modal-body,
+  body:not(.is-printing-packet) .modal-dialog[open] .modal-body {
+    padding: 12px 0 0 !important;
+  }
+
+  body:not(.is-printing-packet) dialog[open] .export-packet-pre,
+  body:not(.is-printing-packet) .modal-dialog[open] .export-packet-pre {
+    max-height: none !important;
+    overflow: visible !important;
+    color: #111111 !important;
   }
 
   .panel,
@@ -7177,6 +7552,12 @@ body.is-combat-active .hud-title-badge {
     border-color: #666666 !important;
     box-shadow: none !important;
     break-inside: avoid;
+  }
+
+  .panel *,
+  .ref-readaloud-box *,
+  .ref-eyes-only-box * {
+    color: #111111 !important;
   }
 
   .ref-matrix-table thead th,

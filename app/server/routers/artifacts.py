@@ -18,6 +18,7 @@ from app.engine.artifacts import (
     list_artifacts,
     list_common_items,
     resolve_identified_relic_on_character,
+    resolve_or_lock_relic_identity,
     roll_random_artifact,
     roll_salvage,
     step_examination,
@@ -100,6 +101,7 @@ class ExamineStepRequest(BaseModel):
     has_genius_capability: bool = False
     has_molecular_understanding: bool = False
     char_id: str | None = Field(default=None, max_length=96)
+    inventory_index: int | None = Field(default=None, ge=0)
     seed: int | None = None
 
 
@@ -125,6 +127,26 @@ class ExamineStepResponse(BaseModel):
     terminal: bool
     mishap_short_out_chance_percent: int | None = None
     log_entry: str
+    revealed_artifact: dict[str, Any] | None = None
+
+
+class InspectRelicRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=96)
+    inventory_index: int = Field(..., ge=0)
+
+
+class InspectRelicResponse(BaseModel):
+    inventory_index: int
+    relic_label: str
+    chart: str
+    condition: str
+    condition_chance: int
+    complexity: str
+    mystery_prompt: str
+    intelligence: int
+    has_genius_capability: bool
+    has_molecular_understanding: bool
+    locked: bool = True
 
 
 class MysteryPromptRequest(BaseModel):
@@ -152,6 +174,7 @@ class ClaimIdentifiedRequest(BaseModel):
     inventory_index: int | None = Field(default=None, ge=0)
     relic_name: str | None = Field(default=None, max_length=160)
     expected_relic_name: str | None = Field(default=None, max_length=160)
+    referee_override: bool = False
 
 
 class ClaimIdentifiedResponse(BaseModel):
@@ -253,6 +276,38 @@ async def api_roll_random_artifact(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/inspect-relic", response_model=InspectRelicResponse)
+async def api_inspect_owned_relic(
+    request: Request,
+    payload: InspectRelicRequest,
+) -> dict[str, Any]:
+    """Lock and return strictly non-spoiler examination data for an owned cloaked Ancient Relic."""
+    try:
+        safe_id = validate_char_id(payload.char_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Character not found") from exc
+
+    data = _get_game_data(request)
+    store = _get_character_store(request)
+    character = store.get_character(safe_id)
+    if character is None:
+        raise HTTPException(status_code=404, detail=f"Character '{safe_id}' not found")
+
+    try:
+        public_info, _revealed, updated_character, changed = resolve_or_lock_relic_identity(
+            character,
+            data,
+            payload.inventory_index,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if changed:
+        store.save_character(updated_character)
+
+    return public_info
+
+
 @router.post("/examine/step", response_model=ExamineStepResponse)
 async def api_examine_step(
     request: Request,
@@ -262,27 +317,55 @@ async def api_examine_step(
     rng = random.Random(payload.seed) if payload.seed is not None else random.Random()
     has_genius = payload.has_genius_capability
     has_molecular = payload.has_molecular_understanding
+    effective_chart = payload.chart_id
+    revealed_payload: dict[str, Any] | None = None
+
     if payload.char_id:
+        store = _get_character_store(request)
+        sheet = None
         try:
             safe_id = validate_char_id(payload.char_id)
-            store = _get_character_store(request)
             sheet = store.get_character(safe_id)
-            if sheet is not None:
-                mut_names = {
-                    m.name.strip().lower()
-                    for m in (*sheet.physical_mutations, *sheet.mental_mutations)
-                    if not m.is_defect
-                }
-                if any("genius capability" in n for n in mut_names):
-                    has_genius = True
-                if any("molecular understanding" in n for n in mut_names):
-                    has_molecular = True
-        except ValueError:
-            pass
+        except ValueError as exc:
+            if payload.inventory_index is not None:
+                raise HTTPException(status_code=404, detail="Character not found") from exc
+
+        if payload.inventory_index is not None and sheet is None:
+            raise HTTPException(
+                status_code=404, detail=f"Character '{payload.char_id}' not found"
+            )
+
+        if sheet is not None:
+            mut_names = {
+                m.name.strip().lower()
+                for m in (*sheet.physical_mutations, *sheet.mental_mutations)
+                if not m.is_defect
+            }
+            if any("genius capability" in n for n in mut_names):
+                has_genius = True
+            if any("molecular understanding" in n for n in mut_names):
+                has_molecular = True
+
+            if payload.inventory_index is not None:
+                try:
+                    public_info, locked_revealed, updated_char, changed = (
+                        resolve_or_lock_relic_identity(
+                            sheet,
+                            data,
+                            payload.inventory_index,
+                        )
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+                if changed:
+                    store.save_character(updated_char)
+                effective_chart = str(public_info["chart"])
+                revealed_payload = locked_revealed
+
     try:
-        return step_examination(
+        step_result = step_examination(
             data,
-            chart_id=payload.chart_id,
+            chart_id=effective_chart,
             current_node=payload.current_node,
             in_score=payload.in_score,
             has_genius_capability=has_genius,
@@ -291,6 +374,20 @@ async def api_examine_step(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if (
+        revealed_payload is not None
+        and step_result.get("terminal")
+        and (
+            step_result.get("outcome") == "figured_out"
+            or step_result.get("next_node") == "F"
+        )
+    ):
+        step_result["revealed_artifact"] = revealed_payload
+    else:
+        step_result["revealed_artifact"] = None
+
+    return step_result
 
 
 @router.post("/mystery-prompt", response_model=MysteryPromptResponse)
@@ -374,6 +471,8 @@ async def api_claim_identified_artifact(
             inventory_index=payload.inventory_index,
             relic_name=payload.relic_name,
             expected_relic_name=payload.expected_relic_name,
+            referee_override=payload.referee_override,
+            require_inventory_index=not payload.referee_override,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

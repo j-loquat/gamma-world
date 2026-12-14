@@ -17,8 +17,209 @@ import { openFieldArtifactExaminerModal } from "/web/js/modules/artifact_lab.js?
 
 let cachedCreatures = null;
 
-const ACTIVE_COMBAT_STORAGE_KEY = "gw_active_combat_v1";
+const ACTIVE_COMBAT_PLAY_STORAGE_KEY = "gw_active_combat_play_v1";
+const ACTIVE_COMBAT_REFEREE_STORAGE_KEY = "gw_active_combat_referee_v1";
+const ACTIVE_COMBAT_LEGACY_STORAGE_KEY = "gw_active_combat_v1";
 const COMBAT_EXPEDITION_CTX_KEY = "gw_combat_expedition_ctx_v1";
+
+export function buildCombatEncounterKey({
+  charId = "",
+  sectorName = "",
+  q = null,
+  r = null,
+  creatureSlug = "",
+  encounterType = "",
+} = {}) {
+  const cid = String(charId || "").trim();
+  const sec = String(sectorName || "").trim().toLowerCase();
+  const hasCoords =
+    q !== null &&
+    q !== undefined &&
+    r !== null &&
+    r !== undefined &&
+    Number.isFinite(Number(q)) &&
+    Number.isFinite(Number(r));
+  const coords = hasCoords ? `${Number(q)},${Number(r)}` : "";
+  const target = String(creatureSlug || encounterType || "").trim().toLowerCase();
+  if (!cid || (!sec && !coords && !target)) {
+    return "";
+  }
+  return `${cid}::${sec}::${coords}::${target}`;
+}
+
+function getCombatStorageKeyForMode(mode) {
+  return mode === "referee"
+    ? ACTIVE_COMBAT_REFEREE_STORAGE_KEY
+    : ACTIVE_COMBAT_PLAY_STORAGE_KEY;
+}
+
+function readRawCombatSnapshot(mode) {
+  const primaryKey = getCombatStorageKeyForMode(mode);
+  const candidates = [primaryKey, ACTIVE_COMBAT_LEGACY_STORAGE_KEY];
+  for (const key of candidates) {
+    let raw = null;
+    try {
+      raw = window.localStorage.getItem(key);
+    } catch {
+      raw = null;
+    }
+    if (!raw) {
+      try {
+        raw = window.sessionStorage.getItem(key);
+      } catch {
+        raw = null;
+      }
+    }
+    if (!raw) continue;
+    let snap = null;
+    try {
+      snap = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (
+      !snap ||
+      typeof snap !== "object" ||
+      snap.active !== true ||
+      !snap.creature ||
+      !snap.profile ||
+      !Array.isArray(snap.monsters)
+    ) {
+      continue;
+    }
+    if (key === ACTIVE_COMBAT_LEGACY_STORAGE_KEY) {
+      const legacyMode =
+        snap.combatMode === "referee" && !snap.fromExpedition ? "referee" : "play";
+      if (legacyMode !== mode) {
+        continue;
+      }
+    }
+    return snap;
+  }
+  return null;
+}
+
+export function isPlayCombatSnapshotUnresolved(snap) {
+  if (
+    !snap ||
+    typeof snap !== "object" ||
+    snap.active !== true ||
+    !snap.creature ||
+    !snap.profile ||
+    !Array.isArray(snap.monsters)
+  ) {
+    return false;
+  }
+  if (snap.outcome || snap.aftermath || snap.aftermathClaimed || snap.expeditionReturnSynced) {
+    return false;
+  }
+  return snap.monsters.some((m) => m && m.alive && Number(m.current_hp || 0) > 0);
+}
+
+export function doesPlayCombatSnapshotMatch(
+  snap,
+  {
+    charId = null,
+    encounterKey = "",
+    sectorName = "",
+    q = null,
+    r = null,
+    creatureSlug = "",
+  } = {}
+) {
+  if (!isPlayCombatSnapshotUnresolved(snap)) return false;
+  const snapCharId = snap.initialCharId || snap.explorer?.id || null;
+  if (!charId || !snapCharId || String(snapCharId) !== String(charId)) {
+    return false;
+  }
+  if (encounterKey && snap.encounterKey && String(snap.encounterKey) === String(encounterKey)) {
+    return true;
+  }
+  const snapSector = String(
+    snap.expeditionContext?.sector_name || snap.expeditionSector || ""
+  )
+    .trim()
+    .toLowerCase();
+  const targetSector = String(sectorName || "").trim().toLowerCase();
+  const snapQ = snap.expeditionContext?.q;
+  const snapR = snap.expeditionContext?.r;
+  const hasSnapCoords =
+    snapQ !== null &&
+    snapQ !== undefined &&
+    snapR !== null &&
+    snapR !== undefined &&
+    Number.isFinite(Number(snapQ)) &&
+    Number.isFinite(Number(snapR));
+  const hasTargetCoords =
+    q !== null &&
+    q !== undefined &&
+    r !== null &&
+    r !== undefined &&
+    Number.isFinite(Number(q)) &&
+    Number.isFinite(Number(r));
+
+  if (
+    snapSector &&
+    targetSector &&
+    snapSector === targetSector &&
+    hasSnapCoords &&
+    hasTargetCoords &&
+    Number(snapQ) === Number(q) &&
+    Number(snapR) === Number(r)
+  ) {
+    const snapSlug = String(snap.selectedCreatureSlug || snap.creature?.slug || "")
+      .trim()
+      .toLowerCase();
+    const targetSlug = String(creatureSlug || "").trim().toLowerCase();
+    if (!targetSlug || !snapSlug || snapSlug === targetSlug) {
+      return true;
+    }
+    // Same active explorer standing on the exact same expedition hex with unresolved combat
+    return Boolean(snap.fromExpedition);
+  }
+  return false;
+}
+
+export function getActivePlayCombatSnapshot(filter = null) {
+  const snap = readRawCombatSnapshot("play");
+  if (!snap) return null;
+  const includeFinished = Boolean(filter && filter.includeFinished);
+  if (!includeFinished && !isPlayCombatSnapshotUnresolved(snap)) {
+    return null;
+  }
+  if (filter && (filter.charId || filter.encounterKey || filter.sectorName)) {
+    if (includeFinished) {
+      const snapCharId = snap.initialCharId || snap.explorer?.id || null;
+      if (filter.charId && String(snapCharId || "") !== String(filter.charId)) {
+        return null;
+      }
+      return snap;
+    }
+    return doesPlayCombatSnapshotMatch(snap, filter) ? snap : null;
+  }
+  return snap;
+}
+
+export function clearPlayCombatSnapshotForChar(charId = null) {
+  const snap = readRawCombatSnapshot("play");
+  const snapCharId = snap?.initialCharId || snap?.explorer?.id || null;
+  if (charId && snapCharId && String(snapCharId) !== String(charId)) {
+    return;
+  }
+  try {
+    window.localStorage.removeItem(ACTIVE_COMBAT_PLAY_STORAGE_KEY);
+    window.localStorage.removeItem(ACTIVE_COMBAT_LEGACY_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+  try {
+    window.sessionStorage.removeItem(ACTIVE_COMBAT_PLAY_STORAGE_KEY);
+    window.sessionStorage.removeItem(ACTIVE_COMBAT_LEGACY_STORAGE_KEY);
+    window.sessionStorage.removeItem(COMBAT_EXPEDITION_CTX_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const STAGE_ROMAN = { 1: "I", 2: "II", 3: "III", 4: "IV", 5: "V" };
 
@@ -448,6 +649,72 @@ function hasMediKitInInventory(explorer) {
       lower.includes("medical kit")
     );
   });
+}
+
+function countStimDosesInInventory(explorer) {
+  const inv = explorer?.inventory;
+  if (!Array.isArray(inv)) return 0;
+  let total = 0;
+  for (const item of inv) {
+    if (!item || typeof item !== "object") continue;
+    const qty = Number(item.quantity ?? 1);
+    if (!Number.isFinite(qty) || qty <= 0) continue;
+    const lower = String(item.name || "").trim().toLowerCase();
+    if (lower === "stim dose" || lower.includes("stim dose")) {
+      total += qty;
+    }
+  }
+  return total;
+}
+
+function syncUsableInventoryWithPack(usableList, packInventory) {
+  if (!Array.isArray(usableList) || !Array.isArray(packInventory)) {
+    return Array.isArray(usableList) ? usableList : [];
+  }
+  const usedIndices = new Set();
+  const nextUsable = [];
+  for (const entry of usableList) {
+    if (!entry || typeof entry !== "object") continue;
+    const targetNames = [entry.inventory_name, entry.display_name]
+      .map((n) => String(n || "").trim().toLowerCase())
+      .filter(Boolean);
+    let matchedIdx = -1;
+    // Prefer exact same index if name still matches
+    const curIdx = Number(entry.inventory_index);
+    if (
+      Number.isInteger(curIdx) &&
+      curIdx >= 0 &&
+      curIdx < packInventory.length &&
+      !usedIndices.has(curIdx)
+    ) {
+      const slot = packInventory[curIdx];
+      const slotName = String(slot?.name || "").trim().toLowerCase();
+      if (slot && Number(slot.quantity ?? 0) > 0 && targetNames.includes(slotName)) {
+        matchedIdx = curIdx;
+      }
+    }
+    if (matchedIdx === -1) {
+      for (let i = 0; i < packInventory.length; i += 1) {
+        if (usedIndices.has(i)) continue;
+        const slot = packInventory[i];
+        const slotName = String(slot?.name || "").trim().toLowerCase();
+        if (slot && Number(slot.quantity ?? 0) > 0 && targetNames.includes(slotName)) {
+          matchedIdx = i;
+          break;
+        }
+      }
+    }
+    if (matchedIdx >= 0) {
+      usedIndices.add(matchedIdx);
+      const matchedSlot = packInventory[matchedIdx];
+      nextUsable.push({
+        ...entry,
+        inventory_index: matchedIdx,
+        quantity: Number(matchedSlot.quantity ?? 1),
+      });
+    }
+  }
+  return nextUsable;
 }
 
 function buildCompanionCombatStrip(el, comp) {
@@ -902,6 +1169,10 @@ export const combatModule = {
       selectedMutationName: "",
       abilitiesOpen: false,
       aftermath: null,
+      combatId: null,
+      encounterKey: "",
+      claimingAftermath: false,
+      aftermathClaimed: false,
       aftermathBonusBusy: false,
       aftermathRolledBonuses: [],
       aftermathRelicExamined: false,
@@ -998,8 +1269,8 @@ export const combatModule = {
         character: state.explorer,
         inventoryIndex: idx,
         expectedRelicName: af?.relic_name || state.explorer?.inventory?.[idx]?.name || null,
-        item: salvage?.matched_item || null,
-        salvage,
+        item: idx === null ? salvage?.matched_item || null : null,
+        salvage: idx === null ? salvage : null,
         condition: salvage?.condition || null,
         locationLabel: "Field Inspection",
         allowSell: false,
@@ -1066,6 +1337,10 @@ export const combatModule = {
       state.companionRobot = null;
       state.companionMedicalPatchUsed = false;
       state.aftermath = null;
+      state.combatId = null;
+      state.encounterKey = "";
+      state.claimingAftermath = false;
+      state.aftermathClaimed = false;
       state.aftermathBonusBusy = false;
       state.aftermathRolledBonuses = [];
       state.aftermathRelicExamined = false;
@@ -1365,15 +1640,21 @@ export const combatModule = {
       pushLogEntry({ roundLabel, tone, text, exchangeId });
     }
 
-    function clearPersistedCombatState() {
+    function clearPersistedCombatState(modeOverride = null) {
+      const targetMode = modeOverride || (isPlayMode() ? "play" : "referee");
+      const targetKey = getCombatStorageKeyForMode(targetMode);
       try {
-        window.localStorage.removeItem(ACTIVE_COMBAT_STORAGE_KEY);
+        window.localStorage.removeItem(targetKey);
+        window.localStorage.removeItem(ACTIVE_COMBAT_LEGACY_STORAGE_KEY);
       } catch {
         // Ignore storage restrictions
       }
       try {
-        window.sessionStorage.removeItem(ACTIVE_COMBAT_STORAGE_KEY);
-        window.sessionStorage.removeItem(COMBAT_EXPEDITION_CTX_KEY);
+        window.sessionStorage.removeItem(targetKey);
+        window.sessionStorage.removeItem(ACTIVE_COMBAT_LEGACY_STORAGE_KEY);
+        if (targetMode === "play") {
+          window.sessionStorage.removeItem(COMBAT_EXPEDITION_CTX_KEY);
+        }
       } catch {
         // Ignore storage restrictions
       }
@@ -1384,9 +1665,25 @@ export const combatModule = {
         return;
       }
       try {
+        const targetMode = isPlayMode() ? "play" : "referee";
+        const targetKey = getCombatStorageKeyForMode(targetMode);
+        const computedEncounterKey =
+          state.encounterKey ||
+          buildCombatEncounterKey({
+            charId: state.initialCharId || state.explorer?.id || "",
+            sectorName: state.expeditionContext?.sector_name || state.expeditionSector || "",
+            q: state.expeditionContext?.q,
+            r: state.expeditionContext?.r,
+            creatureSlug: state.selectedCreatureSlug || state.creature?.slug || "",
+            encounterType: state.expeditionContext?.encounter_type || "",
+          });
+        state.encounterKey = computedEncounterKey;
+
         const snapshot = {
           active: true,
-          combatMode: state.combatMode || (isPlayMode() ? "play" : "referee"),
+          combatMode: targetMode,
+          combatId: state.combatId || null,
+          encounterKey: computedEncounterKey,
           selectedCreatureSlug: state.selectedCreatureSlug,
           wild: Boolean(state.wild),
           autoCounterAttack: Boolean(state.autoCounterAttack),
@@ -1451,6 +1748,7 @@ export const combatModule = {
           selectedMutationName: state.selectedMutationName,
           abilitiesOpen: Boolean(state.abilitiesOpen),
           aftermath: state.aftermath,
+          aftermathClaimed: Boolean(state.aftermathClaimed || state.aftermath),
           aftermathRolledBonuses: Array.isArray(state.aftermathRolledBonuses)
             ? state.aftermathRolledBonuses
             : [],
@@ -1466,52 +1764,26 @@ export const combatModule = {
         };
         const serialized = JSON.stringify(snapshot);
         try {
-          window.localStorage.setItem(ACTIVE_COMBAT_STORAGE_KEY, serialized);
+          window.localStorage.setItem(targetKey, serialized);
+          window.localStorage.removeItem(ACTIVE_COMBAT_LEGACY_STORAGE_KEY);
         } catch {
-          window.sessionStorage.setItem(ACTIVE_COMBAT_STORAGE_KEY, serialized);
+          window.sessionStorage.setItem(targetKey, serialized);
         }
       } catch {
         // Ignore storage quota or serialization issues
       }
     }
 
-    function restorePersistedCombatState() {
-      let raw = null;
-      try {
-        raw = window.localStorage.getItem(ACTIVE_COMBAT_STORAGE_KEY);
-      } catch {
-        raw = null;
-      }
-      if (!raw) {
-        try {
-          raw = window.sessionStorage.getItem(ACTIVE_COMBAT_STORAGE_KEY);
-        } catch {
-          return false;
-        }
-      }
-      if (!raw) return false;
-
-      let snap = null;
-      try {
-        snap = JSON.parse(raw);
-      } catch {
-        clearPersistedCombatState();
-        return false;
-      }
-
-      if (
-        !snap ||
-        typeof snap !== "object" ||
-        snap.active !== true ||
-        !snap.creature ||
-        !snap.profile ||
-        !Array.isArray(snap.monsters)
-      ) {
-        return false;
-      }
+    function restorePersistedCombatState(modeOverride = null) {
+      const targetMode = modeOverride || (isPlayMode() ? "play" : "referee");
+      const snap = readRawCombatSnapshot(targetMode);
+      if (!snap) return false;
 
       resetCombatState();
       state.active = true;
+      state.combatMode = targetMode;
+      state.combatId = snap.combatId || null;
+      state.encounterKey = String(snap.encounterKey || "");
       state.selectedCreatureSlug = snap.selectedCreatureSlug || snap.creature.slug || "";
       state.wild = Boolean(snap.wild);
       state.autoCounterAttack =
@@ -1590,12 +1862,13 @@ export const combatModule = {
       state.selectedMutationName = snap.selectedMutationName || "";
       state.abilitiesOpen = Boolean(snap.abilitiesOpen);
       state.aftermath = snap.aftermath || null;
+      state.aftermathClaimed = Boolean(snap.aftermathClaimed || snap.aftermath);
+      state.claimingAftermath = false;
       state.aftermathRolledBonuses = Array.isArray(snap.aftermathRolledBonuses)
         ? [...snap.aftermathRolledBonuses]
         : [];
       state.aftermathRelicExamined = Boolean(snap.aftermathRelicExamined);
       state.aftermathExaminedName = String(snap.aftermathExaminedName || "");
-      state.combatMode = snap.combatMode || (snap.fromExpedition ? "play" : state.combatMode);
       state.fromExpedition = Boolean(snap.fromExpedition);
       state.expeditionSector = snap.expeditionSector ? String(snap.expeditionSector) : null;
       state.expeditionContext =
@@ -1608,6 +1881,16 @@ export const combatModule = {
       state.returnLabel = snap.returnLabel || (state.fromExpedition ? "Return to Wasteland" : null);
       state.expeditionReturnSynced = Boolean(snap.expeditionReturnSynced);
       state.log = Array.isArray(snap.log) ? [...snap.log] : [];
+      if (!state.encounterKey) {
+        state.encounterKey = buildCombatEncounterKey({
+          charId: state.initialCharId || state.explorer?.id || "",
+          sectorName: state.expeditionContext?.sector_name || state.expeditionSector || "",
+          q: state.expeditionContext?.q,
+          r: state.expeditionContext?.r,
+          creatureSlug: state.selectedCreatureSlug || state.creature?.slug || "",
+          encounterType: state.expeditionContext?.encounter_type || "",
+        });
+      }
 
       ensureSelectedWeapon();
       ensureSelectedPhysicalPower();
@@ -2081,18 +2364,21 @@ export const combatModule = {
           : state.returnLabel || "Return to Haven Outpost →";
 
         const headerActionNodes = [];
+        const aftermathDone = Boolean(state.aftermath || state.aftermathClaimed);
         if (playMode) {
-          if (!state.aftermath && state.explorer?.id) {
+          if (!aftermathDone && state.explorer?.id) {
             headerActionNodes.push(
               el(
                 "button",
                 {
                   type: "button",
                   className: "btn btn-primary",
-                  disabled: state.busy,
+                  disabled: state.busy || state.claimingAftermath,
                   onClick: handleClaimAftermath,
                 },
-                state.busy ? "Claiming Spoils…" : "Claim XP & Roll Salvage"
+                state.busy || state.claimingAftermath
+                  ? "Claiming Spoils…"
+                  : "Claim XP & Roll Salvage"
               )
             );
           } else {
@@ -2102,7 +2388,7 @@ export const combatModule = {
                 {
                   type: "button",
                   className: "btn btn-primary",
-                  disabled: state.busy,
+                  disabled: state.busy || state.claimingAftermath,
                   onClick: () =>
                     handleEndCombat({
                       saveWounds: false,
@@ -2122,20 +2408,24 @@ export const combatModule = {
               {
                 type: "button",
                 className: "btn btn-primary",
-                disabled: state.busy || Boolean(state.aftermath),
+                disabled: state.busy || state.claimingAftermath || aftermathDone,
                 onClick: handleClaimAftermath,
               },
-              state.aftermath ? "Rewards Claimed" : "Claim XP, Save HP & Roll Salvage"
+              aftermathDone
+                ? "Rewards Claimed"
+                : state.claimingAftermath
+                  ? "Claiming Spoils…"
+                  : "Claim XP, Save HP & Roll Salvage"
             )
           );
-          if (state.aftermath) {
+          if (aftermathDone) {
             headerActionNodes.push(
               el(
                 "button",
                 {
                   type: "button",
                   className: "btn btn-secondary",
-                  disabled: state.busy,
+                  disabled: state.busy || state.claimingAftermath,
                   onClick: () =>
                     handleEndCombat({
                       saveWounds: false,
@@ -3953,18 +4243,21 @@ export const combatModule = {
           );
         }
         if (canUseStimDose) {
+          const stimCount = countStimDosesInInventory(state.explorer);
           fieldItems.push(
             el(
               "button",
               {
                 type: "button",
                 className: "btn btn-chip combat-heal-btn",
-                disabled: state.busy,
+                disabled: state.busy || stimCount === 0,
                 title:
-                  "1978 1E Stim Dose: +3 PS and +1 DX for 1 hour; must rest 4 hours afterward or lose 1 PS permanently.",
+                  stimCount > 0
+                    ? "1978 1E Stim Dose: consumes 1 Stim Dose from pack for +3 PS and +1 DX (1 hour; must rest 4 hours afterward or lose 1 PS permanently)."
+                    : "Requires a Stim Dose in explorer inventory",
                 onClick: handleUseStimDose,
               },
-              "Use Stim Dose (+3 PS, +1 DX)"
+              stimCount === 0 ? "Stim Dose (0)" : `Stim Dose (${stimCount}) · +3 PS/+1 DX`
             )
           );
         } else if (state.stimDoseActive && !combatEnded) {
@@ -4475,10 +4768,14 @@ export const combatModule = {
         combatMode = null,
         returnRoute = null,
         returnLabel = null,
+        encounterKey = "",
       } = {}
     ) {
       if (!creatureSlug || state.busy) return;
-      clearPersistedCombatState();
+      const targetMode =
+        combatMode ||
+        (fromExpedition ? "play" : ctx.mode || (ctx.getAppMode ? ctx.getAppMode() : "play"));
+      clearPersistedCombatState(targetMode);
       state.busy = true;
       state.error = "";
       renderSetupState();
@@ -4503,8 +4800,8 @@ export const combatModule = {
 
         resetCombatState();
         state.active = true;
-        state.combatMode =
-          combatMode || (fromExpedition ? "play" : ctx.mode || (ctx.getAppMode ? ctx.getAppMode() : "play"));
+        state.combatId = res.combat_id || null;
+        state.combatMode = targetMode;
         if (state.combatMode !== "referee" || fromExpedition) {
           state.autoCounterAttack = true;
         }
@@ -4518,6 +4815,16 @@ export const combatModule = {
           : state.fromExpedition
             ? buildExpeditionContextFromSheet(activeSheet, state.expeditionSector)
             : null;
+        state.encounterKey =
+          encounterKey ||
+          buildCombatEncounterKey({
+            charId: activeSheet?.id || "",
+            sectorName: state.expeditionContext?.sector_name || state.expeditionSector || "",
+            q: state.expeditionContext?.q,
+            r: state.expeditionContext?.r,
+            creatureSlug,
+            encounterType: state.expeditionContext?.encounter_type || "",
+          });
         state.returnRoute = returnRoute || (state.fromExpedition ? "#wasteland" : null);
         state.returnLabel = returnLabel || (state.fromExpedition ? "Return to Wasteland" : null);
         state.expeditionReturnSynced = false;
@@ -5535,18 +5842,14 @@ export const combatModule = {
       try {
         const exchangeId = ++state.exchangeSeq;
 
-        // Sync wounded combat HP to disk before a pack heal rolls from disk state
-        if (actionType === "heal" && state.explorer.id) {
-          await apiJson(`/api/characters/${encodeURIComponent(state.explorer.id)}`, {
-            method: "PUT",
-            body: JSON.stringify({ current_hp: state.explorer.current_hp }),
-          });
-        }
-
         const prevWeaponIds = new Set(
           (state.explorer.equipped_weapons || []).map((w) => w.id)
         );
-        const preservedCombatHp = state.explorer.current_hp;
+        const currentCombatPlayerHp = Math.max(
+          0,
+          Math.round(Number(state.explorer.current_hp ?? 0))
+        );
+        const preservedCombatHp = currentCombatPlayerHp;
 
         const activeConditions = [];
         if (state.explorerParalyzed) activeConditions.push("paralyzed");
@@ -5555,6 +5858,7 @@ export const combatModule = {
 
         const payload = {
           inventory_index: item.inventory_index,
+          current_combat_hp: currentCombatPlayerHp,
           target_ac: target ? target.ac : state.profile?.armor_class ?? 10,
           target_hp: target ? target.current_hp : 10,
           target_energy_screen_hp: Number(target?.energy_screen_hp || 0),
@@ -5588,6 +5892,11 @@ export const combatModule = {
 
         if (Array.isArray(res.usable_inventory)) {
           state.usableInventory = res.usable_inventory;
+        } else if (Array.isArray(res.character?.inventory)) {
+          state.usableInventory = syncUsableInventoryWithPack(
+            state.usableInventory,
+            res.character.inventory
+          );
         }
 
         const healedAmt = Number(res.healed_hp ?? actionRes.healed_hp ?? 0);
@@ -5614,10 +5923,8 @@ export const combatModule = {
           if (res.character.max_hp !== undefined && res.character.max_hp !== null) {
             state.explorer.max_hp = res.character.max_hp;
           }
-          // Preserve wounded in-arena HP for non-healing pack uses
-          if (!isHealingOutcome) {
-            state.explorer.current_hp = preservedCombatHp;
-          }
+          // Never let stale res.character.current_hp overwrite live combat HP
+          state.explorer.current_hp = preservedCombatHp;
         }
 
         if (res.malfunctioned) {
@@ -5799,13 +6106,17 @@ export const combatModule = {
           }
         } else if (isHealingOutcome) {
           ctx.audio?.playSfx("heal_chime");
+          const nextMax = Math.max(
+            1,
+            Number(actionRes.max_hp ?? res.character?.max_hp ?? state.explorer.max_hp ?? 1)
+          );
           const nextHp =
-            actionRes.current_hp ??
-            res.new_character_hp ??
-            res.character?.current_hp ??
-            Math.min(Number(state.explorer.max_hp || 1), Number(state.explorer.current_hp || 0) + healedAmt);
-          const nextMax = actionRes.max_hp ?? res.character?.max_hp ?? state.explorer.max_hp;
-          state.explorer.current_hp = nextHp;
+            res.new_combat_hp !== undefined && res.new_combat_hp !== null
+              ? Number(res.new_combat_hp)
+              : actionRes.new_combat_hp !== undefined && actionRes.new_combat_hp !== null
+                ? Number(actionRes.new_combat_hp)
+                : Math.min(nextMax, preservedCombatHp + Math.max(0, healedAmt));
+          state.explorer.current_hp = Math.max(0, Math.min(nextMax, nextHp));
           state.explorer.max_hp = nextMax;
           if (state.explorer.current_hp > 0) {
             state.explorerDefeated = false;
@@ -5890,29 +6201,101 @@ export const combatModule = {
       }
     }
 
-    function handleUseStimDose() {
+    async function handleUseStimDose() {
+      const stimCount = countStimDosesInInventory(state.explorer);
       if (
         state.busy ||
         state.outcome ||
         isExplorerFallen() ||
         state.explorerParalyzed ||
         isExplorerIncapacitated() ||
-        state.stimDoseActive
+        state.stimDoseActive ||
+        stimCount <= 0
       ) {
         return;
       }
-      state.stimDoseActive = true;
-      ctx.audio?.playSfx("heal_chime");
-      const exchangeId = ++state.exchangeSeq;
-      pushLogEntry({
-        roundLabel: `R${state.meleeRound}`,
-        tone: "heal",
-        flavor: `${state.explorer.name} slams a Stim Dose auto-injector—adrenaline surges through mutated muscle!`,
-        mechanics: "+3 PS, +1 DX for this encounter / 1 hour (rest 4 hrs afterward or -1 PS permanently)",
-        text: `${state.explorer.name} injects a Stim Dose (+3 Physical Strength, +1 Dexterity for this combat session / 1 hour). Reminder: must rest 4 hours afterward or permanently lose 1 PS.`,
-        exchangeId,
-      });
-      renderAll();
+
+      const roundTag = `R${state.meleeRound}`;
+      const preservedCombatHp = Number(state.explorer.current_hp ?? 0);
+
+      if (!state.explorer.id) {
+        // Manual non-persisted explorer with pack item
+        const idx = (state.explorer.inventory || []).findIndex(
+          (it) => it && Number(it.quantity ?? 1) > 0 && String(it.name || "").toLowerCase().includes("stim dose")
+        );
+        if (idx < 0) return;
+        const nextQty = Number(state.explorer.inventory[idx].quantity ?? 1) - 1;
+        if (nextQty <= 0) {
+          state.explorer.inventory.splice(idx, 1);
+        } else {
+          state.explorer.inventory[idx].quantity = nextQty;
+        }
+        state.usableInventory = syncUsableInventoryWithPack(
+          state.usableInventory,
+          state.explorer.inventory
+        );
+        state.stimDoseActive = true;
+        ctx.audio?.playSfx("heal_chime");
+        const exchangeId = ++state.exchangeSeq;
+        pushLogEntry({
+          roundLabel: roundTag,
+          tone: "heal",
+          flavor: `${state.explorer.name} slams a Stim Dose auto-injector—adrenaline surges through mutated muscle!`,
+          mechanics: "+3 PS, +1 DX for this encounter / 1 hour (rest 4 hrs afterward or -1 PS permanently)",
+          text: `${state.explorer.name} injects a Stim Dose (+3 Physical Strength, +1 Dexterity for this combat session / 1 hour). Reminder: must rest 4 hours afterward or permanently lose 1 PS.`,
+          exchangeId,
+        });
+        renderAll();
+        return;
+      }
+
+      state.busy = true;
+      state.error = "";
+      renderActionBar();
+      try {
+        const exchangeId = ++state.exchangeSeq;
+        const res = await apiJson("/api/combat/heal", {
+          method: "POST",
+          body: JSON.stringify({
+            char_id: state.explorer.id,
+            mode: "stim_dose",
+          }),
+        });
+
+        state.stimDoseActive = true;
+        if (Array.isArray(res.character?.inventory)) {
+          state.explorer.inventory = deepClone(res.character.inventory);
+          state.usableInventory = Array.isArray(res.usable_inventory)
+            ? res.usable_inventory
+            : syncUsableInventoryWithPack(state.usableInventory, res.character.inventory);
+        }
+        state.explorer.current_hp = preservedCombatHp;
+        ctx.audio?.playSfx("heal_chime");
+        syncExplorerHudQuietly();
+        pushLogEntry({
+          roundLabel: roundTag,
+          tone: "heal",
+          flavor:
+            res.flavor_line ||
+            `${state.explorer.name} slams a Stim Dose auto-injector—adrenaline surges through mutated muscle!`,
+          mechanics:
+            res.mechanics_line ||
+            "+3 PS, +1 DX for this encounter / 1 hour (1 Stim Dose consumed · rest 4 hrs afterward or -1 PS permanently)",
+          text:
+            res.note ||
+            `${state.explorer.name} injects a Stim Dose (+3 Physical Strength, +1 Dexterity for this combat session / 1 hour).`,
+          exchangeId,
+        });
+        if (ctx.refreshRoster) {
+          await ctx.refreshRoster();
+        }
+      } catch (err) {
+        state.error = err.message || "Could not inject Stim Dose.";
+        showToast(state.error, "danger", 3200);
+      } finally {
+        state.busy = false;
+        renderAll();
+      }
     }
 
     async function handleHeal(mode) {
@@ -5954,8 +6337,10 @@ export const combatModule = {
         syncExplorerHudQuietly();
         if (Array.isArray(res.character?.inventory)) {
           state.explorer.inventory = deepClone(res.character.inventory);
-        }
-        if (Array.isArray(res.usable_inventory)) {
+          state.usableInventory = Array.isArray(res.usable_inventory)
+            ? res.usable_inventory
+            : syncUsableInventoryWithPack(state.usableInventory, res.character.inventory);
+        } else if (Array.isArray(res.usable_inventory)) {
           state.usableInventory = res.usable_inventory;
         }
         if (state.explorer.current_hp > 0) {
@@ -6011,7 +6396,10 @@ export const combatModule = {
     }
 
     async function performClaimAftermath() {
-      if (!state.active || state.aftermath) return;
+      if (!state.active || state.aftermath || state.aftermathClaimed || state.claimingAftermath) {
+        return;
+      }
+      state.claimingAftermath = true;
       const exchangeId = ++state.exchangeSeq;
       const defeatedMaxHps = state.monsters
         .filter((m) => !m.alive || m.current_hp <= 0)
@@ -6022,6 +6410,9 @@ export const combatModule = {
         roll_salvage: true,
         save_to_character: Boolean(state.explorer.id),
       };
+      if (state.combatId) {
+        payload.combat_id = state.combatId;
+      }
       if (state.explorer.id) {
         payload.char_id = state.explorer.id;
         payload.remaining_hp = state.explorer.current_hp;
@@ -6030,62 +6421,77 @@ export const combatModule = {
         }
       }
 
-      const res = await apiJson("/api/combat/aftermath", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
+      try {
+        const res = await apiJson("/api/combat/aftermath", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
 
-      state.aftermath = res;
-      if (Number(res.experience_status?.pending_count || 0) > 0) {
-        ctx.audio?.playSfx("fanfare_milestone");
-      } else if (res.relic_name || res.salvage?.matched_item) {
-        ctx.audio?.playSfx("artifact_ping");
-      } else if (Number(res.domars_found || 0) > 0) {
-        ctx.audio?.playSfx("coin_clink");
-      } else {
-        ctx.audio?.playSfx("victory");
-      }
+        state.aftermath = res;
+        state.aftermathClaimed = true;
+        persistCombatState();
+        if (Number(res.experience_status?.pending_count || 0) > 0) {
+          ctx.audio?.playSfx("fanfare_milestone");
+        } else if (res.relic_name || res.salvage?.matched_item) {
+          ctx.audio?.playSfx("artifact_ping");
+        } else if (Number(res.domars_found || 0) > 0) {
+          ctx.audio?.playSfx("coin_clink");
+        } else {
+          ctx.audio?.playSfx("victory");
+        }
 
-      if (state.fromExpedition && state.explorer?.id && !state.expeditionReturnSynced) {
-        try {
-          await apiJson("/api/expedition/combat-return", {
-            method: "POST",
-            body: JSON.stringify({
-              char_id: state.explorer.id,
-              outcome: "victory",
-              creature_name: state.creature?.name || "wasteland foe",
-              xp_awarded: Number(res.xp_awarded || 0),
-            }),
-          });
-          state.expeditionReturnSynced = true;
-        } catch {
-          // Keep victory aftermath even if expedition sync is already closed
+        if (state.fromExpedition && state.explorer?.id && !state.expeditionReturnSynced) {
+          try {
+            await apiJson("/api/expedition/combat-return", {
+              method: "POST",
+              body: JSON.stringify({
+                char_id: state.explorer.id,
+                outcome: "victory",
+                creature_name: state.creature?.name || "wasteland foe",
+                xp_awarded: Number(res.xp_awarded || 0),
+              }),
+            });
+            state.expeditionReturnSynced = true;
+          } catch {
+            // Keep victory aftermath even if expedition sync is already closed
+          }
         }
-      }
-      if (res.character) {
-        state.explorer.xp = res.character.xp;
-        state.explorer.domars = res.character.domars;
-        state.explorer.current_hp = res.character.current_hp;
-        if (Array.isArray(res.character.inventory)) {
-          state.explorer.inventory = deepClone(res.character.inventory);
+        if (res.character) {
+          state.explorer.xp = res.character.xp;
+          state.explorer.domars = res.character.domars;
+          state.explorer.current_hp = res.character.current_hp;
+          if (Array.isArray(res.character.inventory)) {
+            state.explorer.inventory = deepClone(res.character.inventory);
+          }
+          if (typeof ctx.refreshActiveExplorerHud === "function") {
+            ctx.refreshActiveExplorerHud(res.character);
+          }
+          if (ctx.refreshRoster) {
+            await ctx.refreshRoster();
+          }
+          if (ctx.setActiveCharacter && res.character.id) {
+            await ctx.setActiveCharacter(res.character.id);
+          }
         }
-        if (typeof ctx.refreshActiveExplorerHud === "function") {
-          ctx.refreshActiveExplorerHud(res.character);
-        }
-        if (ctx.refreshRoster) {
-          await ctx.refreshRoster();
-        }
-        if (ctx.setActiveCharacter && res.character.id) {
-          await ctx.setActiveCharacter(res.character.id);
-        }
-      }
 
-      pushLogEntry({
-        roundLabel: "End",
-        tone: "victory",
-        text: res.log_line,
-        exchangeId,
-      });
+        pushLogEntry({
+          roundLabel: "End",
+          tone: "victory",
+          text: res.log_line,
+          exchangeId,
+        });
+        persistCombatState();
+      } catch (err) {
+        if (err?.status === 409 || /already.*claimed/i.test(String(err?.message || ""))) {
+          state.aftermathClaimed = true;
+          persistCombatState();
+          showToast("Combat rewards were already claimed for this encounter.", "gold", 3000);
+          return;
+        }
+        throw err;
+      } finally {
+        state.claimingAftermath = false;
+      }
     }
 
     async function maybeAutoClaimVictoryAftermath() {
@@ -6094,6 +6500,8 @@ export const combatModule = {
         !state.active ||
         !state.explorer?.id ||
         state.aftermath ||
+        state.aftermathClaimed ||
+        state.claimingAftermath ||
         (state.outcome !== "victory" && state.outcome !== "retreated")
       ) {
         return;
@@ -6106,7 +6514,15 @@ export const combatModule = {
     }
 
     async function handleClaimAftermath() {
-      if (!state.active || state.busy || state.aftermath) return;
+      if (
+        !state.active ||
+        state.busy ||
+        state.claimingAftermath ||
+        state.aftermathClaimed ||
+        state.aftermath
+      ) {
+        return;
+      }
       state.busy = true;
       state.error = "";
       renderBanner();
@@ -6195,6 +6611,7 @@ export const combatModule = {
       state.error = "";
       renderActionBar();
 
+      const closingMode = isPlayMode() ? "play" : "referee";
       const wasFromExpedition = Boolean(state.fromExpedition);
       const creatureName = state.creature?.name || "wasteland foe";
       const xpAwardedVal = Number(state.aftermath?.xp_awarded || 0);
@@ -6211,7 +6628,7 @@ export const combatModule = {
             : null);
 
       try {
-        if (canPersistTarget && !state.aftermath) {
+        if (canPersistTarget && !state.aftermath && !state.aftermathClaimed) {
           if (discardChanges) {
             const revertPatch = {};
             if (state.initialExplorerHp !== null && state.initialExplorerHp !== undefined) {
@@ -6306,7 +6723,12 @@ export const combatModule = {
             } catch {
               // Ignore if expedition was already ended
             }
-          } else if (returnToExpedition && !state.aftermath && !state.expeditionReturnSynced) {
+          } else if (
+            returnToExpedition &&
+            !state.aftermath &&
+            !state.aftermathClaimed &&
+            !state.expeditionReturnSynced
+          ) {
             try {
               await apiJson("/api/expedition/combat-return", {
                 method: "POST",
@@ -6362,7 +6784,7 @@ export const combatModule = {
         state.monsters = [];
         state.log = [];
         state.error = "";
-        clearPersistedCombatState();
+        clearPersistedCombatState(closingMode);
 
         if (resolvedNavTarget) {
           document.body.classList.remove("is-combat-active");
@@ -6498,35 +6920,106 @@ export const combatModule = {
     state.creatures = cachedCreatures || [];
     const pending = ctx.consumePendingCombat ? ctx.consumePendingCombat() : null;
     const storedExpeditionCtx = pending?.fromExpedition ? consumeStoredExpeditionContext() : null;
+    const activeSheetAtMount = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
+    let resumedExistingCombat = false;
+    let resolvedPendingEncounterKey = "";
+    let resolvedPendingExpCtx = null;
+    let resolvedPendingMode = state.combatMode;
 
     if (pending && pending.creatureSlug) {
-      clearPersistedCombatState();
-      state.selectedCreatureSlug = pending.creatureSlug;
-      state.wild = Boolean(pending.wild);
-      state.combatMode = pending.mode || (pending.fromExpedition ? "play" : state.combatMode);
-    } else if (!restorePersistedCombatState()) {
-      if (state.creatures.length > 0) {
-        state.selectedCreatureSlug = state.creatures[0].slug;
-      } else if (state.workshopCreations.length > 0) {
-        state.selectedCreatureSlug = state.workshopCreations[0].slug;
+      resolvedPendingMode =
+        pending.mode || (pending.fromExpedition ? "play" : state.combatMode);
+      resolvedPendingExpCtx =
+        pending.expeditionContext ||
+        storedExpeditionCtx ||
+        (pending.fromExpedition
+          ? buildExpeditionContextFromSheet(activeSheetAtMount, pending.expeditionSector)
+          : null);
+      const pendingSector =
+        resolvedPendingExpCtx?.sector_name ||
+        pending.expeditionSector ||
+        activeSheetAtMount?.expedition_state?.sector_name ||
+        "";
+      const pendingQ =
+        resolvedPendingExpCtx?.q !== undefined && resolvedPendingExpCtx?.q !== null
+          ? resolvedPendingExpCtx.q
+          : activeSheetAtMount?.expedition_state?.current_q;
+      const pendingR =
+        resolvedPendingExpCtx?.r !== undefined && resolvedPendingExpCtx?.r !== null
+          ? resolvedPendingExpCtx.r
+          : activeSheetAtMount?.expedition_state?.current_r;
+      resolvedPendingEncounterKey =
+        pending.encounterKey ||
+        buildCombatEncounterKey({
+          charId: activeSheetAtMount?.id || "",
+          sectorName: pendingSector,
+          q: pendingQ,
+          r: pendingR,
+          creatureSlug: pending.creatureSlug,
+          encounterType: resolvedPendingExpCtx?.encounter_type || "",
+        });
+
+      const existingPlaySnap =
+        resolvedPendingMode !== "referee" ? getActivePlayCombatSnapshot() : null;
+      const matchesExistingPlay =
+        existingPlaySnap &&
+        doesPlayCombatSnapshotMatch(existingPlaySnap, {
+          charId: activeSheetAtMount?.id || null,
+          encounterKey: resolvedPendingEncounterKey,
+          sectorName: pendingSector,
+          q: pendingQ,
+          r: pendingR,
+          creatureSlug: pending.creatureSlug,
+        });
+
+      if (matchesExistingPlay && restorePersistedCombatState("play")) {
+        resumedExistingCombat = true;
+        if (!state.encounterKey && resolvedPendingEncounterKey) {
+          state.encounterKey = resolvedPendingEncounterKey;
+        }
+        if (pending.returnRoute) {
+          state.returnRoute = pending.returnRoute;
+        }
+        if (pending.returnLabel) {
+          state.returnLabel = pending.returnLabel;
+        }
+        showToast(`Resumed active combat (Round ${state.meleeRound})`, "gold", 3000);
+      } else {
+        clearPersistedCombatState(resolvedPendingMode);
+        state.selectedCreatureSlug = pending.creatureSlug;
+        state.wild = Boolean(pending.wild);
+        state.combatMode = resolvedPendingMode;
+      }
+    } else {
+      const targetRestoreMode =
+        state.combatMode === "referee" ? "referee" : "play";
+      if (!restorePersistedCombatState(targetRestoreMode)) {
+        if (state.creatures.length > 0) {
+          state.selectedCreatureSlug = state.creatures[0].slug;
+        } else if (state.workshopCreations.length > 0) {
+          state.selectedCreatureSlug = state.workshopCreations[0].slug;
+        }
       }
     }
 
     renderCreatureSelect();
     renderAll();
 
-    if (pending && pending.creatureSlug) {
+    if (pending && pending.creatureSlug && !resumedExistingCombat) {
       await startNewCombat(
         pending.creatureSlug,
         Boolean(pending.wild),
         pending.individuals || null,
         {
           fromExpedition: Boolean(pending.fromExpedition),
-          expeditionSector: pending.expeditionSector || storedExpeditionCtx?.sector_name || null,
-          expeditionContext: pending.expeditionContext || storedExpeditionCtx || null,
-          combatMode: pending.mode || (pending.fromExpedition ? "play" : state.combatMode),
+          expeditionSector:
+            pending.expeditionSector || resolvedPendingExpCtx?.sector_name || null,
+          expeditionContext: resolvedPendingExpCtx || null,
+          combatMode: resolvedPendingMode,
           returnRoute: pending.returnRoute || (pending.fromExpedition ? "#wasteland" : null),
-          returnLabel: pending.returnLabel || (pending.fromExpedition ? "Return to Wasteland" : null),
+          returnLabel:
+            pending.returnLabel || (pending.fromExpedition ? "Return to Wasteland" : null),
+          encounterKey: resolvedPendingEncounterKey,
         }
       );
     }

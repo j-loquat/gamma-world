@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import re
@@ -161,6 +162,12 @@ _PERCENT_WORKS_RE = re.compile(
     r"(?:\(\s*(\d{1,3})\s*%\s*(?:works)?\s*\)|\b(\d{1,3})\s*%\s*works\b)",
     re.IGNORECASE,
 )
+_CHART_LABEL_RE = re.compile(r"\bchart\s*([ABC])\b", re.IGNORECASE)
+_CHART_COMPLEXITY_LABELS: dict[str, str] = {
+    "A": "Simple (Chart A)",
+    "B": "Intermediate (Chart B)",
+    "C": "Complex (Chart C)",
+}
 
 
 def _load_default_artifacts() -> dict[str, Any]:
@@ -1017,6 +1024,195 @@ def _is_legacy_mystery_relic_slot(
     return (entry.notes or "").strip().lower() in _CONDITION_LOWER_MAP
 
 
+def is_cloaked_relic_item(
+    entry: InventoryItem,
+    data: GameData | dict[str, Any] | None = None,
+) -> bool:
+    """Return True iff an inventory slot represents an owned cloaked Unidentified Ancient Relic."""
+    if entry.quantity <= 0:
+        return False
+    if (entry.relic_artifact_id or "").strip():
+        return True
+    if _is_unidentified_relic_name(entry.name):
+        return True
+    if "examine in artifact lab" in (entry.notes or "").lower():
+        return True
+    if data is not None and _is_legacy_mystery_relic_slot(entry, data):
+        return True
+    return False
+
+
+def _extract_chart_from_relic_text(name: str, notes: str) -> str | None:
+    for text in (name, notes):
+        match = _CHART_LABEL_RE.search(text or "")
+        if match:
+            return match.group(1).upper()
+    return None
+
+
+def _resolve_artifact_including_robots(
+    data: GameData | dict[str, Any] | None,
+    identifier: str,
+) -> dict[str, Any] | None:
+    found = get_artifact_by_name_or_id(data, identifier)
+    if found is not None:
+        return found
+    target = (identifier or "").strip().lower()
+    if not target:
+        return None
+    artifacts_data = _extract_artifacts_dict(data)
+    robot_entries = (
+        artifacts_data.get("roll_tables", {})
+        .get("robotic_units", {})
+        .get("entries", [])
+    )
+    for entry in robot_entries:
+        if (
+            str(entry.get("robot_id", "")).strip().lower() == target
+            or str(entry.get("name", "")).strip().lower() == target
+        ):
+            return _with_item_image(_resolve_robotic_unit(entry, data))
+    return None
+
+
+def resolve_or_lock_relic_identity(
+    character: CharacterSheet,
+    data: GameData,
+    inventory_index: int,
+) -> tuple[dict[str, Any], dict[str, Any], CharacterSheet, bool]:
+    """Validate an owned cloaked relic, deterministically lock its true identity if legacy, and return non-spoiler info.
+
+    Returns ``(public_non_spoiler_info, revealed_artifact_payload, updated_character, persisted_change)``.
+    """
+    if inventory_index < 0 or inventory_index >= len(character.inventory):
+        raise ValueError(
+            "An owned Unidentified Ancient Relic (inventory_index) is required to inspect a relic."
+        )
+    slot = character.inventory[inventory_index]
+    if not is_cloaked_relic_item(slot, data):
+        raise ValueError(
+            f"Inventory item '{slot.name}' at index {inventory_index} is not an Unidentified Ancient Relic."
+        )
+
+    artifacts_data = _extract_artifacts_dict(data)
+    items: list[dict[str, Any]] = list(artifacts_data.get("items", []))
+    if not items:
+        raise ValueError("Artifact catalog is empty.")
+
+    seed_material = (
+        f"{character.id or character.name}|{inventory_index}|{slot.name.strip()}|{slot.notes.strip()}"
+    ).encode("utf-8")
+    det_seed = int.from_bytes(hashlib.sha256(seed_material).digest()[:8], "big")
+    det_rng = random.Random(det_seed)
+
+    artifact: dict[str, Any] | None = None
+    locked_id = (slot.relic_artifact_id or "").strip()
+    if locked_id:
+        artifact = _resolve_artifact_including_robots(data, locked_id)
+
+    if artifact is None:
+        # Check if legacy notes embed an explicit catalog artifact name
+        notes_lower = (slot.notes or "").strip().lower()
+        if notes_lower:
+            for candidate in sorted(items, key=lambda x: len(str(x.get("name") or "")), reverse=True):
+                cand_name = str(candidate.get("name") or "").strip().lower()
+                if cand_name and re.search(rf"(?<!\w){re.escape(cand_name)}(?!\w)", notes_lower):
+                    artifact = _with_item_image(candidate)
+                    break
+
+    if artifact is None:
+        preferred_chart = (
+            (slot.relic_chart or "").strip().upper()
+            or _extract_chart_from_relic_text(slot.name, slot.notes)
+        )
+        chart_pool = (
+            [
+                item
+                for item in items
+                if str(item.get("chart") or "A").strip().upper() == preferred_chart
+            ]
+            if preferred_chart in ("A", "B", "C")
+            else []
+        )
+        pool = sorted(chart_pool or items, key=lambda x: str(x.get("id") or ""))
+        artifact = _with_item_image(det_rng.choice(pool))
+
+    true_chart = str(
+        artifact.get("chart")
+        or slot.relic_chart
+        or _extract_chart_from_relic_text(slot.name, slot.notes)
+        or "A"
+    ).strip().upper()
+    if true_chart not in ("A", "B", "C"):
+        true_chart = "A"
+
+    if (slot.relic_condition or "").strip():
+        norm_cond, pct = _normalize_condition(slot.relic_condition)
+    else:
+        parsed_cond, parsed_pct = parse_condition_from_notes(slot.notes)
+        if parsed_cond is not None:
+            norm_cond = parsed_cond
+            pct = parsed_pct if parsed_pct is not None else _CONDITION_CHANCE_MAP[parsed_cond]
+        else:
+            rolled_cond = roll_artifact_condition(rng=det_rng, data=data)
+            norm_cond = str(rolled_cond["condition"])
+            pct = int(rolled_cond["chance_of_functioning"])
+
+    artifact_id = str(artifact["id"]).strip()
+    changed = (
+        slot.relic_artifact_id != artifact_id
+        or slot.relic_condition != norm_cond
+        or slot.relic_chart != true_chart
+    )
+    updated_character = character
+    if changed:
+        new_inventory = [entry.model_copy() for entry in character.inventory]
+        new_inventory[inventory_index] = slot.model_copy(
+            update={
+                "relic_artifact_id": artifact_id[:120],
+                "relic_condition": norm_cond[:80],
+                "relic_chart": true_chart[:8],
+            }
+        )
+        updated_character = character.model_copy(update={"inventory": new_inventory})
+
+    mut_names = {
+        m.name.strip().lower()
+        for m in (*updated_character.physical_mutations, *updated_character.mental_mutations)
+        if not m.is_defect
+    }
+    has_genius = any("genius capability" in n for n in mut_names)
+    has_molecular = any("molecular understanding" in n for n in mut_names)
+
+    mystery_prompt = build_mystery_artifact_prompt(artifact, condition=norm_cond)
+    complexity = _CHART_COMPLEXITY_LABELS.get(true_chart, f"Chart {true_chart}")
+
+    public_info: dict[str, Any] = {
+        "inventory_index": inventory_index,
+        "relic_label": slot.name,
+        "chart": true_chart,
+        "condition": norm_cond,
+        "condition_chance": pct,
+        "complexity": complexity,
+        "mystery_prompt": mystery_prompt,
+        "intelligence": int(updated_character.attributes.intelligence),
+        "has_genius_capability": has_genius,
+        "has_molecular_understanding": has_molecular,
+        "locked": True,
+    }
+    revealed_payload: dict[str, Any] = {
+        **artifact,
+        "condition": norm_cond,
+        "condition_chance": pct,
+        "identification_xp": int(
+            artifact.get("identification_xp")
+            if artifact.get("identification_xp") is not None
+            else get_artifact_identification_xp(artifact_id, artifact.get("category"))
+        ),
+    }
+    return public_info, revealed_payload, updated_character, changed
+
+
 def _with_condition_note(existing_notes: str, condition: str, pct: int) -> str:
     """Preserve 'Condition: <cond> (<pct>% works)' cleanly inside equipped weapon/armor notes."""
     cond_tag = f"Condition: {condition} ({pct}% works)"
@@ -1038,9 +1234,11 @@ def resolve_identified_relic_on_character(
     relic_name: str | None = None,
     expected_relic_name: str | None = None,
     award_xp: bool = True,
+    referee_override: bool = False,
+    require_inventory_index: bool = False,
 ) -> tuple[dict[str, Any], CharacterSheet]:
     """Resolve an identified artifact on a character sheet via stash, equip, or sell."""
-    item = get_artifact_by_name_or_id(data, item_id_or_name)
+    item = _resolve_artifact_including_robots(data, item_id_or_name)
     if item is None:
         raise ValueError(f"Unknown artifact: {item_id_or_name!r}")
 
@@ -1048,6 +1246,11 @@ def resolve_identified_relic_on_character(
     if norm_action not in ("stash", "equip", "sell"):
         raise ValueError(
             f"Unsupported claim action {action!r}. Expected 'stash', 'equip', or 'sell'."
+        )
+
+    if require_inventory_index and not referee_override and inventory_index is None:
+        raise ValueError(
+            "An owned Unidentified Ancient Relic (inventory_index) is required to claim identified loot."
         )
 
     norm_cond, pct = _normalize_condition(condition)
@@ -1059,6 +1262,7 @@ def resolve_identified_relic_on_character(
     )
     effective_expected = (expected_relic_name or "").strip() or (relic_name or "").strip()
     replaced_relic: str | None = None
+    target_idx: int | None = None
 
     if inventory_index is not None or effective_expected:
         if effective_expected:
@@ -1068,34 +1272,48 @@ def resolve_identified_relic_on_character(
                 and 0 <= inventory_index < len(inventory)
                 and inventory[inventory_index].name.strip().lower() == expected_lower
             ):
-                replaced_relic = _decrement_inventory_slot(inventory, inventory_index)
+                target_idx = inventory_index
             else:
                 for idx, entry in enumerate(inventory):
                     if entry.name.strip().lower() == expected_lower:
-                        replaced_relic = _decrement_inventory_slot(inventory, idx)
+                        target_idx = idx
                         break
-            if replaced_relic is None:
+            if target_idx is None:
                 raise ValueError(missing_relic_msg)
         else:
             assert inventory_index is not None
             if not (0 <= inventory_index < len(inventory)):
                 raise ValueError(missing_relic_msg)
             slot_entry = inventory[inventory_index]
-            if _is_unidentified_relic_name(slot_entry.name) or _is_legacy_mystery_relic_slot(
-                slot_entry, data
-            ):
-                replaced_relic = _decrement_inventory_slot(inventory, inventory_index)
+            if is_cloaked_relic_item(slot_entry, data):
+                target_idx = inventory_index
             else:
                 raise ValueError(missing_relic_msg)
-    else:
+    elif not referee_override:
         for idx, entry in enumerate(inventory):
-            if _is_unidentified_relic_name(entry.name):
-                replaced_relic = _decrement_inventory_slot(inventory, idx)
+            if _is_unidentified_relic_name(entry.name) or (entry.relic_artifact_id or "").strip():
+                target_idx = idx
                 break
+
+    if target_idx is not None:
+        target_slot = inventory[target_idx]
+        if not referee_override:
+            if not is_cloaked_relic_item(target_slot, data):
+                raise ValueError(missing_relic_msg)
+            locked_id = (target_slot.relic_artifact_id or "").strip().lower()
+            if locked_id and str(item["id"]).strip().lower() != locked_id:
+                raise ValueError(
+                    f"Claimed artifact '{item['name']}' does not match this relic's locked identity."
+                )
+            locked_cond = (target_slot.relic_condition or "").strip()
+            if locked_cond:
+                norm_cond, pct = _normalize_condition(locked_cond)
+        replaced_relic = _decrement_inventory_slot(inventory, target_idx)
 
     resolved_action = norm_action
     domars_earned = 0
     fallback_stashed = False
+    stowed_previous_armor: str | None = None
     updated_character = character.model_copy(update={"inventory": inventory})
 
     if norm_action == "stash":
@@ -1116,6 +1334,11 @@ def resolve_identified_relic_on_character(
 
         equipped_ok = False
         if equip_mode is not None:
+            previous_armor_name = (
+                updated_character.equipped_armor.name
+                if (equip_mode == "equip_armor" and updated_character.equipped_armor is not None)
+                else None
+            )
             try:
                 updated_character = equip_item_on_character(
                     updated_character,
@@ -1125,6 +1348,8 @@ def resolve_identified_relic_on_character(
                     spend_domars=False,
                 )
                 equipped_ok = True
+                if previous_armor_name is not None:
+                    stowed_previous_armor = previous_armor_name
             except ValueError:
                 equipped_ok = False
 
@@ -1155,9 +1380,14 @@ def resolve_identified_relic_on_character(
                 updated_character = updated_character.model_copy(
                     update={"equipped_armor": patched_armor}
                 )
+            stow_suffix = (
+                f" Previously worn {stowed_previous_armor} was stowed safely in pack."
+                if stowed_previous_armor
+                else ""
+            )
             message = (
                 f"Identified and equipped {item['name']} ({norm_cond}, {pct}% works) "
-                f"onto {character.name or 'explorer'}."
+                f"onto {character.name or 'explorer'}.{stow_suffix}"
             )
         else:
             notes = _build_identified_artifact_notes(item, norm_cond, pct, include_shots=True)

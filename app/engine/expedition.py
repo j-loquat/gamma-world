@@ -41,6 +41,8 @@ from app.engine.survival import (
     apply_antidote_treatment,
     apply_poison_exposure,
     apply_radiation_exposure,
+    is_antidote_item_name,
+    is_cur_in_item_name,
     tick_survival_day,
 )
 from app.engine.workshop import (
@@ -200,6 +202,10 @@ _BLOCKING_ENCOUNTER_TYPES: frozenset[str] = frozenset({"encounter", "ambush", "r
 MAX_JOURNAL_ENTRIES = 120
 
 
+class ExpeditionAlreadyActiveError(ValueError):
+    """Raised when launching an expedition while another sector expedition is already active."""
+
+
 def is_explorer_fallen(character: CharacterSheet) -> bool:
     """Return True if the explorer is at <= 0 HP or has an active fatal affliction."""
     if int(character.current_hp) <= 0:
@@ -356,6 +362,20 @@ def _has_inventory_item(character: CharacterSheet, item_name: str) -> bool:
     )
 
 
+def _has_antidote_item(character: CharacterSheet) -> bool:
+    return any(
+        entry.quantity > 0 and is_antidote_item_name(entry.name)
+        for entry in character.inventory
+    )
+
+
+def _has_cur_in_item(character: CharacterSheet) -> bool:
+    return any(
+        entry.quantity > 0 and is_cur_in_item_name(entry.name)
+        for entry in character.inventory
+    )
+
+
 def _store_salvage_in_inventory(
     inventory: list[InventoryItem],
     salvage: dict[str, Any],
@@ -372,6 +392,7 @@ def _store_salvage_in_inventory(
 
     if isinstance(matched, dict):
         chart_label = str(matched.get("chart") or "A").strip().upper()
+        artifact_id = str(matched.get("id") or "").strip()
         if roll_val is not None:
             relic_name = f"Unidentified Ancient Relic (Chart {chart_label}, d100={roll_val})"
         else:
@@ -380,7 +401,16 @@ def _store_salvage_in_inventory(
             f"{source_label} · Condition: {cond} ({pct}% works). "
             "Examine in Artifact Lab to identify."
         )
-        copied.append(InventoryItem(name=relic_name[:160], quantity=1, notes=item_notes[:500]))
+        copied.append(
+            InventoryItem(
+                name=relic_name[:160],
+                quantity=1,
+                notes=item_notes[:500],
+                relic_artifact_id=artifact_id[:120],
+                relic_condition=cond[:80],
+                relic_chart=chart_label[:8],
+            )
+        )
         return copied, len(copied) - 1, relic_name
 
     scrap_name = str(salvage.get("description") or "Ancient Salvage Scrap").strip()[:160]
@@ -1054,10 +1084,16 @@ def start_expedition(
     character: CharacterSheet,
     *,
     sector_name: str | None = None,
+    force_replace: bool = False,
     seed: int | None = None,
     rng: random.Random | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
     """Launch a new wasteland hex-crawl expedition for an explorer."""
+    if isinstance(character.expedition_state, dict) and not force_replace:
+        raise ExpeditionAlreadyActiveError(
+            "An expedition is already active. Return to Haven or pass force_replace=true to abandon it."
+        )
+
     if seed is not None:
         map_seed = int(seed)
         generator = rng if rng is not None else random.Random(map_seed)
@@ -1835,14 +1871,15 @@ def travel_to_hex(
             poison_choices: list[dict[str, str]] = []
             added_hazard = poison_res.get("hazard_added")
             if isinstance(added_hazard, dict):
-                poison_choices.append(
-                    {
-                        "id": "use_antidote",
-                        "label": f"Administer Antidote (Intensity {poison_intensity})",
-                        "style": "primary",
-                    }
-                )
-                if _has_inventory_item(working_char, "Cur-In Dose"):
+                if _has_antidote_item(working_char):
+                    poison_choices.append(
+                        {
+                            "id": "use_antidote",
+                            "label": f"Administer Antidote (Intensity {poison_intensity})",
+                            "style": "primary",
+                        }
+                    )
+                if _has_cur_in_item(working_char):
                     poison_choices.append(
                         {
                             "id": "use_cur_in",
@@ -2306,14 +2343,15 @@ def scavenge_current_hex(
             added_hazard = poison_res.get("hazard_added")
             hazard_choices: list[dict[str, str]] = []
             if isinstance(added_hazard, dict):
-                hazard_choices.append(
-                    {
-                        "id": "use_antidote",
-                        "label": f"Administer Antidote (Intensity {intensity})",
-                        "style": "primary",
-                    }
-                )
-                if _has_inventory_item(working_char, "Cur-In Dose"):
+                if _has_antidote_item(working_char):
+                    hazard_choices.append(
+                        {
+                            "id": "use_antidote",
+                            "label": f"Administer Antidote (Intensity {intensity})",
+                            "style": "primary",
+                        }
+                    )
+                if _has_cur_in_item(working_char):
                     hazard_choices.append(
                         {
                             "id": "use_cur_in",
@@ -3348,6 +3386,7 @@ def resolve_expedition_choice(
             antidote_intensity=int(poison_int) if poison_int is not None else None,
             use_cur_in_dose=use_cur_in,
             hazard_id=str(hazard_id) if hazard_id else None,
+            require_inventory=True,
             rng=generator,
         )
         flavor_line = narrate_antidote_treatment(
@@ -3871,14 +3910,23 @@ def resolve_expedition_choice(
     )
 
 
-def end_expedition(
+def _finalize_expedition(
     character: CharacterSheet,
     *,
     reason: str | None = None,
+    forced_outcome: str | None = None,
+    custom_title: str | None = None,
+    custom_flavor: str | None = None,
+    custom_summary_prefix: str | None = None,
     rng: random.Random | None = None,
     data: GameData | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
-    """Exit the active sector map, auto-settle completed contracts, and store a rich Haven debrief."""
+    """Shared finalization for normal expedition returns AND combat defeats.
+
+    Auto-settles completed unclaimed contracts, records completed_sectors history,
+    updates campaign_stats, stores a complete debrief in haven_state["last_debrief"],
+    refreshes explorer titles, and clears expedition_state.
+    """
     if not isinstance(character.expedition_state, dict):
         raise ValueError("Character does not have an active expedition to end.")
 
@@ -3898,7 +3946,7 @@ def end_expedition(
     terrain = str((cur_hex or {}).get("terrain") or "clear")
     hex_coord = format_hex_coord(cur_q, cur_r)
 
-    # Auto-settle any completed, unclaimed Sector Contracts on return home.
+    # Auto-settle any completed, unclaimed Sector Contracts on return home or evac.
     contracts = sync_sector_contract_progress(expedition)
     contracts_settled: list[dict[str, Any]] = []
     contracts_domars = 0
@@ -3940,7 +3988,8 @@ def end_expedition(
         for item in working_char.inventory
         if item.quantity > 0
         and (
-            item.name.strip().lower().startswith("unidentified ancient relic")
+            bool((item.relic_artifact_id or "").strip())
+            or item.name.strip().lower().startswith("unidentified ancient relic")
             or "examine in artifact lab" in item.notes.lower()
         )
     )
@@ -3969,24 +4018,32 @@ def end_expedition(
             companion_needs_repair = True
             companion_repair_cost = max(5, miss_hp * 2 + miss_scr)
 
-    flavor_line = narrate_expedition_end(
-        explorer_name,
-        sector_name,
-        objective_completed=objective_completed,
-        days_elapsed=day,
-        robot_name=robot_name,
-        rng=generator,
-    )
-    is_fallen = is_explorer_fallen(working_char)
-    outcome = (
-        "vault_breached"
-        if objective_completed
-        else ("fallen_evac" if is_fallen else "returned_safe")
+    is_fallen = forced_outcome == "fallen_evac" or is_explorer_fallen(working_char)
+    if forced_outcome is not None:
+        outcome = forced_outcome
+    else:
+        outcome = (
+            "vault_breached"
+            if objective_completed
+            else ("fallen_evac" if is_fallen else "returned_safe")
+        )
+
+    flavor_line = (
+        custom_flavor
+        if custom_flavor is not None
+        else narrate_expedition_end(
+            explorer_name,
+            sector_name,
+            objective_completed=objective_completed,
+            days_elapsed=day,
+            robot_name=robot_name,
+            rng=generator,
+        )
     )
     status_label = (
         "Vault objective breached"
-        if objective_completed
-        else ("Evacuated back to Haven clinic" if is_fallen else "Returned safely to Haven Outpost")
+        if outcome == "vault_breached"
+        else ("Evacuated back to Haven clinic" if outcome == "fallen_evac" else "Returned safely to Haven Outpost")
     )
     reason_suffix = f" ({reason.strip()})" if (reason or "").strip() else ""
     contract_suffix = (
@@ -3994,20 +4051,30 @@ def end_expedition(
         if contracts_settled
         else ""
     )
-    summary = (
-        f"Expedition ended in {sector_name} after {day} day(s) and {steps_taken} step(s): "
-        f"{status_label}{reason_suffix}.{contract_suffix} "
-        "All XP, inventory, mutations, companion robot, and journal entries preserved."
-    )
+    if custom_summary_prefix:
+        summary = (
+            f"{custom_summary_prefix}{contract_suffix} "
+            "All XP, inventory, mutations, companion robot, and journal entries preserved."
+        )
+    else:
+        summary = (
+            f"Expedition ended in {sector_name} after {day} day(s) and {steps_taken} step(s): "
+            f"{status_label}{reason_suffix}.{contract_suffix} "
+            "All XP, inventory, mutations, companion robot, and journal entries preserved."
+        )
     title = (
-        f"Expedition Completed: {sector_name}"
-        if objective_completed
-        else f"Returned from {sector_name}"
+        custom_title
+        if custom_title is not None
+        else (
+            f"Expedition Completed: {sector_name}"
+            if objective_completed
+            else f"Returned from {sector_name}"
+        )
     )
 
     exp_status = get_experience_status(working_char)
     completed_list = list(working_char.completed_sectors or [])
-    if objective_completed or steps_taken > 0:
+    if objective_completed or steps_taken > 0 or outcome == "fallen_evac":
         completed_list.append(
             {
                 "sector_id": sector_id,
@@ -4096,6 +4163,22 @@ def end_expedition(
     )
 
 
+def end_expedition(
+    character: CharacterSheet,
+    *,
+    reason: str | None = None,
+    rng: random.Random | None = None,
+    data: GameData | None = None,
+) -> tuple[dict[str, Any], CharacterSheet]:
+    """Exit the active sector map, auto-settle completed contracts, and store a rich Haven debrief."""
+    return _finalize_expedition(
+        character,
+        reason=reason,
+        rng=rng,
+        data=data,
+    )
+
+
 def record_expedition_combat_return(
     character: CharacterSheet,
     *,
@@ -4103,6 +4186,7 @@ def record_expedition_combat_return(
     creature_name: str = "wasteland foe",
     xp_awarded: int = 0,
     rng: random.Random | None = None,
+    data: GameData | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
     """Resolve an expedition-wrapped Combat Arena outcome and sync map state cleanly."""
     normalized = (outcome or "").strip().lower()
@@ -4142,86 +4226,26 @@ def record_expedition_combat_return(
             f"{explorer_name} fell in combat against {foe} in {sector_name} and was dragged back "
             "to Haven Outpost for emergency stabilization."
         )
-        summary = (
-            f"Defeated by {foe} in {sector_name}. Expedition ended; all saved gear, XP, and wounds preserved."
-        )
-        hexes = expedition.get("hexes", [])
-        hexes_charted = sum(1 for h in hexes if h.get("visited"))
-        sector_profile = get_sector_profile(sector_name)
-        haven_state = (
-            copy.deepcopy(character.haven_state) if isinstance(character.haven_state, dict) else {}
-        )
-        haven_state["last_debrief"] = {
-            "sector_id": str(expedition.get("sector_id") or sector_profile["id"]),
-            "sector_name": sector_name,
-            "outcome": "fallen_evac",
-            "days_elapsed": day,
-            "steps_taken": max(0, int(expedition.get("steps_taken", 0))),
-            "hexes_charted": hexes_charted,
-            "total_hexes": len(hexes),
-            "objective_completed": bool(expedition.get("objective_completed", False)),
-            "contracts_settled": [],
-            "contracts_domars": 0,
-            "contracts_xp": 0,
-            "unidentified_relics_count": sum(
-                int(it.quantity)
-                for it in character.inventory
-                if it.quantity > 0
-                and (
-                    it.name.strip().lower().startswith("unidentified ancient relic")
-                    or "examine in artifact lab" in it.notes.lower()
-                )
-            ),
-            "curiosities_count": sum(
-                int(it.quantity)
-                for it in character.inventory
-                if it.quantity > 0 and appraise_curiosity_item(it.name, it.notes) is not None
-            ),
-            "curiosities_value": sum(
-                int((appraise_curiosity_item(it.name, it.notes) or {}).get("offer_domars", 0))
-                * int(it.quantity)
-                for it in character.inventory
-                if it.quantity > 0 and appraise_curiosity_item(it.name, it.notes) is not None
-            ),
-            "pending_milestones": int(get_experience_status(character).get("pending_count", 0)),
-            "hp_current": int(character.current_hp),
-            "hp_max": int(character.max_hp),
-            "needs_healing": True,
-            "is_fallen": True,
-            "companion_needs_repair": False,
-            "companion_repair_cost": 0,
-            "narrative": flavor_line,
-            "completed_sectors_count": len(character.completed_sectors or []),
-            "acknowledged": False,
-        }
-        updated_journal = append_journal_entry(
+        fin_res, updated_character = _finalize_expedition(
             character,
-            day=day,
-            watch=watch,
-            hex_coord=hex_coord,
-            terrain=terrain,
-            event_type="expedition_end",
-            title=f"Fallen in Combat: {foe}",
-            flavor=flavor_line,
-            mechanics=summary,
-        )
-        updated_character = character.model_copy(
-            deep=True,
-            update={
-                "expedition_state": None,
-                "haven_state": haven_state,
-                "campaign_journal": updated_journal,
-            },
+            forced_outcome="fallen_evac",
+            custom_title=f"Fallen in Combat: {foe}",
+            custom_flavor=flavor_line,
+            custom_summary_prefix=f"Defeated by {foe} in {sector_name}. Expedition ended.",
+            rng=generator,
+            data=data,
         )
         return (
             {
                 "outcome": "defeat",
                 "expedition_ended": True,
                 "expedition": None,
-                "debrief": haven_state["last_debrief"],
-                "flavor_line": flavor_line,
-                "summary": summary,
-                "experience_status": get_experience_status(updated_character),
+                "contracts_settled": fin_res["contracts_settled"],
+                "debrief": fin_res["debrief"],
+                "haven": fin_res["haven"],
+                "flavor_line": fin_res["flavor_line"],
+                "summary": fin_res["summary"],
+                "experience_status": fin_res["experience_status"],
             },
             updated_character,
         )

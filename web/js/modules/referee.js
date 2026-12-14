@@ -24,8 +24,13 @@ let cachedReference = null;
 let cachedMatrices = null;
 let cachedCreatures = null;
 
-// Persistent in-session Referee table state (survives tab switches cleanly)
+const LIVE_TRACKER_STORAGE_KEY = "gw_referee_live_tracker_v1";
+const VALID_LIVE_TABS = new Set(["screen", "encounters", "table"]);
+const VALID_PREP_TABS = new Set(["locations", "hoards", "npcs", "packets", "library"]);
+
+// Persistent in-session Referee table state (survives tab switches & browser reloads cleanly)
 const refState = {
+  hydratedFromStorage: false,
   pillar: "live", // "live" | "prep"
   liveTab: "screen", // "screen" | "encounters" | "table"
   prepTab: "locations", // "locations" | "hoards" | "npcs" | "packets" | "library"
@@ -37,7 +42,7 @@ const refState = {
   encounterPartySize: 4,
   encounterIncludeSalvage: true,
   currentEncounterCard: null,
-  trackerCombatants: [], // [{ uid, label, sourceName, ac, hd, max_hp, current_hp, energy_screen_hp, energy_screen_max_hp, down }]
+  trackerCombatants: [], // [{ uid, label, sourceName, ac, hd, max_hp, current_hp, energy_screen_hp, energy_screen_max_hp, down, notes }]
   trackerUidSeq: 0,
   lastAllianceCheck: null,
 
@@ -206,7 +211,691 @@ function buildAllianceDetailBlock(alliance) {
   );
 }
 
-function openExportPacketModal(exported, ctx) {
+function saveLiveTrackerState() {
+  try {
+    const payload = {
+      encounterCard: refState.currentEncounterCard || null,
+      combatants: (refState.trackerCombatants || []).map((c) => ({
+        uid: Number(c.uid || 0),
+        label: String(c.label || "Combatant"),
+        sourceName: String(c.sourceName || "Creature"),
+        ac: String(c.ac ?? "—"),
+        hd: String(c.hd ?? "—"),
+        max_hp: Math.max(1, Number(c.max_hp ?? 1)),
+        current_hp: Math.max(0, Number(c.current_hp ?? 0)),
+        energy_screen_hp: Math.max(0, Number(c.energy_screen_hp ?? 0)),
+        energy_screen_max_hp: Math.max(0, Number(c.energy_screen_max_hp ?? 0)),
+        down: Boolean(c.down || Number(c.current_hp ?? 0) <= 0),
+        notes: String(c.notes || ""),
+      })),
+      activePacketSlug: String(refState.activePacketSlug || ""),
+      liveSubtab: String(refState.liveTab || "screen"),
+      prepSubtab: String(refState.prepTab || "locations"),
+      updatedAt: Date.now(),
+    };
+    localStorage.setItem(LIVE_TRACKER_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota or privacy-mode errors
+  }
+}
+
+function restoreLiveTrackerState() {
+  if (refState.hydratedFromStorage) return;
+  refState.hydratedFromStorage = true;
+  try {
+    const raw = localStorage.getItem(LIVE_TRACKER_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return;
+
+    if (parsed.encounterCard && typeof parsed.encounterCard === "object") {
+      refState.currentEncounterCard = parsed.encounterCard;
+    }
+    if (Array.isArray(parsed.combatants)) {
+      let maxUid = 0;
+      refState.trackerCombatants = parsed.combatants
+        .filter((c) => c && typeof c === "object")
+        .map((c, idx) => {
+          const parsedUid = Number(c.uid);
+          const uid = Number.isFinite(parsedUid) && parsedUid > 0 ? parsedUid : idx + 1;
+          if (uid > maxUid) maxUid = uid;
+          const maxHp = Math.max(1, Number(c.max_hp ?? c.hp ?? 1));
+          const curHp =
+            c.current_hp !== undefined && c.current_hp !== null
+              ? Math.max(0, Math.min(maxHp, Number(c.current_hp)))
+              : maxHp;
+          const screenMax = Math.max(0, Number(c.energy_screen_max_hp ?? c.energy_screen_hp ?? 0));
+          const screenCur = Math.max(
+            0,
+            Math.min(screenMax, Number(c.energy_screen_hp ?? screenMax))
+          );
+          return {
+            uid,
+            label: String(c.label || `Combatant #${idx + 1}`),
+            sourceName: String(c.sourceName || c.label || "Creature"),
+            ac: String(c.ac ?? "—"),
+            hd: String(c.hd ?? "—"),
+            max_hp: maxHp,
+            current_hp: curHp,
+            energy_screen_hp: screenCur,
+            energy_screen_max_hp: screenMax,
+            down: Boolean(c.down || curHp <= 0),
+            notes: String(c.notes || ""),
+          };
+        });
+      refState.trackerUidSeq = Math.max(refState.trackerUidSeq, maxUid);
+    }
+    if (typeof parsed.activePacketSlug === "string" && parsed.activePacketSlug.trim()) {
+      refState.activePacketSlug = parsed.activePacketSlug.trim();
+    }
+    if (VALID_LIVE_TABS.has(parsed.liveSubtab)) {
+      refState.liveTab = parsed.liveSubtab;
+    }
+    if (VALID_PREP_TABS.has(parsed.prepSubtab)) {
+      refState.prepTab = parsed.prepSubtab;
+    }
+  } catch {
+    // ignore malformed persisted state
+  }
+}
+
+function hasActiveTrackedCombat() {
+  return Array.isArray(refState.trackerCombatants) && refState.trackerCombatants.length > 0;
+}
+
+function normalizeSavedEncounterCombatants(enc) {
+  const cs = enc?.combat_summary && typeof enc.combat_summary === "object" ? enc.combat_summary : null;
+  const sourceName = String(cs?.name || enc?.name || "Prepared Encounter");
+  const ac = cs?.armor_class ?? "—";
+  const hd = cs?.hit_dice ?? "—";
+  const defaultScreen = Math.max(0, Number(cs?.energy_screen_hp ?? 0));
+  const rawList = Array.isArray(enc?.combatants) ? enc.combatants : [];
+
+  if (rawList.length > 0) {
+    return {
+      sourceName,
+      ac,
+      hd,
+      combatants: rawList.map((unit, idx) => {
+        const maxHp = Math.max(1, Number(unit?.max_hp ?? unit?.hp ?? 1));
+        const curHp =
+          unit?.current_hp !== undefined && unit?.current_hp !== null
+            ? Math.max(0, Math.min(maxHp, Number(unit.current_hp)))
+            : maxHp;
+        const screenHp = Math.max(0, Number(unit?.energy_screen_hp ?? defaultScreen));
+        return {
+          index: unit?.index ?? idx + 1,
+          label: unit?.label || `${sourceName} #${unit?.index ?? idx + 1}`,
+          max_hp: maxHp,
+          current_hp: curHp,
+          energy_screen_hp: screenHp,
+          notes: String(unit?.notes || ""),
+        };
+      }),
+    };
+  }
+
+  if (cs && Number(cs.total_hp || 0) > 0) {
+    const maxHp = Math.max(1, Number(cs.total_hp));
+    return {
+      sourceName,
+      ac,
+      hd,
+      combatants: [
+        {
+          index: 1,
+          label: `${sourceName} #1`,
+          max_hp: maxHp,
+          current_hp: maxHp,
+          energy_screen_hp: defaultScreen,
+          notes: "",
+        },
+      ],
+    };
+  }
+
+  return { sourceName, ac, hd, combatants: [] };
+}
+
+function cleanupPrintPacketRoot() {
+  const existing = document.getElementById("gw-print-packet-root");
+  if (existing) {
+    existing.remove();
+  }
+  document.body.classList.remove("is-printing-packet");
+}
+
+function collectPacketArtifacts(packetData) {
+  const collected = [];
+  if (!packetData || typeof packetData !== "object") return collected;
+  for (const hoard of packetData.hoards || []) {
+    if (hoard && typeof hoard === "object") {
+      for (const art of hoard.artifacts || []) {
+        if (art && typeof art === "object") collected.push(art);
+      }
+    }
+  }
+  for (const loc of packetData.locations || []) {
+    const art = loc?.feature_cache?.artifact;
+    if (art && typeof art === "object") collected.push(art);
+  }
+  for (const enc of packetData.encounters || []) {
+    const art = enc?.salvage?.matched_artifact;
+    if (art && typeof art === "object") collected.push(art);
+  }
+  return collected;
+}
+
+function buildPrintedHpRow(unit, idx) {
+  const label = String(unit?.label || `Combatant #${idx + 1}`);
+  const maxHp = Math.max(1, Number(unit?.max_hp ?? unit?.hp ?? 1));
+  const screenHp = Math.max(0, Number(unit?.energy_screen_hp ?? 0));
+  const stepSize = maxHp <= 15 ? 1 : maxHp <= 120 ? 5 : maxHp <= 300 ? 10 : 25;
+  const boxes = [];
+  for (let mark = stepSize; mark < maxHp; mark += stepSize) {
+    boxes.push(el("span", { className: "print-hp-checkbox" }, `☐ ${mark}`));
+  }
+  boxes.push(el("span", { className: "print-hp-checkbox" }, `☐ ${maxHp}`));
+
+  const screenNodes = [];
+  if (screenHp > 0) {
+    const screenStep = screenHp <= 25 ? 5 : screenHp <= 120 ? 10 : 25;
+    for (let s = screenStep; s < screenHp; s += screenStep) {
+      screenNodes.push(el("span", { className: "print-hp-checkbox print-hp-screen" }, `☐ S${s}`));
+    }
+    screenNodes.push(el("span", { className: "print-hp-checkbox print-hp-screen" }, `☐ S${screenHp}`));
+  }
+
+  return el(
+    "div",
+    { className: "print-hp-row" },
+    el(
+      "div",
+      { className: "print-hp-row-head" },
+      el("strong", {}, label),
+      el(
+        "span",
+        { className: "print-hp-summary" },
+        `${maxHp} HP${screenHp > 0 ? ` · Energy Screen ${screenHp} HP` : ""} · Current: _____ / ${maxHp}`
+      )
+    ),
+    el("div", { className: "print-hp-grid" }, ...boxes),
+    screenNodes.length > 0
+      ? el("div", { className: "print-hp-grid print-hp-screen-row" }, el("span", { className: "print-meta-label" }, "Screen: "), ...screenNodes)
+      : null
+  );
+}
+
+function buildPrintPacketDom(packetData, markdownText = "") {
+  const root = el("section", {
+    id: "gw-print-packet-root",
+    className: "print-packet-root",
+    "aria-label": "Printable Session Prep Packet",
+  });
+
+  if (!packetData || typeof packetData !== "object") {
+    const mdText = String(markdownText || "");
+    const splitIdx = mdText.indexOf("# PLAYER READ-ALOUD HANDOUTS");
+    const refPart = splitIdx >= 0 ? mdText.slice(0, splitIdx).trim() : mdText;
+    const playerPart = splitIdx >= 0 ? mdText.slice(splitIdx).trim() : "";
+
+    root.append(
+      el(
+        "div",
+        { className: "print-doc-section" },
+        el("p", { className: "print-kicker" }, "GAMMA WORLD (1978) · REFEREE EYES ONLY"),
+        el("pre", { className: "print-markdown-block" }, refPart || "No packet content available.")
+      )
+    );
+    if (playerPart) {
+      root.append(
+        el("div", { className: "print-page-break" }),
+        el(
+          "div",
+          { className: "print-doc-section" },
+          el("p", { className: "print-kicker" }, "GAMMA WORLD (1978) · PLAYER READ-ALOUD HANDOUTS"),
+          el("pre", { className: "print-markdown-block" }, playerPart)
+        )
+      );
+    }
+    return root;
+  }
+
+  const title = String(packetData.title || "Gamma World Session Prep Packet").trim();
+  const campaignName = String(packetData.campaign_name || "Gamma World 2471").trim();
+  const sessionNum = packetData.session_number || 1;
+  const sectorNotes = String(packetData.sector_notes || "").trim();
+  const refNotes = String(packetData.referee_notes || "").trim();
+  const locations = Array.isArray(packetData.locations) ? packetData.locations : [];
+  const encounters = Array.isArray(packetData.encounters) ? packetData.encounters : [];
+  const npcs = Array.isArray(packetData.npcs) ? packetData.npcs : [];
+  const hoards = Array.isArray(packetData.hoards) ? packetData.hoards : [];
+  const handouts = Array.isArray(packetData.handouts) ? packetData.handouts : [];
+
+  // Document Header
+  root.append(
+    el(
+      "header",
+      { className: "print-doc-header" },
+      el("p", { className: "print-kicker" }, "GAMMA WORLD · FIRST EDITION (1978) · SESSION PREP PACKET"),
+      el("h1", { className: "print-doc-title" }, title),
+      el("p", { className: "print-doc-meta" }, `Campaign: ${campaignName} · Session #${sessionNum}`)
+    )
+  );
+
+  // ================= SECTION 1: REFEREE EYES ONLY =================
+  const refSec = el(
+    "div",
+    { className: "print-doc-section print-referee-section" },
+    el(
+      "div",
+      { className: "print-section-banner" },
+      el("h2", {}, "SECTION 1: REFEREE EYES ONLY"),
+      el("p", {}, "Confidential Referee guide — secrets, alliances, monster HP grids, NPC stats, and true Ancient artifact identities.")
+    )
+  );
+
+  if (sectorNotes) {
+    refSec.append(
+      el(
+        "div",
+        { className: "print-card" },
+        el("h3", {}, "Sector & Setting Notes"),
+        el("p", { className: "print-prewrap" }, sectorNotes)
+      )
+    );
+  }
+
+  if (refNotes) {
+    refSec.append(
+      el(
+        "div",
+        { className: "print-card" },
+        el("h3", {}, "Referee Private Notes"),
+        el("p", { className: "print-prewrap" }, refNotes)
+      )
+    );
+  }
+
+  // Locations
+  refSec.append(el("h3", { className: "print-subhead" }, `Prepared Locations & Ruins (${locations.length})`));
+  if (locations.length === 0) {
+    refSec.append(el("p", { className: "print-muted" }, "No prepared locations attached."));
+  } else {
+    locations.forEach((loc, idx) => {
+      if (!loc || typeof loc !== "object") return;
+      const alliance = loc.controlling_alliance || {};
+      const leader = loc.leader || {};
+      const borg = loc.borg_guard_check || {};
+      const cache = loc.feature_cache || {};
+      const popLabel =
+        loc.warrior_count !== null && loc.warrior_count !== undefined
+          ? `${loc.population ?? 0} (${loc.warrior_count} armed)`
+          : String(loc.population ?? 0);
+
+      const detailItems = [
+        el("li", {}, el("strong", {}, "State & Population: "), `${loc.operational_state || "Active"} · Pop ${popLabel}`),
+        el(
+          "li",
+          {},
+          el("strong", {}, "Controlling Alliance: "),
+          `${alliance.name || "Independent"}${alliance.presence ? ` (${alliance.presence})` : ""} · Secret Sign: ${alliance.secret_sign || "None"}`
+        ),
+        leader.name
+          ? el(
+              "li",
+              {},
+              el("strong", {}, "Local Leader: "),
+              `${leader.title ? `${leader.title} ` : ""}${leader.name} (${leader.species_or_type || ""}${leader.demeanor ? `; ${leader.demeanor}` : ""})`
+            )
+          : null,
+        el(
+          "li",
+          {},
+          el("strong", {}, "Security & Radiation: "),
+          `${loc.security_stage_label || `Stage ${loc.security_stage_id || 1}`} · Ambient Rad Intensity ${loc.ambient_radiation_intensity ?? 0}`
+        ),
+        borg.applicable
+          ? el(
+              "li",
+              {},
+              el("strong", {}, "25% Borg Guard Check: "),
+              borg.present
+                ? `ACTIVE — ${borg.count || 1}× ${borg.unit || "Defense/Attack Borg"} (Roll ${borg.roll}/100; ${borg.stats_summary || ""})`
+                : `Clear (Roll ${borg.roll}/100 > 25%)`
+            )
+          : null,
+      ].filter(Boolean);
+
+      const hooks = Array.isArray(loc.adventure_hooks) ? loc.adventure_hooks : [];
+      const cacheArt = cache.artifact && typeof cache.artifact === "object" ? cache.artifact : null;
+
+      refSec.append(
+        el(
+          "article",
+          { className: "print-card" },
+          el(
+            "h4",
+            {},
+            `${idx + 1}. ${loc.name || `Location #${idx + 1}`} (${loc.kind_label || loc.kind || "Site"} — ${loc.terrain_label || loc.terrain || ""})`
+          ),
+          el("ul", { className: "print-list" }, ...detailItems),
+          hooks.length > 0
+            ? el(
+                "div",
+                { className: "print-subblock" },
+                el("strong", {}, "Adventure Hooks:"),
+                el("ul", { className: "print-list" }, ...hooks.map((h) => el("li", {}, String(h))))
+              )
+            : null,
+          el(
+            "p",
+            { className: "print-small" },
+            el("strong", {}, "Loot Cache: "),
+            `${cache.domars ?? 0} Domars`,
+            Array.isArray(cache.curiosities) && cache.curiosities.length > 0
+              ? ` · Curiosities: ${cache.curiosities.join(", ")}`
+              : "",
+            cacheArt
+              ? ` · Secret Relic: ${cacheArt.secret_name || "Unknown"} (Chart ${cacheArt.chart || "A"}, ${cacheArt.identification_xp ?? 0} ID XP)`
+              : ""
+          )
+        )
+      );
+    });
+  }
+
+  // Encounters with Printed HP Checkbox Grids
+  refSec.append(el("h3", { className: "print-subhead" }, `Prepared Encounters & HP Checkbox Grids (${encounters.length})`));
+  if (encounters.length === 0) {
+    refSec.append(el("p", { className: "print-muted" }, "No prepared encounters attached."));
+  } else {
+    encounters.forEach((enc, idx) => {
+      if (!enc || typeof enc !== "object") return;
+      const dist = enc.starting_distance || {};
+      const surp = enc.surprise || {};
+      const react = enc.reaction || {};
+      const cs = enc.combat_summary || null;
+      const units = Array.isArray(enc.combatants) ? enc.combatants : [];
+      const attacksText = (cs?.attacks || [])
+        .map((a) => `${a.count > 1 ? `${a.count}× ` : ""}${a.name} (${a.damage_dice || "?"})`)
+        .join("; ");
+      const salvage = enc.salvage && typeof enc.salvage === "object" ? enc.salvage : null;
+
+      refSec.append(
+        el(
+          "article",
+          { className: "print-card" },
+          el(
+            "h4",
+            {},
+            `${idx + 1}. ${enc.name || `Encounter #${idx + 1}`} (${enc.terrain_label || enc.terrain || ""}${enc.roll !== undefined && enc.roll !== null ? `, d20=${enc.roll}` : ""})`
+          ),
+          el(
+            "p",
+            { className: "print-small" },
+            el("strong", {}, "Distance: "),
+            `${dist.meters ?? "?"}m · `,
+            el("strong", {}, "Surprise: "),
+            `${surp.summary || "Roll 1d6"} · `,
+            el("strong", {}, "Reaction: "),
+            `${react.demeanor || react.reaction || "Uncertain"}`
+          ),
+          cs
+            ? el(
+                "p",
+                { className: "print-small" },
+                el("strong", {}, "Stats: "),
+                `AC ${cs.armor_class ?? "?"} · HD ${cs.hit_dice ?? "?"} · Move ${cs.movement ?? "?"} · MS ${cs.mental_strength ?? "?"}`,
+                attacksText ? ` · Attacks: ${attacksText}` : ""
+              )
+            : null,
+          units.length > 0
+            ? el("div", { className: "print-hp-list" }, ...units.map((u, uIdx) => buildPrintedHpRow(u, uIdx)))
+            : el("p", { className: "print-muted" }, "No active combatants rolled for this encounter."),
+          salvage
+            ? el(
+                "p",
+                { className: "print-small" },
+                el("strong", {}, "Victory Salvage: "),
+                `${salvage.domars ?? 0} Domars · d100=${salvage.salvage_roll ?? "?"} (${salvage.salvage_description || ""})`,
+                salvage.matched_artifact
+                  ? ` · Secret Artifact: ${salvage.matched_artifact.secret_name || "Unknown"} (Chart ${salvage.matched_artifact.chart || "A"}, ${salvage.matched_artifact.identification_xp ?? 0} ID XP)`
+                  : ""
+              )
+            : null
+        )
+      );
+    });
+  }
+
+  // NPCs
+  refSec.append(el("h3", { className: "print-subhead" }, `Prepared NPCs & Envoys (${npcs.length})`));
+  if (npcs.length === 0) {
+    refSec.append(el("p", { className: "print-muted" }, "No prepared NPCs attached."));
+  } else {
+    npcs.forEach((npc, idx) => {
+      if (!npc || typeof npc !== "object") return;
+      const a = npc.attributes || {};
+      const muts = Array.isArray(npc.mutations) ? npc.mutations : [];
+      const mutSummary =
+        muts.length > 0
+          ? muts.map((m) => `${m.name}${m.is_defect ? " (Defect)" : ""}`).join(", ")
+          : "None (Pure Strain Human)";
+
+      refSec.append(
+        el(
+          "article",
+          { className: "print-card" },
+          el("h4", {}, `${idx + 1}. ${npc.name || `NPC #${idx + 1}`} — ${npc.role || "Wanderer"} (${npc.species || npc.character_type || "NPC"})`),
+          el(
+            "p",
+            { className: "print-small" },
+            el("strong", {}, "Combat: "),
+            `HP ${npc.max_hp ?? "?"} (Current: _____) · AC ${npc.armor_class ?? "?"} · PS ${a.physical_strength ?? "?"} DX ${a.dexterity ?? "?"} CN ${a.constitution ?? "?"} IN ${a.intelligence ?? "?"} MS ${a.mental_strength ?? "?"} CH ${a.charisma ?? "?"}`
+          ),
+          el(
+            "p",
+            { className: "print-small" },
+            el("strong", {}, "Gear: "),
+            `${npc.weapon?.name || "Unarmed"} (${npc.weapon?.damage_dice || npc.weapon?.damage || "1d4"}), ${npc.armor?.name || "Unarmored"}${npc.shield ? " + Shield" : ""}`
+          ),
+          el("p", { className: "print-small" }, el("strong", {}, "Mutations: "), mutSummary),
+          el(
+            "p",
+            { className: "print-small" },
+            el("strong", {}, "Alliance: "),
+            `${npc.alliance?.name || "Independent"} (Secret Sign: ${npc.alliance?.secret_sign || "None"}) · `,
+            el("strong", {}, "Attitude: "),
+            `${npc.attitude?.demeanor || "Neutral"}`
+          ),
+          el(
+            "p",
+            { className: "print-small" },
+            el("strong", {}, "Motivation: "),
+            `${npc.motivation || "—"}`,
+            npc.rumor_hook ? ` · Rumor Hook: ${npc.rumor_hook}` : ""
+          )
+        )
+      );
+    });
+  }
+
+  // Treasure Hoards & Secret Artifact Key
+  refSec.append(el("h3", { className: "print-subhead" }, `Treasure Hoards & Secret Artifact Key (${hoards.length})`));
+  if (hoards.length === 0) {
+    refSec.append(el("p", { className: "print-muted" }, "No prepared treasure hoards attached."));
+  } else {
+    hoards.forEach((hoard, idx) => {
+      if (!hoard || typeof hoard !== "object") return;
+      const arts = Array.isArray(hoard.artifacts) ? hoard.artifacts : [];
+      const curios = Array.isArray(hoard.salvage_curiosities) ? hoard.salvage_curiosities : [];
+      refSec.append(
+        el(
+          "article",
+          { className: "print-card" },
+          el("h4", {}, `${idx + 1}. ${hoard.tier_label || hoard.tier || "Treasure Hoard"}`),
+          el(
+            "p",
+            { className: "print-small" },
+            el("strong", {}, "Currency: "),
+            `${hoard.domars ?? 0} Domars, ${hoard.gold ?? 0} Gold (${hoard.total_currency_domars ?? 0} Domars total)`
+          ),
+          curios.length > 0
+            ? el(
+                "ul",
+                { className: "print-list" },
+                ...curios.map((c) => el("li", {}, `[d100=${c.salvage_roll ?? "?"}] ${c.description || ""} (${c.condition?.condition || "Fair"})`))
+              )
+            : null,
+          arts.length > 0
+            ? el(
+                "div",
+                { className: "print-subblock" },
+                el("strong", {}, "Secret Artifact Identities (Referee Key):"),
+                el(
+                  "ul",
+                  { className: "print-list" },
+                  ...arts.map((art, aIdx) => {
+                    const cond = art.condition || {};
+                    const condStr =
+                      typeof cond === "object"
+                        ? `${cond.condition || "Fair"} (${cond.chance_of_functioning ?? 40}%)`
+                        : String(cond);
+                    const specs = [
+                      art.weapon_class !== null && art.weapon_class !== undefined ? `WC ${art.weapon_class}` : "",
+                      art.armor_class !== null && art.armor_class !== undefined ? `AC ${art.armor_class}` : "",
+                      art.damage || "",
+                      art.range || "",
+                      art.power_source || "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return el(
+                      "li",
+                      {},
+                      el("strong", {}, `${aIdx + 1}. ${art.secret_name || "Unknown Artifact"}`),
+                      ` — Chart ${art.chart || "A"} · ${condStr} · ${art.identification_xp ?? 0} ID XP`,
+                      specs ? ` [${specs}]` : "",
+                      art.referee_notes ? ` — ${art.referee_notes}` : ""
+                    );
+                  })
+                )
+              )
+            : el("p", { className: "print-muted" }, "No Ancient artifacts in this hoard.")
+        )
+      );
+    });
+  }
+
+  root.append(refSec);
+
+  // Explicit Page Break before Spoiler-Free Player Handouts
+  root.append(el("div", { className: "print-page-break" }));
+
+  // ================= SECTION 2: PLAYER READ-ALOUD HANDOUTS (ZERO SPOILERS) =================
+  const playerSec = el(
+    "div",
+    { className: "print-doc-section print-player-section" },
+    el(
+      "div",
+      { className: "print-section-banner" },
+      el("h2", {}, "SECTION 2: PLAYER READ-ALOUD HANDOUTS"),
+      el("p", {}, `${title} · Campaign: ${campaignName} · Session #${sessionNum} — Spoiler-Free Handouts`)
+    )
+  );
+
+  const locReadAlouds = locations.filter(
+    (loc) => loc && typeof loc === "object" && String(loc.player_read_aloud || "").trim()
+  );
+  if (locReadAlouds.length > 0) {
+    playerSec.append(el("h3", { className: "print-subhead" }, "Location Descriptions (Read Aloud)"));
+    for (const loc of locReadAlouds) {
+      playerSec.append(
+        el(
+          "article",
+          { className: "print-readaloud-card" },
+          el("h4", {}, loc.name || "Wasteland Site"),
+          el("p", {}, String(loc.player_read_aloud).trim())
+        )
+      );
+    }
+  }
+
+  // Strictly spoiler-free 2471 mystery relic descriptions — ZERO secret artifact names!
+  const allArtifacts = collectPacketArtifacts(packetData);
+  if (allArtifacts.length > 0) {
+    playerSec.append(el("h3", { className: "print-subhead" }, "Unidentified Ancient Relics (2471 Sensory Descriptions)"));
+    allArtifacts.forEach((art, idx) => {
+      const cond = art.condition || {};
+      const condLabel = typeof cond === "object" ? cond.condition || "Fair" : String(cond || "Fair");
+      const chartLabel = String(art.chart || "A");
+      const mysteryDesc =
+        String(art.player_read_aloud || "").trim() ||
+        `A weathered pre-Collapse artifact in ${condLabel} condition with cryptic markings and recessed controls.`;
+      playerSec.append(
+        el(
+          "article",
+          { className: "print-readaloud-card" },
+          el("h4", {}, `Unidentified Relic #${idx + 1} (Condition: ${condLabel} · Complexity Chart ${chartLabel})`),
+          el("p", {}, mysteryDesc)
+        )
+      );
+    });
+  }
+
+  if (handouts.length > 0) {
+    playerSec.append(el("h3", { className: "print-subhead" }, "Player Handouts"));
+    handouts.forEach((ho, idx) => {
+      if (ho && typeof ho === "object") {
+        playerSec.append(
+          el(
+            "article",
+            { className: "print-readaloud-card" },
+            el("h4", {}, String(ho.title || `Handout #${idx + 1}`)),
+            el("p", {}, String(ho.body || ho.text || "").trim())
+          )
+        );
+      } else if (typeof ho === "string" && ho.trim()) {
+        playerSec.append(
+          el(
+            "article",
+            { className: "print-readaloud-card" },
+            el("h4", {}, `Handout #${idx + 1}`),
+            el("p", {}, ho.trim())
+          )
+        );
+      }
+    });
+  }
+
+  if (locReadAlouds.length === 0 && allArtifacts.length === 0 && handouts.length === 0) {
+    playerSec.append(
+      el("p", { className: "print-muted" }, "No player read-aloud handouts are attached to this packet yet.")
+    );
+  }
+
+  root.append(playerSec);
+  return root;
+}
+
+function printExportedPacket(packetData, markdownText = "") {
+  cleanupPrintPacketRoot();
+  const printRoot = buildPrintPacketDom(packetData, markdownText);
+  document.body.append(printRoot);
+  document.body.classList.add("is-printing-packet");
+
+  let cleaned = false;
+  const finishCleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    cleanupPrintPacketRoot();
+  };
+  window.addEventListener("afterprint", finishCleanup, { once: true });
+  window.print();
+}
+
+function openExportPacketModal(exported, ctx, packetData = null) {
   const mdText = String(exported?.markdown || "");
   const slug = String(exported?.slug || "session-packet");
 
@@ -243,9 +932,9 @@ function openExportPacketModal(exported, ctx) {
     {
       type: "button",
       className: "btn btn-secondary btn-sm",
-      onClick: () => window.print(),
+      onClick: () => printExportedPacket(packetData, mdText),
     },
-    "Print Sheet"
+    "Print Packet"
   );
 
   // Split preview nicely into Referee Eyes Only & Player Read-Aloud sections when marker exists
@@ -255,20 +944,21 @@ function openExportPacketModal(exported, ctx) {
 
   const content = el(
     "div",
-    { className: "characters-body" },
+    { className: "characters-body export-packet-preview" },
     el("div", { className: "char-form-actions", style: "margin-bottom: 10px;" }, copyBtn, downloadBtn, printBtn),
     el(
       "div",
       { className: "ref-eyes-only-box" },
       el("p", { className: "eyebrow" }, "Referee Eyes Only (Preview)"),
-      el("pre", { style: "white-space: pre-wrap; margin: 6px 0 0; font-family: ui-monospace, monospace; font-size: 0.78rem; max-height: 260px; overflow-y: auto;" }, refSection)
+      el("pre", { className: "export-packet-pre", style: "white-space: pre-wrap; margin: 6px 0 0; font-family: ui-monospace, monospace; font-size: 0.78rem; max-height: 260px; overflow-y: auto;" }, refSection)
     ),
+    playerSection ? el("div", { className: "print-page-break" }) : null,
     playerSection
       ? el(
           "div",
           { className: "ref-readaloud-box", style: "margin-top: 10px;" },
           el("p", { className: "eyebrow" }, "Player Read-Aloud Handouts (Spoiler-Free)"),
-          el("pre", { style: "white-space: pre-wrap; margin: 6px 0 0; font-family: Georgia, serif; font-style: normal; font-size: 0.84rem; max-height: 220px; overflow-y: auto;" }, playerSection)
+          el("pre", { className: "export-packet-pre", style: "white-space: pre-wrap; margin: 6px 0 0; font-family: Georgia, serif; font-style: normal; font-size: 0.84rem; max-height: 220px; overflow-y: auto;" }, playerSection)
         )
       : null
   );
@@ -285,6 +975,7 @@ export const refereeModule = {
   supportsSubroutes: true,
 
   unmount() {
+    cleanupPrintPacketRoot();
     if (typeof this._unmountEmbedded === "function") {
       try {
         this._unmountEmbedded();
@@ -297,6 +988,7 @@ export const refereeModule = {
 
   async mount(container, ctx) {
     this.unmount();
+    restoreLiveTrackerState();
 
     const { apiJson } = ctx;
     let mounted = true;
@@ -308,7 +1000,7 @@ export const refereeModule = {
 
     ctx.setAtmosphericContext?.({ location: "referee", watch: "day" });
 
-    // Apply incoming subroute cleanly
+    // Apply incoming subroute cleanly (preserving restored liveTab/prepTab on reload)
     const incomingSub = String(ctx.subroute || "live").toLowerCase();
     if (incomingSub === "prep") {
       refState.pillar = "prep";
@@ -381,7 +1073,18 @@ export const refereeModule = {
           );
         } catch {
           refState.activePacket = null;
-          refState.activePacketSlug = "";
+          refState.activePacketSlug = refState.packets[0]?.slug || "";
+          if (refState.activePacketSlug) {
+            try {
+              refState.activePacket = await apiJson(
+                `/api/referee/packets/${encodeURIComponent(refState.activePacketSlug)}`
+              );
+            } catch {
+              refState.activePacket = null;
+              refState.activePacketSlug = "";
+            }
+          }
+          saveLiveTrackerState();
         }
       }
     } catch (err) {
@@ -415,6 +1118,7 @@ export const refereeModule = {
         } else {
           refState.activePacket = null;
         }
+        saveLiveTrackerState();
       } catch {
         // keep current packet state on transient failure
       }
@@ -460,27 +1164,208 @@ export const refereeModule = {
       }
     }
 
-    // Helper: Append rolled combatants from Encounter Card or Bestiary into Live HP Tracker
+    // Helper: Append rolled combatants from Encounter Card, Bestiary, or Workshop into Live HP Tracker
     function addCombatantsToTracker({ combatants = [], sourceName = "Creature", ac = "—", hd = "—", replace = false }) {
       if (replace) {
         refState.trackerCombatants = [];
       }
       for (const c of combatants) {
         const maxHp = Math.max(1, Number(c.max_hp ?? c.hp ?? 1));
-        const curHp = Math.max(0, Number(c.current_hp ?? maxHp));
-        const screenMax = Math.max(0, Number(c.energy_screen_hp ?? 0));
+        const curHp =
+          c.current_hp !== undefined && c.current_hp !== null
+            ? Math.max(0, Math.min(maxHp, Number(c.current_hp)))
+            : maxHp;
+        const screenMax = Math.max(0, Number(c.energy_screen_max_hp ?? c.energy_screen_hp ?? 0));
+        const screenCur = Math.max(0, Math.min(screenMax, Number(c.energy_screen_hp ?? screenMax)));
         refState.trackerCombatants.push({
           uid: ++refState.trackerUidSeq,
           label: c.label || `${sourceName} #${c.index ?? refState.trackerCombatants.length + 1}`,
           sourceName,
-          ac: String(ac ?? "—"),
-          hd: String(hd ?? "—"),
+          ac: String(c.ac ?? ac ?? "—"),
+          hd: String(c.hd ?? hd ?? "—"),
           max_hp: maxHp,
           current_hp: curHp,
-          energy_screen_hp: screenMax,
+          energy_screen_hp: screenCur,
           energy_screen_max_hp: screenMax,
-          down: curHp <= 0,
+          down: Boolean(c.down || curHp <= 0),
+          notes: String(c.notes || ""),
         });
+      }
+      saveLiveTrackerState();
+    }
+
+    // Helper: Confirm before overwriting an active mid-combat Live HP Tracker
+    function confirmTrackerOverwrite({ actionTitle, incomingLabel, onReplace, onAppend, trigger = null }) {
+      if (!hasActiveTrackedCombat()) {
+        onReplace();
+        return;
+      }
+
+      const activeTitle = refState.currentEncounterCard?.name || "Active Live Encounter";
+      const standingCount = refState.trackerCombatants.filter((m) => !m.down && m.current_hp > 0).length;
+      const damagedCount = refState.trackerCombatants.filter((m) => m.current_hp < m.max_hp).length;
+
+      const summaryItems = refState.trackerCombatants.map((m) => {
+        const isDown = m.down || m.current_hp <= 0;
+        const statusText = isDown
+          ? "DOWN (0 HP)"
+          : `${m.current_hp} / ${m.max_hp} HP${m.energy_screen_max_hp > 0 ? ` · Screen ${m.energy_screen_hp}/${m.energy_screen_max_hp}` : ""}`;
+        return el(
+          "li",
+          { style: "display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--line);" },
+          el("strong", {}, m.label),
+          el("span", { className: isDown ? "badge badge-danger" : m.current_hp < m.max_hp ? "badge badge-warn" : "badge badge-ok" }, statusText)
+        );
+      });
+
+      const content = el(
+        "div",
+        { className: "characters-body" },
+        el(
+          "p",
+          { style: "margin: 0 0 10px;" },
+          `You currently have ${refState.trackerCombatants.length} combatant(s) in the Live HP Tracker (${standingCount} standing${damagedCount > 0 ? `, ${damagedCount} damaged` : ""}) for `,
+          el("strong", {}, activeTitle),
+          `. Choose how to handle `,
+          el("strong", {}, incomingLabel || "this new encounter"),
+          ":"
+        ),
+        el(
+          "div",
+          { className: "ref-eyes-only-box", style: "margin-bottom: 14px; max-height: 200px; overflow-y: auto;" },
+          el("p", { className: "eyebrow", style: "margin: 0 0 6px;" }, "Currently Tracked Combatants"),
+          el("ul", { style: "list-style: none; margin: 0; padding: 0; font-size: 0.86rem;" }, ...summaryItems)
+        ),
+        el(
+          "div",
+          { className: "char-form-actions" },
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-danger",
+              onClick: () => {
+                ctx.closeDialog?.();
+                onReplace();
+              },
+            },
+            "Replace Active Encounter"
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary",
+              onClick: () => {
+                ctx.closeDialog?.();
+                onAppend();
+              },
+            },
+            "Append to Current Tracker"
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary",
+              onClick: () => {
+                ctx.closeDialog?.();
+              },
+            },
+            "Cancel"
+          )
+        )
+      );
+
+      ctx.openDialog({
+        title: "Active Combatant Tracker in Progress",
+        subtitle: actionTitle || "Confirm before replacing live tabletop HP",
+        content,
+        trigger,
+      });
+    }
+
+    // Helper: Convert/restore a saved Prep Encounter into Run the Table's Live HP Tracker
+    function loadSavedEncounterIntoTracker(enc, { mode = "replace", navigateToLive = true } = {}) {
+      if (!enc || typeof enc !== "object") return;
+      const encName = String(enc.name || "Prepared Encounter");
+      const { sourceName, ac, hd, combatants } = normalizeSavedEncounterCombatants(enc);
+
+      if (mode === "replace") {
+        refState.currentEncounterCard = structuredClone(enc);
+        addCombatantsToTracker({
+          combatants,
+          sourceName,
+          ac,
+          hd,
+          replace: true,
+        });
+      } else {
+        if (!refState.currentEncounterCard) {
+          refState.currentEncounterCard = structuredClone(enc);
+        }
+        addCombatantsToTracker({
+          combatants,
+          sourceName,
+          ac,
+          hd,
+          replace: false,
+        });
+      }
+
+      refState.pillar = "live";
+      refState.liveTab = "encounters";
+      saveLiveTrackerState();
+      ctx.audio?.playSfx("panel_shift");
+      showToast(
+        mode === "append"
+          ? `Appended '${encName}' to Live HP Tracker`
+          : `Loaded '${encName}' into Live HP Tracker`,
+        "ok"
+      );
+
+      if (
+        navigateToLive &&
+        typeof ctx.navigate === "function" &&
+        window.location.hash !== "#referee/live"
+      ) {
+        ctx.navigate("#referee/live");
+      } else {
+        renderWorkspace();
+      }
+    }
+
+    function requestLoadSavedEncounter(enc, { navigateToLive = true, trigger = null } = {}) {
+      if (!enc || typeof enc !== "object") return;
+      const encName = String(enc.name || "Prepared Encounter");
+      confirmTrackerOverwrite({
+        actionTitle: `Load '${encName}' Into Live HP Tracker`,
+        incomingLabel: encName,
+        trigger,
+        onReplace: () => loadSavedEncounterIntoTracker(enc, { mode: "replace", navigateToLive }),
+        onAppend: () => loadSavedEncounterIntoTracker(enc, { mode: "append", navigateToLive }),
+      });
+    }
+
+    // Helper: Fetch full packet data by slug (uses cached activePacket if slug matches)
+    async function fetchFullPacketBySlug(slug) {
+      if (!slug) return null;
+      if (refState.activePacket && refState.activePacket.slug === slug) {
+        return refState.activePacket;
+      }
+      return apiJson(`/api/referee/packets/${encodeURIComponent(slug)}`);
+    }
+
+    async function printPacketBySlug(slug) {
+      try {
+        const fullPacket = await fetchFullPacketBySlug(slug);
+        if (!fullPacket) {
+          showToast("Select or create a session prep packet first.", "warn");
+          return;
+        }
+        printExportedPacket(fullPacket, "");
+      } catch (err) {
+        showToast(err.message || "Could not prepare printable packet.", "danger");
       }
     }
 
@@ -1227,33 +2112,68 @@ export const refereeModule = {
         onChange: (e) => { refState.encounterIncludeSalvage = e.currentTarget.checked; },
       });
 
-      async function rollEncounterCard(terrainOverride = null) {
-        const chosen = terrainOverride || refState.encounterTerrain || "ruins";
-        refState.encounterTerrain = chosen;
+      async function executeRollEncounterCard(chosenTerrain, mode = "replace") {
+        refState.encounterTerrain = chosenTerrain;
         ctx.audio?.playSfx("dice_clack");
         try {
           const card = await apiJson("/api/referee/encounter-card", {
             method: "POST",
             body: JSON.stringify({
-              terrain: chosen,
+              terrain: chosenTerrain,
               party_size: refState.encounterPartySize,
               include_salvage: refState.encounterIncludeSalvage,
             }),
           });
-          refState.currentEncounterCard = card;
-          if (Array.isArray(card.combatants) && card.combatants.length > 0) {
-            addCombatantsToTracker({
-              combatants: card.combatants,
-              sourceName: card.combat_summary?.name || card.name,
-              ac: card.combat_summary?.armor_class ?? "—",
-              hd: card.combat_summary?.hit_dice ?? "—",
-              replace: true,
-            });
+          const hasUnits = Array.isArray(card.combatants) && card.combatants.length > 0;
+          if (mode === "replace") {
+            refState.currentEncounterCard = card;
+            if (hasUnits) {
+              addCombatantsToTracker({
+                combatants: card.combatants,
+                sourceName: card.combat_summary?.name || card.name,
+                ac: card.combat_summary?.armor_class ?? "—",
+                hd: card.combat_summary?.hit_dice ?? "—",
+                replace: true,
+              });
+            } else {
+              refState.trackerCombatants = [];
+              saveLiveTrackerState();
+            }
+          } else {
+            if (!refState.currentEncounterCard) {
+              refState.currentEncounterCard = card;
+            }
+            if (hasUnits) {
+              addCombatantsToTracker({
+                combatants: card.combatants,
+                sourceName: card.combat_summary?.name || card.name,
+                ac: card.combat_summary?.armor_class ?? "—",
+                hd: card.combat_summary?.hit_dice ?? "—",
+                replace: false,
+              });
+              showToast(`Appended ${card.combatants.length}× ${card.combat_summary?.name || card.name} to Live HP Tracker.`, "ok");
+            } else {
+              saveLiveTrackerState();
+              showToast(`Rolled quiet stretch (${card.terrain_label}) — active combatants kept intact.`, "ok");
+            }
           }
           renderWorkspace();
         } catch (err) {
           showToast(err.message || "Encounter roll failed.", "danger");
         }
+      }
+
+      function rollEncounterCard(terrainOverride = null, trigger = null) {
+        const chosen = terrainOverride || refState.encounterTerrain || "ruins";
+        const tObj = terrains.find((t) => t.id === chosen);
+        const label = tObj ? `${tObj.label} Terrain Encounter` : "Terrain Encounter";
+        confirmTrackerOverwrite({
+          actionTitle: `Roll ${label}`,
+          incomingLabel: `a new ${label}`,
+          trigger,
+          onReplace: () => executeRollEncounterCard(chosen, "replace"),
+          onAppend: () => executeRollEncounterCard(chosen, "append"),
+        });
       }
 
       async function rollAllianceCheck() {
@@ -1269,6 +2189,54 @@ export const refereeModule = {
         }
       }
 
+      // Compact "Load From Active Packet" selector right inside Run the Table
+      const activePacketEncounters = Array.isArray(refState.activePacket?.encounters)
+        ? refState.activePacket.encounters
+        : [];
+      const packetEncSelect = el(
+        "select",
+        {
+          id: "ref-load-packet-enc",
+          "aria-label": "Load From Active Packet",
+          disabled: activePacketEncounters.length === 0,
+          style: "max-width: 320px;",
+        },
+        activePacketEncounters.length === 0
+          ? el(
+              "option",
+              { value: "" },
+              refState.activePacket
+                ? `No saved encounters in "${refState.activePacket.title}"`
+                : "No active prep packet selected"
+            )
+          : null,
+        ...activePacketEncounters.map((enc, idx) =>
+          el(
+            "option",
+            { value: String(idx) },
+            `${idx + 1}. ${enc.name || "Encounter"} (${enc.terrain_label || enc.terrain || "Wasteland"} · ${enc.combatants?.length || 0} foe(s))`
+          )
+        )
+      );
+      const loadFromPacketBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-secondary btn-sm",
+          disabled: activePacketEncounters.length === 0,
+          onClick: (ev) => {
+            const idx = Number(packetEncSelect.value);
+            const selectedEnc = activePacketEncounters[idx];
+            if (!selectedEnc) return;
+            requestLoadSavedEncounter(selectedEnc, {
+              navigateToLive: false,
+              trigger: ev.currentTarget,
+            });
+          },
+        },
+        "Load"
+      );
+
       const rollPanel = el(
         "section",
         { className: "panel" },
@@ -1281,19 +2249,29 @@ export const refereeModule = {
           el("label", { for: "ref-enc-party", className: "muted" }, "Party Size"),
           partySizeIn,
           el("label", { className: "char-checkbox-row", for: "ref-enc-salvage", style: "margin: 0;" }, salvageChk, "Pre-roll Salvage"),
-          el("button", { type: "button", className: "btn btn-primary", onClick: () => rollEncounterCard() }, "Roll Encounter Card"),
+          el("button", { type: "button", className: "btn btn-primary", onClick: (ev) => rollEncounterCard(null, ev.currentTarget) }, "Roll Terrain Encounter"),
           el("button", { type: "button", className: "btn btn-secondary", onClick: rollAllianceCheck }, "75% Alliance Check")
         ),
         el(
           "div",
-          { className: "char-form-actions", style: "margin-top: 0;" },
+          { className: "char-form-actions", style: "margin-top: 0; margin-bottom: 10px;" },
           ...terrains.map((t) =>
             el(
               "button",
-              { type: "button", className: "btn btn-chip", onClick: () => rollEncounterCard(t.id) },
+              { type: "button", className: "btn btn-chip", onClick: (ev) => rollEncounterCard(t.id, ev.currentTarget) },
               t.label
             )
           )
+        ),
+        el(
+          "div",
+          {
+            style:
+              "display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line);",
+          },
+          el("label", { for: "ref-load-packet-enc", className: "eyebrow", style: "margin: 0;" }, "Load From Active Packet:"),
+          packetEncSelect,
+          loadFromPacketBtn
         )
       );
 
@@ -1541,12 +2519,23 @@ export const refereeModule = {
         const adjustHp = (delta) => {
           mob.current_hp = Math.max(0, Math.min(mob.max_hp, mob.current_hp + delta));
           mob.down = mob.current_hp <= 0;
+          saveLiveTrackerState();
           ctx.audio?.playSfx(delta < 0 ? "hit" : "heal_chime");
           renderWorkspace();
         };
 
-        // Clickable visual HP checkboxes (5-HP chunks for big pools, 1-HP for <= 12 HP)
-        const stepSize = mob.max_hp <= 12 ? 1 : 5;
+        const adjustScreen = (delta) => {
+          mob.energy_screen_hp = Math.max(
+            0,
+            Math.min(mob.energy_screen_max_hp, (mob.energy_screen_hp || 0) + delta)
+          );
+          saveLiveTrackerState();
+          ctx.audio?.playSfx(delta < 0 ? "hit" : "heal_chime");
+          renderWorkspace();
+        };
+
+        // Clickable visual HP checkboxes (adaptive chunk size so big robots stay readable)
+        const stepSize = mob.max_hp <= 12 ? 1 : mob.max_hp <= 120 ? 5 : mob.max_hp <= 300 ? 10 : 25;
         const boxCount = Math.ceil(mob.max_hp / stepSize);
         const filledCount = Math.ceil(mob.current_hp / stepSize);
         const pipButtons = [];
@@ -1568,6 +2557,7 @@ export const refereeModule = {
                     : Math.min(mob.max_hp, i * stepSize);
                   mob.current_hp = targetHp;
                   mob.down = targetHp <= 0;
+                  saveLiveTrackerState();
                   renderWorkspace();
                 },
               },
@@ -1575,6 +2565,47 @@ export const refereeModule = {
             )
           );
         }
+
+        const screenControls =
+          mob.energy_screen_max_hp > 0
+            ? el(
+                "div",
+                {
+                  style:
+                    "display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 8px; font-size: 0.8rem;",
+                },
+                el("span", { className: "badge badge-barrier" }, `Energy Screen ${mob.energy_screen_hp}/${mob.energy_screen_max_hp}`),
+                el("button", { type: "button", className: "btn btn-chip btn-sm", onClick: () => adjustScreen(-25) }, "-25"),
+                el("button", { type: "button", className: "btn btn-chip btn-sm", onClick: () => adjustScreen(-10) }, "-10"),
+                el("button", { type: "button", className: "btn btn-chip btn-sm", onClick: () => adjustScreen(-5) }, "-5"),
+                el("button", { type: "button", className: "btn btn-chip btn-sm", onClick: () => adjustScreen(10) }, "+10"),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-chip btn-sm",
+                    onClick: () => {
+                      mob.energy_screen_hp = mob.energy_screen_max_hp;
+                      saveLiveTrackerState();
+                      renderWorkspace();
+                    },
+                  },
+                  "Reset Screen"
+                )
+              )
+            : null;
+
+        const notesInput = el("input", {
+          type: "text",
+          value: mob.notes || "",
+          placeholder: "Combatant notes (stunned, flanked, cover, ammo…)",
+          "aria-label": `Notes for ${mob.label}`,
+          style: "width: 100%; margin-top: 8px; padding: 5px 9px; font-size: 0.8rem;",
+          onInput: (e) => {
+            mob.notes = e.currentTarget.value;
+            saveLiveTrackerState();
+          },
+        });
 
         return el(
           "div",
@@ -1617,6 +2648,7 @@ export const refereeModule = {
                       mob.current_hp = 0;
                       mob.down = true;
                     }
+                    saveLiveTrackerState();
                     renderWorkspace();
                   },
                 },
@@ -1630,6 +2662,7 @@ export const refereeModule = {
                   title: "Remove from tracker",
                   onClick: () => {
                     refState.trackerCombatants = refState.trackerCombatants.filter((x) => x.uid !== mob.uid);
+                    saveLiveTrackerState();
                     renderWorkspace();
                   },
                 },
@@ -1642,7 +2675,9 @@ export const refereeModule = {
             { className: "hud-hp-track", style: "margin-bottom: 8px;" },
             el("div", { className: `hud-hp-fill ${tone}`, style: `width: ${pct}%;` })
           ),
-          el("div", { className: "ref-hp-checkboxes" }, ...pipButtons)
+          screenControls,
+          el("div", { className: "ref-hp-checkboxes" }, ...pipButtons),
+          notesInput
         );
       });
 
@@ -1661,13 +2696,18 @@ export const refereeModule = {
               addSlugSel,
               addCountIn,
               addManualBtn,
-              refState.trackerCombatants.length > 0
+              refState.trackerCombatants.length > 0 || refState.currentEncounterCard
                 ? el(
                     "button",
                     {
                       type: "button",
                       className: "btn btn-chip btn-sm",
-                      onClick: () => { refState.trackerCombatants = []; renderWorkspace(); },
+                      onClick: () => {
+                        refState.trackerCombatants = [];
+                        refState.currentEncounterCard = null;
+                        saveLiveTrackerState();
+                        renderWorkspace();
+                      },
                     },
                     "Clear All"
                   )
@@ -1676,7 +2716,7 @@ export const refereeModule = {
           ),
           trackerRows.length > 0
             ? el("div", { className: "char-slot-list" }, ...trackerRows)
-            : el("p", { className: "muted", style: "margin: 0;" }, "Roll a Wilderness Encounter Card above or add any Bestiary creature to track paper-dice HP hits.")
+            : el("p", { className: "muted", style: "margin: 0;" }, "Roll a Terrain Encounter above, load one from your Active Prep Packet, or add any Bestiary / Workshop unit to track live tabletop HP.")
         )
       );
 
@@ -2944,14 +3984,26 @@ export const refereeModule = {
                   className: "btn btn-secondary btn-sm",
                   onClick: async () => {
                     try {
-                      const exported = await apiJson(`/api/referee/packets/${encodeURIComponent(p.slug)}/export`);
-                      openExportPacketModal(exported, ctx);
+                      const [exported, fullPacket] = await Promise.all([
+                        apiJson(`/api/referee/packets/${encodeURIComponent(p.slug)}/export`),
+                        fetchFullPacketBySlug(p.slug),
+                      ]);
+                      openExportPacketModal(exported, ctx, fullPacket);
                     } catch (err) {
                       showToast(err.message || "Export failed.", "danger");
                     }
                   },
                 },
                 "Export MD"
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary btn-sm",
+                  onClick: () => printPacketBySlug(p.slug),
+                },
+                "Print Packet"
               ),
               el(
                 "button",
@@ -3005,7 +4057,7 @@ export const refereeModule = {
           }
         };
 
-        const buildPinnedSection = (heading, key, items, summaryFn) => {
+        const buildPinnedSection = (heading, key, items, summaryFn, extraActionsFn = null) => {
           const arr = Array.isArray(items) ? items : [];
           return el(
             "div",
@@ -3016,14 +4068,21 @@ export const refereeModule = {
               : el(
                   "div",
                   { className: "char-slot-list" },
-                  ...arr.map((it, idx) =>
-                    el(
+                  ...arr.map((it, idx) => {
+                    const extraBtns =
+                      typeof extraActionsFn === "function" ? extraActionsFn(it, idx) || [] : [];
+                    return el(
                       "div",
                       { className: "char-slot-card", style: "display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;" },
                       el("span", {}, summaryFn(it)),
-                      el("button", { type: "button", className: "btn btn-chip btn-sm", onClick: () => removePinned(key, idx) }, "Remove")
-                    )
-                  )
+                      el(
+                        "div",
+                        { style: "display: flex; align-items: center; gap: 6px; flex-wrap: wrap;" },
+                        ...extraBtns,
+                        el("button", { type: "button", className: "btn btn-chip btn-sm", onClick: () => removePinned(key, idx) }, "Remove")
+                      )
+                    );
+                  })
                 )
           );
         };
@@ -3075,13 +4134,22 @@ export const refereeModule = {
                     onClick: async () => {
                       try {
                         const exported = await apiJson(`/api/referee/packets/${encodeURIComponent(pkt.slug)}/export`);
-                        openExportPacketModal(exported, ctx);
+                        openExportPacketModal(exported, ctx, pkt);
                       } catch (err) {
                         showToast(err.message || "Export failed.", "danger");
                       }
                     },
                   },
                   "Export Printable Markdown"
+                ),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-secondary btn-sm",
+                    onClick: () => printExportedPacket(pkt, ""),
+                  },
+                  "Print Packet"
                 )
               )
             ),
@@ -3099,7 +4167,31 @@ export const refereeModule = {
               el("div", { className: "char-field" }, el("label", {}, "Referee Private Notes"), editNotes)
             ),
             buildPinnedSection("Locations & Ruins", "locations", pkt.locations, (x) => `${x.name || "Site"} (${x.kind_label || x.kind || ""}) · ${x.controlling_alliance?.name || "Independent"}`),
-            buildPinnedSection("Prepared Encounters", "encounters", pkt.encounters, (x) => `${x.name || "Encounter"} (${x.terrain_label || ""}) · ${x.combatants?.length || 0} foe(s)`),
+            buildPinnedSection(
+              "Prepared Encounters",
+              "encounters",
+              pkt.encounters,
+              (x) => {
+                const count = Array.isArray(x.combatants) ? x.combatants.length : 0;
+                const acNote = x.combat_summary?.armor_class !== undefined ? ` · AC ${x.combat_summary.armor_class}` : "";
+                return `${x.name || "Encounter"} (${x.terrain_label || x.terrain || "Wasteland"}) · ${count} foe(s)${acNote}`;
+              },
+              (enc) => [
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-primary btn-sm",
+                    onClick: (ev) =>
+                      requestLoadSavedEncounter(enc, {
+                        navigateToLive: true,
+                        trigger: ev.currentTarget,
+                      }),
+                  },
+                  "▶ Load Into Live HP Tracker"
+                ),
+              ]
+            ),
             buildPinnedSection("NPCs & Envoys", "npcs", pkt.npcs, (x) => `${x.name || "NPC"} — ${x.role || ""} (${x.species || ""}) · HP ${x.max_hp ?? "?"} AC ${x.armor_class ?? "?"}`),
             buildPinnedSection("Treasure Hoards", "hoards", pkt.hoards, (x) => `${x.tier_label || "Hoard"} · ${x.domars ?? 0} Domars, ${x.gold ?? 0} Gold, ${x.artifact_count ?? 0} Relic(s)`)
           )
@@ -3157,10 +4249,14 @@ export const refereeModule = {
           embedded: true,
           refereeMode: true,
           onAddToTracker: (creature, individuals) => {
+            const list = Array.isArray(individuals) ? individuals : [];
+            const existingSame = refState.trackerCombatants.filter(
+              (c) => c.sourceName === creature.name
+            ).length;
             addCombatantsToTracker({
-              combatants: (individuals || []).map((ind, idx) => ({
-                index: ind.index ?? idx + 1,
-                label: `${creature.name} #${ind.index ?? idx + 1}`,
+              combatants: list.map((ind, idx) => ({
+                index: existingSame + idx + 1,
+                label: `${creature.name} #${existingSame + idx + 1}`,
                 max_hp: ind.hp,
                 current_hp: ind.hp,
               })),
@@ -3169,13 +4265,59 @@ export const refereeModule = {
               hd: creature.stats?.hit_dice,
               replace: false,
             });
-            showToast(`Added ${individuals.length}× ${creature.name} to Live HP Tracker!`, "ok");
+            ctx.audio?.playSfx("discovery");
+            showToast(`Added ${list.length}× ${creature.name} to Live HP Tracker!`, "ok");
           },
         });
         refereeModule._unmountEmbedded = () => subMod.unmount?.();
       } else if (refState.libraryTab === "workshop" && ctx.subModules?.workshop) {
         const subMod = ctx.subModules.workshop;
-        await subMod.mount(embedHost, { ...ctx, embedded: true, refereeMode: true });
+        await subMod.mount(embedHost, {
+          ...ctx,
+          embedded: true,
+          refereeMode: true,
+          onAddToTracker: (payload) => {
+            if (!payload || typeof payload !== "object") return;
+            const list =
+              Array.isArray(payload.combatants) && payload.combatants.length > 0
+                ? payload.combatants
+                : [payload];
+            const sourceName = String(
+              payload.sourceName || payload.name || list[0]?.sourceName || list[0]?.name || "Workshop Unit"
+            );
+            const existingSame = refState.trackerCombatants.filter(
+              (c) => c.sourceName === sourceName
+            ).length;
+            const normalized = list.map((unit, idx) => {
+              const maxHp = Math.max(1, Number(unit.max_hp ?? unit.hp ?? 20));
+              const curHp =
+                unit.current_hp !== undefined && unit.current_hp !== null
+                  ? Math.max(0, Math.min(maxHp, Number(unit.current_hp)))
+                  : maxHp;
+              return {
+                label: unit.label || `${sourceName} #${existingSame + idx + 1}`,
+                max_hp: maxHp,
+                current_hp: curHp,
+                energy_screen_hp: Math.max(0, Number(unit.energy_screen_hp ?? 0)),
+                ac: unit.ac ?? payload.ac ?? "—",
+                hd: unit.hd ?? payload.hd ?? "—",
+                notes: String(unit.notes || payload.notes || ""),
+              };
+            });
+            addCombatantsToTracker({
+              combatants: normalized,
+              sourceName,
+              ac: payload.ac ?? list[0]?.ac ?? "—",
+              hd: payload.hd ?? list[0]?.hd ?? "—",
+              replace: false,
+            });
+            ctx.audio?.playSfx("discovery");
+            showToast(
+              `Added ${normalized.length > 1 ? `${normalized.length}× ` : ""}${sourceName} to Live HP Tracker!`,
+              "ok"
+            );
+          },
+        });
         refereeModule._unmountEmbedded = () => subMod.unmount?.();
       } else if (refState.libraryTab === "artifacts" && ctx.subModules?.artifactLab) {
         const subMod = ctx.subModules.artifactLab;
@@ -3315,9 +4457,15 @@ export const refereeModule = {
             {
               type: "button",
               className: "btn btn-secondary btn-sm",
-              onClick: () => window.print(),
+              onClick: () => {
+                if (!isLive && refState.prepTab === "packets" && refState.activePacket) {
+                  printExportedPacket(refState.activePacket, "");
+                } else {
+                  window.print();
+                }
+              },
             },
-            "Print View"
+            !isLive && refState.prepTab === "packets" && refState.activePacket ? "Print Packet" : "Print View"
           )
         )
       );
@@ -3352,6 +4500,7 @@ export const refereeModule = {
               onClick: () => {
                 if (isLive) refState.liveTab = t.id;
                 else refState.prepTab = t.id;
+                saveLiveTrackerState();
                 ctx.audio?.playSfx("panel_shift");
                 renderWorkspace();
               },
