@@ -17,13 +17,16 @@ from app.engine.character_store import (
 from app.engine.characters import (
     CharacterSheet,
     CharacterSummary,
+    CharacterType,
     FinalizeCharacterRequest,
     GenerateCharacterRequest,
     GenerateCharacterResponse,
     finalize_character,
     generate_character,
+    generate_offline_backstory,
 )
 from app.engine.data_store import GameData
+from app.engine.equipment import apply_haven_starter_kit
 from app.engine.experience import (
     award_experience,
     get_experience_status,
@@ -37,6 +40,20 @@ router = APIRouter(prefix="/api/characters", tags=["characters"])
 class SaveCharacterRequest(BaseModel):
     character: CharacterSheet
     portrait_base64: str | None = None
+    include_starter_kit: bool = False
+
+
+class GenerateBioRequest(BaseModel):
+    char_id: str | None = Field(default=None, max_length=96)
+    name: str | None = Field(default=None, max_length=120)
+    character_type: CharacterType | str | None = None
+    base_animal_species: str | None = Field(default=None, max_length=120)
+    physical_mutations: list[Any] | None = None
+    mental_mutations: list[Any] | None = None
+    defects: list[Any] | None = None
+    attributes: dict[str, Any] | None = None
+    apply_to_character: bool = False
+    seed: int | None = None
 
 
 class PromptRequest(BaseModel):
@@ -98,6 +115,66 @@ async def api_finalize_character(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/generate-bio")
+async def api_generate_offline_bio(
+    request: Request,
+    payload: GenerateBioRequest,
+) -> dict[str, Any]:
+    """Deterministically generate a 1978 Gamma World origin, backstory, and quirk 100% offline."""
+    store = _get_store(request)
+    sheet: CharacterSheet | None = None
+    if payload.char_id:
+        try:
+            safe_id = validate_char_id(payload.char_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Character not found") from exc
+        sheet = store.get_character(safe_id)
+        if sheet is None:
+            raise HTTPException(status_code=404, detail=f"Character '{safe_id}' not found")
+
+    rng = random.Random(payload.seed) if payload.seed is not None else random.Random()
+    bio = generate_offline_backstory(
+        name=payload.name if payload.name is not None else (sheet.name if sheet else ""),
+        character_type=(
+            payload.character_type
+            if payload.character_type is not None
+            else (sheet.character_type if sheet else CharacterType.HUMANOID)
+        ),
+        base_animal_species=(
+            payload.base_animal_species
+            if payload.base_animal_species is not None
+            else (sheet.base_animal_species if sheet else None)
+        ),
+        physical_mutations=(
+            payload.physical_mutations
+            if payload.physical_mutations is not None
+            else (sheet.physical_mutations if sheet else [])
+        ),
+        mental_mutations=(
+            payload.mental_mutations
+            if payload.mental_mutations is not None
+            else (sheet.mental_mutations if sheet else [])
+        ),
+        defects=payload.defects,
+        attributes=(
+            payload.attributes
+            if payload.attributes is not None
+            else (sheet.attributes if sheet else None)
+        ),
+        rng=rng,
+    )
+
+    response: dict[str, Any] = dict(bio)
+    if sheet is not None and payload.apply_to_character:
+        updated = sheet.model_copy(
+            deep=True,
+            update={"origin": bio["origin"], "backstory": bio["backstory"]},
+        )
+        saved = store.save_character(updated)
+        response["character"] = saved.model_dump(mode="json")
+    return response
+
+
 @router.post("/prompt", response_model=PromptResponse)
 async def api_character_prompt(
     request: Request,
@@ -151,10 +228,45 @@ async def api_save_character(
     payload: SaveCharacterRequest,
 ) -> CharacterSheet:
     store = _get_store(request)
+    data = _get_game_data(request)
+    sheet = payload.character
     try:
-        return store.save_character(payload.character, portrait_base64=payload.portrait_base64)
+        if payload.include_starter_kit and not bool(
+            (sheet.haven_state or {}).get("starter_kit_claimed")
+        ):
+            _, sheet = apply_haven_starter_kit(sheet, data)
+        return store.save_character(sheet, portrait_base64=payload.portrait_base64)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/{char_id}/starter-kit")
+async def api_claim_starter_kit(
+    request: Request,
+    char_id: str,
+) -> dict[str, Any]:
+    """Grant the once-per-explorer Haven Frontier Starter Kit and persist the updated sheet."""
+    try:
+        safe_id = validate_char_id(char_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Character not found") from exc
+
+    store = _get_store(request)
+    data = _get_game_data(request)
+    sheet = store.get_character(safe_id)
+    if sheet is None:
+        raise HTTPException(status_code=404, detail=f"Character '{safe_id}' not found")
+
+    try:
+        result, updated = apply_haven_starter_kit(sheet, data)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated)
+    return {
+        **result,
+        "character": saved.model_dump(mode="json"),
+    }
 
 
 @router.get("/{char_id}", response_model=CharacterSheet)

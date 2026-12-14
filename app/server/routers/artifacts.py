@@ -98,6 +98,8 @@ class ExamineStepRequest(BaseModel):
     current_node: str = Field(..., min_length=1, max_length=32)
     in_score: int = Field(..., ge=1, le=30)
     has_genius_capability: bool = False
+    has_molecular_understanding: bool = False
+    char_id: str | None = Field(default=None, max_length=96)
     seed: int | None = None
 
 
@@ -108,8 +110,10 @@ class ExamineStepResponse(BaseModel):
     raw_roll: int
     in_score: int
     has_genius_capability: bool
+    has_molecular_understanding: bool = False
     in_modifier: int
     genius_modifier: int
+    molecular_modifier: int = 0
     modifier: int
     adjusted_roll: int
     outcome: str
@@ -256,13 +260,33 @@ async def api_examine_step(
 ) -> dict[str, Any]:
     data = _get_game_data(request)
     rng = random.Random(payload.seed) if payload.seed is not None else random.Random()
+    has_genius = payload.has_genius_capability
+    has_molecular = payload.has_molecular_understanding
+    if payload.char_id:
+        try:
+            safe_id = validate_char_id(payload.char_id)
+            store = _get_character_store(request)
+            sheet = store.get_character(safe_id)
+            if sheet is not None:
+                mut_names = {
+                    m.name.strip().lower()
+                    for m in (*sheet.physical_mutations, *sheet.mental_mutations)
+                    if not m.is_defect
+                }
+                if any("genius capability" in n for n in mut_names):
+                    has_genius = True
+                if any("molecular understanding" in n for n in mut_names):
+                    has_molecular = True
+        except ValueError:
+            pass
     try:
         return step_examination(
             data,
             chart_id=payload.chart_id,
             current_node=payload.current_node,
             in_score=payload.in_score,
-            has_genius_capability=payload.has_genius_capability,
+            has_genius_capability=has_genius,
+            has_molecular_understanding=has_molecular,
             rng=rng,
         )
     except ValueError as exc:

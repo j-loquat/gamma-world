@@ -109,7 +109,42 @@ function buildEncounterSection(creature, ctx) {
     );
   }
 
-  if (typeof ctx.launchCombat === "function") {
+  if (typeof ctx.onAddToTracker === "function") {
+    actions.append(
+      el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-primary",
+          onClick: async (ev) => {
+            const btn = ev.currentTarget;
+            btn.disabled = true;
+            try {
+              let rolled = lastRolledIndividuals;
+              if (!Array.isArray(rolled) || rolled.length === 0) {
+                const data = await apiJson(`/api/creatures/${creature.slug}/roll-encounter`, {
+                  method: "POST",
+                  body: JSON.stringify({ wild: false }),
+                });
+                rolled = Array.isArray(data.individuals) ? data.individuals : [];
+              }
+              ctx.onAddToTracker(creature, rolled);
+              if (typeof ctx.closeDialog === "function") {
+                ctx.closeDialog();
+              }
+            } catch (err) {
+              resultHost.hidden = false;
+              clearEl(resultHost);
+              resultHost.append(el("p", { className: "dice-error" }, err.message));
+            } finally {
+              btn.disabled = false;
+            }
+          },
+        },
+        "Add to HP Tracker"
+      )
+    );
+  } else if (typeof ctx.launchCombat === "function" && !ctx.refereeMode) {
     actions.append(
       el(
         "button",
@@ -194,17 +229,19 @@ export const bestiaryModule = {
   async mount(container, ctx) {
     const { el, clearEl, apiJson } = ctx;
 
-    const hero = el(
-      "section",
-      { className: "module-hero" },
-      el("p", { className: "eyebrow" }, "Gamma World · First Edition Bestiary"),
-      el("h1", {}, "The creatures of Gamma World"),
-      el(
-        "p",
-        { className: "module-intro" },
-        "A field guide to a changed world. Search by name, species, or special ability, then select a portrait to inspect traits and roll encounters."
-      )
-    );
+    const hero = ctx.embedded
+      ? null
+      : el(
+          "section",
+          { className: "module-hero" },
+          el("p", { className: "eyebrow" }, "Gamma World · First Edition Bestiary"),
+          el("h1", {}, "The creatures of Gamma World"),
+          el(
+            "p",
+            { className: "module-intro" },
+            "Field guide to the mutated fauna, flora, and androids of 2471 AD. Filter by name, species, or special ability to inspect stats and roll tabletop encounters."
+          )
+        );
 
     const searchInput = el("input", {
       id: "bestiary-search",
@@ -267,7 +304,10 @@ export const bestiaryModule = {
       "No creatures match your filters. Try another search term or species."
     );
 
-    container.append(hero, toolbar, gridEl, emptyEl);
+    if (hero) {
+      container.append(hero);
+    }
+    container.append(toolbar, gridEl, emptyEl);
 
     if (!cachedCreatures) {
       countEl.textContent = "Loading bestiary…";

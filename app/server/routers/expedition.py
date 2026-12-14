@@ -132,11 +132,18 @@ class HavenActionRequest(BaseModel):
         "buy_supply",
         "sell_curiosity",
         "repair_companion",
+        "rest_heal",
+        "sell_all_curiosities",
+        "recruit_companion",
+        "dismiss_debrief",
+        "use_curiosity",
     ]
     npc_id: str | None = Field(default=None, max_length=64)
     item_id: str | None = Field(default=None, max_length=64)
     inventory_index: int | None = Field(default=None, ge=0, le=500)
     contract_id: str | None = Field(default=None, max_length=64)
+    tier: Literal["random", "utility", "medical_recon", "security"] = "random"
+    companion_name: str | None = Field(default=None, max_length=120)
     seed: int | None = None
 
 
@@ -260,6 +267,8 @@ async def api_haven_action(
             item_id=payload.item_id,
             inventory_index=payload.inventory_index,
             contract_id=payload.contract_id,
+            tier=payload.tier,
+            companion_name=payload.companion_name,
             rng=_make_rng(payload.seed),
         )
     except ValueError as exc:
@@ -438,6 +447,7 @@ async def api_end_expedition(
     payload: ExpeditionEndRequest,
 ) -> dict[str, Any]:
     """End the active expedition cleanly while keeping all character progress, gear, and journal."""
+    data = _get_game_data(request)
     store = _get_store(request)
     sheet = _load_character_or_404(store, payload.char_id)
     try:
@@ -445,6 +455,7 @@ async def api_end_expedition(
             sheet,
             reason=payload.reason,
             rng=_make_rng(payload.seed),
+            data=data,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

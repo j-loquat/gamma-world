@@ -1,14 +1,135 @@
-let cachedReference = null;
+/**
+ * Gamma World 1st Edition (1978) — Physical Tabletop Referee Screen & Campaign Prep Binder.
+ *
+ * Two focused pillars:
+ *   1. Run the Table (#referee/live): 1978 Lookup Matrices & Quick Rules, Live Encounter & Paper-Dice
+ *      HP Tracker, Multi-PC Group Hazards / Quick Mutations / Salvage / Batch XP.
+ *   2. Campaign Prep (#referee/prep): Location & Ruin Generator, Treasure Hoards & Spoiler-Free
+ *      Read-Aloud Handouts, NPC & Envoy Forge, Session Prep Packets Binder (+ Printable Markdown Export),
+ *      and Reference Library (Bestiary, Workshop, Artifact Vault, Cryptic Alliances Dossier).
+ *
+ * Strictly safe DOM rendering via ui_shared.js (zero innerHTML, zero null passed to native .append()).
+ */
 
-function formatSigned(value) {
-  const num = Number(value || 0);
-  if (num > 0) {
-    return `+${num}`;
-  }
-  return String(num);
+import {
+  buildItemIcon,
+  clearEl,
+  copyTextToClipboard,
+  el,
+  renderStatusPill,
+  showToast,
+} from "/web/js/ui_shared.js?v=20";
+
+let cachedReference = null;
+let cachedMatrices = null;
+let cachedCreatures = null;
+
+// Persistent in-session Referee table state (survives tab switches cleanly)
+const refState = {
+  pillar: "live", // "live" | "prep"
+  liveTab: "screen", // "screen" | "encounters" | "table"
+  prepTab: "locations", // "locations" | "hoards" | "npcs" | "packets" | "library"
+  matrixTab: "m1", // "m1" | "m2" | "mental" | "hazards" | "quick"
+  libraryTab: "bestiary", // "bestiary" | "workshop" | "artifacts" | "alliances"
+
+  // Live Encounter & HP Tracker
+  encounterTerrain: "ruins",
+  encounterPartySize: 4,
+  encounterIncludeSalvage: true,
+  currentEncounterCard: null,
+  trackerCombatants: [], // [{ uid, label, sourceName, ac, hd, max_hp, current_hp, energy_screen_hp, energy_screen_max_hp, down }]
+  trackerUidSeq: 0,
+  lastAllianceCheck: null,
+
+  // Table Hazards, Mutations, Salvage, Batch XP
+  hazardType: "radiation",
+  hazardIntensity: 10,
+  hazardSource: "Wasteland Hot-Zone",
+  hazardParalytic: false,
+  hazardImmediateManifest: false,
+  hazardApplyToSheets: false,
+  hazardTargets: [
+    { uid: 1, char_id: null, name: "Explorer 1", constitution: 12, anti_rad_serum: false },
+    { uid: 2, char_id: null, name: "Explorer 2", constitution: 10, anti_rad_serum: false },
+  ],
+  hazardTargetSeq: 2,
+  lastGroupHazard: null,
+
+  quickMutCategory: "physical",
+  quickMutCount: 1,
+  lastQuickMutations: null,
+
+  lastQuickSalvage: null,
+  lastQuickArtifact: null,
+  lastQuickMysteryPrompt: "",
+
+  batchXpSelectedIds: new Set(),
+  batchXpAmount: 500,
+  batchXpReason: "Session Exploration & Encounters",
+  lastBatchXpResult: null,
+
+  // Campaign Prep Generators
+  locKind: "random",
+  locTerrain: "ruins",
+  locSeed: "",
+  lastLocation: null,
+
+  hoardTier: "ruin_locker",
+  hoardSeed: "",
+  lastHoard: null,
+
+  npcArchetype: "random",
+  npcAllianceSlug: "",
+  npcSeed: "",
+  lastNpc: null,
+
+  // Session Prep Packets Binder
+  packets: [],
+  activePacketSlug: "",
+  activePacket: null,
+  packetsLoaded: false,
+};
+
+const LOCATION_KINDS = [
+  { id: "random", label: "Random (All 1978 Sites)" },
+  { id: "village", label: "Wasteland Village (50–500)" },
+  { id: "tribe", label: "Semi-Nomadic Tribe" },
+  { id: "band", label: "Nomadic Band" },
+  { id: "river_city", label: "River / Coastal City" },
+  { id: "mech_land", label: "Mech-Land (Robot Farm)" },
+  { id: "ancient_building", label: "Ancient Building" },
+  { id: "fortification", label: "Ancient Fortification (25% Borgs)" },
+  { id: "spaceport", label: "Ruined Spaceport" },
+];
+
+const HOARD_TIERS = [
+  { id: "scavenger_pack", label: "Scavenger Pack (Low)" },
+  { id: "ruin_locker", label: "Ruin Locker (Standard)" },
+  { id: "military_armory", label: "Military Armory (High)" },
+  { id: "vault_hoard", label: "Ancient Vault Hoard (Major)" },
+];
+
+const NPC_ARCHETYPES = [
+  { id: "random", label: "Random Wastelander" },
+  { id: "psh", label: "Pure Strain Human (+3 CH)" },
+  { id: "humanoid", label: "Mutated Humanoid" },
+  { id: "mutated_animal", label: "Mutated Animal" },
+];
+
+function fmtSigned(value) {
+  const n = Number(value || 0);
+  return n > 0 ? `+${n}` : String(n);
 }
 
-function makePill(el, label, value) {
+function makeNumberOptions(min, max, selectedVal) {
+  const opts = [];
+  for (let i = min; i <= max; i += 1) {
+    opts.push(el("option", { value: String(i), selected: i === selectedVal }, String(i)));
+  }
+  return opts;
+}
+
+function makeStatPill(label, value) {
   return el(
     "span",
     { className: "char-mod-pill" },
@@ -17,156 +138,51 @@ function makePill(el, label, value) {
   );
 }
 
-function makeNumberOptions(el, min, max, defaultValue) {
-  const opts = [];
-  for (let i = min; i <= max; i += 1) {
-    opts.push(
-      el(
-        "option",
-        { value: String(i), selected: i === defaultValue },
-        String(i)
-      )
-    );
-  }
-  return opts;
+function classifyMatrixCell(val) {
+  const s = String(val ?? "").trim().toUpperCase();
+  if (s === "D" || s === "D*") return "ref-matrix-cell-lethal";
+  if (s === "M" || s === "M*") return "ref-matrix-cell-mut";
+  if (s === "NE" || s === "-" || s === "—" || s === "NONE") return "ref-matrix-cell-safe";
+  if (s === "A") return "ref-matrix-cell-safe";
+  return "";
 }
 
-function renderEncounterResult(host, data, ctx) {
-  const { el, clearEl } = ctx;
-  clearEl(host);
-
-  const headerBadges = el(
-    "div",
-    { className: "card-meta" },
-    el("span", { className: "badge badge-gold" }, `d20 Roll: ${data.roll}`),
-    el("span", { className: "badge" }, data.terrain_label),
-    el("span", { className: "badge" }, data.encounter_type)
-  );
-
-  host.append(
-    el("h3", {}, data.name),
-    headerBadges
-  );
-
-  if (data.note) {
-    host.append(el("p", { className: "muted" }, data.note));
-  }
-
-  if (data.creature && data.encounter_roll) {
-    const c = data.creature;
-    const roll = data.encounter_roll;
-
-    const image = el("img", {
-      className: "detail-image",
-      src: c.image || c.image_url,
-      alt: c.name,
-    });
-
-    const statsList = el(
-      "dl",
-      { className: "stats" },
-      el("div", {}, el("dt", {}, "Armor Class"), el("dd", {}, c.stats.armor_class)),
-      el("div", {}, el("dt", {}, "Movement"), el("dd", {}, c.stats.movement)),
-      el("div", {}, el("dt", {}, "Hit Dice / HP"), el("dd", {}, c.stats.hit_dice)),
-      el("div", {}, el("dt", {}, "Appearing"), el("dd", {}, c.stats.number_appearing))
-    );
-
-    const hpTypeLabel = roll.is_fixed_hp ? "fixed HP" : "rolled d6/HD";
-    const summaryLine = el(
-      "p",
-      { className: "encounter-summary" },
-      `Appearing: ${roll.count} ${c.name} · Total HP: ${roll.total_hp} (${hpTypeLabel})`
-    );
-
-    const pillList = el("ul", { className: "encounter-list" });
-    for (const ind of roll.individuals) {
-      const detail = roll.is_fixed_hp ? "fixed" : `[${ind.rolls.join(", ")}]`;
-      pillList.append(
-        el(
-          "li",
-          { className: "encounter-pill", title: detail },
-          `#${ind.index}: `,
-          el("strong", {}, `${ind.hp} HP`)
-        )
-      );
-    }
-
-    const encounterBoxChildren = [summaryLine, pillList];
-    if (c.slug && typeof ctx.launchCombat === "function") {
-      encounterBoxChildren.push(
-        el(
-          "div",
-          { className: "encounter-actions", style: "margin-top: 12px;" },
-          el(
-            "button",
-            {
-              type: "button",
-              className: "btn btn-combat-launch",
-              onClick: () =>
-                ctx.launchCombat({
-                  creatureSlug: c.slug,
-                  wild: Boolean(roll.wild),
-                  individuals: Array.isArray(roll.individuals) ? roll.individuals : null,
-                }),
-            },
-            "Fight in Combat Arena"
-          )
-        )
-      );
-    }
-
-    const details = el(
-      "div",
-      { className: "details" },
-      el("p", { className: "card-species" }, c.base_species),
-      statsList,
-      el("div", { className: "encounter-box" }, ...encounterBoxChildren),
-      el("p", { className: "description" }, c.description)
-    );
-
-    host.append(el("div", { className: "creature-detail-grid" }, image, details));
-    return;
-  }
-
-  if (data.alliance) {
-    host.append(buildAllianceDetailBlock(data.alliance, el));
-    return;
-  }
-
-  if (data.robot && data.robot.archetype) {
-    const arch = data.robot.archetype;
-    const mode = data.robot.operational_mode;
-    const statsList = el(
-      "dl",
-      { className: "stats" },
-      el("div", {}, el("dt", {}, "Category"), el("dd", {}, arch.category || "Robot")),
-      el("div", {}, el("dt", {}, "Armor Class"), el("dd", {}, String(arch.armor_class ?? "—"))),
-      el("div", {}, el("dt", {}, "Hit Points"), el("dd", {}, String(arch.hit_points ?? "—"))),
-      el("div", {}, el("dt", {}, "Mode"), el("dd", {}, mode ? mode.name : "Standard"))
-    );
-    host.append(
-      statsList,
-      el("p", { className: "description" }, arch.description || "")
-    );
-    if (mode) {
-      host.append(el("p", { className: "muted" }, `${mode.name}: ${mode.description}`));
-    }
-    return;
-  }
-
-  if (data.tribesmen) {
-    host.append(
-      el(
-        "div",
-        { className: "char-mod-grid" },
-        makePill(el, "Band Size", data.tribesmen.count),
-        makePill(el, "Composition", data.tribesmen.composition)
-      )
-    );
-  }
+function threatBadgeClass(level) {
+  const l = String(level || "").toLowerCase();
+  if (l === "deadly") return "badge badge-danger";
+  if (l === "dangerous") return "badge badge-warn";
+  if (l === "moderate") return "badge badge-gold";
+  if (l === "low") return "badge badge-ok";
+  return "badge";
 }
 
-function buildAllianceDetailBlock(alliance, el) {
+function downloadMarkdownFile(filename, markdownText) {
+  const blob = new Blob([markdownText], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = el("a", { href: url, download: filename });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function formatNpcPlainText(npc) {
+  const a = npc.attributes || {};
+  const muts = (npc.mutations || []).map((m) => `${m.name}${m.is_defect ? " (Defect)" : ""}`).join(", ");
+  const lines = [
+    `${npc.name} — ${npc.role} (${npc.species})`,
+    `HP ${npc.max_hp} | AC ${npc.armor_class} | PS ${a.physical_strength} DX ${a.dexterity} CN ${a.constitution} IN ${a.intelligence} MS ${a.mental_strength} CH ${a.charisma}`,
+    `Gear: ${npc.weapon?.name || "Unarmed"} (${npc.weapon?.damage_dice || npc.weapon?.damage || "1d4"}), ${npc.armor?.name || "Unarmored"}${npc.shield ? " + Shield" : ""}`,
+    muts ? `Mutations: ${muts}` : "Mutations: None (Pure Strain Human)",
+    `Alliance: ${npc.alliance?.name || "Independent"} | Secret Sign: ${npc.alliance?.secret_sign || "None"}`,
+    `Attitude: ${npc.attitude?.demeanor || "Neutral"} (${npc.attitude?.reaction || ""})`,
+    `Motivation: ${npc.motivation || ""}`,
+    `Rumor Hook: ${npc.rumor_hook || ""}`,
+  ];
+  return lines.join("\n");
+}
+
+function buildAllianceDetailBlock(alliance) {
   const aliasesText =
     alliance.aliases && alliance.aliases.length > 0
       ? `Also known as: ${alliance.aliases.join(", ")}`
@@ -177,1404 +193,3200 @@ function buildAllianceDetailBlock(alliance, el) {
     { className: "encounter-box" },
     el("h4", {}, alliance.name),
     aliasesText ? el("p", { className: "muted" }, aliasesText) : null,
-    el("p", {}, alliance.summary),
+    el("p", {}, alliance.summary || ""),
     el(
       "dl",
       { className: "stats" },
-      el("div", {}, el("dt", {}, "Goals"), el("dd", {}, alliance.goals)),
-      el("div", {}, el("dt", {}, "Locations"), el("dd", {}, alliance.headquarters_or_locations)),
-      el("div", {}, el("dt", {}, "Secret Sign"), el("dd", {}, alliance.secret_sign)),
-      el("div", {}, el("dt", {}, "Attitude"), el("dd", {}, alliance.attitude))
+      el("div", {}, el("dt", {}, "Goals"), el("dd", {}, alliance.goals || "—")),
+      el("div", {}, el("dt", {}, "Locations"), el("dd", {}, alliance.headquarters_or_locations || "—")),
+      el("div", {}, el("dt", {}, "Secret Sign"), el("dd", {}, alliance.secret_sign || "—")),
+      el("div", {}, el("dt", {}, "Attitude"), el("dd", {}, alliance.attitude || "—"))
     ),
-    el("p", { className: "muted" }, `Membership: ${alliance.membership}`)
+    el("p", { className: "muted" }, `Membership: ${alliance.membership || "—"}`)
   );
 }
 
-function mapCharacterTypeForReaction(characterType) {
-  if (!characterType) return "PSH";
-  const lower = String(characterType).toLowerCase();
-  if (lower.includes("pure") || lower === "psh") return "PSH";
-  if (lower.includes("animal")) return "Mutated Animal";
-  return "Humanoid";
+function openExportPacketModal(exported, ctx) {
+  const mdText = String(exported?.markdown || "");
+  const slug = String(exported?.slug || "session-packet");
+
+  const copyBtn = el(
+    "button",
+    {
+      type: "button",
+      className: "btn btn-primary btn-sm",
+      onClick: async (ev) => {
+        const ok = await copyTextToClipboard(mdText, ev.currentTarget);
+        if (ok) {
+          showToast("Copied printable Markdown packet to clipboard.", "ok");
+        }
+      },
+    },
+    "Copy Markdown"
+  );
+
+  const downloadBtn = el(
+    "button",
+    {
+      type: "button",
+      className: "btn btn-secondary btn-sm",
+      onClick: () => {
+        downloadMarkdownFile(`${slug}.md`, mdText);
+        showToast(`Downloaded ${slug}.md`, "ok");
+      },
+    },
+    "Download .md"
+  );
+
+  const printBtn = el(
+    "button",
+    {
+      type: "button",
+      className: "btn btn-secondary btn-sm",
+      onClick: () => window.print(),
+    },
+    "Print Sheet"
+  );
+
+  // Split preview nicely into Referee Eyes Only & Player Read-Aloud sections when marker exists
+  const splitIdx = mdText.indexOf("# PLAYER READ-ALOUD HANDOUTS");
+  const refSection = splitIdx >= 0 ? mdText.slice(0, splitIdx).trim() : mdText;
+  const playerSection = splitIdx >= 0 ? mdText.slice(splitIdx).trim() : "";
+
+  const content = el(
+    "div",
+    { className: "characters-body" },
+    el("div", { className: "char-form-actions", style: "margin-bottom: 10px;" }, copyBtn, downloadBtn, printBtn),
+    el(
+      "div",
+      { className: "ref-eyes-only-box" },
+      el("p", { className: "eyebrow" }, "Referee Eyes Only (Preview)"),
+      el("pre", { style: "white-space: pre-wrap; margin: 6px 0 0; font-family: ui-monospace, monospace; font-size: 0.78rem; max-height: 260px; overflow-y: auto;" }, refSection)
+    ),
+    playerSection
+      ? el(
+          "div",
+          { className: "ref-readaloud-box", style: "margin-top: 10px;" },
+          el("p", { className: "eyebrow" }, "Player Read-Aloud Handouts (Spoiler-Free)"),
+          el("pre", { style: "white-space: pre-wrap; margin: 6px 0 0; font-family: Georgia, serif; font-style: normal; font-size: 0.84rem; max-height: 220px; overflow-y: auto;" }, playerSection)
+        )
+      : null
+  );
+
+  ctx.openDialog({
+    title: exported?.title || "Session Prep Packet Export",
+    subtitle: "Separated Referee Eyes Only & Spoiler-Free Player Handouts",
+    content,
+  });
 }
 
-function clampStat(val, min = 3, max = 18) {
-  const num = Number(val);
-  if (Number.isNaN(num)) return min;
-  return Math.max(min, Math.min(max, Math.round(num)));
-}
+export const refereeModule = {
+  title: "Referee & Campaign Prep",
+  supportsSubroutes: true,
 
-function createRosterPickerBar(ctx, selectId, labelText, onCharacterApplied) {
-  const { el, clearEl } = ctx;
-  const selectEl = el("select", { id: selectId });
-  const summaryHost = el("div", { className: "active-char-bar-stats" });
-
-  function syncOptionsAndApply() {
-    const roster = ctx.getRoster ? ctx.getRoster() : [];
-    const active = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
-    const activeId = active ? active.id : "";
-
-    clearEl(selectEl);
-    selectEl.append(el("option", { value: "" }, "Manual / No character"));
-    for (const item of roster) {
-      selectEl.append(
-        el(
-          "option",
-          { value: item.id, selected: item.id === activeId },
-          `${item.name} (${item.character_type})`
-        )
-      );
-    }
-
-    clearEl(summaryHost);
-    if (active && active.attributes) {
-      const a = active.attributes;
-      summaryHost.append(
-        el("span", { className: "badge badge-gold" }, active.name),
-        el("span", { className: "muted" }, `HP ${active.current_hp}/${active.max_hp}`),
-        el("span", { className: "muted" }, `AC ${active.armor_class}`),
-        el(
-          "span",
-          { className: "muted" },
-          `CH ${a.charisma} · DX ${a.dexterity} · CN ${a.constitution} · MS ${a.mental_strength}`
-        )
-      );
-      if (onCharacterApplied) {
-        onCharacterApplied(active);
+  unmount() {
+    if (typeof this._unmountEmbedded === "function") {
+      try {
+        this._unmountEmbedded();
+      } catch {
+        // ignore embedded unmount error
       }
+      this._unmountEmbedded = null;
+    }
+  },
+
+  async mount(container, ctx) {
+    this.unmount();
+
+    const { apiJson } = ctx;
+    let mounted = true;
+    const prevUnmount = this.unmount.bind(this);
+    this.unmount = () => {
+      mounted = false;
+      prevUnmount();
+    };
+
+    ctx.setAtmosphericContext?.({ location: "referee", watch: "day" });
+
+    // Apply incoming subroute cleanly
+    const incomingSub = String(ctx.subroute || "live").toLowerCase();
+    if (incomingSub === "prep") {
+      refState.pillar = "prep";
+    } else if (incomingSub === "bestiary") {
+      refState.pillar = "prep";
+      refState.prepTab = "library";
+      refState.libraryTab = "bestiary";
+    } else if (incomingSub === "workshop") {
+      refState.pillar = "prep";
+      refState.prepTab = "library";
+      refState.libraryTab = "workshop";
+    } else if (incomingSub === "artifacts") {
+      refState.pillar = "prep";
+      refState.prepTab = "library";
+      refState.libraryTab = "artifacts";
+    } else if (incomingSub === "combat") {
+      refState.pillar = "live";
+      refState.liveTab = "encounters";
     } else {
-      summaryHost.append(
-        el("span", { className: "muted" }, "Pick a saved explorer to auto-fill stats and track outcomes.")
-      );
-      if (onCharacterApplied) {
-        onCharacterApplied(null);
+      refState.pillar = "live";
+    }
+
+    // Load baseline datasets once
+    clearEl(container);
+    container.append(
+      el("section", { className: "panel", style: "margin-top: 16px;" }, el("p", { className: "muted" }, "Loading 1978 Referee Screen & Campaign Binder…"))
+    );
+
+    try {
+      const tasks = [];
+      if (!cachedReference) {
+        tasks.push(apiJson("/api/referee/reference").then((d) => { cachedReference = d; }));
       }
-    }
-  }
-
-  selectEl.addEventListener("change", () => {
-    if (ctx.setActiveCharacter) {
-      ctx.setActiveCharacter(selectEl.value);
-    }
-  });
-
-  syncOptionsAndApply();
-  const unsubscribe = ctx.onActiveCharacterChange
-    ? ctx.onActiveCharacterChange(() => syncOptionsAndApply())
-    : () => {};
-
-  const bar = el(
-    "div",
-    { className: "active-char-bar" },
-    el(
-      "div",
-      { className: "char-field", style: "margin: 0; flex: 1 1 220px; min-width: 0; max-width: 100%;" },
-      el("label", { for: selectId }, labelText),
-      selectEl
-    ),
-    summaryHost
-  );
-
-  return { bar, unsubscribe };
-}
-
-function buildEncountersTab(reference, ctx, registerCleanup) {
-  const { el, clearEl, apiJson } = ctx;
-  const wrapper = el("div", { className: "characters-body" });
-
-  // 1. Wilderness Terrain Encounter Panel
-  let selectedTerrain = reference.terrains[0]?.id || "clear";
-  const terrainSelect = el(
-    "select",
-    { id: "ref-terrain-select" },
-    ...reference.terrains.map((t) =>
-      el("option", { value: t.id, selected: t.id === selectedTerrain }, t.label)
-    )
-  );
-  terrainSelect.addEventListener("change", () => {
-    selectedTerrain = terrainSelect.value;
-  });
-
-  const encounterResultHost = el("div", {
-    className: "encounter-result",
-    hidden: true,
-    role: "status",
-    "aria-live": "polite",
-  });
-
-  async function runTerrainRoll(terrainId) {
-    selectedTerrain = terrainId;
-    terrainSelect.value = terrainId;
-    encounterResultHost.hidden = false;
-    clearEl(encounterResultHost);
-    encounterResultHost.append(el("p", { className: "muted" }, "Rolling wilderness encounter…"));
-    try {
-      const result = await apiJson("/api/referee/encounter", {
-        method: "POST",
-        body: JSON.stringify({ terrain: terrainId }),
-      });
-      renderEncounterResult(encounterResultHost, result, ctx);
-    } catch (err) {
-      clearEl(encounterResultHost);
-      encounterResultHost.append(el("p", { className: "dice-error" }, err.message));
-    }
-  }
-
-  const quickTerrainButtons = el(
-    "div",
-    { className: "char-form-actions" },
-    ...reference.terrains.map((t) =>
-      el(
-        "button",
-        {
-          type: "button",
-          className: "btn btn-chip",
-          onClick: () => runTerrainRoll(t.id),
-        },
-        t.label
-      )
-    )
-  );
-
-  const terrainPanel = el(
-    "section",
-    { className: "panel" },
-    el("h2", {}, "Wilderness Encounter Runner"),
-    el(
-      "p",
-      { className: "muted" },
-      "Select one of the seven Gamma World terrains to roll 1d20 on the Encounters Table."
-    ),
-    el(
-      "div",
-      { className: "char-form-grid" },
-      el(
-        "div",
-        { className: "char-field" },
-        el("label", { for: "ref-terrain-select" }, "Terrain"),
-        terrainSelect
-      )
-    ),
-    el(
-      "div",
-      { className: "char-form-actions" },
-      el(
-        "button",
-        {
-          type: "button",
-          className: "btn btn-primary",
-          onClick: () => runTerrainRoll(terrainSelect.value),
-        },
-        "Roll Encounter"
-      )
-    ),
-    quickTerrainButtons,
-    encounterResultHost
-  );
-
-  // 2. Inline Reaction Roll Widget
-  const chSelect = el(
-    "select",
-    { id: "ref-reaction-ch" },
-    ...makeNumberOptions(el, 3, 18, 12)
-  );
-  const pcTypeSelect = el(
-    "select",
-    { id: "ref-reaction-pc" },
-    ...reference.character_types.map((t) => el("option", { value: t }, t))
-  );
-  const npcTypeSelect = el(
-    "select",
-    { id: "ref-reaction-npc" },
-    ...reference.character_types.map((t) => el("option", { value: t }, t))
-  );
-  const offerSelect = el(
-    "select",
-    { id: "ref-reaction-offer" },
-    el("option", { value: "-2" }, "-2 (Insulting / Taboo)"),
-    el("option", { value: "-1" }, "-1 (Unfavorable)"),
-    el("option", { value: "0", selected: true }, "0 (None)"),
-    el("option", { value: "1" }, "+1 (Helpful Offer)"),
-    el("option", { value: "2" }, "+2 (Generous Offer)")
-  );
-
-  const reactionResultHost = el("div", {
-    className: "encounter-result",
-    hidden: true,
-    role: "status",
-    "aria-live": "polite",
-  });
-
-  async function runReactionRoll() {
-    reactionResultHost.hidden = false;
-    clearEl(reactionResultHost);
-    reactionResultHost.append(el("p", { className: "muted" }, "Rolling 2d6 reaction…"));
-    try {
-      const res = await apiJson("/api/referee/reaction", {
-        method: "POST",
-        body: JSON.stringify({
-          charisma: Number(chSelect.value),
-          pc_type: pcTypeSelect.value,
-          npc_type: npcTypeSelect.value,
-          offer_modifier: Number(offerSelect.value),
-        }),
-      });
-      clearEl(reactionResultHost);
-      const bannerClass = res.no_further_attempt
-        ? "char-banner char-banner-error"
-        : res.clamped_roll >= 9
-          ? "char-banner char-banner-ok"
-          : "char-banner";
-
-      reactionResultHost.append(
-        el("div", { className: bannerClass }, el("strong", {}, res.reaction)),
-        el(
-          "div",
-          { className: "char-mod-grid" },
-          makePill(el, "2d6 Roll", `${res.raw_roll} [${res.rolls.join(", ")}]`),
-          makePill(el, "CH Mod", formatSigned(res.charisma_modifier)),
-          makePill(el, "Inter-Type", formatSigned(res.inter_type_modifier)),
-          makePill(el, "Offer", formatSigned(res.offer_modifier)),
-          makePill(el, "Modified Total", `${res.modified_roll} (table ${res.clamped_roll})`)
-        )
-      );
-      if (res.no_further_attempt) {
-        reactionResultHost.append(
-          el(
-            "p",
-            { className: "muted" },
-            "No further attempt may be made to entice, hire, or otherwise interact with the being."
-          )
+      if (!cachedMatrices) {
+        tasks.push(apiJson("/api/referee/matrices").then((d) => { cachedMatrices = d; }));
+      }
+      if (!cachedCreatures) {
+        tasks.push(
+          apiJson("/api/creatures")
+            .then((d) => {
+              cachedCreatures = Array.isArray(d)
+                ? [...d].sort((a, b) => a.name.localeCompare(b.name))
+                : [];
+            })
+            .catch(() => { cachedCreatures = []; })
         );
       }
-    } catch (err) {
-      clearEl(reactionResultHost);
-      reactionResultHost.append(el("p", { className: "dice-error" }, err.message));
-    }
-  }
-
-  const reactionCharPicker = createRosterPickerBar(
-    ctx,
-    "ref-reaction-roster-char",
-    "Speaking Explorer (from Roster)",
-    (sheet) => {
-      const locked = Boolean(sheet && sheet.attributes);
-      chSelect.disabled = locked;
-      pcTypeSelect.disabled = locked;
-      if (locked) {
-        if (typeof sheet.attributes.charisma === "number") {
-          chSelect.value = String(clampStat(sheet.attributes.charisma, 3, 18));
-        }
-        pcTypeSelect.value = mapCharacterTypeForReaction(sheet.character_type);
-      }
-    }
-  );
-  if (registerCleanup) {
-    registerCleanup(reactionCharPicker.unsubscribe);
-  }
-
-  const reactionPanel = el(
-    "section",
-    { className: "panel" },
-    el("h2", {}, "Reaction Roll"),
-    el(
-      "p",
-      { className: "muted" },
-      "Roll 2d6 plus Charisma and Inter-Type Charisma modifiers to determine NPC or creature attitude."
-    ),
-    reactionCharPicker.bar,
-    el(
-      "div",
-      { className: "char-form-grid" },
-      el("div", { className: "char-field" }, el("label", { for: "ref-reaction-ch" }, "Charisma (CH)"), chSelect),
-      el("div", { className: "char-field" }, el("label", { for: "ref-reaction-pc" }, "PC Type"), pcTypeSelect),
-      el("div", { className: "char-field" }, el("label", { for: "ref-reaction-npc" }, "NPC Type"), npcTypeSelect),
-      el("div", { className: "char-field" }, el("label", { for: "ref-reaction-offer" }, "Offer Modifier"), offerSelect)
-    ),
-    el(
-      "div",
-      { className: "char-form-actions" },
-      el(
-        "button",
-        {
-          type: "button",
-          className: "btn btn-primary",
-          onClick: runReactionRoll,
-        },
-        "Roll Reaction (2d6)"
-      )
-    ),
-    reactionResultHost
-  );
-
-  // 3. Inline 75% Cryptic Alliance Daily Check
-  const allianceCheckHost = el("div", {
-    className: "encounter-result",
-    hidden: true,
-    role: "status",
-    "aria-live": "polite",
-  });
-
-  async function runAllianceCheck() {
-    allianceCheckHost.hidden = false;
-    clearEl(allianceCheckHost);
-    allianceCheckHost.append(el("p", { className: "muted" }, "Checking 75% Cryptic Alliance encounter…"));
-    try {
-      const res = await apiJson("/api/referee/alliance-check", {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
-      clearEl(allianceCheckHost);
-      const badgeClass = res.encountered ? "badge badge-gold" : "badge";
-      allianceCheckHost.append(
-        el(
-          "div",
-          { className: "char-mod-grid" },
-          makePill(el, "d100 Roll", res.roll),
-          makePill(el, "Threshold", `<= ${res.chance_percent}%`),
-          el("span", { className: badgeClass }, res.encountered ? "Alliance Encountered" : "No Alliance Contact")
-        )
-      );
-      if (res.encountered && res.alliance) {
-        allianceCheckHost.append(buildAllianceDetailBlock(res.alliance, el));
-      } else {
-        allianceCheckHost.append(
-          el("p", { className: "muted" }, "No representatives of a Cryptic Alliance cross the party's path today.")
-        );
-      }
-    } catch (err) {
-      clearEl(allianceCheckHost);
-      allianceCheckHost.append(el("p", { className: "dice-error" }, err.message));
-    }
-  }
-
-  const allianceCheckPanel = el(
-    "section",
-    { className: "panel" },
-    el("h2", {}, "Cryptic Alliance Proximity Check (75%/Day)"),
-    el(
-      "p",
-      { className: "muted" },
-      reference.alliance_encounter_chance?.rule ||
-        "Parties near a Cryptic Alliance territory have a 75% chance per day of encountering representatives."
-    ),
-    el(
-      "div",
-      { className: "char-form-actions" },
-      el(
-        "button",
-        {
-          type: "button",
-          className: "btn btn-secondary",
-          onClick: runAllianceCheck,
-        },
-        "Roll 75% Alliance Check"
-      )
-    ),
-    allianceCheckHost
-  );
-
-  wrapper.append(terrainPanel, reactionPanel, allianceCheckPanel);
-  return wrapper;
-}
-
-function buildMatricesTab(reference, ctx, registerCleanup) {
-  const { el, clearEl, apiJson } = ctx;
-  const wrapper = el("div", { className: "characters-body" });
-
-  // --- Physical Attack Matrix I & II ---
-  let physMode = "matrix1";
-  const wcSelect = el(
-    "select",
-    { id: "ref-phys-wc" },
-    ...reference.weapon_classes.map((wc) =>
-      el("option", { value: String(wc.class) }, `WC ${wc.class}: ${wc.description}`)
-    )
-  );
-  const hdSelect = el(
-    "select",
-    { id: "ref-phys-hd" },
-    ...reference.hit_dice_brackets.map((b) =>
-      el("option", { value: b }, `HD ${b}`)
-    )
-  );
-  const acSelect = el(
-    "select",
-    { id: "ref-phys-ac" },
-    ...reference.armor_classes.map((ac) =>
-      el(
-        "option",
-        { value: String(ac.class), selected: ac.class === 6 },
-        `AC ${ac.class}: ${ac.description}`
-      )
-    )
-  );
-  const dxSelect = el(
-    "select",
-    { id: "ref-phys-dx" },
-    ...makeNumberOptions(el, 3, 18, 10)
-  );
-  const fatigueInput = el("input", {
-    id: "ref-phys-fatigue",
-    type: "number",
-    min: "0",
-    max: "15",
-    value: "0",
-  });
-
-  const wcField = el("div", { className: "char-field" }, el("label", { for: "ref-phys-wc" }, "Weapon Class (1-16)"), wcSelect);
-  const dxField = el("div", { className: "char-field" }, el("label", { for: "ref-phys-dx" }, "Dexterity (DX)"), dxSelect);
-  const fatigueField = el("div", { className: "char-field" }, el("label", { for: "ref-phys-fatigue" }, "Fatigue Penalty"), fatigueInput);
-  const hdField = el("div", { className: "char-field", hidden: true }, el("label", { for: "ref-phys-hd" }, "Creature Hit Dice"), hdSelect);
-
-  const m1Toggle = el("button", { type: "button", className: "btn btn-primary" }, "Matrix I (Armed)");
-  const m2Toggle = el("button", { type: "button", className: "btn btn-secondary" }, "Matrix II (Unarmed Creature)");
-
-  function setPhysMode(nextMode) {
-    physMode = nextMode;
-    const isM1 = nextMode === "matrix1";
-    m1Toggle.className = isM1 ? "btn btn-primary" : "btn btn-secondary";
-    m2Toggle.className = isM1 ? "btn btn-secondary" : "btn btn-primary";
-    wcField.hidden = !isM1;
-    dxField.hidden = !isM1;
-    fatigueField.hidden = !isM1;
-    hdField.hidden = isM1;
-  }
-
-  m1Toggle.addEventListener("click", () => setPhysMode("matrix1"));
-  m2Toggle.addEventListener("click", () => setPhysMode("matrix2"));
-
-  const physResultHost = el("div", {
-    className: "encounter-result",
-    hidden: true,
-    role: "status",
-    "aria-live": "polite",
-  });
-
-  async function runPhysicalAttack() {
-    physResultHost.hidden = false;
-    clearEl(physResultHost);
-    physResultHost.append(el("p", { className: "muted" }, "Rolling physical attack…"));
-    try {
-      const payload =
-        physMode === "matrix1"
-          ? {
-              mode: "matrix1",
-              weapon_class: Number(wcSelect.value),
-              target_ac: Number(acSelect.value),
-              dx_score: Number(dxSelect.value),
-              fatigue_penalty: Number(fatigueInput.value || 0),
-            }
-          : {
-              mode: "matrix2",
-              attacker_hd: hdSelect.value,
-              target_ac: Number(acSelect.value),
-            };
-      const res = await apiJson("/api/referee/combat/physical", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-      clearEl(physResultHost);
-
-      if (res.can_attack === false) {
-        physResultHost.append(
-          el("div", { className: "char-banner char-banner-error" }, res.note)
-        );
-        return;
-      }
-
-      const bannerClass = res.hit
-        ? "char-banner char-banner-ok"
-        : "char-banner char-banner-error";
-      const pills = [
-        makePill(el, "Needed", `${res.needed_roll}+`),
-        makePill(el, "Raw 1d20", res.raw_roll),
-      ];
-      if (physMode === "matrix1") {
-        pills.push(makePill(el, "DX Mod", formatSigned(res.dx_modifier)));
-        pills.push(makePill(el, "Modified Roll", res.modified_roll));
-        if (res.fatigue_penalty > 0) {
-          pills.push(makePill(el, "Effective WC", res.effective_weapon_class));
-        }
-      } else {
-        pills.push(makePill(el, "HD Bracket", res.hd_bracket));
-      }
-
-      physResultHost.append(
-        el("div", { className: bannerClass }, el("strong", {}, res.hit ? "HIT!" : "MISS")),
-        el("div", { className: "char-mod-grid" }, ...pills)
-      );
-      if (res.note) {
-        physResultHost.append(el("p", { className: "muted" }, res.note));
-      }
-    } catch (err) {
-      clearEl(physResultHost);
-      physResultHost.append(el("p", { className: "dice-error" }, err.message));
-    }
-  }
-
-  const physPanel = el(
-    "section",
-    { className: "panel" },
-    el("h2", {}, "Physical Attack Matrices (I & II)"),
-    el("div", { className: "subtab-bar" }, m1Toggle, m2Toggle),
-    el(
-      "div",
-      { className: "char-form-grid" },
-      wcField,
-      hdField,
-      el("div", { className: "char-field" }, el("label", { for: "ref-phys-ac" }, "Target Armor Class"), acSelect),
-      dxField,
-      fatigueField
-    ),
-    el(
-      "div",
-      { className: "char-form-actions" },
-      el("button", { type: "button", className: "btn btn-primary", onClick: runPhysicalAttack }, "Resolve Physical Attack")
-    ),
-    physResultHost
-  );
-
-  // --- Mental Attack Matrix ---
-  const attMsSelect = el("select", { id: "ref-mental-att" }, ...makeNumberOptions(el, 3, 18, 12));
-  const defMsSelect = el("select", { id: "ref-mental-def" }, ...makeNumberOptions(el, 3, 18, 10));
-  const mentalResultHost = el("div", {
-    className: "encounter-result",
-    hidden: true,
-    role: "status",
-    "aria-live": "polite",
-  });
-
-  async function runMentalAttack() {
-    mentalResultHost.hidden = false;
-    clearEl(mentalResultHost);
-    mentalResultHost.append(el("p", { className: "muted" }, "Resolving mental attack…"));
-    try {
-      const res = await apiJson("/api/referee/combat/mental", {
-        method: "POST",
-        body: JSON.stringify({
-          attacker_ms: Number(attMsSelect.value),
-          defender_ms: Number(defMsSelect.value),
-        }),
-      });
-      clearEl(mentalResultHost);
-
-      let verdict = res.hit ? "MENTAL ATTACK HITS!" : "MENTAL ATTACK FAILS";
-      if (res.auto_hit) {
-        verdict = "AUTOMATIC HIT (A)";
-      } else if (res.no_effect) {
-        verdict = "NO EFFECT (NE) — IMPOSSIBLE";
-      }
-      const bannerClass = res.hit
-        ? "char-banner char-banner-ok"
-        : "char-banner char-banner-error";
-
-      const pills = [
-        makePill(el, "Attacker MS", res.attacker_ms),
-        makePill(el, "Defender MS", res.defender_ms),
-        makePill(el, "Matrix Result", res.needed_roll),
-      ];
-      if (res.raw_roll !== null && res.raw_roll !== undefined) {
-        pills.push(makePill(el, "1d20 Roll", res.raw_roll));
-      }
-
-      mentalResultHost.append(
-        el("div", { className: bannerClass }, el("strong", {}, verdict)),
-        el("div", { className: "char-mod-grid" }, ...pills),
-        el("p", { className: "muted" }, res.note)
-      );
-    } catch (err) {
-      clearEl(mentalResultHost);
-      mentalResultHost.append(el("p", { className: "dice-error" }, err.message));
-    }
-  }
-
-  const mentalPanel = el(
-    "section",
-    { className: "panel" },
-    el("h2", {}, "Mental Attack Matrix"),
-    el(
-      "div",
-      { className: "char-form-grid" },
-      el("div", { className: "char-field" }, el("label", { for: "ref-mental-att" }, "Attacker Mental Strength (3-18)"), attMsSelect),
-      el("div", { className: "char-field" }, el("label", { for: "ref-mental-def" }, "Defender Mental Strength (3-18)"), defMsSelect)
-    ),
-    el(
-      "div",
-      { className: "char-form-actions" },
-      el("button", { type: "button", className: "btn btn-primary", onClick: runMentalAttack }, "Resolve Mental Attack")
-    ),
-    mentalResultHost
-  );
-
-  // --- Poison Matrix ---
-  const poisonIntSelect = el("select", { id: "ref-poison-int" }, ...makeNumberOptions(el, 3, 18, 10));
-  const poisonConSelect = el("select", { id: "ref-poison-con" }, ...makeNumberOptions(el, 3, 18, 12));
-  const poisonResultHost = el("div", {
-    className: "encounter-result",
-    hidden: true,
-    role: "status",
-    "aria-live": "polite",
-  });
-
-  async function runPoisonCheck() {
-    poisonResultHost.hidden = false;
-    clearEl(poisonResultHost);
-    poisonResultHost.append(el("p", { className: "muted" }, "Checking Poison Matrix…"));
-    try {
-      const res = await apiJson("/api/referee/hazard/poison", {
-        method: "POST",
-        body: JSON.stringify({
-          intensity: Number(poisonIntSelect.value),
-          constitution: Number(poisonConSelect.value),
-        }),
-      });
-      clearEl(poisonResultHost);
-
-      const bannerClass = res.is_death
-        ? "char-banner char-banner-error"
-        : res.outcome === "no_effect"
-          ? "char-banner char-banner-ok"
-          : "char-banner";
-
-      const pills = [
-        makePill(el, "Intensity", res.intensity),
-        makePill(el, "Constitution", res.constitution),
-        makePill(el, "Cell", res.result_code),
-      ];
-      if (res.damage_dice) {
-        pills.push(makePill(el, "Damage", `${res.damage_total} HP (${res.damage_dice})`));
-      }
-
-      poisonResultHost.append(
-        el("div", { className: bannerClass }, el("strong", {}, res.label)),
-        el("div", { className: "char-mod-grid" }, ...pills),
-        el("p", { className: "muted" }, res.note)
-      );
-      if (res.antidote_rule) {
-        poisonResultHost.append(el("p", { className: "muted" }, `Antidote: ${res.antidote_rule}`));
-      }
-      const activeForPoison = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
-      if (activeForPoison && activeForPoison.id) {
-        const targetId = activeForPoison.id;
-        const targetName = activeForPoison.name || "Explorer";
-        const resolvedIntensity = clampStat(res.intensity ?? poisonIntSelect.value, 3, 18);
-        const paralyticCheckId = `ref-poison-paralytic-${Date.now()}`;
-        const paralyticCheck = el("input", {
-          id: paralyticCheckId,
-          type: "checkbox",
-        });
-        const confirmHost = el("div", {
-          hidden: true,
-          style: "margin-top: 10px;",
-          role: "status",
-          "aria-live": "polite",
-        });
-
-        const applyBtn = el(
-          "button",
-          {
-            type: "button",
-            className: "btn btn-primary btn-sm",
-            onClick: async () => {
-              applyBtn.disabled = true;
-              paralyticCheck.disabled = true;
-              confirmHost.hidden = false;
-              clearEl(confirmHost);
-              confirmHost.append(
-                el("p", { className: "muted", style: "margin: 0;" }, `Applying Intensity ${resolvedIntensity} poison to ${targetName}…`)
-              );
-              try {
-                const survRes = await apiJson("/api/expedition/survival/poison", {
-                  method: "POST",
-                  body: JSON.stringify({
-                    char_id: targetId,
-                    intensity: resolvedIntensity,
-                    source: `Referee Poison Matrix (Intensity ${resolvedIntensity})`,
-                    paralytic: Boolean(paralyticCheck.checked),
-                    prebuilt_matrix_result: res,
-                  }),
-                });
-                if (ctx.setActiveCharacter) {
-                  await ctx.setActiveCharacter(targetId);
-                }
-                if (ctx.refreshRoster) {
-                  await ctx.refreshRoster();
-                }
-
-                const updatedChar = survRes.character || null;
-                const hpDisplay = updatedChar
-                  ? `${updatedChar.current_hp}/${updatedChar.max_hp} HP`
-                  : `${survRes.new_hp ?? "?"} HP`;
-                const flavorText =
-                  typeof survRes.flavor_line === "string" ? survRes.flavor_line.trim() : "";
-                const summaryText =
-                  typeof survRes.summary === "string" ? survRes.summary.trim() : "";
-                const primaryLine = flavorText || summaryText || `Applied poison exposure to ${targetName}.`;
-                const isHazardous =
-                  Boolean(survRes.hazard_added) ||
-                  survRes.outcome === "death_window" ||
-                  survRes.outcome === "paralytic";
-
-                const confirmPills = [
-                  makePill(el, "Explorer", updatedChar?.name || targetName),
-                  makePill(el, "Resulting HP", hpDisplay),
-                  makePill(el, "Outcome", String(survRes.outcome || "resolved").replace(/_/g, " ")),
-                ];
-                if (Number(survRes.damage_taken || 0) > 0) {
-                  confirmPills.push(makePill(el, "Damage Taken", `-${survRes.damage_taken} HP`));
-                }
-                if (survRes.hazard_added) {
-                  const windowRounds =
-                    survRes.antidote_window_rounds ?? survRes.hazard_added.rounds_remaining ?? 2;
-                  const hazLabel =
-                    survRes.hazard_added.kind === "paralytic_poison"
-                      ? `Paralytic (${windowRounds} rds)`
-                      : `Lethal Poison (${windowRounds}-rd Antidote Window)`;
-                  confirmPills.push(makePill(el, "Hazard Added", hazLabel));
-                }
-
-                clearEl(confirmHost);
-                confirmHost.append(
-                  el(
-                    "div",
-                    {
-                      className: isHazardous
-                        ? "char-banner char-banner-error"
-                        : "char-banner char-banner-ok",
-                    },
-                    el("strong", {}, primaryLine)
-                  ),
-                  el("div", { className: "char-mod-grid" }, ...confirmPills)
-                );
-                if (flavorText && summaryText && flavorText !== summaryText) {
-                  confirmHost.append(
-                    el("p", { className: "muted", style: "margin: 6px 0 0;" }, summaryText)
-                  );
-                }
-                applyBtn.textContent = `Applied to ${updatedChar?.name || targetName}`;
-              } catch (err) {
-                applyBtn.disabled = false;
-                paralyticCheck.disabled = false;
-                clearEl(confirmHost);
-                confirmHost.append(el("p", { className: "dice-error" }, err.message));
+      if (!refState.packetsLoaded) {
+        tasks.push(
+          apiJson("/api/referee/packets")
+            .then((list) => {
+              refState.packets = Array.isArray(list) ? list : [];
+              refState.packetsLoaded = true;
+              if (!refState.activePacketSlug && refState.packets.length > 0) {
+                refState.activePacketSlug = refState.packets[0].slug;
               }
-            },
-          },
-          `Apply to Active Explorer (${targetName})`
+            })
+            .catch(() => {
+              refState.packets = [];
+              refState.packetsLoaded = true;
+            })
         );
+      }
+      await Promise.all(tasks);
 
-        poisonResultHost.append(
-          el(
-            "div",
-            { className: "char-slot-card survival-hazard-card", style: "margin-top: 12px;" },
-            el(
-              "div",
-              {
-                className: "survival-actions",
-                style: "display: flex; flex-wrap: wrap; align-items: center; gap: 12px;",
-              },
-              el(
-                "label",
-                {
-                  className: "char-checkbox-row",
-                  for: paralyticCheckId,
-                  style: "margin: 0;",
-                },
-                paralyticCheck,
-                "Paralytic poison"
-              ),
-              applyBtn
-            ),
-            confirmHost
-          )
-        );
+      if (refState.activePacketSlug && (!refState.activePacket || refState.activePacket.slug !== refState.activePacketSlug)) {
+        try {
+          refState.activePacket = await apiJson(
+            `/api/referee/packets/${encodeURIComponent(refState.activePacketSlug)}`
+          );
+        } catch {
+          refState.activePacket = null;
+          refState.activePacketSlug = "";
+        }
       }
     } catch (err) {
-      clearEl(poisonResultHost);
-      poisonResultHost.append(el("p", { className: "dice-error" }, err.message));
-    }
-  }
-
-  const poisonPanel = el(
-    "section",
-    { className: "panel" },
-    el("h2", {}, "Poison Matrix"),
-    el(
-      "div",
-      { className: "char-form-grid" },
-      el("div", { className: "char-field" }, el("label", { for: "ref-poison-int" }, "Poison Intensity (3-18)"), poisonIntSelect),
-      el("div", { className: "char-field" }, el("label", { for: "ref-poison-con" }, "Victim Constitution (3-18)"), poisonConSelect)
-    ),
-    el(
-      "div",
-      { className: "char-form-actions" },
-      el("button", { type: "button", className: "btn btn-primary", onClick: runPoisonCheck }, "Resolve Poison")
-    ),
-    poisonResultHost
-  );
-
-  // --- Radiation Matrix ---
-  const radIntSelect = el("select", { id: "ref-rad-int" }, ...makeNumberOptions(el, 3, 18, 8));
-  const radConSelect = el("select", { id: "ref-rad-con" }, ...makeNumberOptions(el, 3, 18, 10));
-  const radRollMutCheck = el("input", {
-    id: "ref-rad-mut-check",
-    type: "checkbox",
-    checked: true,
-  });
-  const radResultHost = el("div", {
-    className: "encounter-result",
-    hidden: true,
-    role: "status",
-    "aria-live": "polite",
-  });
-
-  async function runRadiationCheck() {
-    radResultHost.hidden = false;
-    clearEl(radResultHost);
-    radResultHost.append(el("p", { className: "muted" }, "Checking Radiation Matrix…"));
-    try {
-      const res = await apiJson("/api/referee/hazard/radiation", {
-        method: "POST",
-        body: JSON.stringify({
-          intensity: Number(radIntSelect.value),
-          constitution: Number(radConSelect.value),
-          roll_mutation_on_m: radRollMutCheck.checked,
-        }),
-      });
-      clearEl(radResultHost);
-
-      const bannerClass =
-        res.result_code === "D"
-          ? "char-banner char-banner-error"
-          : res.outcome === "no_effect"
-            ? "char-banner char-banner-ok"
-            : "char-banner";
-
-      const pills = [
-        makePill(el, "Intensity", res.intensity),
-        makePill(el, "Constitution", res.constitution),
-        makePill(el, "Cell", res.result_code),
-      ];
-      if (res.damage_dice) {
-        pills.push(makePill(el, "Damage", `${res.damage_total} HP (${res.damage_dice})`));
-      }
-      if (res.death_check) {
-        pills.push(
-          makePill(
-            el,
-            "Survival d100",
-            `${res.death_check.roll} (${res.death_check.result})`
-          )
-        );
-      }
-
-      radResultHost.append(
-        el("div", { className: bannerClass }, el("strong", {}, res.label)),
-        el("div", { className: "char-mod-grid" }, ...pills),
-        el("p", { className: "muted" }, res.note)
+      if (!mounted) return;
+      clearEl(container);
+      container.append(
+        el("div", { className: "char-banner char-banner-error", style: "margin-top: 16px;" }, err.message || "Failed to initialize Referee tables.")
       );
+      return;
+    }
 
-      const activeForRad = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
-      const radTargetId = activeForRad ? activeForRad.id : null;
-      const radTargetName = activeForRad ? activeForRad.name || "Explorer" : "";
-      if (radTargetId) {
-        const resolvedRadIntensity = clampStat(res.intensity ?? radIntSelect.value, 3, 18);
-        const immediateCheckId = `ref-rad-immediate-${Date.now()}`;
-        const immediateCheck = el("input", {
-          id: immediateCheckId,
-          type: "checkbox",
-        });
-        const radConfirmHost = el("div", {
-          hidden: true,
-          style: "margin-top: 10px;",
-          role: "status",
-          "aria-live": "polite",
-        });
+    if (!mounted) return;
 
-        const applyRadBtn = el(
-          "button",
+    // Helper: Refresh packet list + active packet
+    async function refreshPackets(selectSlug = null) {
+      try {
+        const list = await apiJson("/api/referee/packets");
+        refState.packets = Array.isArray(list) ? list : [];
+        if (selectSlug) {
+          refState.activePacketSlug = selectSlug;
+        } else if (
+          refState.activePacketSlug &&
+          !refState.packets.some((p) => p.slug === refState.activePacketSlug)
+        ) {
+          refState.activePacketSlug = refState.packets[0]?.slug || "";
+        }
+        if (refState.activePacketSlug) {
+          refState.activePacket = await apiJson(
+            `/api/referee/packets/${encodeURIComponent(refState.activePacketSlug)}`
+          );
+        } else {
+          refState.activePacket = null;
+        }
+      } catch {
+        // keep current packet state on transient failure
+      }
+    }
+
+    // Helper: Pin/save any generated item (location, encounter, npc, hoard) to the active packet
+    async function pinItemToActivePacket(sectionKey, itemObj, labelText) {
+      try {
+        let packet = refState.activePacket;
+        if (!packet && refState.activePacketSlug) {
+          packet = await apiJson(
+            `/api/referee/packets/${encodeURIComponent(refState.activePacketSlug)}`
+          );
+        }
+        if (!packet) {
+          packet = await apiJson("/api/referee/packets", {
+            method: "POST",
+            body: JSON.stringify({
+              title: "Session 1 Prep Packet",
+              campaign_name: "Gamma World 2471",
+              session_number: 1,
+            }),
+          });
+          refState.activePacketSlug = packet.slug;
+          refState.activePacket = packet;
+        }
+        const existingArr = Array.isArray(packet[sectionKey]) ? [...packet[sectionKey]] : [];
+        existingArr.push(structuredClone(itemObj));
+        const updated = await apiJson(
+          `/api/referee/packets/${encodeURIComponent(packet.slug)}`,
           {
-            type: "button",
-            className: "btn btn-primary btn-sm",
-            onClick: async () => {
-              applyRadBtn.disabled = true;
-              immediateCheck.disabled = true;
-              radConfirmHost.hidden = false;
-              clearEl(radConfirmHost);
-              radConfirmHost.append(
-                el(
-                  "p",
-                  { className: "muted", style: "margin: 0;" },
-                  `Applying Intensity ${resolvedRadIntensity} radiation to ${radTargetName}…`
-                )
-              );
-              try {
-                const survRes = await apiJson("/api/expedition/survival/radiation", {
-                  method: "POST",
-                  body: JSON.stringify({
-                    char_id: radTargetId,
-                    intensity: resolvedRadIntensity,
-                    source: `Referee Radiation Matrix (Intensity ${resolvedRadIntensity})`,
-                    immediate_manifest: Boolean(immediateCheck.checked),
-                    prebuilt_matrix_result: res,
-                  }),
-                });
-                if (ctx.setActiveCharacter) {
-                  await ctx.setActiveCharacter(radTargetId);
-                }
-                if (ctx.refreshRoster) {
-                  await ctx.refreshRoster();
-                }
-
-                const updatedChar = survRes.character || null;
-                const hpDisplay = updatedChar
-                  ? `${updatedChar.current_hp}/${updatedChar.max_hp} HP`
-                  : `${survRes.new_hp ?? "?"} HP`;
-                const flavorText =
-                  typeof survRes.flavor_line === "string" ? survRes.flavor_line.trim() : "";
-                const summaryText =
-                  typeof survRes.summary === "string" ? survRes.summary.trim() : "";
-                const primaryLine =
-                  flavorText || summaryText || `Applied radiation exposure to ${radTargetName}.`;
-                const isSevere =
-                  survRes.outcome === "death" ||
-                  survRes.outcome === "mutational_defect" ||
-                  Boolean(survRes.is_death) ||
-                  Boolean(survRes.radiation_fatal);
-
-                const confirmPills = [
-                  makePill(el, "Explorer", updatedChar?.name || radTargetName),
-                  makePill(el, "Resulting HP", hpDisplay),
-                  makePill(el, "Outcome", String(survRes.outcome || "resolved").replace(/_/g, " ")),
-                ];
-                if (Number(survRes.damage_taken || 0) > 0) {
-                  confirmPills.push(makePill(el, "Damage Taken", `-${survRes.damage_taken} HP`));
-                }
-                if (survRes.mutation_manifested && survRes.mutation_manifested.name) {
-                  confirmPills.push(
-                    makePill(el, "Mutation Manifested", survRes.mutation_manifested.name)
-                  );
-                } else if (survRes.mutation_pending) {
-                  const pendMut = survRes.mutation_pending.mutation || survRes.rolled_mutation || {};
-                  const days = survRes.mutation_pending.days_remaining ?? 7;
-                  confirmPills.push(
-                    makePill(
-                      el,
-                      "Pending Mutation",
-                      `${pendMut.name || "Mutation"} (${days}d timer)`
-                    )
-                  );
-                } else if (survRes.rolled_mutation && survRes.rolled_mutation.name) {
-                  confirmPills.push(makePill(el, "Mutation", survRes.rolled_mutation.name));
-                }
-
-                clearEl(radConfirmHost);
-                radConfirmHost.append(
-                  el(
-                    "div",
-                    {
-                      className: isSevere
-                        ? "char-banner char-banner-error"
-                        : "char-banner char-banner-ok",
-                    },
-                    el("strong", {}, primaryLine)
-                  ),
-                  el("div", { className: "char-mod-grid" }, ...confirmPills)
-                );
-                if (flavorText && summaryText && flavorText !== summaryText) {
-                  radConfirmHost.append(
-                    el("p", { className: "muted", style: "margin: 6px 0 0;" }, summaryText)
-                  );
-                }
-
-                const appliedMut =
-                  survRes.mutation_manifested ||
-                  survRes.mutation_pending?.mutation ||
-                  survRes.rolled_mutation;
-                if (appliedMut && appliedMut.name) {
-                  radConfirmHost.append(
-                    el(
-                      "div",
-                      { className: "encounter-box", style: "margin-top: 8px;" },
-                      el(
-                        "div",
-                        { className: "char-mutation-head" },
-                        el(
-                          "strong",
-                          {},
-                          survRes.mutation_manifested
-                            ? `Manifested: ${appliedMut.name}`
-                            : `Pending (${survRes.mutation_pending?.days_remaining ?? 7}d): ${appliedMut.name}`
-                        ),
-                        el(
-                          "span",
-                          {
-                            className: appliedMut.is_defect
-                              ? "badge badge-danger"
-                              : "badge badge-gold",
-                          },
-                          `${appliedMut.category || "mutation"}${appliedMut.is_defect ? " · defect" : ""}`
-                        )
-                      ),
-                      appliedMut.description
-                        ? el("p", { className: "char-mutation-desc" }, appliedMut.description)
-                        : null
-                    )
-                  );
-                }
-
-                applyRadBtn.textContent = `Applied to ${updatedChar?.name || radTargetName}`;
-              } catch (err) {
-                applyRadBtn.disabled = false;
-                immediateCheck.disabled = false;
-                clearEl(radConfirmHost);
-                radConfirmHost.append(el("p", { className: "dice-error" }, err.message));
-              }
-            },
-          },
-          `Apply to Active Explorer (${radTargetName})`
+            method: "PUT",
+            body: JSON.stringify({ [sectionKey]: existingArr }),
+          }
         );
-
-        radResultHost.append(
-          el(
-            "div",
-            { className: "char-slot-card survival-hazard-card", style: "margin-top: 12px;" },
-            el(
-              "div",
-              {
-                className: "survival-actions",
-                style: "display: flex; flex-wrap: wrap; align-items: center; gap: 12px;",
-              },
-              el(
-                "label",
-                {
-                  className: "char-checkbox-row",
-                  for: immediateCheckId,
-                  style: "margin: 0;",
-                },
-                immediateCheck,
-                "Manifest mutation immediately (unchecked = 7-day 1978 timer)"
-              ),
-              applyRadBtn
-            ),
-            radConfirmHost
-          )
-        );
-      }
-
-      if (res.rolled_mutation) {
-        const mut = res.rolled_mutation;
-        const mutBox = el(
-          "div",
-          { className: "encounter-box" },
-          el(
-            "div",
-            { className: "char-mutation-head" },
-            el("strong", {}, `Rolled Mutation Preview: ${mut.name}`),
-            el(
-              "span",
-              { className: mut.is_defect ? "badge badge-danger" : "badge badge-gold" },
-              `${mut.category}${mut.is_defect ? " · defect" : ""}`
-            )
-          ),
-          el("p", { className: "char-mutation-desc" }, mut.description || "")
-        );
-        radResultHost.append(mutBox);
-      }
-    } catch (err) {
-      clearEl(radResultHost);
-      radResultHost.append(el("p", { className: "dice-error" }, err.message));
-    }
-  }
-
-  const radPanel = el(
-    "section",
-    { className: "panel" },
-    el("h2", {}, "Radiation Matrix"),
-    el(
-      "div",
-      { className: "char-form-grid" },
-      el("div", { className: "char-field" }, el("label", { for: "ref-rad-int" }, "Radiation Intensity (3-18)"), radIntSelect),
-      el("div", { className: "char-field" }, el("label", { for: "ref-rad-con" }, "Victim Constitution (3-18)"), radConSelect)
-    ),
-    el(
-      "label",
-      { className: "char-checkbox-row", for: "ref-rad-mut-check" },
-      radRollMutCheck,
-      "Auto-roll random mutation preview when M triggers"
-    ),
-    el(
-      "div",
-      { className: "char-form-actions" },
-      el("button", { type: "button", className: "btn btn-primary", onClick: runRadiationCheck }, "Resolve Radiation")
-    ),
-    radResultHost
-  );
-
-  const matricesCharPicker = createRosterPickerBar(
-    ctx,
-    "ref-matrices-roster-char",
-    "Active Explorer for Combat & Hazards",
-    (sheet) => {
-      const locked = Boolean(sheet && sheet.attributes);
-      dxSelect.disabled = locked;
-      attMsSelect.disabled = locked;
-      poisonConSelect.disabled = locked;
-      radConSelect.disabled = locked;
-      if (!locked) return;
-      const a = sheet.attributes;
-      if (typeof a.dexterity === "number") dxSelect.value = String(clampStat(a.dexterity, 3, 18));
-      if (typeof a.mental_strength === "number") attMsSelect.value = String(clampStat(a.mental_strength, 3, 18));
-      if (typeof a.constitution === "number") {
-        const cnStr = String(clampStat(a.constitution, 3, 18));
-        poisonConSelect.value = cnStr;
-        radConSelect.value = cnStr;
+        refState.activePacket = updated;
+        await refreshPackets(updated.slug);
+        ctx.audio?.playSfx("discovery");
+        showToast(`Pinned ${labelText} to "${updated.title}".`, "ok");
+        renderWorkspace();
+      } catch (err) {
+        showToast(err.message || "Could not pin to prep packet.", "danger");
       }
     }
-  );
-  if (registerCleanup) {
-    registerCleanup(matricesCharPicker.unsubscribe);
-  }
 
-  wrapper.append(matricesCharPicker.bar, physPanel, mentalPanel, poisonPanel, radPanel);
-  return wrapper;
-}
+    // Helper: Append rolled combatants from Encounter Card or Bestiary into Live HP Tracker
+    function addCombatantsToTracker({ combatants = [], sourceName = "Creature", ac = "—", hd = "—", replace = false }) {
+      if (replace) {
+        refState.trackerCombatants = [];
+      }
+      for (const c of combatants) {
+        const maxHp = Math.max(1, Number(c.max_hp ?? c.hp ?? 1));
+        const curHp = Math.max(0, Number(c.current_hp ?? maxHp));
+        const screenMax = Math.max(0, Number(c.energy_screen_hp ?? 0));
+        refState.trackerCombatants.push({
+          uid: ++refState.trackerUidSeq,
+          label: c.label || `${sourceName} #${c.index ?? refState.trackerCombatants.length + 1}`,
+          sourceName,
+          ac: String(ac ?? "—"),
+          hd: String(hd ?? "—"),
+          max_hp: maxHp,
+          current_hp: curHp,
+          energy_screen_hp: screenMax,
+          energy_screen_max_hp: screenMax,
+          down: curHp <= 0,
+        });
+      }
+    }
 
-function allianceMatches(alliance, query) {
-  if (!query) {
-    return true;
-  }
-  const q = query.toLowerCase();
-  const fields = [
-    alliance.name,
-    ...(alliance.aliases || []),
-    alliance.summary,
-    alliance.goals,
-    alliance.membership,
-    alliance.headquarters_or_locations,
-    alliance.secret_sign,
-    alliance.attitude,
-  ];
-  return fields.some((field) => String(field || "").toLowerCase().includes(q));
-}
+    /* ========================================================================
+     * PILLAR 1, SUBTAB 1: 1978 REFEREE SCREEN (MATRICES & QUICK RULES)
+     * ======================================================================== */
+    function buildRefereeScreenView() {
+      const m = cachedMatrices;
+      const root = el("div", { className: "characters-body" });
 
-function buildAlliancesTab(reference, ctx) {
-  const { el, clearEl, openDialog } = ctx;
-  const alliances = reference.alliances || [];
-  const wrapper = el("div", { className: "characters-body" });
+      const switcherDefs = [
+        { id: "m1", label: "Matrix I (Weapons vs AC)" },
+        { id: "m2", label: "Matrix II (Monsters HD vs AC)" },
+        { id: "mental", label: "Mental Attack Matrix" },
+        { id: "hazards", label: "Poison & Radiation Matrices" },
+        { id: "quick", label: "Weapons, Charisma & Quick Rules" },
+      ];
 
-  const searchInput = el("input", {
-    id: "ref-alliance-search",
-    type: "search",
-    placeholder: "Search alliance name, goals, sign, or attitude…",
-    autocomplete: "off",
-  });
-
-  const countEl = el("p", {
-    className: "count",
-    role: "status",
-    "aria-live": "polite",
-  });
-
-  const toolbar = el(
-    "div",
-    { className: "toolbar" },
-    el(
-      "div",
-      { className: "toolbar-inner" },
-      el(
+      const switcher = el(
         "div",
-        { className: "toolbar-controls" },
-        el(
-          "div",
-          { className: "field-inline field-search" },
-          el("label", { for: "ref-alliance-search" }, "Filter"),
-          searchInput
-        )
-      ),
-      countEl
-    )
-  );
-
-  const listHost = el("div", { className: "char-mutations-grid" });
-  const emptyEl = el(
-    "p",
-    { className: "empty", hidden: true },
-    "No Cryptic Alliances match your search."
-  );
-
-  function renderAlliances() {
-    const query = searchInput.value.trim();
-    const filtered = alliances.filter((a) => allianceMatches(a, query));
-    clearEl(listHost);
-
-    for (const alliance of filtered) {
-      const aliasBadges = (alliance.aliases || []).map((alias) =>
-        el("span", { className: "badge badge-gold" }, alias)
-      );
-
-      const card = el(
-        "article",
-        { className: "panel" },
-        el("h3", {}, alliance.name),
-        aliasBadges.length > 0 ? el("div", { className: "card-meta" }, ...aliasBadges) : null,
-        el("p", {}, alliance.summary),
-        el(
-          "dl",
-          { className: "stats" },
-          el("div", {}, el("dt", {}, "Goals"), el("dd", {}, alliance.goals)),
-          el("div", {}, el("dt", {}, "Locations"), el("dd", {}, alliance.headquarters_or_locations)),
-          el("div", {}, el("dt", {}, "Secret Sign"), el("dd", {}, alliance.secret_sign)),
-          el("div", {}, el("dt", {}, "Attitude"), el("dd", {}, alliance.attitude))
-        ),
-        el(
-          "div",
-          { className: "char-form-actions" },
+        { className: "ref-subnav", role: "tablist", "aria-label": "1978 Matrix Selector" },
+        ...switcherDefs.map((def) =>
           el(
             "button",
             {
               type: "button",
-              className: "btn btn-secondary",
-              onClick: (event) =>
-                openDialog({
-                  title: alliance.name,
-                  subtitle:
-                    alliance.aliases && alliance.aliases.length > 0
-                      ? `Cryptic Alliance · ${alliance.aliases.join(", ")}`
-                      : "Cryptic Alliance Dossier",
-                  content: buildAllianceDetailBlock(alliance, el),
-                  trigger: event.currentTarget,
-                }),
+              role: "tab",
+              "aria-selected": String(refState.matrixTab === def.id),
+              className: `ref-subnav-btn${refState.matrixTab === def.id ? " is-active" : ""}`,
+              onClick: () => {
+                refState.matrixTab = def.id;
+                ctx.audio?.playSfx("panel_shift");
+                renderWorkspace();
+              },
             },
-            "Inspect Full Dossier"
+            def.label
           )
         )
       );
 
-      listHost.append(card);
+      root.append(switcher);
+
+      if (refState.matrixTab === "m1") {
+        const m1 = m.physical_attack_matrix_1;
+        const cols = m1.col_headers || [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+        // Compact 1-line inline quick-resolver
+        const wcSel = el(
+          "select",
+          { "aria-label": "Weapon Class" },
+          ...(m.weapon_classes || []).map((w) =>
+            el("option", { value: String(w.class) }, `WC ${w.class}: ${w.description}`)
+          )
+        );
+        const acSel = el(
+          "select",
+          { "aria-label": "Target AC" },
+          ...(m.armor_classes || []).map((a) =>
+            el("option", { value: String(a.class), selected: a.class === 6 }, `AC ${a.class} (${a.description.slice(0, 26)})`)
+          )
+        );
+        const dxSel = el("select", { "aria-label": "Dexterity" }, ...makeNumberOptions(3, 18, 10));
+        const fatIn = el("input", { type: "number", min: "0", max: "15", value: "0", style: "width: 72px;", "aria-label": "Fatigue penalty" });
+        const inlineOut = el("span", { className: "muted", role: "status", "aria-live": "polite" }, "Roll 1d20 + DX mod on Matrix I.");
+
+        const rollBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-primary btn-sm",
+            onClick: async () => {
+              ctx.audio?.playSfx("dice_clack");
+              try {
+                const res = await apiJson("/api/referee/combat/physical", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    mode: "matrix1",
+                    weapon_class: Number(wcSel.value),
+                    target_ac: Number(acSel.value),
+                    dx_score: Number(dxSel.value),
+                    fatigue_penalty: Number(fatIn.value || 0),
+                  }),
+                });
+                clearEl(inlineOut);
+                if (res.can_attack === false) {
+                  inlineOut.append(renderStatusPill(res.note || "Exhausted", "danger"));
+                } else {
+                  inlineOut.append(
+                    renderStatusPill(res.hit ? "HIT!" : "MISS", res.hit ? "ok" : "danger"),
+                    el(
+                      "span",
+                      { className: "muted", style: "margin-left: 8px; font-size: 0.84rem;" },
+                      `Need ${res.needed_roll}+ · Rolled ${res.raw_roll} (${fmtSigned(res.dx_modifier)} DX = ${res.modified_roll})`
+                    )
+                  );
+                }
+              } catch (err) {
+                inlineOut.textContent = err.message;
+              }
+            },
+          },
+          "Quick Roll 1d20"
+        );
+
+        const quickBar = el(
+          "section",
+          { className: "panel", style: "padding: 12px 16px;" },
+          el(
+            "div",
+            { style: "display: flex; flex-wrap: wrap; align-items: center; gap: 8px;" },
+            el("span", { className: "eyebrow", style: "margin: 0;" }, "Quick Check:"),
+            wcSel,
+            acSel,
+            el("span", { className: "muted", style: "font-size: 0.8rem;" }, "DX"),
+            dxSel,
+            el("span", { className: "muted", style: "font-size: 0.8rem;" }, "Fatigue"),
+            fatIn,
+            rollBtn,
+            inlineOut
+          )
+        );
+
+        const tbody = el("tbody");
+        for (const row of m1.rows || []) {
+          tbody.append(
+            el(
+              "tr",
+              {},
+              el("th", { scope: "row", title: row.description }, `WC ${row.weapon_class} · ${row.description}`),
+              ...(row.values || []).map((val) =>
+                el("td", { className: classifyMatrixCell(val) }, String(val))
+              )
+            )
+          );
+        }
+
+        const table = el(
+          "table",
+          { className: "ref-matrix-table" },
+          el(
+            "thead",
+            {},
+            el(
+              "tr",
+              {},
+              el("th", { scope: "col", style: "text-align: left;" }, "Weapon Class (1–16) \\ Target AC"),
+              ...cols.map((c) => el("th", { scope: "col" }, `AC ${c}`))
+            )
+          ),
+          tbody
+        );
+
+        root.append(
+          quickBar,
+          el(
+            "section",
+            { className: "panel" },
+            el("h2", {}, "Physical Attack Matrix I — Armed Combatants (1d20)"),
+            m1.notes ? el("p", { className: "muted", style: "margin-top: 0; font-size: 0.84rem;" }, m1.notes) : null,
+            el("div", { className: "ref-matrix-scroll" }, table)
+          )
+        );
+      } else if (refState.matrixTab === "m2") {
+        const m2 = m.physical_attack_matrix_2;
+        const cols = m2.col_headers || [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+        const hdSel = el(
+          "select",
+          { "aria-label": "Monster Hit Dice" },
+          ...(m2.brackets || []).map((b) => el("option", { value: b }, `HD ${b}`))
+        );
+        const acSel = el(
+          "select",
+          { "aria-label": "Target AC" },
+          ...(m.armor_classes || []).map((a) =>
+            el("option", { value: String(a.class), selected: a.class === 6 }, `AC ${a.class}`)
+          )
+        );
+        const inlineOut = el("span", { className: "muted", role: "status", "aria-live": "polite" }, "Unarmed creatures & monsters.");
+
+        const rollBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-primary btn-sm",
+            onClick: async () => {
+              ctx.audio?.playSfx("dice_clack");
+              try {
+                const res = await apiJson("/api/referee/combat/physical", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    mode: "matrix2",
+                    attacker_hd: hdSel.value,
+                    target_ac: Number(acSel.value),
+                  }),
+                });
+                clearEl(inlineOut);
+                inlineOut.append(
+                  renderStatusPill(res.hit ? "HIT!" : "MISS", res.hit ? "ok" : "danger"),
+                  el(
+                    "span",
+                    { className: "muted", style: "margin-left: 8px; font-size: 0.84rem;" },
+                    `HD ${res.hd_bracket} vs AC ${acSel.value} · Need ${res.needed_roll}+ · Rolled ${res.raw_roll}`
+                  )
+                );
+              } catch (err) {
+                inlineOut.textContent = err.message;
+              }
+            },
+          },
+          "Quick Roll 1d20"
+        );
+
+        const tbody = el("tbody");
+        for (const row of m2.rows || []) {
+          tbody.append(
+            el(
+              "tr",
+              {},
+              el("th", { scope: "row" }, `HD ${row.bracket}`),
+              ...(row.values || []).map((val) =>
+                el("td", { className: classifyMatrixCell(val) }, String(val))
+              )
+            )
+          );
+        }
+
+        root.append(
+          el(
+            "section",
+            { className: "panel", style: "padding: 12px 16px;" },
+            el(
+              "div",
+              { style: "display: flex; flex-wrap: wrap; align-items: center; gap: 8px;" },
+              el("span", { className: "eyebrow", style: "margin: 0;" }, "Quick Check:"),
+              hdSel,
+              acSel,
+              rollBtn,
+              inlineOut
+            )
+          ),
+          el(
+            "section",
+            { className: "panel" },
+            el("h2", {}, "Physical Attack Matrix II — Unarmed Creatures & Monsters (1d20)"),
+            m2.notes ? el("p", { className: "muted", style: "margin-top: 0; font-size: 0.84rem;" }, m2.notes) : null,
+            el(
+              "div",
+              { className: "ref-matrix-scroll" },
+              el(
+                "table",
+                { className: "ref-matrix-table" },
+                el(
+                  "thead",
+                  {},
+                  el(
+                    "tr",
+                    {},
+                    el("th", { scope: "col", style: "text-align: left;" }, "Attacker Hit Dice \\ Target AC"),
+                    ...cols.map((c) => el("th", { scope: "col" }, `AC ${c}`))
+                  )
+                ),
+                tbody
+              )
+            )
+          )
+        );
+      } else if (refState.matrixTab === "mental") {
+        const mm = m.mental_attack_matrix;
+        const scores = mm.scores || [];
+
+        const attSel = el("select", { "aria-label": "Attacker Mental Strength" }, ...makeNumberOptions(3, 18, 12));
+        const defSel = el("select", { "aria-label": "Defender Mental Strength" }, ...makeNumberOptions(3, 18, 10));
+        const inlineOut = el("span", { className: "muted", role: "status", "aria-live": "polite" }, "A = Automatic Hit · NE = No Effect.");
+
+        const rollBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-primary btn-sm",
+            onClick: async () => {
+              ctx.audio?.playSfx("dice_clack");
+              try {
+                const res = await apiJson("/api/referee/combat/mental", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    attacker_ms: Number(attSel.value),
+                    defender_ms: Number(defSel.value),
+                  }),
+                });
+                clearEl(inlineOut);
+                const label = res.auto_hit ? "AUTO HIT (A)" : res.no_effect ? "NO EFFECT (NE)" : res.hit ? "MENTAL HIT!" : "RESISTED";
+                inlineOut.append(
+                  renderStatusPill(label, res.hit ? "ok" : "danger"),
+                  el(
+                    "span",
+                    { className: "muted", style: "margin-left: 8px; font-size: 0.84rem;" },
+                    `Cell ${res.needed_roll}${res.raw_roll !== null && res.raw_roll !== undefined ? ` · Rolled ${res.raw_roll}` : ""}`
+                  )
+                );
+              } catch (err) {
+                inlineOut.textContent = err.message;
+              }
+            },
+          },
+          "Resolve Mental"
+        );
+
+        const tbody = el("tbody");
+        for (const row of mm.rows || []) {
+          tbody.append(
+            el(
+              "tr",
+              {},
+              el("th", { scope: "row" }, `MS ${row.attacker_ms}`),
+              ...(row.values || []).map((val) =>
+                el("td", { className: classifyMatrixCell(val) }, String(val))
+              )
+            )
+          );
+        }
+
+        root.append(
+          el(
+            "section",
+            { className: "panel", style: "padding: 12px 16px;" },
+            el(
+              "div",
+              { style: "display: flex; flex-wrap: wrap; align-items: center; gap: 8px;" },
+              el("span", { className: "eyebrow", style: "margin: 0;" }, "Quick Check:"),
+              el("span", { className: "muted", style: "font-size: 0.8rem;" }, "Att MS"),
+              attSel,
+              el("span", { className: "muted", style: "font-size: 0.8rem;" }, "Def MS"),
+              defSel,
+              rollBtn,
+              inlineOut
+            )
+          ),
+          el(
+            "section",
+            { className: "panel" },
+            el("h2", {}, "Mental Attack Matrix — Attacker MS vs Defender MS (1d20)"),
+            mm.advancement_rule
+              ? el("p", { className: "muted", style: "margin-top: 0; font-size: 0.84rem;" }, mm.advancement_rule)
+              : null,
+            el(
+              "div",
+              { className: "ref-matrix-scroll" },
+              el(
+                "table",
+                { className: "ref-matrix-table" },
+                el(
+                  "thead",
+                  {},
+                  el(
+                    "tr",
+                    {},
+                    el("th", { scope: "col", style: "text-align: left;" }, "Att \\ Def MS"),
+                    ...scores.map((s) => el("th", { scope: "col" }, String(s)))
+                  )
+                ),
+                tbody
+              )
+            )
+          )
+        );
+      } else if (refState.matrixTab === "hazards") {
+        const buildHazardGrid = (title, matrixObj, extraNote, endpoint) => {
+          const cols = matrixObj.constitutions || [];
+          const intSel = el("select", { "aria-label": `${title} Intensity` }, ...makeNumberOptions(3, 18, 10));
+          const cnSel = el("select", { "aria-label": `${title} Constitution` }, ...makeNumberOptions(3, 18, 12));
+          const outSpan = el("span", { className: "muted", role: "status", "aria-live": "polite" }, "Red = Lethal (D) · Gold = Mutation (M)");
+
+          const btn = el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary btn-sm",
+              onClick: async () => {
+                ctx.audio?.playSfx("dice_clack");
+                try {
+                  const body = { intensity: Number(intSel.value), constitution: Number(cnSel.value) };
+                  if (endpoint.includes("radiation")) body.roll_mutation_on_m = true;
+                  const res = await apiJson(endpoint, { method: "POST", body: JSON.stringify(body) });
+                  clearEl(outSpan);
+                  const tone = res.is_death || res.result_code === "D" ? "danger" : res.outcome === "no_effect" ? "ok" : "warn";
+                  const outNodes = [
+                    renderStatusPill(`${res.result_code}: ${res.label}`, tone),
+                  ];
+                  if (res.damage_total) {
+                    outNodes.push(
+                      el("span", { className: "muted", style: "margin-left: 8px; font-size: 0.84rem;" }, `-${res.damage_total} HP (${res.damage_dice})`)
+                    );
+                  }
+                  if (res.rolled_mutation?.name) {
+                    outNodes.push(
+                      el("span", { className: "badge badge-gold", style: "margin-left: 8px;" }, `Mutation: ${res.rolled_mutation.name}`)
+                    );
+                  }
+                  outSpan.append(...outNodes);
+                } catch (err) {
+                  outSpan.textContent = err.message;
+                }
+              },
+            },
+            "Quick Roll"
+          );
+
+          const tbody = el("tbody");
+          for (const row of matrixObj.rows || []) {
+            tbody.append(
+              el(
+                "tr",
+                {},
+                el("th", { scope: "row" }, `Int ${row.intensity}`),
+                ...(row.values || []).map((val) =>
+                  el("td", { className: classifyMatrixCell(val) }, String(val))
+                )
+              )
+            );
+          }
+
+          return el(
+            "section",
+            { className: "panel" },
+            el("h2", {}, title),
+            el(
+              "div",
+              { style: "display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px;" },
+              el("span", { className: "muted", style: "font-size: 0.8rem;" }, "Intensity"),
+              intSel,
+              el("span", { className: "muted", style: "font-size: 0.8rem;" }, "CN"),
+              cnSel,
+              btn,
+              outSpan
+            ),
+            extraNote ? el("p", { className: "muted", style: "margin-top: 0; font-size: 0.82rem;" }, extraNote) : null,
+            el(
+              "div",
+              { className: "ref-matrix-scroll" },
+              el(
+                "table",
+                { className: "ref-matrix-table" },
+                el(
+                  "thead",
+                  {},
+                  el(
+                    "tr",
+                    {},
+                    el("th", { scope: "col", style: "text-align: left;" }, "Int \\ CN"),
+                    ...cols.map((c) => el("th", { scope: "col" }, String(c)))
+                  )
+                ),
+                tbody
+              )
+            )
+          );
+        };
+
+        root.append(
+          buildHazardGrid(
+            "Radiation Matrix (Intensity 3–18 vs Constitution)",
+            m.radiation_matrix,
+            m.radiation_matrix?.notes || "",
+            "/api/referee/hazard/radiation"
+          ),
+          buildHazardGrid(
+            "Poison Matrix (Intensity 3–18 vs Constitution)",
+            m.poison_matrix,
+            m.poison_matrix?.antidote_rule || m.poison_matrix?.notes || "",
+            "/api/referee/hazard/poison"
+          )
+        );
+      } else {
+        // Weapons Damage, Fatigue, Cross-Type Charisma, 2d6 Reaction & Quick Reference
+        const qr = m.quick_reference || {};
+        const ch = m.cross_type_charisma || {};
+
+        // Inline 2d6 Reaction Roller
+        const rCh = el("select", { "aria-label": "Charisma" }, ...makeNumberOptions(3, 18, 12));
+        const rPc = el("select", { "aria-label": "PC Type" }, ...["PSH", "Humanoid", "Mutated Animal"].map((t) => el("option", { value: t }, t)));
+        const rNpc = el("select", { "aria-label": "NPC Type" }, ...["PSH", "Humanoid", "Mutated Animal"].map((t) => el("option", { value: t }, t)));
+        const rOffer = el(
+          "select",
+          { "aria-label": "Offer Modifier" },
+          el("option", { value: "-2" }, "-2 Insult"),
+          el("option", { value: "-1" }, "-1 Poor"),
+          el("option", { value: "0", selected: true }, "0 Neutral"),
+          el("option", { value: "1" }, "+1 Helpful"),
+          el("option", { value: "2" }, "+2 Generous")
+        );
+        const rOut = el("span", { className: "muted", role: "status", "aria-live": "polite" }, "Roll 2d6 + CH + Inter-Type mod.");
+
+        const rBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-primary btn-sm",
+            onClick: async () => {
+              ctx.audio?.playSfx("dice_clack");
+              try {
+                const res = await apiJson("/api/referee/reaction", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    charisma: Number(rCh.value),
+                    pc_type: rPc.value,
+                    npc_type: rNpc.value,
+                    offer_modifier: Number(rOffer.value),
+                  }),
+                });
+                clearEl(rOut);
+                const tone = res.no_further_attempt ? "danger" : res.clamped_roll >= 9 ? "ok" : "gold";
+                rOut.append(
+                  renderStatusPill(`${res.reaction} (${res.modified_roll})`, tone),
+                  el("span", { className: "muted", style: "margin-left: 8px; font-size: 0.82rem;" }, `2d6=${res.raw_roll}, CH ${fmtSigned(res.charisma_modifier)}, Type ${fmtSigned(res.inter_type_modifier)}`)
+                );
+              } catch (err) {
+                rOut.textContent = err.message;
+              }
+            },
+          },
+          "Roll 2d6 Reaction"
+        );
+
+        const weaponsTable = el(
+          "table",
+          { className: "data-table" },
+          el(
+            "thead",
+            {},
+            el("tr", {}, el("th", {}, "Weapon"), el("th", {}, "vs S/M"), el("th", {}, "vs Large"), el("th", {}, "Range (m)"))
+          ),
+          el(
+            "tbody",
+            {},
+            ...(m.weapons_damage_table || []).map((w) =>
+              el(
+                "tr",
+                {},
+                el("td", {}, el("strong", {}, w.weapon)),
+                el("td", {}, w.damage_small_medium || "—"),
+                el("td", {}, w.damage_large || "—"),
+                el("td", {}, w.effective_range_m ? `${w.effective_range_m}m` : "Melee")
+              )
+            )
+          )
+        );
+
+        const fatigueWeapons = m.fatigue_factors?.weapons || {};
+        const fatigueRows = Object.entries(fatigueWeapons).map(([wName, roundMap]) => {
+          const startRound = Object.keys(roundMap || {})[0] || "—";
+          return el("tr", {}, el("td", {}, wName), el("td", {}, `Round ${startRound} (-1 WC/rd thereafter)`));
+        });
+
+        const crossMods = ch.cross_type_modifiers || {};
+        const crossTypes = ["PSH", "Humanoid", "Mutated Animal"];
+        const crossTable = el(
+          "table",
+          { className: "data-table" },
+          el(
+            "thead",
+            {},
+            el("tr", {}, el("th", {}, "PC \\ NPC (Followers / Morale / Reaction)"), ...crossTypes.map((t) => el("th", {}, t)))
+          ),
+          el(
+            "tbody",
+            {},
+            ...crossTypes.map((pcT) =>
+              el(
+                "tr",
+                {},
+                el("td", {}, el("strong", {}, pcT)),
+                ...crossTypes.map((npcT) => {
+                  const arr = crossMods[pcT]?.[npcT] || [0, 0, 0];
+                  return el("td", {}, `${fmtSigned(arr[0])} / ${fmtSigned(arr[1])} / ${fmtSigned(arr[2])}`);
+                })
+              )
+            )
+          )
+        );
+
+        const reactionRows = (ch.reaction_table_2d6 || []).map((r) => {
+          const rangeLabel =
+            r.roll !== undefined && r.roll !== null
+              ? String(r.roll)
+              : r.min !== undefined && r.max !== undefined
+                ? r.min === r.max
+                  ? String(r.min)
+                  : `${r.min}–${r.max}`
+                : String(r.min ?? "");
+          return el("tr", {}, el("td", {}, rangeLabel), el("td", {}, r.result || r.reaction || ""));
+        });
+
+        const condRows = (qr.artifact_condition_table || []).map((c) => {
+          const rangeLabel =
+            c.roll !== undefined && c.roll !== null
+              ? String(c.roll)
+              : c.dice !== undefined && c.dice !== null
+                ? String(c.dice)
+                : c.min !== undefined && c.max !== undefined
+                  ? c.min === c.max
+                    ? String(c.min)
+                    : `${c.min}–${c.max}`
+                  : String(c.min ?? "");
+          return el(
+            "tr",
+            {},
+            el("td", {}, rangeLabel),
+            el("td", {}, el("strong", {}, c.condition || "")),
+            el("td", {}, `${c.chance_of_functioning ?? c.chance ?? 0}%`)
+          );
+        });
+
+        const stageRows = (qr.security_id_stages?.stages || []).map((s) =>
+          el("tr", {}, el("td", {}, `Stage ${s.roman}`), el("td", {}, s.name), el("td", {}, s.authority))
+        );
+
+        root.append(
+          el(
+            "section",
+            { className: "panel" },
+            el("h2", {}, "2d6 Reaction Check & Cross-Type Charisma"),
+            el(
+              "div",
+              { style: "display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px;" },
+              el("span", { className: "muted", style: "font-size: 0.8rem;" }, "CH"),
+              rCh,
+              rPc,
+              el("span", { className: "muted", style: "font-size: 0.8rem;" }, "→"),
+              rNpc,
+              rOffer,
+              rBtn,
+              rOut
+            ),
+            el(
+              "div",
+              { className: "haven-market-grid" },
+              el("div", { style: "overflow-x: auto;" }, crossTable),
+              reactionRows.length > 0
+                ? el(
+                    "div",
+                    { style: "overflow-x: auto;" },
+                    el("table", { className: "data-table" }, el("thead", {}, el("tr", {}, el("th", {}, "2d6"), el("th", {}, "Reaction"))), el("tbody", {}, ...reactionRows))
+                  )
+                : null
+            )
+          ),
+          el(
+            "div",
+            { className: "haven-market-grid" },
+            el("section", { className: "panel", style: "overflow-x: auto;" }, el("h3", {}, "1978 Weapons Damage Table"), weaponsTable),
+            el(
+              "section",
+              { className: "panel", style: "overflow-x: auto;" },
+              el("h3", {}, "Weapon Fatigue Factors"),
+              el("p", { className: "muted", style: "font-size: 0.82rem; margin-top: 0;" }, m.fatigue_factors?.rules || ""),
+              el(
+                "table",
+                { className: "data-table" },
+                el("thead", {}, el("tr", {}, el("th", {}, "Weapon"), el("th", {}, "Fatigue Onset"))),
+                el("tbody", {}, ...fatigueRows)
+              )
+            )
+          ),
+          el(
+            "div",
+            { className: "haven-market-grid" },
+            el(
+              "section",
+              { className: "panel" },
+              el("h3", {}, "Movement, Time, Encumbrance & Morale"),
+              el(
+                "ul",
+                { className: "abilities" },
+                el("li", {}, el("strong", {}, "Melee Turn & Rate"), document.createTextNode(`${qr.movement?.melee_turn_seconds || 10}s turns · ${qr.movement?.standard_human_rate || ""} · ${qr.movement?.kph_conversion_rule || ""}`)),
+                el("li", {}, el("strong", {}, "Surprise & Distance"), document.createTextNode(`${qr.movement?.surprise_rule || ""} ${qr.movement?.encounter_distance || ""}`)),
+                el("li", {}, el("strong", {}, "Watches & Recovery"), document.createTextNode(`${qr.watches_and_time?.rest_healing || ""} ${qr.watches_and_time?.radiation_mutation_delay || ""}`)),
+                el("li", {}, el("strong", {}, "Poison Antidote Window"), document.createTextNode(qr.watches_and_time?.poison_antidote_window || "")),
+                el("li", {}, el("strong", {}, "Morale Checks"), document.createTextNode(`${qr.morale?.check_die || ""} · ${qr.morale?.fearless_exceptions || ""}`))
+              ),
+              el(
+                "table",
+                { className: "data-table", style: "margin-top: 10px;" },
+                el("thead", {}, el("tr", {}, el("th", {}, "Encumbrance"), el("th", {}, "Load"), el("th", {}, "Move"))),
+                el(
+                  "tbody",
+                  {},
+                  ...(qr.encumbrance?.bands || []).map((b) =>
+                    el("tr", {}, el("td", {}, el("strong", {}, b.band)), el("td", {}, b.load), el("td", {}, b.movement))
+                  )
+                )
+              )
+            ),
+            el(
+              "section",
+              { className: "panel" },
+              el("h3", {}, "5-Stage Security I.D. & Artifact Condition"),
+              stageRows.length > 0
+                ? el("table", { className: "data-table", style: "margin-bottom: 12px;" }, el("thead", {}, el("tr", {}, el("th", {}, "Stage"), el("th", {}, "Title"), el("th", {}, "Authority"))), el("tbody", {}, ...stageRows))
+                : null,
+              condRows.length > 0
+                ? el("table", { className: "data-table" }, el("thead", {}, el("tr", {}, el("th", {}, "2d6"), el("th", {}, "Condition"), el("th", {}, "Works %"))), el("tbody", {}, ...condRows))
+                : null
+            )
+          )
+        );
+      }
+
+      return root;
     }
 
-    countEl.textContent =
-      filtered.length === alliances.length
-        ? `${alliances.length} Cryptic Alliances`
-        : `${filtered.length} of ${alliances.length} Cryptic Alliances`;
-    emptyEl.hidden = filtered.length > 0;
-  }
+    /* ========================================================================
+     * PILLAR 1, SUBTAB 2: LIVE ENCOUNTER & PAPER-DICE HP TRACKER
+     * ======================================================================== */
+    function buildLiveEncounterTrackerView() {
+      const root = el("div", { className: "characters-body" });
+      const terrains = cachedReference?.terrains || [];
 
-  searchInput.addEventListener("input", renderAlliances);
-  renderAlliances();
-
-  wrapper.append(toolbar, listHost, emptyEl);
-  return wrapper;
-}
-
-export async function mountReferee(container, ctx) {
-  const { el, clearEl, apiJson } = ctx;
-
-  const hero = el(
-    "section",
-    { className: "module-hero" },
-    el("p", { className: "eyebrow" }, "Gamma World · First Edition Referee Screen"),
-    el("h1", {}, "Referee Workbench"),
-    el(
-      "p",
-      { className: "module-intro" },
-      "Run wilderness encounters across all seven terrains, resolve physical, mental, poison, and radiation matrices, and consult the thirteen Cryptic Alliances."
-    )
-  );
-
-  const statusBanner = el("p", { className: "muted" }, "Loading referee tables…");
-  container.append(hero, statusBanner);
-
-  if (!cachedReference) {
-    try {
-      cachedReference = await apiJson("/api/referee/reference");
-    } catch (err) {
-      clearEl(container);
-      container.append(
-        hero,
-        el("div", { className: "char-banner char-banner-error" }, err.message)
+      const terrainSel = el(
+        "select",
+        {
+          id: "ref-enc-terrain",
+          onChange: (e) => { refState.encounterTerrain = e.currentTarget.value; },
+        },
+        ...terrains.map((t) =>
+          el("option", { value: t.id, selected: t.id === refState.encounterTerrain }, t.label)
+        )
       );
-      return;
+
+      const partySizeIn = el("input", {
+        id: "ref-enc-party",
+        type: "number",
+        min: "1",
+        max: "20",
+        value: String(refState.encounterPartySize),
+        style: "width: 78px;",
+        onInput: (e) => { refState.encounterPartySize = Math.max(1, Math.min(20, Number(e.currentTarget.value) || 4)); },
+      });
+
+      const salvageChk = el("input", {
+        id: "ref-enc-salvage",
+        type: "checkbox",
+        checked: refState.encounterIncludeSalvage,
+        onChange: (e) => { refState.encounterIncludeSalvage = e.currentTarget.checked; },
+      });
+
+      async function rollEncounterCard(terrainOverride = null) {
+        const chosen = terrainOverride || refState.encounterTerrain || "ruins";
+        refState.encounterTerrain = chosen;
+        ctx.audio?.playSfx("dice_clack");
+        try {
+          const card = await apiJson("/api/referee/encounter-card", {
+            method: "POST",
+            body: JSON.stringify({
+              terrain: chosen,
+              party_size: refState.encounterPartySize,
+              include_salvage: refState.encounterIncludeSalvage,
+            }),
+          });
+          refState.currentEncounterCard = card;
+          if (Array.isArray(card.combatants) && card.combatants.length > 0) {
+            addCombatantsToTracker({
+              combatants: card.combatants,
+              sourceName: card.combat_summary?.name || card.name,
+              ac: card.combat_summary?.armor_class ?? "—",
+              hd: card.combat_summary?.hit_dice ?? "—",
+              replace: true,
+            });
+          }
+          renderWorkspace();
+        } catch (err) {
+          showToast(err.message || "Encounter roll failed.", "danger");
+        }
+      }
+
+      async function rollAllianceCheck() {
+        ctx.audio?.playSfx("dice_clack");
+        try {
+          refState.lastAllianceCheck = await apiJson("/api/referee/alliance-check", {
+            method: "POST",
+            body: JSON.stringify({}),
+          });
+          renderWorkspace();
+        } catch (err) {
+          showToast(err.message || "Alliance check failed.", "danger");
+        }
+      }
+
+      const rollPanel = el(
+        "section",
+        { className: "panel" },
+        el("h2", {}, "Wilderness Encounter Card & Tabletop HP Tracker"),
+        el(
+          "div",
+          { style: "display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px;" },
+          el("label", { for: "ref-enc-terrain", className: "muted" }, "Terrain"),
+          terrainSel,
+          el("label", { for: "ref-enc-party", className: "muted" }, "Party Size"),
+          partySizeIn,
+          el("label", { className: "char-checkbox-row", for: "ref-enc-salvage", style: "margin: 0;" }, salvageChk, "Pre-roll Salvage"),
+          el("button", { type: "button", className: "btn btn-primary", onClick: () => rollEncounterCard() }, "Roll Encounter Card"),
+          el("button", { type: "button", className: "btn btn-secondary", onClick: rollAllianceCheck }, "75% Alliance Check")
+        ),
+        el(
+          "div",
+          { className: "char-form-actions", style: "margin-top: 0;" },
+          ...terrains.map((t) =>
+            el(
+              "button",
+              { type: "button", className: "btn btn-chip", onClick: () => rollEncounterCard(t.id) },
+              t.label
+            )
+          )
+        )
+      );
+
+      root.append(rollPanel);
+
+      // Optional 75% Cryptic Alliance daily check result
+      if (refState.lastAllianceCheck) {
+        const ac = refState.lastAllianceCheck;
+        root.append(
+          el(
+            "section",
+            { className: "panel" },
+            el(
+              "div",
+              { className: "char-sheet-header", style: "margin-bottom: 8px;" },
+              el("h3", { style: "margin: 0;" }, "75% Daily Cryptic Alliance Proximity Check"),
+              el(
+                "div",
+                { className: "card-meta" },
+                el("span", { className: "badge badge-gold" }, `d100 = ${ac.roll}`),
+                el("span", { className: ac.encountered ? "badge badge-warn" : "badge badge-ok" }, ac.encountered ? "Contact!" : "Clear Today"),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-chip btn-sm",
+                    onClick: () => { refState.lastAllianceCheck = null; renderWorkspace(); },
+                  },
+                  "Dismiss"
+                )
+              )
+            ),
+            ac.encountered && ac.alliance
+              ? buildAllianceDetailBlock(ac.alliance)
+              : el("p", { className: "muted", style: "margin: 0;" }, "No Cryptic Alliance representatives cross the party's path today.")
+          )
+        );
+      }
+
+      // Active Rolled Encounter Card
+      const card = refState.currentEncounterCard;
+      if (card) {
+        const cs = card.combat_summary;
+        const dist = card.starting_distance || {};
+        const surp = card.surprise || {};
+        const react = card.reaction || {};
+        const threat = card.threat_assessment || {};
+
+        const pinEncBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-secondary btn-sm",
+            onClick: () => pinItemToActivePacket("encounters", card, card.name || "Encounter"),
+          },
+          "Pin to Active Packet"
+        );
+
+        const attacksText = (cs?.attacks || [])
+          .map((a) => `${a.count > 1 ? `${a.count}× ` : ""}${a.name} (${a.damage_dice})${a.special_note ? ` — ${a.special_note}` : ""}`)
+          .join("; ");
+
+        const salvageBlock = card.salvage
+          ? el(
+              "div",
+              { className: "ref-eyes-only-box", style: "margin-top: 12px;" },
+              el("p", { className: "eyebrow" }, "Pre-Rolled Victory Salvage"),
+              el(
+                "div",
+                { className: "card-meta", style: "margin-bottom: 6px;" },
+                el("span", { className: "badge badge-gold" }, `${card.salvage.domars} Domars`),
+                el("span", { className: "badge" }, `d100 = ${card.salvage.salvage_roll}`),
+                card.salvage.condition
+                  ? el("span", { className: "badge badge-ok" }, `${card.salvage.condition.condition} (${card.salvage.condition.chance_of_functioning}%)`)
+                  : null
+              ),
+              el("p", { style: "margin: 0 0 4px;" }, el("strong", {}, "Salvage: "), card.salvage.salvage_description || ""),
+              el("p", { className: "muted", style: "margin: 0 0 6px;" }, el("strong", {}, "Curiosity: "), card.salvage.bonus_curiosity || ""),
+              card.salvage.matched_artifact
+                ? el(
+                    "div",
+                    { className: "ref-readaloud-box", style: "margin-top: 6px;" },
+                    el(
+                      "div",
+                      { className: "char-mutation-head", style: "margin-bottom: 4px;" },
+                      el("strong", { style: "font-style: normal;" }, `Secret Artifact: ${card.salvage.matched_artifact.secret_name} (Chart ${card.salvage.matched_artifact.chart} · ${card.salvage.matched_artifact.identification_xp} XP)`),
+                      el(
+                        "button",
+                        {
+                          type: "button",
+                          className: "btn btn-chip btn-sm",
+                          onClick: (ev) => copyTextToClipboard(card.salvage.matched_artifact.player_read_aloud || "", ev.currentTarget),
+                        },
+                        "Copy Read-Aloud"
+                      )
+                    ),
+                    el("p", { style: "margin: 0;" }, card.salvage.matched_artifact.player_read_aloud || "")
+                  )
+                : null
+            )
+          : null;
+
+        root.append(
+          el(
+            "section",
+            { className: "panel" },
+            el(
+              "div",
+              { className: "char-sheet-header", style: "margin-bottom: 10px;" },
+              el(
+                "div",
+                {},
+                el("p", { className: "eyebrow" }, `${card.terrain_label} · d20 = ${card.roll} · ${card.encounter_type}`),
+                el("h2", { style: "margin: 0;" }, card.name)
+              ),
+              el(
+                "div",
+                { className: "card-meta" },
+                el("span", { className: threatBadgeClass(threat.level) }, `Threat: ${threat.level || "—"}`),
+                pinEncBtn
+              )
+            ),
+            el(
+              "div",
+              { className: "char-mod-grid", style: "margin-bottom: 10px;" },
+              makeStatPill("Distance", `${dist.meters ?? 0}m (${dist.dice || ""})`),
+              makeStatPill("Surprise", `Party ${surp.party_roll ?? "-"} vs Foe ${surp.encounter_roll ?? "-"}`),
+              makeStatPill("Reaction (2d6)", `${react.demeanor || "Neutral"} (${react.clamped_roll ?? "-"})`),
+              threat.total_hp ? makeStatPill("Total Foe HP", `${threat.total_hp} HP (${threat.combatant_count})`) : null
+            ),
+            el("p", { className: "muted", style: "margin: 0 0 8px; font-size: 0.86rem;" }, `${surp.summary || ""} ${react.reaction ? `· Attitude: ${react.reaction}` : ""}`),
+            card.note ? el("p", { className: "muted", style: "margin: 0 0 10px;" }, card.note) : null,
+            cs
+              ? el(
+                  "div",
+                  { style: "display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap;" },
+                  cs.image_url
+                    ? el("img", {
+                        src: cs.image_url,
+                        alt: cs.name,
+                        style: "width: 88px; height: 88px; border-radius: 8px; object-fit: contain; background: #0c1218; border: 1px solid var(--line);",
+                        onError: (e) => { e.currentTarget.hidden = true; },
+                      })
+                    : null,
+                  el(
+                    "div",
+                    { style: "flex: 1 1 280px;" },
+                    el(
+                      "div",
+                      { className: "card-meta", style: "margin-bottom: 6px;" },
+                      el("span", { className: "badge badge-gold" }, `AC ${cs.armor_class}`),
+                      el("span", { className: "badge" }, `HD ${cs.hit_dice}`),
+                      el("span", { className: "badge" }, `Move ${cs.movement}`),
+                      el("span", { className: "badge" }, `MS ${cs.mental_strength}`),
+                      ...(cs.immunities || []).map((im) => el("span", { className: "badge badge-barrier" }, `Immune: ${im}`))
+                    ),
+                    attacksText ? el("p", { style: "margin: 0 0 6px; font-size: 0.88rem;" }, el("strong", {}, "Attacks: "), attacksText) : null,
+                    (cs.special_abilities || []).length > 0
+                      ? el(
+                          "details",
+                          { className: "char-log-drawer" },
+                          el("summary", {}, `Special Abilities (${cs.special_abilities.length})`),
+                          el(
+                            "ul",
+                            { className: "abilities", style: "margin-top: 8px;" },
+                            ...cs.special_abilities.map((ab) =>
+                              el("li", {}, el("strong", {}, ab.name), document.createTextNode(ab.description || ""))
+                            )
+                          )
+                        )
+                      : null
+                  )
+                )
+              : null,
+            salvageBlock
+          )
+        );
+      }
+
+      // Interactive Paper-Dice Monster HP Tracker + Manual Add Creature Bar
+      const addSlugSel = el(
+        "select",
+        { id: "ref-add-creature", style: "max-width: 280px;" },
+        ...(cachedCreatures || []).map((c) =>
+          el("option", { value: c.slug }, `${c.name} (AC ${c.stats.armor_class} · HD ${c.stats.hit_dice})`)
+        )
+      );
+      const addCountIn = el("input", {
+        type: "number",
+        min: "1",
+        max: "12",
+        value: "1",
+        style: "width: 68px;",
+        "aria-label": "Creature count",
+      });
+      const addManualBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-secondary btn-sm",
+          onClick: async () => {
+            const slug = addSlugSel.value;
+            const creature = (cachedCreatures || []).find((c) => c.slug === slug);
+            if (!creature) return;
+            const desiredCount = Math.max(1, Math.min(12, Number(addCountIn.value) || 1));
+            ctx.audio?.playSfx("dice_clack");
+            try {
+              const rolled = await apiJson(`/api/creatures/${encodeURIComponent(slug)}/roll-encounter`, {
+                method: "POST",
+                body: JSON.stringify({ wild: false }),
+              });
+              const inds = Array.isArray(rolled.individuals) ? rolled.individuals : [];
+              const built = [];
+              for (let i = 0; i < desiredCount; i += 1) {
+                const sample = inds[i % Math.max(1, inds.length)] || { hp: 18 };
+                built.push({
+                  index: refState.trackerCombatants.length + i + 1,
+                  label: `${creature.name} #${refState.trackerCombatants.length + i + 1}`,
+                  max_hp: sample.hp,
+                  current_hp: sample.hp,
+                });
+              }
+              addCombatantsToTracker({
+                combatants: built,
+                sourceName: creature.name,
+                ac: creature.stats.armor_class,
+                hd: creature.stats.hit_dice,
+                replace: false,
+              });
+              showToast(`Added ${desiredCount}× ${creature.name} to HP Tracker.`, "ok");
+              renderWorkspace();
+            } catch (err) {
+              showToast(err.message || "Could not add creature.", "danger");
+            }
+          },
+        },
+        "+ Add to Tracker"
+      );
+
+      const trackerRows = refState.trackerCombatants.map((mob) => {
+        const pct = Math.max(0, Math.min(100, Math.round((mob.current_hp / Math.max(1, mob.max_hp)) * 100)));
+        const isDown = mob.down || mob.current_hp <= 0;
+        const tone = isDown || pct <= 25 ? "hp-danger" : pct <= 50 ? "hp-warn" : "hp-ok";
+
+        const adjustHp = (delta) => {
+          mob.current_hp = Math.max(0, Math.min(mob.max_hp, mob.current_hp + delta));
+          mob.down = mob.current_hp <= 0;
+          ctx.audio?.playSfx(delta < 0 ? "hit" : "heal_chime");
+          renderWorkspace();
+        };
+
+        // Clickable visual HP checkboxes (5-HP chunks for big pools, 1-HP for <= 12 HP)
+        const stepSize = mob.max_hp <= 12 ? 1 : 5;
+        const boxCount = Math.ceil(mob.max_hp / stepSize);
+        const filledCount = Math.ceil(mob.current_hp / stepSize);
+        const pipButtons = [];
+        for (let i = 1; i <= boxCount; i += 1) {
+          const isFilled = i <= filledCount && !isDown;
+          pipButtons.push(
+            el(
+              "button",
+              {
+                type: "button",
+                className: "ref-hp-box",
+                style: isFilled
+                  ? "border-color: var(--ok); color: var(--ok);"
+                  : "opacity: 0.4; text-decoration: line-through;",
+                title: `Set HP to ${Math.min(mob.max_hp, i * stepSize)} (each box = ${stepSize} HP)`,
+                onClick: () => {
+                  const targetHp = isFilled && i === filledCount
+                    ? Math.max(0, (i - 1) * stepSize)
+                    : Math.min(mob.max_hp, i * stepSize);
+                  mob.current_hp = targetHp;
+                  mob.down = targetHp <= 0;
+                  renderWorkspace();
+                },
+              },
+              isFilled ? `■ ${Math.min(mob.max_hp, i * stepSize)}` : `□ ${Math.min(mob.max_hp, i * stepSize)}`
+            )
+          );
+        }
+
+        return el(
+          "div",
+          {
+            className: "char-slot-card",
+            style: isDown ? "opacity: 0.62; border-style: dashed;" : "",
+          },
+          el(
+            "div",
+            { className: "char-mutation-head", style: "flex-wrap: wrap; gap: 8px; margin-bottom: 6px;" },
+            el(
+              "div",
+              { className: "card-meta", style: "align-items: center;" },
+              el("strong", {}, mob.label),
+              el("span", { className: "badge" }, `AC ${mob.ac}`),
+              el("span", { className: "badge" }, `HD ${mob.hd}`),
+              el("span", { className: isDown ? "badge badge-danger" : pct <= 50 ? "badge badge-warn" : "badge badge-ok" }, isDown ? "DOWN" : `${mob.current_hp} / ${mob.max_hp} HP`),
+              mob.energy_screen_max_hp > 0
+                ? el("span", { className: "badge badge-barrier" }, `Screen ${mob.energy_screen_hp}/${mob.energy_screen_max_hp}`)
+                : null
+            ),
+            el(
+              "div",
+              { style: "display: flex; gap: 5px; flex-wrap: wrap;" },
+              el("button", { type: "button", className: "btn btn-chip btn-sm", onClick: () => adjustHp(-10) }, "-10"),
+              el("button", { type: "button", className: "btn btn-chip btn-sm", onClick: () => adjustHp(-5) }, "-5"),
+              el("button", { type: "button", className: "btn btn-chip btn-sm", onClick: () => adjustHp(-1) }, "-1"),
+              el("button", { type: "button", className: "btn btn-chip btn-sm", onClick: () => adjustHp(1) }, "+1"),
+              el("button", { type: "button", className: "btn btn-chip btn-sm", onClick: () => adjustHp(5) }, "+5"),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: isDown ? "btn btn-secondary btn-sm" : "btn btn-danger btn-sm",
+                  onClick: () => {
+                    if (isDown) {
+                      mob.current_hp = Math.max(1, mob.max_hp);
+                      mob.down = false;
+                    } else {
+                      mob.current_hp = 0;
+                      mob.down = true;
+                    }
+                    renderWorkspace();
+                  },
+                },
+                isDown ? "Revive" : "Down"
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-chip btn-sm",
+                  title: "Remove from tracker",
+                  onClick: () => {
+                    refState.trackerCombatants = refState.trackerCombatants.filter((x) => x.uid !== mob.uid);
+                    renderWorkspace();
+                  },
+                },
+                "×"
+              )
+            )
+          ),
+          el(
+            "div",
+            { className: "hud-hp-track", style: "margin-bottom: 8px;" },
+            el("div", { className: `hud-hp-fill ${tone}`, style: `width: ${pct}%;` })
+          ),
+          el("div", { className: "ref-hp-checkboxes" }, ...pipButtons)
+        );
+      });
+
+      const aliveCount = refState.trackerCombatants.filter((m) => !m.down && m.current_hp > 0).length;
+      root.append(
+        el(
+          "section",
+          { className: "panel" },
+          el(
+            "div",
+            { className: "char-sheet-header", style: "margin-bottom: 10px;" },
+            el("h3", { style: "margin: 0;" }, `Live Paper-Dice HP Tracker (${aliveCount}/${refState.trackerCombatants.length} Standing)`),
+            el(
+              "div",
+              { style: "display: flex; flex-wrap: wrap; align-items: center; gap: 6px;" },
+              addSlugSel,
+              addCountIn,
+              addManualBtn,
+              refState.trackerCombatants.length > 0
+                ? el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-chip btn-sm",
+                      onClick: () => { refState.trackerCombatants = []; renderWorkspace(); },
+                    },
+                    "Clear All"
+                  )
+                : null
+            )
+          ),
+          trackerRows.length > 0
+            ? el("div", { className: "char-slot-list" }, ...trackerRows)
+            : el("p", { className: "muted", style: "margin: 0;" }, "Roll a Wilderness Encounter Card above or add any Bestiary creature to track paper-dice HP hits.")
+        )
+      );
+
+      return root;
     }
-  }
 
-  statusBanner.remove();
+    /* ========================================================================
+     * PILLAR 1, SUBTAB 3: TABLE HAZARDS, QUICK MUTATIONS, SALVAGE & BATCH XP
+     * ======================================================================== */
+    function buildTableToolsView() {
+      const root = el("div", { className: "characters-body" });
+      const roster = ctx.getRoster ? ctx.getRoster() : [];
 
-  const tabs = [
-    { id: "encounters", label: "Wilderness Encounter Runner" },
-    { id: "matrices", label: "Combat & Hazard Matrices" },
-    { id: "alliances", label: "Cryptic Alliances Dossier" },
-  ];
-  let activeTab = "encounters";
+      // 1. Multi-PC Group Hazard Resolver
+      const hzTypeSel = el(
+        "select",
+        {
+          id: "ref-gh-type",
+          onChange: (e) => { refState.hazardType = e.currentTarget.value; renderWorkspace(); },
+        },
+        el("option", { value: "radiation", selected: refState.hazardType === "radiation" }, "Radiation Matrix"),
+        el("option", { value: "poison", selected: refState.hazardType === "poison" }, "Poison Matrix")
+      );
+      const hzIntSel = el(
+        "select",
+        {
+          id: "ref-gh-int",
+          onChange: (e) => { refState.hazardIntensity = Number(e.currentTarget.value); },
+        },
+        ...makeNumberOptions(3, 18, refState.hazardIntensity)
+      );
+      const hzSrcIn = el("input", {
+        type: "text",
+        value: refState.hazardSource,
+        placeholder: "Hazard source label…",
+        style: "max-width: 240px;",
+        onInput: (e) => { refState.hazardSource = e.currentTarget.value; },
+      });
+      const hzApplyChk = el("input", {
+        id: "ref-gh-apply",
+        type: "checkbox",
+        checked: refState.hazardApplyToSheets,
+        onChange: (e) => { refState.hazardApplyToSheets = e.currentTarget.checked; },
+      });
+      const hzOptChk = el("input", {
+        id: "ref-gh-opt",
+        type: "checkbox",
+        checked: refState.hazardType === "poison" ? refState.hazardParalytic : refState.hazardImmediateManifest,
+        onChange: (e) => {
+          if (refState.hazardType === "poison") refState.hazardParalytic = e.currentTarget.checked;
+          else refState.hazardImmediateManifest = e.currentTarget.checked;
+        },
+      });
 
-  const tabButtons = new Map();
-  const tabBar = el("div", { className: "subtab-bar", role: "tablist" });
-  const tabBody = el("div", { className: "characters-body" });
+      const targetRows = refState.hazardTargets.map((t) =>
+        el(
+          "div",
+          { style: "display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2);" },
+          el("input", {
+            type: "text",
+            value: t.name || "",
+            placeholder: "PC Name",
+            style: "flex: 1 1 140px; padding: 6px 10px;",
+            onInput: (e) => { t.name = e.currentTarget.value; },
+          }),
+          el("span", { className: "muted", style: "font-size: 0.78rem;" }, "CN"),
+          el("input", {
+            type: "number",
+            min: "3",
+            max: "30",
+            value: t.constitution !== null && t.constitution !== undefined ? String(t.constitution) : "",
+            placeholder: t.char_id ? "Sheet" : "10",
+            style: "width: 74px; padding: 6px 8px;",
+            onInput: (e) => {
+              const v = e.currentTarget.value.trim();
+              t.constitution = v === "" ? null : Number(v);
+            },
+          }),
+          el(
+            "label",
+            { className: "char-checkbox-row", style: "margin: 0; font-size: 0.8rem;" },
+            el("input", {
+              type: "checkbox",
+              checked: Boolean(t.anti_rad_serum),
+              onChange: (e) => { t.anti_rad_serum = e.currentTarget.checked; },
+            }),
+            "Anti-Rad"
+          ),
+          t.char_id ? el("span", { className: "badge badge-ok" }, "Saved PC") : el("span", { className: "badge" }, "Ad-Hoc"),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-chip btn-sm",
+              disabled: refState.hazardTargets.length <= 1,
+              onClick: () => {
+                refState.hazardTargets = refState.hazardTargets.filter((x) => x.uid !== t.uid);
+                renderWorkspace();
+              },
+            },
+            "×"
+          )
+        )
+      );
 
-  let cleanups = [];
-  function runCleanups() {
-    for (const fn of cleanups) {
-      try {
-        fn();
-      } catch {
-        // ignore cleanup errors
+      let groupResultEl = null;
+      if (refState.lastGroupHazard) {
+        const gh = refState.lastGroupHazard;
+        groupResultEl = el(
+          "div",
+          { style: "margin-top: 12px;" },
+          el("div", { className: gh.summary?.fatal_count > 0 ? "char-banner char-banner-error" : "char-banner char-banner-ok", style: "margin-bottom: 8px;" }, gh.summary?.headline || "Group hazard resolved."),
+          el(
+            "div",
+            { style: "overflow-x: auto;" },
+            el(
+              "table",
+              { className: "data-table" },
+              el(
+                "thead",
+                {},
+                el("tr", {}, el("th", {}, "Target"), el("th", {}, "Eff. CN"), el("th", {}, "Code"), el("th", {}, "Result"), el("th", {}, "Damage"), el("th", {}, "Mutation / Notes"))
+              ),
+              el(
+                "tbody",
+                {},
+                ...(gh.results || []).map((r) =>
+                  el(
+                    "tr",
+                    {},
+                    el("td", {}, el("strong", {}, r.name)),
+                    el("td", {}, String(r.effective_constitution ?? r.constitution)),
+                    el("td", { className: classifyMatrixCell(r.result_code) }, el("strong", {}, r.result_code)),
+                    el("td", {}, r.label),
+                    el("td", {}, r.damage_total > 0 ? `-${r.damage_total} HP (${r.damage_dice || ""})` : "0"),
+                    el(
+                      "td",
+                      {},
+                      r.rolled_mutation?.name
+                        ? `Mutation: ${r.rolled_mutation.name}`
+                        : r.survival_summary || r.note || "—"
+                    )
+                  )
+                )
+              )
+            )
+          )
+        );
+      }
+
+      const groupHazardPanel = el(
+        "section",
+        { className: "panel" },
+        el("h2", {}, "Multi-PC Group Radiation / Poison Resolver"),
+        el(
+          "div",
+          { style: "display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px;" },
+          hzTypeSel,
+          el("span", { className: "muted", style: "font-size: 0.8rem;" }, "Intensity"),
+          hzIntSel,
+          hzSrcIn,
+          el("label", { className: "char-checkbox-row", for: "ref-gh-opt", style: "margin: 0; font-size: 0.82rem;" }, hzOptChk, refState.hazardType === "poison" ? "Paralytic" : "Manifest Mut. Immediately"),
+          el("label", { className: "char-checkbox-row", for: "ref-gh-apply", style: "margin: 0; font-size: 0.82rem;" }, hzApplyChk, "Apply to Saved Sheets")
+        ),
+        el(
+          "div",
+          { className: "char-form-actions", style: "margin-bottom: 10px;" },
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary btn-sm",
+              disabled: roster.length === 0,
+              onClick: () => {
+                refState.hazardTargets = roster.slice(0, 10).map((c) => ({
+                  uid: ++refState.hazardTargetSeq,
+                  char_id: c.id,
+                  name: c.name,
+                  constitution: null, // server auto-resolves exact CN from character sheet
+                  anti_rad_serum: false,
+                }));
+                showToast(`Loaded ${refState.hazardTargets.length} saved party explorers.`, "ok");
+                renderWorkspace();
+              },
+            },
+            `Load Saved Party (${roster.length})`
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary btn-sm",
+              disabled: refState.hazardTargets.length >= 10,
+              onClick: () => {
+                refState.hazardTargets.push({
+                  uid: ++refState.hazardTargetSeq,
+                  char_id: null,
+                  name: `Explorer ${refState.hazardTargets.length + 1}`,
+                  constitution: 10,
+                  anti_rad_serum: false,
+                });
+                renderWorkspace();
+              },
+            },
+            "+ Add Ad-Hoc PC"
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary btn-sm",
+              onClick: async () => {
+                ctx.audio?.playSfx("hazard_alarm");
+                try {
+                  const targets = refState.hazardTargets.map((t) => ({
+                    char_id: t.char_id || null,
+                    name: (t.name || "").trim() || "Explorer",
+                    constitution: t.constitution !== null && t.constitution !== undefined ? Number(t.constitution) : null,
+                    anti_rad_serum: Boolean(t.anti_rad_serum),
+                  }));
+                  const res = await apiJson("/api/referee/group-hazard", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      hazard_type: refState.hazardType,
+                      intensity: refState.hazardIntensity,
+                      targets,
+                      source: refState.hazardSource || "Tabletop Hazard",
+                      paralytic: refState.hazardParalytic,
+                      immediate_manifest: refState.hazardImmediateManifest,
+                      apply_to_sheets: refState.hazardApplyToSheets,
+                    }),
+                  });
+                  refState.lastGroupHazard = res;
+                  if (res.applied_to_sheets && ctx.refreshRoster) {
+                    await ctx.refreshRoster();
+                    showToast(`Updated ${res.sheets_updated?.length || 0} saved sheet(s).`, "warn");
+                  }
+                  renderWorkspace();
+                } catch (err) {
+                  showToast(err.message || "Group hazard check failed.", "danger");
+                }
+              },
+            },
+            "Resolve Group Hazard"
+          )
+        ),
+        el("div", { style: "display: flex; flex-direction: column; gap: 6px;" }, ...targetRows),
+        groupResultEl
+      );
+
+      // 2. Quick Mutation Roller & Quick 1d100 Salvage Roller side by side
+      const mutCatSel = el(
+        "select",
+        { onChange: (e) => { refState.quickMutCategory = e.currentTarget.value; } },
+        el("option", { value: "physical", selected: refState.quickMutCategory === "physical" }, "Physical Mutation"),
+        el("option", { value: "mental", selected: refState.quickMutCategory === "mental" }, "Mental Mutation"),
+        el("option", { value: "plant", selected: refState.quickMutCategory === "plant" }, "Plant Mutation"),
+        el("option", { value: "defect", selected: refState.quickMutCategory === "defect" }, "Mutational Defect"),
+        el("option", { value: "any", selected: refState.quickMutCategory === "any" }, "Any Category")
+      );
+      const mutCountSel = el(
+        "select",
+        { onChange: (e) => { refState.quickMutCount = Number(e.currentTarget.value); } },
+        ...makeNumberOptions(1, 5, refState.quickMutCount)
+      );
+
+      const quickMutPanel = el(
+        "section",
+        { className: "panel" },
+        el("h3", {}, "Quick 1978 Mutation Roller"),
+        el(
+          "div",
+          { style: "display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px;" },
+          mutCatSel,
+          mutCountSel,
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary btn-sm",
+              onClick: async () => {
+                ctx.audio?.playSfx("dice_clack");
+                try {
+                  refState.lastQuickMutations = await apiJson("/api/referee/quick-mutation", {
+                    method: "POST",
+                    body: JSON.stringify({ category: refState.quickMutCategory, count: refState.quickMutCount }),
+                  });
+                  renderWorkspace();
+                } catch (err) {
+                  showToast(err.message || "Mutation roll failed.", "danger");
+                }
+              },
+            },
+            "Roll Mutation(s)"
+          )
+        ),
+        refState.lastQuickMutations
+          ? el(
+              "div",
+              { className: "char-slot-list" },
+              ...(refState.lastQuickMutations.mutations || []).map((mut) =>
+                el(
+                  "div",
+                  { className: "char-slot-card" },
+                  el(
+                    "div",
+                    { className: "char-mutation-head" },
+                    el("strong", {}, mut.name),
+                    el(
+                      "div",
+                      { className: "card-meta" },
+                      el("span", { className: mut.is_defect ? "badge badge-danger" : "badge badge-gold" }, `${mut.category}${mut.is_defect ? " · Defect" : ""}`),
+                      el(
+                        "button",
+                        {
+                          type: "button",
+                          className: "btn btn-chip btn-sm",
+                          onClick: (ev) => copyTextToClipboard(`${mut.name} (${mut.category}): ${mut.description}`, ev.currentTarget),
+                        },
+                        "Copy"
+                      )
+                    )
+                  ),
+                  el("p", { className: "muted char-mutation-desc" }, mut.description || "")
+                )
+              )
+            )
+          : el("p", { className: "muted", style: "margin: 0;" }, "Instant 1978 radiation mutation or impromptu NPC mutant roller.")
+      );
+
+      const quickSalvagePanel = el(
+        "section",
+        { className: "panel" },
+        el("h3", {}, "Quick 1d100 Salvage & Mystery Read-Aloud"),
+        el(
+          "div",
+          { className: "char-form-actions", style: "margin-bottom: 10px;" },
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary btn-sm",
+              onClick: async () => {
+                ctx.audio?.playSfx("dice_clack");
+                try {
+                  refState.lastQuickSalvage = await apiJson("/api/artifacts/roll-salvage", { method: "POST", body: JSON.stringify({}) });
+                  refState.lastQuickArtifact = null;
+                  refState.lastQuickMysteryPrompt = "";
+                  renderWorkspace();
+                } catch (err) {
+                  showToast(err.message || "Salvage roll failed.", "danger");
+                }
+              },
+            },
+            "Roll 1d100 Salvage"
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary btn-sm",
+              onClick: async () => {
+                ctx.audio?.playSfx("artifact_ping");
+                try {
+                  refState.lastQuickArtifact = await apiJson("/api/artifacts/roll-random", { method: "POST", body: JSON.stringify({}) });
+                  refState.lastQuickSalvage = null;
+                  refState.lastQuickMysteryPrompt = "";
+                  renderWorkspace();
+                } catch (err) {
+                  showToast(err.message || "Artifact roll failed.", "danger");
+                }
+              },
+            },
+            "Roll Random Artifact"
+          )
+        ),
+        refState.lastQuickSalvage
+          ? (() => {
+              const s = refState.lastQuickSalvage;
+              const matched = s.matched_item;
+              return el(
+                "div",
+                { className: "char-slot-card" },
+                el(
+                  "div",
+                  { className: "card-meta", style: "margin-bottom: 6px;" },
+                  el("span", { className: "badge badge-gold" }, `d100 = ${s.roll}`),
+                  s.condition ? el("span", { className: "badge badge-ok" }, `${s.condition.condition} (${s.condition.chance_of_functioning}%)`) : null
+                ),
+                el("p", { style: "margin: 0 0 6px;" }, el("strong", {}, s.description)),
+                matched
+                  ? el(
+                      "button",
+                      {
+                        type: "button",
+                        className: "btn btn-chip btn-sm",
+                        onClick: async (ev) => {
+                          try {
+                            const p = await apiJson("/api/artifacts/mystery-prompt", {
+                              method: "POST",
+                              body: JSON.stringify({ item_name: matched.name, condition: s.condition?.condition || "Fair" }),
+                            });
+                            refState.lastQuickMysteryPrompt = p.prompt;
+                            await copyTextToClipboard(p.prompt, ev.currentTarget);
+                            renderWorkspace();
+                          } catch (err) {
+                            showToast(err.message, "danger");
+                          }
+                        },
+                      },
+                      `Copy 2471 Prompt (${matched.name})`
+                    )
+                  : null
+              );
+            })()
+          : refState.lastQuickArtifact
+            ? (() => {
+                const a = refState.lastQuickArtifact;
+                return el(
+                  "div",
+                  { className: "char-slot-card" },
+                  el(
+                    "div",
+                    { className: "item-with-icon", style: "margin-bottom: 6px;" },
+                    buildItemIcon(a.item, "artifact"),
+                    el(
+                      "div",
+                      {},
+                      el("strong", {}, a.item?.name || "Artifact"),
+                      el(
+                        "div",
+                        { className: "card-meta" },
+                        el("span", { className: "badge badge-gold" }, `Chart ${a.item?.chart || "A"}`),
+                        a.condition ? el("span", { className: "badge badge-ok" }, `${a.condition.condition} (${a.condition.chance_of_functioning}%)`) : null
+                      )
+                    )
+                  ),
+                  el("p", { className: "muted char-mutation-desc" }, a.item?.description || ""),
+                  el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-chip btn-sm",
+                      style: "margin-top: 6px;",
+                      onClick: async (ev) => {
+                        try {
+                          const p = await apiJson("/api/artifacts/mystery-prompt", {
+                            method: "POST",
+                            body: JSON.stringify({ item_name: a.item.name, condition: a.condition?.condition || "Fair" }),
+                          });
+                          refState.lastQuickMysteryPrompt = p.prompt;
+                          await copyTextToClipboard(p.prompt, ev.currentTarget);
+                          renderWorkspace();
+                        } catch (err) {
+                          showToast(err.message, "danger");
+                        }
+                      },
+                    },
+                    "Copy 2471 Mystery Prompt"
+                  )
+                );
+              })()
+            : el("p", { className: "muted", style: "margin: 0;" }, "Roll impromptu wasteland salvage or an Ancient artifact with condition & read-aloud prompt."),
+        refState.lastQuickMysteryPrompt
+          ? el(
+              "div",
+              { className: "crt-terminal", style: "margin-top: 12px; padding: 11px 13px; border-radius: 8px;" },
+              el(
+                "div",
+                { className: "char-sheet-header", style: "margin-bottom: 6px;" },
+                el("span", { className: "eyebrow", style: "margin: 0; color: var(--ok);" }, "2471 Tribal-Perspective Mystery Prompt"),
+                el(
+                  "div",
+                  { style: "display: flex; gap: 6px;" },
+                  el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-secondary btn-sm",
+                      onClick: (ev) => copyTextToClipboard(refState.lastQuickMysteryPrompt, ev.currentTarget),
+                    },
+                    "Copy Again"
+                  ),
+                  el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-chip btn-sm",
+                      onClick: () => {
+                        refState.lastQuickMysteryPrompt = "";
+                        renderWorkspace();
+                      },
+                    },
+                    "Clear"
+                  )
+                )
+              ),
+              el(
+                "pre",
+                {
+                  style:
+                    "margin: 0; white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.78rem; color: #c7ecd4; line-height: 1.45;",
+                },
+                refState.lastQuickMysteryPrompt
+              )
+            )
+          : null
+      );
+
+      // 3. Batch Session XP Awarder
+      const xpAmtIn = el("input", {
+        type: "number",
+        min: "1",
+        value: String(refState.batchXpAmount),
+        style: "width: 110px;",
+        "aria-label": "XP Amount",
+        onInput: (e) => { refState.batchXpAmount = Math.max(1, Number(e.currentTarget.value) || 0); },
+      });
+      const xpReasonIn = el("input", {
+        type: "text",
+        value: refState.batchXpReason,
+        placeholder: "Session milestone reason…",
+        style: "flex: 1 1 220px;",
+        onInput: (e) => { refState.batchXpReason = e.currentTarget.value; },
+      });
+
+      const xpPartyList = roster.length === 0
+        ? el("p", { className: "muted" }, "No saved characters in roster yet.")
+        : el(
+            "div",
+            { style: "display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;" },
+            ...roster.map((c) => {
+              const checked = refState.batchXpSelectedIds.has(c.id);
+              return el(
+                "label",
+                { className: "char-checkbox-row", style: "margin: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2);" },
+                el("input", {
+                  type: "checkbox",
+                  checked,
+                  onChange: (e) => {
+                    if (e.currentTarget.checked) refState.batchXpSelectedIds.add(c.id);
+                    else refState.batchXpSelectedIds.delete(c.id);
+                  },
+                }),
+                el("strong", {}, c.name),
+                el("span", { className: "muted", style: "font-size: 0.78rem;" }, `(${Number(c.xp || 0).toLocaleString()} XP)`)
+              );
+            })
+          );
+
+      const batchXpPanel = el(
+        "section",
+        { className: "panel" },
+        el("h2", {}, "Batch Session XP Awarder"),
+        el(
+          "div",
+          { className: "char-form-actions", style: "margin-bottom: 8px;" },
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-chip btn-sm",
+              onClick: () => {
+                for (const c of roster) refState.batchXpSelectedIds.add(c.id);
+                renderWorkspace();
+              },
+            },
+            "Select All"
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-chip btn-sm",
+              onClick: () => {
+                refState.batchXpSelectedIds.clear();
+                renderWorkspace();
+              },
+            },
+            "Clear"
+          )
+        ),
+        xpPartyList,
+        el(
+          "div",
+          { style: "display: flex; flex-wrap: wrap; gap: 8px; align-items: center;" },
+          el("span", { className: "muted", style: "font-size: 0.82rem;" }, "XP"),
+          xpAmtIn,
+          xpReasonIn,
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary btn-sm",
+              disabled: roster.length === 0,
+              onClick: async () => {
+                const ids = Array.from(refState.batchXpSelectedIds);
+                if (ids.length === 0) {
+                  showToast("Select at least one character to award XP.", "warn");
+                  return;
+                }
+                try {
+                  const res = await apiJson("/api/referee/batch-xp", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      char_ids: ids,
+                      amount: Math.max(1, Number(refState.batchXpAmount) || 100),
+                      reason: refState.batchXpReason || "Session Experience",
+                    }),
+                  });
+                  refState.lastBatchXpResult = res;
+                  const anyMilestone = (res.results || []).some((r) => (r.newly_unlocked_milestones || []).length > 0);
+                  ctx.audio?.playSfx(anyMilestone ? "fanfare_milestone" : "discovery");
+                  if (ctx.refreshRoster) await ctx.refreshRoster();
+                  showToast(`Awarded +${res.xp_awarded.toLocaleString()} XP to ${res.awarded_count} explorer(s).`, "gold");
+                  renderWorkspace();
+                } catch (err) {
+                  showToast(err.message || "Batch XP award failed.", "danger");
+                }
+              },
+            },
+            "Award XP to Selected"
+          )
+        ),
+        refState.lastBatchXpResult
+          ? el(
+              "div",
+              { style: "margin-top: 10px;" },
+              el(
+                "table",
+                { className: "data-table" },
+                el("thead", {}, el("tr", {}, el("th", {}, "Explorer"), el("th", {}, "Previous"), el("th", {}, "New Total"), el("th", {}, "1978 Milestones"))),
+                el(
+                  "tbody",
+                  {},
+                  ...(refState.lastBatchXpResult.results || []).map((r) =>
+                    el(
+                      "tr",
+                      {},
+                      el("td", {}, el("strong", {}, r.name)),
+                      el("td", {}, Number(r.previous_xp || 0).toLocaleString()),
+                      el("td", {}, el("strong", {}, Number(r.new_xp || 0).toLocaleString())),
+                      el(
+                        "td",
+                        {},
+                        (r.newly_unlocked_milestones || []).length > 0
+                          ? el("span", { className: "badge badge-gold" }, `★ Unlocked: ${r.newly_unlocked_milestones.map((m) => `${Number(m).toLocaleString()} XP`).join(", ")}`)
+                          : el("span", { className: "muted" }, "—")
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          : null
+      );
+
+      root.append(
+        groupHazardPanel,
+        el("div", { className: "haven-market-grid" }, quickMutPanel, quickSalvagePanel),
+        batchXpPanel
+      );
+      return root;
+    }
+
+    /* ========================================================================
+     * PILLAR 2, SUBTAB 1: LOCATION & RUIN GENERATOR
+     * ======================================================================== */
+    function buildLocationPrepView() {
+      const root = el("div", { className: "characters-body" });
+      const terrains = cachedReference?.terrains || [];
+
+      const kindSel = el(
+        "select",
+        { onChange: (e) => { refState.locKind = e.currentTarget.value; } },
+        ...LOCATION_KINDS.map((k) => el("option", { value: k.id, selected: k.id === refState.locKind }, k.label))
+      );
+      const terrainSel = el(
+        "select",
+        { onChange: (e) => { refState.locTerrain = e.currentTarget.value; } },
+        ...terrains.map((t) => el("option", { value: t.id, selected: t.id === refState.locTerrain }, t.label))
+      );
+      const seedIn = el("input", {
+        type: "number",
+        value: refState.locSeed,
+        placeholder: "Optional seed",
+        style: "width: 130px;",
+        onInput: (e) => { refState.locSeed = e.currentTarget.value; },
+      });
+
+      root.append(
+        el(
+          "section",
+          { className: "panel" },
+          el("h2", {}, "1978 Wasteland Location & Ruin Generator"),
+          el(
+            "div",
+            { style: "display: flex; flex-wrap: wrap; gap: 10px; align-items: center;" },
+            kindSel,
+            terrainSel,
+            seedIn,
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-primary",
+                onClick: async () => {
+                  ctx.audio?.playSfx("dice_clack");
+                  try {
+                    const payload = { kind: refState.locKind, terrain: refState.locTerrain };
+                    if (refState.locSeed.trim() !== "") payload.seed = Number(refState.locSeed);
+                    refState.lastLocation = await apiJson("/api/referee/prep/location", {
+                      method: "POST",
+                      body: JSON.stringify(payload),
+                    });
+                    renderWorkspace();
+                  } catch (err) {
+                    showToast(err.message || "Location generation failed.", "danger");
+                  }
+                },
+              },
+              "Generate Location"
+            )
+          )
+        )
+      );
+
+      const loc = refState.lastLocation;
+      if (loc) {
+        const alliance = loc.controlling_alliance || {};
+        const leader = loc.leader || {};
+        const borg = loc.borg_guard_check || {};
+        const cache = loc.feature_cache || {};
+
+        root.append(
+          el(
+            "section",
+            { className: "panel" },
+            el(
+              "div",
+              { className: "char-sheet-header", style: "margin-bottom: 12px;" },
+              el(
+                "div",
+                {},
+                el("p", { className: "eyebrow" }, `${loc.kind_label} · ${loc.terrain_label}`),
+                el("h2", { style: "margin: 0;" }, loc.name)
+              ),
+              el(
+                "div",
+                { className: "card-meta" },
+                el("span", { className: "badge badge-gold" }, loc.operational_state || "Active"),
+                el(
+                  "span",
+                  { className: "badge" },
+                  loc.warrior_count !== null && loc.warrior_count !== undefined
+                    ? `Pop ${loc.population} (${loc.warrior_count} armed)`
+                    : `Pop ${loc.population}`
+                ),
+                el("span", { className: loc.ambient_radiation_intensity > 0 ? "badge badge-danger" : "badge badge-ok" }, `Rad Int ${loc.ambient_radiation_intensity}`),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-primary btn-sm",
+                    onClick: () => pinItemToActivePacket("locations", loc, loc.name),
+                  },
+                  "Save to Active Packet"
+                )
+              )
+            ),
+            el(
+              "div",
+              { className: "ref-readaloud-box", style: "margin-bottom: 12px;" },
+              el(
+                "div",
+                { className: "char-mutation-head", style: "margin-bottom: 6px; font-style: normal;" },
+                el("span", { className: "eyebrow", style: "margin: 0;" }, "Player Read-Aloud Box"),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-chip btn-sm",
+                    onClick: (ev) => copyTextToClipboard(loc.player_read_aloud || "", ev.currentTarget),
+                  },
+                  "Copy Read-Aloud"
+                )
+              ),
+              el("p", { style: "margin: 0;" }, loc.player_read_aloud || "")
+            ),
+            el(
+              "div",
+              { className: "ref-eyes-only-box" },
+              el("p", { className: "eyebrow" }, "Referee Eyes Only"),
+              el(
+                "dl",
+                { className: "stats", style: "margin: 6px 0 10px;" },
+                el("div", {}, el("dt", {}, "Controlling Alliance"), el("dd", {}, `${alliance.name || "Independent"} (${alliance.presence || ""})`)),
+                el("div", {}, el("dt", {}, "Secret Sign"), el("dd", {}, alliance.secret_sign || "—")),
+                el("div", {}, el("dt", {}, "Local Leader"), el("dd", {}, `${leader.title || ""} ${leader.name || ""} (${leader.species_or_type || ""}) · ${leader.demeanor || ""}`)),
+                el("div", {}, el("dt", {}, "Security Clearance"), el("dd", {}, loc.security_stage_label || `Stage ${loc.security_stage_id}`)),
+                el("div", {}, el("dt", {}, "Ambient Radiation"), el("dd", {}, loc.ambient_radiation_note || "None")),
+                borg.applicable
+                  ? el(
+                      "div",
+                      {},
+                      el("dt", {}, "25% Borg Guard Check"),
+                      el("dd", {}, borg.present ? `ACTIVE: ${borg.count}× ${borg.unit} (${borg.stats_summary})` : `Clear (d100 = ${borg.roll})`)
+                    )
+                  : null
+              ),
+              el("h4", { style: "margin: 8px 0 4px; color: var(--gold);" }, "Tabletop Adventure Hooks"),
+              el(
+                "ul",
+                { className: "char-log-list", style: "margin: 0 0 10px;" },
+                ...(loc.adventure_hooks || []).map((h) => el("li", {}, h))
+              ),
+              el("h4", { style: "margin: 8px 0 4px; color: var(--gold);" }, "Feature & Loot Cache"),
+              el("p", { style: "margin: 0 0 4px;" }, el("strong", {}, "Currency: "), `${cache.domars || 0} Domars`),
+              el("p", { style: "margin: 0 0 6px;" }, el("strong", {}, "Curiosities: "), (cache.curiosities || []).join(" · ")),
+              cache.artifact
+                ? el(
+                    "div",
+                    { className: "char-slot-card", style: "margin-top: 6px;" },
+                    el("strong", {}, `Hidden Relic: ${cache.artifact.secret_name} (Chart ${cache.artifact.chart} · ${cache.artifact.condition?.condition || "Fair"} · ${cache.artifact.identification_xp} XP)`),
+                    el("p", { className: "muted", style: "margin: 4px 0 0; font-style: italic;" }, `Player Read-Aloud: ${cache.artifact.player_read_aloud || ""}`)
+                  )
+                : null
+            )
+          )
+        );
+      }
+
+      return root;
+    }
+
+    /* ========================================================================
+     * PILLAR 2, SUBTAB 2: HOARDS & SPOILER-FREE MYSTERY HANDOUTS
+     * ======================================================================== */
+    function buildHoardPrepView() {
+      const root = el("div", { className: "characters-body" });
+
+      const tierSel = el(
+        "select",
+        { onChange: (e) => { refState.hoardTier = e.currentTarget.value; } },
+        ...HOARD_TIERS.map((t) => el("option", { value: t.id, selected: t.id === refState.hoardTier }, t.label))
+      );
+      const seedIn = el("input", {
+        type: "number",
+        value: refState.hoardSeed,
+        placeholder: "Optional seed",
+        style: "width: 130px;",
+        onInput: (e) => { refState.hoardSeed = e.currentTarget.value; },
+      });
+
+      root.append(
+        el(
+          "section",
+          { className: "panel" },
+          el("h2", {}, "Treasure Hoards & Spoiler-Free 2471 Handouts"),
+          el(
+            "div",
+            { style: "display: flex; flex-wrap: wrap; gap: 10px; align-items: center;" },
+            tierSel,
+            seedIn,
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-primary",
+                onClick: async () => {
+                  ctx.audio?.playSfx("coin_clink");
+                  try {
+                    const payload = { tier: refState.hoardTier };
+                    if (refState.hoardSeed.trim() !== "") payload.seed = Number(refState.hoardSeed);
+                    refState.lastHoard = await apiJson("/api/referee/prep/hoard", {
+                      method: "POST",
+                      body: JSON.stringify(payload),
+                    });
+                    renderWorkspace();
+                  } catch (err) {
+                    showToast(err.message || "Hoard generation failed.", "danger");
+                  }
+                },
+              },
+              "Roll Treasure Hoard"
+            )
+          )
+        )
+      );
+
+      const h = refState.lastHoard;
+      if (h) {
+        const artifactCards = (h.artifacts || []).map((art) =>
+          el(
+            "div",
+            { className: "haven-market-grid", style: "margin-top: 10px;" },
+            el(
+              "div",
+              { className: "ref-readaloud-box" },
+              el(
+                "div",
+                { className: "char-mutation-head", style: "margin-bottom: 6px; font-style: normal;" },
+                el(
+                  "div",
+                  { className: "item-with-icon" },
+                  buildItemIcon("Unidentified Ancient Relic", "relic", "is-sm"),
+                  el("span", { className: "eyebrow", style: "margin: 0;" }, "Player Read-Aloud (Zero Spoilers)")
+                ),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-chip btn-sm",
+                    onClick: (ev) => copyTextToClipboard(art.player_read_aloud || "", ev.currentTarget),
+                  },
+                  "Copy Handout"
+                )
+              ),
+              el("p", { style: "margin: 0;" }, art.player_read_aloud || "")
+            ),
+            el(
+              "div",
+              { className: "ref-eyes-only-box" },
+              el(
+                "div",
+                { className: "char-mutation-head", style: "margin-bottom: 6px;" },
+                el(
+                  "div",
+                  { className: "item-with-icon" },
+                  buildItemIcon({ id: art.id, name: art.secret_name, image_url: art.image_url }, "artifact", "is-sm"),
+                  el("strong", {}, art.secret_name)
+                ),
+                el(
+                  "div",
+                  { className: "card-meta" },
+                  el("span", { className: "badge badge-gold" }, `Chart ${art.chart}`),
+                  art.condition ? el("span", { className: "badge badge-ok" }, `${art.condition.condition} (${art.condition.chance_of_functioning}%)`) : null,
+                  el("span", { className: "badge" }, `${art.identification_xp} XP`)
+                )
+              ),
+              el(
+                "div",
+                { className: "card-meta", style: "margin-bottom: 6px;" },
+                art.weapon_class !== null && art.weapon_class !== undefined ? el("span", { className: "badge" }, `WC ${art.weapon_class}`) : null,
+                art.armor_class !== null && art.armor_class !== undefined ? el("span", { className: "badge" }, `AC ${art.armor_class}`) : null,
+                art.power_source ? el("span", { className: "badge" }, art.power_source) : null,
+                art.damage ? el("span", { className: "badge badge-warn" }, art.damage) : null,
+                art.range ? el("span", { className: "badge" }, art.range) : null
+              ),
+              el("p", { className: "muted", style: "margin: 0 0 6px; font-size: 0.82rem;" }, art.referee_notes || ""),
+              art.mystery_prompt
+                ? el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-chip btn-sm",
+                      onClick: (ev) => copyTextToClipboard(art.mystery_prompt, ev.currentTarget),
+                    },
+                    "Copy AI Mystery Prompt"
+                  )
+                : null
+            )
+          )
+        );
+
+        root.append(
+          el(
+            "section",
+            { className: "panel" },
+            el(
+              "div",
+              { className: "char-sheet-header", style: "margin-bottom: 10px;" },
+              el("h2", { style: "margin: 0;" }, `${h.tier_label} Hoard`),
+              el(
+                "div",
+                { className: "card-meta" },
+                el("span", { className: "badge badge-gold" }, `${h.domars} Domars`),
+                el("span", { className: "badge" }, `${h.gold} Gold (${h.gold_domar_equivalent} Domars)`),
+                el("span", { className: "badge badge-ok" }, `${h.artifact_count} Relic(s) · ${h.total_identification_xp} ID XP`),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-primary btn-sm",
+                    onClick: () => pinItemToActivePacket("hoards", h, `${h.tier_label} Hoard`),
+                  },
+                  "Save to Active Packet"
+                )
+              )
+            ),
+            (h.salvage_curiosities || []).length > 0
+              ? el(
+                  "div",
+                  { style: "margin-bottom: 10px;" },
+                  el("h4", { style: "margin: 0 0 6px; color: var(--gold);" }, "Salvage & Curiosities"),
+                  el(
+                    "ul",
+                    { className: "char-log-list", style: "margin: 0;" },
+                    ...h.salvage_curiosities.map((c) =>
+                      el("li", {}, `[d100=${c.salvage_roll}] ${c.description} (${c.condition?.condition || "Fair"}) — ${c.curiosity_note || ""}`)
+                    )
+                  )
+                )
+              : null,
+            artifactCards.length > 0
+              ? el("div", {}, el("h4", { style: "margin: 8px 0 4px; color: var(--gold);" }, "Ancient Artifacts"), ...artifactCards)
+              : el("p", { className: "muted" }, "No Ancient artifacts in this cache — currency and curiosities only.")
+          )
+        );
+      }
+
+      return root;
+    }
+
+    /* ========================================================================
+     * PILLAR 2, SUBTAB 3: NPC & ENVOY FORGE
+     * ======================================================================== */
+    function buildNpcPrepView() {
+      const root = el("div", { className: "characters-body" });
+      const alliances = cachedReference?.alliances || [];
+
+      const archSel = el(
+        "select",
+        { onChange: (e) => { refState.npcArchetype = e.currentTarget.value; } },
+        ...NPC_ARCHETYPES.map((a) => el("option", { value: a.id, selected: a.id === refState.npcArchetype }, a.label))
+      );
+      const allSel = el(
+        "select",
+        { onChange: (e) => { refState.npcAllianceSlug = e.currentTarget.value; } },
+        el("option", { value: "", selected: refState.npcAllianceSlug === "" }, "Random Cryptic Alliance"),
+        ...alliances.map((al) => el("option", { value: al.id, selected: al.id === refState.npcAllianceSlug }, al.name))
+      );
+      const seedIn = el("input", {
+        type: "number",
+        value: refState.npcSeed,
+        placeholder: "Optional seed",
+        style: "width: 130px;",
+        onInput: (e) => { refState.npcSeed = e.currentTarget.value; },
+      });
+
+      root.append(
+        el(
+          "section",
+          { className: "panel" },
+          el("h2", {}, "1978 Tabletop NPC & Envoy Forge"),
+          el(
+            "div",
+            { style: "display: flex; flex-wrap: wrap; gap: 10px; align-items: center;" },
+            archSel,
+            allSel,
+            seedIn,
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-primary",
+                onClick: async () => {
+                  ctx.audio?.playSfx("dice_clack");
+                  try {
+                    const payload = { archetype: refState.npcArchetype };
+                    if (refState.npcAllianceSlug) payload.alliance_slug = refState.npcAllianceSlug;
+                    if (refState.npcSeed.trim() !== "") payload.seed = Number(refState.npcSeed);
+                    refState.lastNpc = await apiJson("/api/referee/prep/npc", {
+                      method: "POST",
+                      body: JSON.stringify(payload),
+                    });
+                    renderWorkspace();
+                  } catch (err) {
+                    showToast(err.message || "NPC generation failed.", "danger");
+                  }
+                },
+              },
+              "Roll Tabletop NPC"
+            )
+          )
+        )
+      );
+
+      const npc = refState.lastNpc;
+      if (npc) {
+        const a = npc.attributes || {};
+        const statGrid = el(
+          "div",
+          { className: "char-stat-grid", style: "margin: 10px 0;" },
+          ...[
+            ["PS", "Physical Strength", a.physical_strength],
+            ["DX", "Dexterity", a.dexterity],
+            ["CN", "Constitution", a.constitution],
+            ["IN", "Intelligence", a.intelligence],
+            ["MS", "Mental Strength", a.mental_strength],
+            ["CH", "Charisma", a.charisma],
+          ].map(([ab, lbl, val]) =>
+            el("div", { className: "char-stat-box", title: lbl }, el("span", { className: "char-stat-abbr" }, ab), el("strong", { className: "char-stat-val" }, String(val ?? "—")), el("span", { className: "char-stat-label" }, lbl))
+          )
+        );
+
+        root.append(
+          el(
+            "section",
+            { className: "panel" },
+            el(
+              "div",
+              { className: "char-sheet-header", style: "margin-bottom: 8px;" },
+              el(
+                "div",
+                {},
+                el("p", { className: "eyebrow" }, `${npc.role} · ${npc.species}`),
+                el("h2", { style: "margin: 0;" }, npc.name)
+              ),
+              el(
+                "div",
+                { className: "card-meta" },
+                el("span", { className: "badge badge-ok" }, `HP ${npc.max_hp}`),
+                el("span", { className: "badge badge-gold" }, `AC ${npc.armor_class}`),
+                el("span", { className: "badge" }, npc.attitude?.demeanor || "Neutral"),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-chip btn-sm",
+                    onClick: (ev) => copyTextToClipboard(formatNpcPlainText(npc), ev.currentTarget),
+                  },
+                  "Copy Stat Block"
+                ),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-primary btn-sm",
+                    onClick: () => pinItemToActivePacket("npcs", npc, npc.name),
+                  },
+                  "Save to Active Packet"
+                )
+              )
+            ),
+            statGrid,
+            el(
+              "dl",
+              { className: "stats", style: "margin-bottom: 10px;" },
+              el("div", {}, el("dt", {}, "Weapon"), el("dd", {}, `${npc.weapon?.name || "Unarmed"} (${npc.weapon?.damage_dice || npc.weapon?.damage || "1d4"}, WC ${npc.weapon?.weapon_class ?? 1})`)),
+              el("div", {}, el("dt", {}, "Armor"), el("dd", {}, `${npc.armor?.name || "Unarmored"}${npc.shield ? " + Shield" : ""}`)),
+              el("div", {}, el("dt", {}, "Cryptic Alliance"), el("dd", {}, npc.alliance?.name || "Independent")),
+              el("div", {}, el("dt", {}, "Secret Sign"), el("dd", {}, npc.alliance?.secret_sign || "—"))
+            ),
+            (npc.mutations || []).length > 0
+              ? el(
+                  "div",
+                  { style: "margin-bottom: 10px;" },
+                  el("h4", { style: "margin: 0 0 6px; color: var(--gold);" }, "Mutations"),
+                  el(
+                    "div",
+                    { className: "char-slot-list" },
+                    ...npc.mutations.map((m) =>
+                      el(
+                        "div",
+                        { className: "char-slot-card" },
+                        el("div", { className: "char-mutation-head" }, el("strong", {}, m.name), el("span", { className: m.is_defect ? "badge badge-danger" : "badge badge-ok" }, m.is_defect ? "Defect" : m.category)),
+                        el("p", { className: "muted char-mutation-desc" }, m.description || "")
+                      )
+                    )
+                  )
+                )
+              : el("p", { className: "muted", style: "margin: 0 0 10px;" }, (npc.psh_traits || []).join(" · ")),
+            el(
+              "div",
+              { className: "ref-eyes-only-box" },
+              el("p", { style: "margin: 0 0 4px;" }, el("strong", {}, "Motivation: "), npc.motivation || ""),
+              el("p", { style: "margin: 0;" }, el("strong", {}, "Rumor / Adventure Hook: "), npc.rumor_hook || "")
+            )
+          )
+        );
+      }
+
+      return root;
+    }
+
+    /* ========================================================================
+     * PILLAR 2, SUBTAB 4: SESSION PREP PACKETS BINDER (+ EXPORT)
+     * ======================================================================== */
+    function buildPacketsBinderView() {
+      const root = el("div", { className: "characters-body" });
+
+      // Create New Packet form
+      const titleIn = el("input", { type: "text", placeholder: "e.g. Session 3: Glass Crater Silo", required: true });
+      const campIn = el("input", { type: "text", placeholder: "Campaign Name", value: "Gamma World 2471" });
+      const numIn = el("input", { type: "number", min: "1", value: String(refState.packets.length + 1), style: "width: 90px;" });
+
+      const createForm = el(
+        "form",
+        {
+          className: "panel",
+          onSubmit: async (e) => {
+            e.preventDefault();
+            const t = titleIn.value.trim();
+            if (!t) return;
+            try {
+              const created = await apiJson("/api/referee/packets", {
+                method: "POST",
+                body: JSON.stringify({
+                  title: t,
+                  campaign_name: campIn.value.trim() || "Gamma World 2471",
+                  session_number: Math.max(1, Number(numIn.value) || 1),
+                }),
+              });
+              titleIn.value = "";
+              await refreshPackets(created.slug);
+              ctx.audio?.playSfx("discovery");
+              showToast(`Created prep packet "${created.title}".`, "ok");
+              renderWorkspace();
+            } catch (err) {
+              showToast(err.message || "Could not create packet.", "danger");
+            }
+          },
+        },
+        el("h2", {}, "Session Prep Packets Binder"),
+        el(
+          "div",
+          { style: "display: flex; flex-wrap: wrap; gap: 8px; align-items: center;" },
+          titleIn,
+          campIn,
+          el("span", { className: "muted", style: "font-size: 0.82rem;" }, "Session #"),
+          numIn,
+          el("button", { type: "submit", className: "btn btn-primary btn-sm" }, "+ New Packet")
+        )
+      );
+
+      root.append(createForm);
+
+      // Saved Packets List
+      if (refState.packets.length > 0) {
+        const cards = refState.packets.map((p) => {
+          const isActive = p.slug === refState.activePacketSlug;
+          return el(
+            "article",
+            {
+              className: "panel ref-packet-card",
+              style: isActive ? "border-color: var(--gold);" : "",
+            },
+            el(
+              "div",
+              { className: "char-mutation-head" },
+              el("strong", {}, p.title),
+              isActive ? el("span", { className: "badge badge-gold" }, "Active") : el("span", { className: "badge" }, `#${p.session_number}`)
+            ),
+            el("p", { className: "muted", style: "margin: 0; font-size: 0.8rem;" }, `${p.campaign_name || "Gamma World"} · ${p.location_count} loc · ${p.encounter_count} enc · ${p.npc_count} NPC · ${p.hoard_count} hoard`),
+            el(
+              "div",
+              { className: "char-form-actions", style: "margin-top: 4px;" },
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: isActive ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm",
+                  onClick: async () => {
+                    await refreshPackets(p.slug);
+                    renderWorkspace();
+                  },
+                },
+                isActive ? "Editing Below" : "Open"
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary btn-sm",
+                  onClick: async () => {
+                    try {
+                      const exported = await apiJson(`/api/referee/packets/${encodeURIComponent(p.slug)}/export`);
+                      openExportPacketModal(exported, ctx);
+                    } catch (err) {
+                      showToast(err.message || "Export failed.", "danger");
+                    }
+                  },
+                },
+                "Export MD"
+              ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-danger btn-sm",
+                  onClick: async () => {
+                    try {
+                      await apiJson(`/api/referee/packets/${encodeURIComponent(p.slug)}`, { method: "DELETE" });
+                      await refreshPackets();
+                      showToast(`Deleted packet "${p.title}".`, "warn");
+                      renderWorkspace();
+                    } catch (err) {
+                      showToast(err.message || "Delete failed.", "danger");
+                    }
+                  },
+                },
+                "Delete"
+              )
+            )
+          );
+        });
+        root.append(el("div", { className: "ref-packet-grid" }, ...cards));
+      } else {
+        root.append(
+          el("section", { className: "panel" }, el("p", { className: "muted", style: "margin: 0;" }, "No session packets saved yet. Create one above or click Save to Active Packet from any prep generator."))
+        );
+      }
+
+      // Active Packet Full Editor & Pinned Sections
+      const pkt = refState.activePacket;
+      if (pkt) {
+        const editTitle = el("input", { type: "text", value: pkt.title || "" });
+        const editCamp = el("input", { type: "text", value: pkt.campaign_name || "" });
+        const editNum = el("input", { type: "number", min: "1", value: String(pkt.session_number || 1) });
+        const editSector = el("textarea", { rows: "3", placeholder: "Sector geography, weather, timeline notes…" }, pkt.sector_notes || "");
+        const editNotes = el("textarea", { rows: "3", placeholder: "Private Referee secrets, pacing reminders…" }, pkt.referee_notes || "");
+
+        const removePinned = async (sectionKey, idx) => {
+          const nextArr = [...(pkt[sectionKey] || [])];
+          nextArr.splice(idx, 1);
+          try {
+            refState.activePacket = await apiJson(`/api/referee/packets/${encodeURIComponent(pkt.slug)}`, {
+              method: "PUT",
+              body: JSON.stringify({ [sectionKey]: nextArr }),
+            });
+            await refreshPackets(pkt.slug);
+            renderWorkspace();
+          } catch (err) {
+            showToast(err.message || "Could not remove item.", "danger");
+          }
+        };
+
+        const buildPinnedSection = (heading, key, items, summaryFn) => {
+          const arr = Array.isArray(items) ? items : [];
+          return el(
+            "div",
+            { style: "margin-top: 12px;" },
+            el("h4", { style: "margin: 0 0 6px; color: var(--gold);" }, `${heading} (${arr.length})`),
+            arr.length === 0
+              ? el("p", { className: "muted", style: "margin: 0; font-size: 0.82rem;" }, `None pinned yet.`)
+              : el(
+                  "div",
+                  { className: "char-slot-list" },
+                  ...arr.map((it, idx) =>
+                    el(
+                      "div",
+                      { className: "char-slot-card", style: "display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;" },
+                      el("span", {}, summaryFn(it)),
+                      el("button", { type: "button", className: "btn btn-chip btn-sm", onClick: () => removePinned(key, idx) }, "Remove")
+                    )
+                  )
+                )
+          );
+        };
+
+        root.append(
+          el(
+            "section",
+            { className: "panel" },
+            el(
+              "div",
+              { className: "char-sheet-header", style: "margin-bottom: 12px;" },
+              el("h3", { style: "margin: 0;" }, `Editing Packet: ${pkt.title}`),
+              el(
+                "div",
+                { className: "char-form-actions", style: "margin: 0;" },
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-primary btn-sm",
+                    onClick: async () => {
+                      try {
+                        const updated = await apiJson(`/api/referee/packets/${encodeURIComponent(pkt.slug)}`, {
+                          method: "PUT",
+                          body: JSON.stringify({
+                            title: editTitle.value.trim() || pkt.title,
+                            campaign_name: editCamp.value.trim(),
+                            session_number: Math.max(1, Number(editNum.value) || 1),
+                            sector_notes: editSector.value,
+                            referee_notes: editNotes.value,
+                          }),
+                        });
+                        refState.activePacket = updated;
+                        await refreshPackets(updated.slug);
+                        showToast("Saved packet metadata.", "ok");
+                        renderWorkspace();
+                      } catch (err) {
+                        showToast(err.message || "Save failed.", "danger");
+                      }
+                    },
+                  },
+                  "Save Metadata"
+                ),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-secondary btn-sm",
+                    onClick: async () => {
+                      try {
+                        const exported = await apiJson(`/api/referee/packets/${encodeURIComponent(pkt.slug)}/export`);
+                        openExportPacketModal(exported, ctx);
+                      } catch (err) {
+                        showToast(err.message || "Export failed.", "danger");
+                      }
+                    },
+                  },
+                  "Export Printable Markdown"
+                )
+              )
+            ),
+            el(
+              "div",
+              { className: "char-form-grid" },
+              el("div", { className: "char-field" }, el("label", {}, "Packet Title"), editTitle),
+              el("div", { className: "char-field" }, el("label", {}, "Campaign Name"), editCamp),
+              el("div", { className: "char-field" }, el("label", {}, "Session #"), editNum)
+            ),
+            el(
+              "div",
+              { className: "haven-market-grid", style: "margin-top: 8px;" },
+              el("div", { className: "char-field" }, el("label", {}, "Sector & Setting Notes"), editSector),
+              el("div", { className: "char-field" }, el("label", {}, "Referee Private Notes"), editNotes)
+            ),
+            buildPinnedSection("Locations & Ruins", "locations", pkt.locations, (x) => `${x.name || "Site"} (${x.kind_label || x.kind || ""}) · ${x.controlling_alliance?.name || "Independent"}`),
+            buildPinnedSection("Prepared Encounters", "encounters", pkt.encounters, (x) => `${x.name || "Encounter"} (${x.terrain_label || ""}) · ${x.combatants?.length || 0} foe(s)`),
+            buildPinnedSection("NPCs & Envoys", "npcs", pkt.npcs, (x) => `${x.name || "NPC"} — ${x.role || ""} (${x.species || ""}) · HP ${x.max_hp ?? "?"} AC ${x.armor_class ?? "?"}`),
+            buildPinnedSection("Treasure Hoards", "hoards", pkt.hoards, (x) => `${x.tier_label || "Hoard"} · ${x.domars ?? 0} Domars, ${x.gold ?? 0} Gold, ${x.artifact_count ?? 0} Relic(s)`)
+          )
+        );
+      }
+
+      return root;
+    }
+
+    /* ========================================================================
+     * PILLAR 2, SUBTAB 5: REFERENCE LIBRARY (BESTIARY / WORKSHOP / ARTIFACTS / ALLIANCES)
+     * ======================================================================== */
+    async function mountReferenceLibrary(host) {
+      if (typeof refereeModule._unmountEmbedded === "function") {
+        refereeModule._unmountEmbedded();
+        refereeModule._unmountEmbedded = null;
+      }
+
+      const libTabs = [
+        { id: "bestiary", label: "Bestiary (48)" },
+        { id: "workshop", label: "Mutant & Robot Workshop" },
+        { id: "artifacts", label: "Artifact Vault & Charts" },
+        { id: "alliances", label: "13 Cryptic Alliances" },
+      ];
+
+      const subBar = el(
+        "div",
+        { className: "ref-subnav", role: "tablist", "aria-label": "Referee Reference Library" },
+        ...libTabs.map((t) =>
+          el(
+            "button",
+            {
+              type: "button",
+              role: "tab",
+              "aria-selected": String(refState.libraryTab === t.id),
+              className: `ref-subnav-btn${refState.libraryTab === t.id ? " is-active" : ""}`,
+              onClick: () => {
+                refState.libraryTab = t.id;
+                ctx.audio?.playSfx("panel_shift");
+                renderWorkspace();
+              },
+            },
+            t.label
+          )
+        )
+      );
+
+      const embedHost = el("div", { className: "characters-body" });
+      host.append(subBar, embedHost);
+
+      if (refState.libraryTab === "bestiary" && ctx.subModules?.bestiary) {
+        const subMod = ctx.subModules.bestiary;
+        await subMod.mount(embedHost, {
+          ...ctx,
+          embedded: true,
+          refereeMode: true,
+          onAddToTracker: (creature, individuals) => {
+            addCombatantsToTracker({
+              combatants: (individuals || []).map((ind, idx) => ({
+                index: ind.index ?? idx + 1,
+                label: `${creature.name} #${ind.index ?? idx + 1}`,
+                max_hp: ind.hp,
+                current_hp: ind.hp,
+              })),
+              sourceName: creature.name,
+              ac: creature.stats?.armor_class,
+              hd: creature.stats?.hit_dice,
+              replace: false,
+            });
+            showToast(`Added ${individuals.length}× ${creature.name} to Live HP Tracker!`, "ok");
+          },
+        });
+        refereeModule._unmountEmbedded = () => subMod.unmount?.();
+      } else if (refState.libraryTab === "workshop" && ctx.subModules?.workshop) {
+        const subMod = ctx.subModules.workshop;
+        await subMod.mount(embedHost, { ...ctx, embedded: true, refereeMode: true });
+        refereeModule._unmountEmbedded = () => subMod.unmount?.();
+      } else if (refState.libraryTab === "artifacts" && ctx.subModules?.artifactLab) {
+        const subMod = ctx.subModules.artifactLab;
+        await subMod.mount(embedHost, { ...ctx, embedded: true, refereeMode: true });
+        // Hide redundant full-page module hero when embedded inside Referee Library
+        const innerHero = embedHost.querySelector(".module-hero");
+        if (innerHero) innerHero.hidden = true;
+        refereeModule._unmountEmbedded = () => subMod.unmount?.();
+      } else {
+        // Searchable 13 Cryptic Alliances GM Dossier
+        const alliances = cachedReference?.alliances || [];
+        const searchIn = el("input", {
+          type: "search",
+          placeholder: "Filter alliance name, secret sign, HQ, or attitude…",
+          autocomplete: "off",
+        });
+        const countEl = el("p", { className: "count" });
+        const gridEl = el("div", { className: "char-mutations-grid" });
+
+        const paintAlliances = () => {
+          const q = searchIn.value.trim().toLowerCase();
+          const list = alliances.filter((al) => {
+            if (!q) return true;
+            return [al.name, ...(al.aliases || []), al.summary, al.goals, al.secret_sign, al.attitude, al.headquarters_or_locations]
+              .some((v) => String(v || "").toLowerCase().includes(q));
+          });
+          clearEl(gridEl);
+          countEl.textContent = `${list.length} of ${alliances.length} Cryptic Alliances`;
+          for (const al of list) {
+            gridEl.append(
+              el(
+                "article",
+                { className: "panel" },
+                el("h3", {}, al.name),
+                (al.aliases || []).length > 0
+                  ? el("div", { className: "card-meta", style: "margin-bottom: 6px;" }, ...al.aliases.map((a) => el("span", { className: "badge badge-gold" }, a)))
+                  : null,
+                el("p", { style: "font-size: 0.88rem;" }, al.summary || ""),
+                el(
+                  "dl",
+                  { className: "stats" },
+                  el("div", {}, el("dt", {}, "Secret Sign"), el("dd", {}, al.secret_sign || "—")),
+                  el("div", {}, el("dt", {}, "Attitude"), el("dd", {}, al.attitude || "—"))
+                ),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-secondary btn-sm",
+                    style: "margin-top: 8px;",
+                    onClick: (ev) =>
+                      ctx.openDialog({
+                        title: al.name,
+                        subtitle: "1978 Cryptic Alliance GM Dossier",
+                        content: buildAllianceDetailBlock(al),
+                        trigger: ev.currentTarget,
+                      }),
+                  },
+                  "Inspect Full Dossier"
+                )
+              )
+            );
+          }
+        };
+
+        searchIn.addEventListener("input", paintAlliances);
+        paintAlliances();
+
+        embedHost.append(
+          el(
+            "div",
+            { className: "toolbar" },
+            el(
+              "div",
+              { className: "toolbar-inner" },
+              el("div", { className: "field-inline field-search" }, el("label", {}, "Find"), searchIn),
+              countEl
+            )
+          ),
+          gridEl
+        );
       }
     }
-    cleanups = [];
-  }
-  function registerCleanup(fn) {
-    if (typeof fn === "function") cleanups.push(fn);
-  }
 
-  function renderActiveTab() {
-    runCleanups();
-    for (const [id, btn] of tabButtons.entries()) {
-      const isActive = id === activeTab;
-      btn.className = isActive ? "btn btn-primary" : "btn btn-secondary";
-      btn.setAttribute("aria-selected", String(isActive));
-    }
-    clearEl(tabBody);
-    if (activeTab === "encounters") {
-      tabBody.append(buildEncountersTab(cachedReference, ctx, registerCleanup));
-    } else if (activeTab === "matrices") {
-      tabBody.append(buildMatricesTab(cachedReference, ctx, registerCleanup));
-    } else {
-      tabBody.append(buildAlliancesTab(cachedReference, ctx));
-    }
-  }
+    /* ========================================================================
+     * MAIN WORKSPACE RENDERER
+     * ======================================================================== */
+    async function renderWorkspace() {
+      if (!mounted) return;
+      if (typeof refereeModule._unmountEmbedded === "function") {
+        refereeModule._unmountEmbedded();
+        refereeModule._unmountEmbedded = null;
+      }
 
-  refereeModule._cleanup = runCleanups;
+      clearEl(container);
 
-  for (const tab of tabs) {
-    const btn = el(
-      "button",
-      {
-        type: "button",
-        role: "tab",
-        className: "btn btn-secondary",
-        onClick: () => {
-          activeTab = tab.id;
-          renderActiveTab();
+      const isLive = refState.pillar === "live";
+
+      // Active Packet quick selector in header
+      const pktSelect = el(
+        "select",
+        {
+          "aria-label": "Active Session Prep Packet",
+          style: "max-width: 220px; padding: 6px 10px; font-size: 0.82rem;",
+          onChange: async (e) => {
+            await refreshPackets(e.currentTarget.value);
+            renderWorkspace();
+          },
         },
-      },
-      tab.label
-    );
-    tabButtons.set(tab.id, btn);
-    tabBar.append(btn);
-  }
+        refState.packets.length === 0
+          ? el("option", { value: "" }, "No Prep Packet (Auto-creates)")
+          : null,
+        ...refState.packets.map((p) =>
+          el(
+            "option",
+            { value: p.slug, selected: p.slug === refState.activePacketSlug },
+            `Packet: ${p.title}`
+          )
+        )
+      );
 
-  container.append(tabBar, tabBody);
-  renderActiveTab();
-}
+      const head = el(
+        "header",
+        { className: "ref-workspace-head" },
+        el(
+          "div",
+          {},
+          el("p", { className: "eyebrow" }, "Gamma World 1978 · Physical Tabletop Referee Companion"),
+          el("h1", {}, isLive ? "Run the Table — Live Session Screen" : "Campaign Prep — Worldbuilding & Handouts")
+        ),
+        el(
+          "div",
+          { style: "display: flex; align-items: center; gap: 8px; flex-wrap: wrap;" },
+          pktSelect,
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary btn-sm",
+              onClick: () => window.print(),
+            },
+            "Print View"
+          )
+        )
+      );
 
-export const refereeModule = {
-  title: "Referee Workbench",
-  mount: mountReferee,
-  unmount() {
-    if (typeof this._cleanup === "function") {
-      this._cleanup();
+      const subTabs = isLive
+        ? [
+            { id: "screen", label: "1978 Referee Screen" },
+            { id: "encounters", label: `Live Encounter & HP Tracker${refState.trackerCombatants.length > 0 ? ` (${refState.trackerCombatants.length})` : ""}` },
+            { id: "table", label: "Hazards, Mutations & Party XP" },
+          ]
+        : [
+            { id: "locations", label: "Locations & Ruins" },
+            { id: "hoards", label: "Hoards & Handouts" },
+            { id: "npcs", label: "NPC & Envoy Forge" },
+            { id: "packets", label: `Session Prep Binder (${refState.packets.length})` },
+            { id: "library", label: "Reference Library" },
+          ];
+
+      const activeTabId = isLive ? refState.liveTab : refState.prepTab;
+
+      const subNav = el(
+        "nav",
+        { className: "ref-subnav", role: "tablist", "aria-label": isLive ? "Live Session Tools" : "Campaign Prep Tools" },
+        ...subTabs.map((t) =>
+          el(
+            "button",
+            {
+              type: "button",
+              role: "tab",
+              "aria-selected": String(activeTabId === t.id),
+              className: `ref-subnav-btn${activeTabId === t.id ? " is-active" : ""}`,
+              onClick: () => {
+                if (isLive) refState.liveTab = t.id;
+                else refState.prepTab = t.id;
+                ctx.audio?.playSfx("panel_shift");
+                renderWorkspace();
+              },
+            },
+            t.label
+          )
+        )
+      );
+
+      const bodyHost = el("div", { className: "characters-body" });
+      container.append(head, subNav, bodyHost);
+
+      if (isLive) {
+        if (refState.liveTab === "screen") {
+          bodyHost.append(buildRefereeScreenView());
+        } else if (refState.liveTab === "encounters") {
+          bodyHost.append(buildLiveEncounterTrackerView());
+        } else {
+          bodyHost.append(buildTableToolsView());
+        }
+      } else {
+        if (refState.prepTab === "locations") {
+          bodyHost.append(buildLocationPrepView());
+        } else if (refState.prepTab === "hoards") {
+          bodyHost.append(buildHoardPrepView());
+        } else if (refState.prepTab === "npcs") {
+          bodyHost.append(buildNpcPrepView());
+        } else if (refState.prepTab === "packets") {
+          bodyHost.append(buildPacketsBinderView());
+        } else {
+          await mountReferenceLibrary(bodyHost);
+        }
+      }
     }
+
+    await renderWorkspace();
   },
 };

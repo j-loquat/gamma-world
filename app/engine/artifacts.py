@@ -8,15 +8,14 @@ import re
 from pathlib import Path
 from typing import Any
 
-from app.engine.characters import CharacterSheet, InventoryItem
+from app.engine.characters import CharacterSheet, InventoryItem, default_campaign_stats
 from app.engine.data_store import GameData
 from app.engine.dice import parse_and_roll, roll_dice, roll_individual
 from app.engine.equipment import equip_item_on_character
 from app.engine.experience import get_artifact_identification_xp, get_experience_status
+from app.engine.world_lore import refresh_explorer_titles
 
 _DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-_CACHED_ARTIFACTS: dict[str, Any] | None = None
-_CACHED_CHARTS: dict[str, Any] | None = None
 
 MYSTERY_ITEM_IMAGE_URL = "/assets/images/items/mystery-relic.webp"
 ROBOT_ITEM_IMAGE_URL = "/assets/images/ui/web/workshop-hero.webp"
@@ -165,19 +164,13 @@ _PERCENT_WORKS_RE = re.compile(
 
 
 def _load_default_artifacts() -> dict[str, Any]:
-    global _CACHED_ARTIFACTS
-    if _CACHED_ARTIFACTS is None:
-        raw = (_DEFAULT_DATA_DIR / "artifacts.json").read_text(encoding="utf-8")
-        _CACHED_ARTIFACTS = json.loads(raw)
-    return _CACHED_ARTIFACTS
+    raw = (_DEFAULT_DATA_DIR / "artifacts.json").read_text(encoding="utf-8")
+    return json.loads(raw)
 
 
 def _load_default_charts() -> dict[str, Any]:
-    global _CACHED_CHARTS
-    if _CACHED_CHARTS is None:
-        raw = (_DEFAULT_DATA_DIR / "artifact_charts.json").read_text(encoding="utf-8")
-        _CACHED_CHARTS = json.loads(raw)
-    return _CACHED_CHARTS
+    raw = (_DEFAULT_DATA_DIR / "artifact_charts.json").read_text(encoding="utf-8")
+    return json.loads(raw)
 
 
 def _extract_artifacts_dict(data: GameData | dict[str, Any] | None) -> dict[str, Any]:
@@ -207,13 +200,17 @@ def _resolve_rng(rng: random.Random | None) -> random.Random:
 def compute_intelligence_modifier(
     in_score: int,
     has_genius_capability: bool = False,
-) -> dict[str, int]:
+    has_molecular_understanding: bool = False,
+    chart_id: str | None = None,
+) -> dict[str, Any]:
     """Compute 1E artifact examination diagram roll modifiers.
 
     Gamma World 1e rules:
     - Intelligence > 15: -1 per point above 15 (favorable, lowers 1d10 roll).
     - Intelligence < 7: +1 per point below 7 (penalty, raises 1d10 roll).
     - Scientific Genius Capability mutation: additional -1 on diagram rolls.
+    - Molecular Understanding mutation: instantly identifies Chart A artifacts,
+      and grants -2 on Charts B and C.
     """
     if in_score < 1 or in_score > 30:
         raise ValueError(f"Intelligence score must be between 1 and 30, got {in_score}")
@@ -225,11 +222,16 @@ def compute_intelligence_modifier(
     else:
         in_mod = 0
 
+    norm_chart = (chart_id or "").strip().upper()
     genius_mod = -1 if has_genius_capability else 0
+    auto_identify = bool(has_molecular_understanding and norm_chart == "A")
+    molecular_mod = -2 if (has_molecular_understanding and norm_chart != "A") else 0
     return {
         "in_modifier": in_mod,
         "genius_modifier": genius_mod,
-        "total_modifier": in_mod + genius_mod,
+        "molecular_modifier": molecular_mod,
+        "auto_identify": auto_identify,
+        "total_modifier": in_mod + genius_mod + molecular_mod,
     }
 
 
@@ -540,6 +542,7 @@ def start_examination(
     chart_id: str,
     in_score: int = 10,
     has_genius_capability: bool = False,
+    has_molecular_understanding: bool = False,
 ) -> dict[str, Any]:
     """Initialize an interactive artifact examination session on Chart A, B, or C."""
     charts_data = _extract_charts_dict(data)
@@ -551,7 +554,12 @@ def start_examination(
     chart = charts[normalized_chart]
     start_id = chart["start_node"]
     start_node = chart["nodes"][start_id]
-    mods = compute_intelligence_modifier(in_score, has_genius_capability=has_genius_capability)
+    mods = compute_intelligence_modifier(
+        in_score,
+        has_genius_capability=has_genius_capability,
+        has_molecular_understanding=has_molecular_understanding,
+        chart_id=normalized_chart,
+    )
 
     return {
         "chart_id": normalized_chart,
@@ -562,8 +570,11 @@ def start_examination(
         "node_prompt": start_node["prompt"],
         "in_score": in_score,
         "has_genius_capability": has_genius_capability,
+        "has_molecular_understanding": has_molecular_understanding,
         "in_modifier": mods["in_modifier"],
         "genius_modifier": mods["genius_modifier"],
+        "molecular_modifier": mods["molecular_modifier"],
+        "auto_identify": mods["auto_identify"],
         "modifier": mods["total_modifier"],
         "terminal": bool(start_node.get("terminal", False)),
         "outcome": None,
@@ -582,6 +593,7 @@ def step_examination(
     current_node: str,
     in_score: int,
     has_genius_capability: bool = False,
+    has_molecular_understanding: bool = False,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
     """Execute one 1d10 step on Examination Chart A, B, or C."""
@@ -602,7 +614,42 @@ def step_examination(
             f"Node '{current_node}' ({node['label']}) on Chart {normalized_chart} is terminal"
         )
 
-    mods = compute_intelligence_modifier(in_score, has_genius_capability=has_genius_capability)
+    mods = compute_intelligence_modifier(
+        in_score,
+        has_genius_capability=has_genius_capability,
+        has_molecular_understanding=has_molecular_understanding,
+        chart_id=normalized_chart,
+    )
+
+    if mods["auto_identify"] and "F" in nodes:
+        final_node = nodes["F"]
+        return {
+            "chart_id": normalized_chart,
+            "from_node": current_node,
+            "from_label": node["label"],
+            "raw_roll": 1,
+            "in_score": in_score,
+            "has_genius_capability": has_genius_capability,
+            "has_molecular_understanding": has_molecular_understanding,
+            "in_modifier": mods["in_modifier"],
+            "genius_modifier": mods["genius_modifier"],
+            "molecular_modifier": mods["molecular_modifier"],
+            "modifier": mods["total_modifier"],
+            "adjusted_roll": 1,
+            "outcome": "figured_out",
+            "effect": "Molecular Understanding instantly deciphers this Chart A artifact!",
+            "next_node": "F",
+            "next_label": final_node["label"],
+            "next_shape": final_node["shape"],
+            "next_prompt": final_node["prompt"],
+            "terminal": True,
+            "mishap_short_out_chance_percent": None,
+            "log_entry": (
+                f"[Chart {normalized_chart} · Molecular Understanding] "
+                "Instantly deduced internal workings — artifact figured out!"
+            ),
+        }
+
     apply_mod = bool(node.get("apply_in_modifier", True))
     total_mod = mods["total_modifier"] if apply_mod else 0
 
@@ -632,6 +679,8 @@ def step_examination(
         mod_parts.append(f"IN {mods['in_modifier']:+d}")
     if mods["genius_modifier"] != 0:
         mod_parts.append(f"Genius {mods['genius_modifier']:+d}")
+    if mods["molecular_modifier"] != 0:
+        mod_parts.append(f"Molecular {mods['molecular_modifier']:+d}")
     mod_summary = ", ".join(mod_parts) if mod_parts else "mod +0"
 
     log_entry = (
@@ -652,8 +701,10 @@ def step_examination(
         "raw_roll": raw_roll,
         "in_score": in_score,
         "has_genius_capability": has_genius_capability,
+        "has_molecular_understanding": has_molecular_understanding,
         "in_modifier": mods["in_modifier"],
         "genius_modifier": mods["genius_modifier"],
+        "molecular_modifier": mods["molecular_modifier"],
         "modifier": total_mod,
         "adjusted_roll": adjusted_roll,
         "outcome": outcome,
@@ -1144,6 +1195,54 @@ def resolve_identified_relic_on_character(
         updated_character = updated_character.model_copy(
             update={"xp": min(10_000_000, updated_character.xp + xp_awarded)}
         )
+
+    # Update persistent campaign stats, campaign journal, and explorer titles
+    stats = {**default_campaign_stats(), **(updated_character.campaign_stats or {})}
+    stats["relics_identified"] = int(stats.get("relics_identified", 0)) + 1
+    if domars_earned > 0:
+        stats["domars_earned"] = int(stats.get("domars_earned", 0)) + domars_earned
+
+    exp_state = (
+        updated_character.expedition_state
+        if isinstance(updated_character.expedition_state, dict)
+        else None
+    )
+    j_day = int(exp_state.get("day", 1)) if exp_state else 1
+    j_watch = int(exp_state.get("watch", 1)) if exp_state else 1
+    j_watch_labels = {1: "Dawn", 2: "Morning", 3: "Midday", 4: "Afternoon", 5: "Dusk", 6: "Night"}
+    j_hex = (
+        f"({int(exp_state.get('current_q', 0))}, {int(exp_state.get('current_r', 0))})"
+        if exp_state
+        else "(0, 0)"
+    )
+    import uuid as _uuid
+
+    xp_part = f" (+{xp_awarded} XP)" if xp_awarded > 0 else ""
+    journal_entry = {
+        "id": f"jrnl-{_uuid.uuid4().hex[:8]}",
+        "day": j_day,
+        "watch": j_watch,
+        "watch_label": j_watch_labels.get(j_watch, "Dawn"),
+        "hex_coord": j_hex,
+        "terrain": "clear",
+        "event_type": "artifact",
+        "title": f"Identified Relic: {item['name']}",
+        "flavor": (
+            f"At the Artifact Bench, {updated_character.name or 'Explorer'} deciphers the pre-Cataclysm "
+            f"workings of {item['name']} ({norm_cond}, {pct}% works)."
+        ),
+        "mechanics": f"{message}{xp_part}",
+    }
+    updated_journal = [journal_entry, *list(updated_character.campaign_journal or [])][:120]
+    updated_character = refresh_explorer_titles(
+        updated_character.model_copy(
+            deep=True,
+            update={
+                "campaign_stats": stats,
+                "campaign_journal": updated_journal,
+            },
+        )
+    )
 
     experience_status = get_experience_status(updated_character)
 

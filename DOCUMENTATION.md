@@ -2,39 +2,62 @@
 
 ## Architecture Overview
 
-Gamma World v2.0 separates deterministic 1978 game rules (`app/engine/`), canonical data (`data/`), FastAPI HTTP transport (`app/server/`), and the zero-build vanilla frontend (`web/`).
+Gamma World v2.1 separates deterministic 1978 game rules (`app/engine/`), canonical rulebook data (`data/`), FastAPI HTTP transport (`app/server/`), and a zero-build, zero-CDN vanilla HTML/CSS/ES-module frontend (`web/`).
 
-- **Startup & State**: `app/server/app.py` uses a FastAPI `lifespan` context manager to load immutable `GameData` (`app/engine/data_store.py`), `CharacterStore` (`app/engine/character_store.py`), and `WorkshopStore` (`app/engine/workshop_store.py`) onto `app.state`.
-- **Static Mounts**: Only `/web` (`web/`), `/assets/images` (`assets/images/`), and `/assets/portraits` (`characters/portraits/`) are mounted. Repository source files and `.env` are never served.
+- **Startup & State**: `app/server/app.py` uses a FastAPI `lifespan` context manager to load immutable `GameData` (`app/engine/data_store.py`), `CharacterStore` (`app/engine/character_store.py`), `WorkshopStore` (`app/engine/workshop_store.py`), and `CampaignStore` (`app/engine/campaign_store.py`, storing Referee session prep packets in `campaigns/`) onto `app.state`. No mutable module globals are used.
+- **Static Mounts**: Only `/web` (`web/`), `/assets/images` (`assets/images/`), and `/assets/portraits` (`characters/portraits/`) are mounted. Repository source files, `campaigns/`, `workshop_creatures/`, and `.env` are never served.
 - **Asset Organization**:
   - `assets/images/creatures/<slug>.png` — 48 creature portraits (1254x1254 PNG).
-  - `assets/images/characters/<char_id>.png` — Saved character portraits.
+  - `assets/images/characters/<char_id>.png` — Saved character portraits (plus uploaded portraits in `characters/portraits/`).
+  - `assets/images/npcs/<short_id>.png` — 4 bespoke Haven Outpost NPC portraits (`tilda.png`, `doc_vex.png`, `rustjaw.png`, `orla.png`).
+  - `assets/images/robots/*.webp` — 18 robotic archetype portraits + 3 companion tier portraits.
   - `assets/images/scenes/*.webp` — 13 vintage 1978 Gamma World 16:9 panoramic wasteland terrain, POI, Mech-Land, and World Atlas scene illustrations.
-  - `assets/images/ui/*.png` — Style reference and UI artwork.
-  - `assets/images/items/` — Reserved for inventory and artifact item icons.
-- **Shared Frontend Shell**: `web/js/app.js` provides a hash router (`#expedition` default, `#world`, `#characters`, `#combat`, `#artifact-lab`, `#bestiary`, `#workshop`, `#referee`), a shared Active Explorer store with live top-bar portrait avatar synced across modules, safe DOM builder (`el()`), accessible `<dialog>` helper, Dice Tray, zero-CDN procedural Web Audio wasteland soundscape (`web/js/audio.js`, toggled via `Sound: Off / On`), `launchCombat()`, and `launchArtifactLab()` handoffs.
+  - `assets/images/ui/` — Classic cover art (`cover-art.png`) and module hero banners (`ui/web/*.webp`).
+  - `assets/images/items/` — Artifact and inventory item icons (`mystery-relic.webp` plus identified relic WebP art).
+
+## Frontend Two-Mode Architecture (`web/`)
+
+The shell (`web/index.html`, `web/js/app.js`, `web/js/ui_shared.js`, `web/js/audio.js`, `web/styles/theme.css`) cleanly separates solo playable wasteland adventuring from physical-tabletop Referee administration:
+
+- **Primary Default Experience — Play & Explore (`data-mode="play"`)**:
+  - Persistent **Explorer Command HUD Strip** (`#explorer-hud`) showing portrait, primary Explorer Title, live HP bar, AC, XP, Domars, Companion Robot pill, alert pills (`★ Bonus Ready`, unidentified relics, hazards), and Quick Explorer Switcher modal.
+  - **`#haven` (`web/js/modules/haven.js`) — Haven Outpost (Always-Home Base)**: 5 district tabs (`#haven/cantina`, `#haven/market`, `#haven/bench`, `#haven/bays`, `#haven/gate`), Homecoming Debrief Celebration Card after every expedition return, Pre-Departure Readiness strip, 1-click Frontier Starter Kit claim, 4 voiced NPC portraits, Old Rustjaw's Curiosity Appraiser + inline Wasteland Trading Post, inline 1978 Artifact Examination Bench, Doc Vex's Med-Bay & Companion Robot Bay, and the 8-Sector Frontier Deploy Gate.
+  - **`#wasteland` (`web/js/modules/expedition.js`) — Wasteland Expedition Cockpit**: 37-hex axial SVG map with fog of war, duralloy highway, rumor beacons, mechanical weather badges, panoramic 16:9 scene & vignette event stage, Companion Robot radio banter, inline Field Artifact Examination modal (`openFieldArtifactExaminerModal` with `allowSell: false` — never bouncing to `#artifact-lab`), tabbed Field Pack / Contracts / Journal drawer, seamless Haven `(0, 0)` drop-in, and clean Return Home debrief loop.
+  - **`#combat` (`web/js/modules/combat.js`) — Integrated Wasteland Adventure Combat**: Inherits sector scene art & weather context via `launchCombat` (`expeditionContext`), hides all Referee-only override buttons in Play Mode, drives hit-flash & procedural SFX cues, auto-claims aftermath salvage, examines dropped relics inline in a modal, and flows cleanly back to `#wasteland` or `#haven/bays`.
+  - **`#explorer` (`web/js/modules/characters.js`) — Camp Welcome, Roster, Creator & Active Sheet**: Deep-link subroutes `#explorer/welcome`, `#explorer/roster`, `#explorer/create` (with offline 1978 Origin/Bio generator & Starter Kit toggle), and `#explorer/sheet` (auto-opening the active explorer with 1-click pack Equip and inline relic examination).
+  - **`#world` (`web/js/modules/world.js`) — 2471 AD World Atlas & Lore Codex**: Deep-link subroutes `#world/sectors` (8 illustrated Frontier Sectors with `completed_sectors` badges and 1-click `gw_selected_sector_v1` handoff to `#haven/gate`), `#world/chronicle` (5 eras + Haven NPC portrait cards), `#world/alliances` (13 Cryptic Alliances standing board), and `#world/slates` (24 Ancient Data-Slates in retro `.crt-terminal` readouts).
+  - **Mountable Inline Artifact Components (`web/js/modules/artifact_lab.js`)**: Exports `renderInlineArtifactExaminer`, `openFieldArtifactExaminerModal`, and `renderHavenTradingPostPanel` for seamless in-place examination and trading inside Haven, Wasteland, Combat, and Explorer Sheet, while preserving `artifactLabModule` for Referee Reference Library and legacy `#artifact-lab`.
+
+- **Discrete Tabletop Mode — Referee Tools (`data-mode="referee"`)**:
+  - Toggled via `#mode-toggle-btn` (`Referee Tools` / `← Play & Explore`), switching to a drafting-board dark slate palette and hiding the player Explorer HUD.
+  - **`#referee/live` (`web/js/modules/referee.js`) — Run the Table (Live Session)**: Full interactive 1978 Referee Screen matrices (Physical I & II, Mental, Radiation, Poison, Cross-Type Charisma, 2d6 Reaction, Artifact Condition, 5-Stage Robot ID), Live Tabletop Encounter & HP Tracker (multi-monster checkbox HP tracking & combat card builder), Multi-PC Group Radiation/Poison Resolver, Quick Mutation/Salvage roller with CRT 2471 mystery prompts, and Batch Session XP Awarder.
+  - **`#referee/prep` (`web/js/modules/referee.js`) — Campaign Prep (Before Session)**: 1978 Location & Ruin Generator, Artifact Hoard & Player Handout Builder, NPC & Cryptic Alliance Envoy Forge, Persistent Session Prep Binder (`CampaignStore` CRUD + printable Markdown export + `@media print` clean sheet), and embedded Reference Library (48-creature Bestiary, Mutant & Robot Workshop with 18 robot portraits, 80-item Artifact Vault & Charts, and 13 Cryptic Alliances GM Dossier).
+
+- **Procedural Zero-CDN Soundscape (`web/js/audio.js`)**: Persists user audio preference in `gw_sound_pref_v1`, arms safely for first user gesture unlock, and synthesizes Haven hearth, Wasteland biome, Combat, and Referee ambience plus tactile Web Audio SFX cues.
 
 ## REST API Endpoints
 
 ### Core & Bestiary (`app/server/app.py`)
 - `GET /` — Serves `web/index.html`.
-- `GET /api/health` — Returns version, creature count, and loaded datasets.
+- `GET /api/health` — Returns version, creature count (`48`), and loaded datasets.
 - `GET /api/creatures?q=&species=` — Lists and filters all 48 creatures.
 - `GET /api/creatures/{slug}` — Single creature detail.
 - `POST /api/creatures/{slug}/roll-encounter` — Rolls number appearing and individual HP (d6 per HD, or fixed HP for Android subtypes).
 - `POST /api/dice/roll` — General dice roller (`NdS+M`, `A-B`, integers).
 
-### Characters & AI Bridge (`app/server/routers/characters.py`)
+### Characters, Onboarding & AI Bridge (`app/server/routers/characters.py`)
 - `POST /api/characters/generate` — Rolls a 1E character (PSH, Humanoid, Mutated Animal) via Method 1 or Method 2.
 - `POST /api/characters/finalize` — Resolves Pick Any / Method 2 mutation and defect choices.
-- `GET /api/characters` — Lists saved characters (`?q=&type=`).
-- `GET /api/characters/{char_id}` — Loads a full playable `CharacterSheet`.
-- `POST /api/characters` — Saves a character sheet and optional base64 portrait (PNG, JPEG, WebP, or GIF up to 8 MiB, normalized to PNG in `characters/portraits/`).
-- `PUT /api/characters/{char_id}` — Updates live play-sheet fields (HP, AC, XP, Domars, Gold, Stage ID, equipment, inventory, notes, backstory, `active_hazards`, `campaign_journal`, `expedition_state`, `faction_reputation`, `discovered_lore`, `explorer_titles`).
+- `POST /api/characters/generate-bio` — 100% offline 1978 Wasteland Origin, Backstory, and Quirk generator (accepts `char_id` or inline draft traits, optional `apply_to_character=true` and `seed`).
+- `GET /api/characters` — Lists enriched `CharacterSummary` cards (`?q=&type=`) including `origin`, `domars`, `has_expedition`, `active_sector`, `companion_name`, `companion_tier`, `explorer_titles`, `pending_milestones`, `unidentified_relic_count`, `active_hazard_count`, `expeditions_completed`, and `backstory_preview`.
+- `GET /api/characters/{char_id}` — Loads a full playable `CharacterSheet` (backward-compatible defaults for `origin`, `completed_sectors`, `campaign_stats`, and `haven_state`).
+- `POST /api/characters` — Saves a character sheet, optional base64 portrait (PNG, JPEG, WebP, or GIF up to 8 MiB, normalized to PNG in `characters/portraits/`), and optional `include_starter_kit: bool`.
+- `POST /api/characters/{char_id}/starter-kit` — One-time Haven Frontier Starter Kit grant (equips Spear/Club + Dagger and Cured Hide/Furs if unarmored, recalculates AC, adds 1x Medi-Kit + 1x Field Antidote, tops Domars to >= 60, logs journal entry; returns 400 if already claimed).
+- `PUT /api/characters/{char_id}` — Updates live play-sheet fields (`origin`, HP, AC, XP, Domars, Gold, Stage ID, equipment, inventory, notes, backstory, `active_hazards`, `campaign_journal`, `expedition_state`, `faction_reputation`, `discovered_lore`, `explorer_titles`, `completed_sectors`, `campaign_stats`, `haven_state`).
 - `DELETE /api/characters/{char_id}` — Deletes a character (`{deleted: true}`).
 - `GET /api/characters/{char_id}/experience` — Returns 1978 Experience Bonus Matrix status (`earned_milestones`, `pending_milestones`, `next_milestone`, `progress_pct`, permanent combat bonuses, and `bonus_history`).
-- `POST /api/characters/{char_id}/experience/roll-bonus` — Rolls 1d10 on the 1978 Experience Bonus Matrix for the next pending milestone (3,000 through 1,000,000+ XP), applies attribute gains (with 18-cap no-reroll rule and derived modifier recalculation) or permanent combat bonuses, and persists the sheet.
-- `POST /api/characters/{char_id}/experience/award` — Awards Referee session or story XP (`amount`, `reason`), saves the character, and returns updated `experience_status`.
+- `POST /api/characters/{char_id}/experience/roll-bonus` — Rolls 1d10 on the 1978 Experience Bonus Matrix for the next pending milestone (3,000 through 1,000,000+ XP), applies attribute gains (18-cap no-reroll rule) or permanent combat bonuses, and persists the sheet.
+- `POST /api/characters/{char_id}/experience/award` — Awards Referee session or story XP (`amount`, `reason`) and returns updated `experience_status`.
 - `POST /api/characters/prompt` — Builds ready-to-paste 1E backstory or portrait prompts.
 - `POST /api/characters/ai-backstory` — Optional BYOK Gemini (`gemini-2.5-flash`) backstory route; returns 503 with `{mode: "copy_prompt", prompt}` if `GOOGLE_API_KEY` is unset.
 
@@ -44,66 +67,54 @@ Gamma World v2.0 separates deterministic 1978 game rules (`app/engine/`), canoni
 - `GET /api/artifacts/charts` — Returns Examination Flowcharts A, B, and C.
 - `POST /api/artifacts/roll-salvage` — Rolls 1d100 salvage + 2d6 condition.
 - `POST /api/artifacts/roll-random` — Rolls a random artifact by category + 2d6 condition.
-- `POST /api/artifacts/examine/step` — Executes one Chart A/B/C step with 1E Intelligence and Genius Capability modifiers.
+- `POST /api/artifacts/examine/step` — Executes one Chart A/B/C step with 1E Intelligence, Genius Capability (`-1`), and **Molecular Understanding** (auto-detected from optional `char_id` or `has_molecular_understanding`: auto-identifies Chart A straight to terminal node `F`, grants `-2` on Charts B and C).
 - `POST /api/artifacts/mystery-prompt` — Builds a spoiler-free 2471 physical description prompt.
-- `POST /api/artifacts/claim-identified` — Validates `inventory_index` / `expected_relic_name` against an actual cloaked `Unidentified Ancient Relic` (rejecting mismatched/already-claimed slots with 400), replaces or adds cleanly on a saved character via `stash`, `equip` (preserving damaged artifact condition in notes), or `sell` for Domars, awards official 1978 page 42 Artifact Identification XP (`xp_awarded`), and returns updated `experience_status`.
+- `POST /api/artifacts/claim-identified` — Validates `inventory_index` / `expected_relic_name` against a cloaked `Unidentified Ancient Relic`, claims via `stash`, `equip`, or `sell`, awards official 1978 p.42 Identification XP, updates `campaign_stats.relics_identified`, `campaign_journal`, and Explorer Titles, and returns updated `experience_status` and `character`.
 - `POST /api/artifacts/trade` — Executes Wasteland Trading Post transactions (`buy_common`, `buy_artifact`, `sell_inventory`, `repair_inventory`, `convert_gold` at canonical 1 Gold = 5 Domars) on a saved character.
 
 ### Workshop (`app/server/routers/workshop.py`)
 - `POST /api/workshop/mutant-creature` — Generates a 1–10 generation mutant animal, humanoid, or sentient plant + portrait prompt.
 - `GET /api/workshop/plant-mutations` — Lists all 44 vegetable mutations (`?q=`).
-- `GET /api/workshop/robots` — Lists all 18 robotic archetypes, Design Checklist, 5-Stage I.D. security tiers, and operational modes.
+- `GET /api/workshop/robots` — Lists all 18 robotic archetypes (with portrait URLs), Design Checklist, 5-Stage I.D. security tiers, and operational modes.
 - `POST /api/workshop/robots/build` — Builds a custom robot with 1978 `KPH * 2.8` meters/turn conversion.
-- `GET /api/workshop/saved` — Lists saved custom mutant creatures and custom robots from `WorkshopStore` (`?kind=mutant_creature|robot`).
-- `GET /api/workshop/saved/{slug}` — Fetches a single saved custom Workshop creation with combat-ready `combat_profile`.
-- `POST /api/workshop/saved` — Persists a generated mutant creature or custom robot to `WorkshopStore` with structured `combat_profile`.
-- `DELETE /api/workshop/saved/{slug}` — Removes a saved custom Workshop creation.
-- `POST /api/workshop/assign-robot` — Assigns a custom or archetype robot to a saved explorer's single active companion slot with 5-Stage Robot I.D. clearance evaluation (preserves persisted damage and kill records on saved Workshop robots, rejects destroyed wrecks and second active companions with 400).
-- `DELETE /api/workshop/assign-robot/{char_id}/{robot_slug}` — Releases an assigned companion robot from a saved character sheet and persists its latest battle state (`current_hp`, `energy_screen_hp`, `kills`, `status`) back to `WorkshopStore` when applicable.
-- `POST /api/workshop/roll-companion` — Rolls up and saves a balanced 1978 field companion robot (`random`, `utility`, `medical_recon`, or `security` tier) to a character sheet when no active companion is present.
-- `POST /api/workshop/repair-companion` — Repairs a surviving damaged companion robot's Chassis HP and Energy Screen using Domars (rejects destroyed wrecks).
+- `GET /api/workshop/saved` / `GET /api/workshop/saved/{slug}` / `POST /api/workshop/saved` / `DELETE /api/workshop/saved/{slug}` — CRUD persistence for custom mutant creatures and robots in `WorkshopStore`.
+- `POST /api/workshop/assign-robot` & `DELETE /api/workshop/assign-robot/{char_id}/{robot_slug}` — Assigns or releases a single active companion robot with 5-Stage Robot I.D. clearance and persisted battle state.
+- `POST /api/workshop/roll-companion` — Rolls and assigns a balanced 1978 companion robot (`random`, `utility`, `medical_recon`, or `security` tier).
+- `POST /api/workshop/repair-companion` — Repairs a surviving damaged companion robot's Chassis HP and Energy Screen using Domars.
 
-### Referee Workbench (`app/server/routers/referee.py`)
+### Tabletop Referee Screen & Campaign Prep (`app/server/routers/referee.py`)
 - `GET /api/referee/reference` — Returns 7 terrains, 13 Cryptic Alliances, weapon/armor classes, and matrix metadata.
+- `GET /api/referee/matrices` — Returns complete 1978 Referee Screen grids (`physical_matrix_1`, `physical_matrix_2`, `mental_matrix`, `radiation_matrix`, `poison_matrix`, `charisma_tables`, and `quick_rules` incl. 2d6 reaction & artifact condition tables).
 - `POST /api/referee/encounter` — Rolls 1d20 wilderness encounter on a terrain.
-- `POST /api/referee/reaction` — Rolls 2d6 + Charisma + Inter-Type Charisma modifiers.
-- `POST /api/referee/alliance-check` — Rolls the 75%/day Cryptic Alliance check.
-- `POST /api/referee/combat/physical` — Resolves Physical Attack Matrix I or II.
-- `POST /api/referee/combat/mental` — Resolves Mental Attack Matrix.
-- `POST /api/referee/hazard/poison` — Resolves Poison Matrix.
-- `POST /api/referee/hazard/radiation` — Resolves Radiation Matrix with automatic mutation rolls on `M`.
+- `POST /api/referee/encounter-card` — Builds a complete tabletop live-session combat card with rolled monster count, individual HP arrays, AC, HD, Morale, attacks, and tactics.
+- `POST /api/referee/reaction` & `POST /api/referee/alliance-check` — Rolls 2d6 Reaction checks (with Cross-Type Charisma) and 75%/day Cryptic Alliance checks.
+- `POST /api/referee/combat/physical` & `POST /api/referee/combat/mental` — Resolves Physical Attack Matrix I/II and Mental Attack Matrix lookups.
+- `POST /api/referee/hazard/poison` & `POST /api/referee/hazard/radiation` — Single-target 1978 Poison and Radiation Matrix resolution.
+- `POST /api/referee/group-hazard` — Resolves a Radiation or Poison exposure across multiple saved PCs or ad-hoc targets simultaneously, optionally persisting results onto saved sheets.
+- `POST /api/referee/quick-mutation` — Rolls random 1978 physical, mental, or defect mutations on the fly for live tabletop play.
+- `POST /api/referee/batch-xp` — Awards session or milestone XP across multiple saved party characters in one call.
+- `POST /api/referee/prep/location` — Generates a 1978 adventure location or ruin (`village`, `ancient_building`, `mech_land`, `fortification`, `spaceport`, `random`) with read-aloud box, eyes-only Referee notes, radiation/population/defenses, and caches.
+- `POST /api/referee/prep/hoard` — Generates a multi-item artifact & salvage hoard (`tier`: `scout|ruin|vault`) with spoiler-free Player Handout clues and Eyes-Only Referee key.
+- `POST /api/referee/prep/npc` — Forges a 1978 NPC or Cryptic Alliance Envoy with attributes, HP/AC, weapon/armor, mutations, alliance sign, demeanor, motivation, and rumor hook.
+- `GET /api/referee/packets`, `POST /api/referee/packets`, `GET /api/referee/packets/{slug}`, `PUT /api/referee/packets/{slug}`, `DELETE /api/referee/packets/{slug}`, `GET /api/referee/packets/{slug}/export` — Full Session Prep Packet binder CRUD and printable Markdown export via `CampaignStore`.
 
 ### Equipment Outfitter & Combat Arena (`app/server/routers/combat.py`)
-- `GET /api/combat/outfitter` — Returns structured 1978 weapons, armors, shields, and medical items.
-- `POST /api/combat/equip` — Buys or equips weapons, armor, or shield onto a character sheet and recalculates AC (preserving `Heightened Dexterity`, `Total Carapace`, and natural mutation AC bonuses).
-- `POST /api/combat/heal` — Rest 1 Day (`1d6`, blocked when fallen at 0 HP or fatal hazard) or Medi-Kit (`3d6`, requires and consumes 1 Medi-Kit from inventory unless `referee_override=true`); `stim_dose` returns 1E temporary `+3 PS` / `+1 DX` combat boost details without granting free HP.
-- `POST /api/combat/start` — Initializes an Explorer vs. Monsters encounter with 1E initiative (including parsed enemy Dexterity, `Increased Speed`, and Robot Stage I.D. clearance bonuses), initializes enemy robot `energy_screen_hp`, resolves either official Bestiary creatures or saved `WorkshopStore` mutants/robots, computes `combat_modifiers` via `app/engine/combat_catalog.py`, evaluates `robot_clearance` for robotic units, injects Powered Battle/Attack/Assault Armor built-in Hydraulic Punch weapons, and returns `combat_profile`, stacked `usable_inventory` (with parsed `condition_chance`), and initial `log_entries`.
-- `POST /api/combat/player-attack` — Resolves weapon attack on Matrix I with fatigue, PS damage, ammo tracking, optional `check_malfunction` for damaged equipped artifacts, enemy `target_energy_screen_hp` absorption, Stim Dose bonuses, passive mutation modifiers (`Taller`, `Heightened Strength`, `Intuition`, `Heightened Precision`, `Vision Defect`), active buffs (`Will Force`, `Mental Control over Physical State`), artifact riders (Stun Ray/Rifle/Whip, Slug Thrower, Needler, Fusion Rifle), immunity checks, and prebuilt 1978 narration.
-- `POST /api/combat/player-physical` — Resolves active physical mutations (`Heat Generation`, `Electrical Generation`, `Sonic Attack Ability`, `Quills/Spines`, `Radiated Eyes`, `Gas Generation - Musk`, `Light Generation`, `Chameleon Powers`, `Density Control`) with encounter-use limits, AoE monster targeting, and prebuilt narration.
-- `POST /api/combat/player-mental` — Resolves combat-usable mental mutations on the Mental Attack Matrix with encounter-use locks, `Anti-reflection` 25% backfire checks, `Mind Booster` MS bonus, `Force Field Generation` (`5d6`), `Absorption`, `Total Healing`, `Life Leech` AoE temp HP, `Death Field Generation` AoE + `1d20` caster incapacitation, `Cryokinesis`/`Pyrokinesis` escalating concentration streaks (`1d6` to `10d6`), `Molecular Disruption`, `Will Force`, `Mental Control over Physical State`, `Light Wave Manipulation`, `Teleportation`, and stun/control powers.
-- `POST /api/combat/monster-turn` — Resolves living monsters' structured `combat_profile` routines on Matrix II / Mental Matrix with Powered Armor per-turn energy absorption, optional `companion_robot` target splitting (Energy Screen -> Chassis HP absorption, Mental/Poison/Radiation immunity, permanent destruction at 0 HP), monster `stunned_turns` skips, `tear_gas_turns` aim penalties, explorer evasion/AC buffs, `Light Wave` laser negation, `Physical`/`Mental Reflection`, `Anti-Radiation Serum`, `Energy Cloak`, `Pain Reducer`, `No Resistance to Poison`, strict `powered_armor_energy -> force_field_hp -> absorption_hp -> leeched_hp -> character_hp` absorption, `Hemophilia` bleeding ticks, `Regeneration` ticks, fearless/Android morale holds, and prebuilt narration.
-- `POST /api/combat/companion-turn` — Executes the explorer's active companion robot's automatic combat turn (Medical Patch healing below 50% HP once per encounter, or Matrix II weapon attack with Sensor Targeting +1, stun riders, and 1978 quarter-HP subsystem degradation).
-- `POST /api/combat/sync-companion` — Persists surviving companion robot HP, Energy Screen, kills, or permanent destruction onto a saved character sheet on Flee or Defeat.
-- `POST /api/combat/use-inventory` — Uses or equips matched Combat Pack items from `character.inventory` across all 80 artifacts and common gear (`Mutation Bomb` AoE, grenades/bombs/missiles, `Medi-Kit`, `Stim Dose`, `Accelera Dose`, `Cur-In Dose`, `Pain Reducer`, `Mind Booster`, `Anti-Radiation Serum`, `Energy Cloak`, `Portent`, weapons, armor), supports stacked duplicate entries and optional `check_malfunction` 1d100 condition rolls, excludes `non_combat` items, and returns updated `usable_inventory`.
-- `POST /api/combat/paralysis-check` — Resolves a per-round Constitution recovery check (`1d20 <= CN`) for a paralyzed explorer while attacks remain locked.
-- `POST /api/combat/incapacitated-turn` — Steps an explorer through a turn of `Death Field Generation` incapacitation while attacks remain locked and monsters auto-attack.
-- `POST /api/combat/rest-turn` — Lets an explorer sit out their attack to Catch Breath (1978 p.21: reduces weapon fatigue by 1 per rested turn, recovering an exhausted WC 0 weapon back to WC 1+) and take a `+1 AC` defensive guard while any active companion robot still fights automatically.
-- `POST /api/combat/aftermath` — Awards 1978 XP, saves remaining HP and optional `companion_robot_state` (surviving HP/kills or permanent destruction), returns `experience_status`, and rolls 1d100 salvage (cloaking matched Ancient artifact identities until examined in the Artifact Lab).
+- `GET /api/combat/outfitter` — Returns structured 1978 weapons, armors, shields, and canonical medical supplies (Medi-Kit = 35 Domars, matching Haven).
+- `POST /api/combat/equip` — Buys or equips weapons, armor, or shield onto a character sheet and recalculates AC.
+- `POST /api/combat/equip-inventory` — Equips an already-owned weapon, armor, or shield directly from `character.inventory` (`inventory_index`), stowing the previous item back into pack and recalculating AC.
+- `POST /api/combat/heal` — Rest 1 Day (`1d6`) or Medi-Kit (`3d6`, consuming 1 canonical stacked Medi-Kit); `stim_dose` returns 1E temporary `+3 PS` / `+1 DX` boost details.
+- `POST /api/combat/start` — Initializes an Explorer vs. Monsters encounter across official Bestiary creatures, official `data/robots.json` robot archetypes, and saved `WorkshopStore` creations.
+- `POST /api/combat/player-attack`, `/player-physical`, `/player-mental`, `/monster-turn`, `/companion-turn`, `/sync-companion`, `/use-inventory`, `/paralysis-check`, `/incapacitated-turn`, `/rest-turn` — Full 1978 tactical combat engine (Matrix I/II, Mental Matrix, Powered Armor & Force Field absorption, weapon fatigue & Catch Breath, companion robot degradation).
+- `POST /api/combat/aftermath` — Awards 1978 XP, saves remaining HP & companion state, rolls 1d100 salvage (auto-converting Domar/coin pouches including `(5d10 x 10)`, boosting cloaked Unidentified Ancient Relic drops), and returns updated `character` and `experience_status`.
 
-### Wasteland Expedition, Living World & Survival Loop (`app/server/routers/expedition.py`, `app/server/routers/world.py`)
-- `GET /api/world/codex?char_id=` — Returns the 2471 AD World Chronicle (5 eras), 8 Frontier Sector Atlas profiles, 6 atmospheric weather states, all 13 Cryptic Alliances (with live explorer standing, reaction modifiers, and 1978 lore verdicts), all 24 collectible Ancient Data-Slates (3 starter unlocked + explorer discoveries), and Haven Outpost NPC roster.
-- `GET /api/expedition/{char_id}` — Returns active 37-hex sector state (auto-backfilling living landmarks, weather, duralloy highway, and sector contracts), Haven Outpost hub snapshot, active survival hazards, campaign journal, and saved explorer snapshot.
-- `GET /api/expedition/{char_id}/haven` — Returns the living Haven Outpost hub state (4 Frontier NPCs with personalized greetings, live sector rumor broker, 3 dynamic Sector Contracts, Old Rustjaw's Curiosity Appraiser, Doc Vex's Field Apothecary, and Companion Robot repair quote).
-- `POST /api/expedition/haven-action` — Executes Haven Outpost services (`talk_npc`, `hear_rumor`, `accept_contract`, `claim_contract`, `buy_supply`, `sell_curiosity`, `repair_companion`) when standing at Haven Outpost `(0, 0)`, revealing rumored POIs with map beacons, paying Domars & XP, unlocking lore, and logging to `campaign_journal`.
-- `POST /api/expedition/campfire-moment` — Triggers an in-character Campfire Reflection (grounded in explorer mutations, defects, backstory, and Companion Robot banter) or a Wasteland Star-Chart Bearing pointing direction and hex distance toward the Sector Vault Spire.
-- `POST /api/expedition/start` — Generates a deterministic 37-hex axial sector map covering all 7 canonical 1978 terrains, 84+ named landmarks, weather, duralloy highway, 3 Sector Contracts, and POIs (Haven Outpost, Ruin Caches, Cryptic Alliance Outposts, Radiation Hotspots, Ancient Medical Bunkers, and outer-ring Ancient Vault Objective), applying Companion Robot `sensor_targeting` 2-hex scouting radius.
-- `POST /api/expedition/travel` — Moves to an adjacent hex, advances Watch/Day, shifts weather, lifts Fog of War, resolves POI/terrain/encounter/salvage (auto-rolling embedded domar pouches)/hazard/weird wasteland vignette events (Automated Mech-Land Farm, Civic Think-Tank Kiosk, Frozen Duralloy Convoy, Orbital Shuttle Pod, Mutant Caravan, Singing Crystal Gorge, Android Impostor, etc.) with panoramic scene art, faction-aware Cryptic Alliance envoys, Companion Robot radio banter, and character-aware Signature Mutation/Trait choices, appending to `campaign_journal`.
-- `POST /api/expedition/scavenge` — Scavenges the current non-settlement hex (+1 Watch) for cloaked Ancient relics, Domars, medical supplies, or a GM-balanced lurking encounter/hazard.
-- `POST /api/expedition/camp` — Rests overnight to Dawn (+1 Day), restores HP (`2d6` in settlements or with Companion Robot `medical_patch`, else `1d6`), generates an explorer campfire reflection, ticks pending mutations, and checks for GM-balanced night ambushes outside settlements.
-- `POST /api/expedition/resolve-choice` — Resolves interactive field choices (`breach_vault`, `use_rejuv_bay`, `scavenge_bunker`, `accept_aid`, `trade_domars`, `parley`, `parley_alliance`, `evade`, `stage_override`, `slip_away`, `dismiss`, all `sig_*` Signature Mutation/Trait choices, and `vig_*` Weird Wasteland Vignette choices) with faction reputation updates, lore Data-Slate unlocks, Explorer Titles, and contract progress sync.
-- `POST /api/expedition/end` — Ends the active expedition cleanly, logging a return-to-base entry in `campaign_journal` and clearing `expedition_state` while preserving all character XP, bonuses, inventory, mutations, companion robot, and journal entries.
-- `POST /api/expedition/combat-return` — Syncs an expedition-wrapped Combat Arena result (`victory`, `fled`, or `defeat`) back to `expedition_state` and `campaign_journal` (keeping the map active on victory/flee, ending the expedition on defeat).
-- `POST /api/expedition/survival/radiation` — Applies 1978 Radiation Matrix exposure directly to a saved explorer (accepting optional `prebuilt_matrix_result` from Referee Workbench to preserve exact rolled outcomes, plus `Anti-Radiation Serum` mitigation, `M` pending 7-day mutation queue, and `D` 20% defect survival vs 80% lethal) with narration and journal entry.
-- `POST /api/expedition/survival/poison` — Applies 1978 Poison Matrix exposure directly to a saved explorer (accepting optional `prebuilt_matrix_result` from Referee Workbench), creating a 2-round Antidote Window on lethal `D` (which expires fatally if days pass untreated outside Stasis) or paralytic poison hazard.
-- `POST /api/expedition/survival/antidote` — Treats an active poison hazard with Cur-In Dose (100% cure, 0 damage) or matched/mismatched intensity Antidote (1978 2-round window converting `D` to `2d6` damage, mismatched `50% - 10% * diff`).
-- `POST /api/expedition/survival/medical` — Operates Ancient medical protocols (`rejuv_chamber`, `stasis_chamber`, `life_ray`, `manifest_mutations`) on a saved explorer and logs the result.
+### Haven Outpost, Wasteland Expedition, World Atlas & Survival (`app/server/routers/expedition.py`, `app/server/routers/world.py`)
+- `GET /api/world/codex?char_id=` — Returns the 2471 AD Chronicle (5 eras), all **8 Frontier Sector Atlas profiles** (including `Mech-Land Fringe 44` and `Starport Omega Deadzone`, each with `id`, `difficulty`, `primary_biome`, `scene_image`, `rad_range`, and biome weights), 6 mechanical weather conditions (`modifiers`), all 13 Cryptic Alliances with live explorer standing & verdicts, all 24 Ancient Data-Slates, and Haven's 4 NPCs (with `short_id` and `portrait_url`).
+- `GET /api/expedition/{char_id}` — Returns active 37-hex sector state, Haven Outpost snapshot, active hazards, campaign journal, and saved explorer.
+- `GET /api/expedition/{char_id}/haven` — Always-home Haven Outpost state (`at_haven=True` both when home between expeditions and when standing on Haven `(0, 0)` mid-run): 4 NPCs with portrait URLs & contextual greetings, `readiness`, `medical_status`, `unidentified_relics`, `total_curiosity_value` (70+ appraised curiosities with `usable_curiosity` flags), `can_recruit_companion`, `frontier_bulletin`, `last_debrief`, rumors, and contracts.
+- `POST /api/expedition/haven-action` — Executes all 12 Haven services: `talk_npc` (accepts full or `short_id`, with Shaman Orla lore cooldown), `hear_rumor`, `accept_contract`, `claim_contract`, `buy_supply`, `sell_curiosity`, `sell_all_curiosities`, `use_curiosity` (`Martian Snovi`, `Radiation intensity indicator`, `Pleasure Globe`, `Mickey Mouse Film Can`), `rest_heal` (full HP + stabilization when home; `2d6` + stabilization at `(0, 0)` mid-run), `repair_companion`, `recruit_companion`, and `dismiss_debrief`.
+- `POST /api/expedition/start` — Launches any of the 8 Frontier Sectors with biome-weighted 37-hex terrain, `sector_id`, `difficulty`, 84+ landmarks, mechanical weather, duralloy highway, 3 Sector Contracts, and companion sensor sweep.
+- `POST /api/expedition/travel`, `/scavenge`, `/camp`, `/campfire-moment` — Full exploration loop with 16 bespoke Wasteland Vignettes, mechanical weather modifiers (Dust Squall `+1` evade, Ion Static `+1` stage override, Phosphor Fog ambush shift, Acid Drizzle camp heal penalty), wild robot combat handoffs, Signature Mutation choices, and survival narration (`narrate_survival_event`).
+- `POST /api/expedition/resolve-choice` — Resolves POI, vignette, signature, and native survival treatment (`use_antidote`, `use_cur_in`) choices.
+- `POST /api/expedition/end` — Auto-settles completed unclaimed contracts, records `completed_sectors` and `campaign_stats.expeditions_completed`, persists `haven_state.last_debrief`, clears `expedition_state`, and returns `{debrief, contracts_settled, haven, character}`.
+- `POST /api/expedition/combat-return` — Syncs combat `victory`, `fled`, or `defeat` (recording a `fallen_evac` debrief on defeat) back to expedition & Haven state.
+- `POST /api/expedition/survival/radiation`, `/poison`, `/antidote`, `/medical` — 1978 Radiation, Poison, Antidote Window, Rejuv/Stasis/Life Ray, and Pending Mutation survival protocols.

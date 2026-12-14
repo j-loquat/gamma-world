@@ -1,10 +1,23 @@
 /**
- * World & Lore Atlas (2471 AD) — Interactive 1978 Gamma World Chronicle,
- * 13 Cryptic Alliances Reputation Board, 24 Collectible Ancient Data-Slates,
- * and Explorer Story Spotlight.
+ * World & Lore Atlas (2471 AD) — Interactive 1978 Gamma World Frontier Sectors,
+ * Chronicle of the Ancients, 13 Cryptic Alliances Reputation Board,
+ * 24 Collectible Ancient Data-Slates (CRT Glass-Slate Terminals),
+ * and Living Haven Outpost Integration.
  *
  * Safe DOM rendering only (zero innerHTML, never pass null to native .append()).
  */
+
+import {
+  buildNpcAvatar,
+  clearEl,
+  el,
+  getActiveCompanion,
+  renderSceneBanner,
+  renderStatusPill,
+  showToast,
+} from "/web/js/ui_shared.js?v=20";
+
+const SELECTED_SECTOR_STORAGE_KEY = "gw_selected_sector_v1";
 
 let activeWorldSession = null;
 
@@ -19,6 +32,93 @@ function standingBadgeClass(standing) {
   if (s === "hostile" || s === "hunted") return "badge badge-danger";
   if (s === "wary") return "badge badge-warn";
   return "badge";
+}
+
+function standingAccentBorder(standing) {
+  const s = String(standing || "Neutral").toLowerCase();
+  if (s === "allied" || s === "trusted") return "border-color: rgba(120, 196, 148, 0.58);";
+  if (s === "respected") return "border-color: rgba(215, 180, 120, 0.58);";
+  if (s === "wary") return "border-color: rgba(230, 169, 92, 0.56);";
+  if (s === "hostile" || s === "hunted") return "border-color: rgba(217, 117, 108, 0.65);";
+  return "";
+}
+
+function standingFilterGroup(standing) {
+  const s = String(standing || "Neutral").toLowerCase();
+  if (s === "allied" || s === "trusted" || s === "respected") return "favorable";
+  if (s === "hostile" || s === "hunted" || s === "wary") return "hostile";
+  return "neutral";
+}
+
+function difficultyVariant(difficulty) {
+  const d = String(difficulty || "Frontier").toLowerCase();
+  if (d === "deadzone") return "danger";
+  if (d === "hazardous") return "warn";
+  return "ok";
+}
+
+function formatBiomeLabel(biome) {
+  return String(biome || "clear")
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function summarizeSectorCompletions(char, sector) {
+  const completed = Array.isArray(char?.completed_sectors) ? char.completed_sectors : [];
+  const secId = String(sector?.id || "").trim().toLowerCase();
+  const secName = String(sector?.name || "").trim().toLowerCase();
+
+  let runs = 0;
+  let vaultBreached = false;
+  let bestHexes = 0;
+
+  for (const entry of completed) {
+    if (!entry) continue;
+    if (typeof entry === "string") {
+      const needle = entry.trim().toLowerCase();
+      if (needle === secId || needle === secName) {
+        runs += 1;
+      }
+      continue;
+    }
+    const eId = String(entry.sector_id || entry.id || "").trim().toLowerCase();
+    const eName = String(entry.sector_name || entry.name || "").trim().toLowerCase();
+    if ((secId && eId === secId) || (secName && eName === secName)) {
+      runs += 1;
+      if (entry.objective_completed || entry.vault_breached || entry.outcome === "vault_cleared") {
+        vaultBreached = true;
+      }
+      bestHexes = Math.max(bestHexes, Number(entry.hexes_charted || 0));
+    }
+  }
+
+  const activeExp = char?.expedition_state || null;
+  const activeName = String(activeExp?.sector_name || "").trim().toLowerCase();
+  const activeId = String(activeExp?.sector_id || activeExp?.sector_profile_id || "").trim().toLowerCase();
+  const isActive = Boolean(
+    activeExp && ((secId && activeId === secId) || (secName && activeName === secName))
+  );
+
+  return { runs, vaultBreached, bestHexes, isActive };
+}
+
+function countUniqueCompletedSectors(char, sectors) {
+  if (!char || !Array.isArray(sectors) || sectors.length === 0) return 0;
+  let total = 0;
+  for (const sector of sectors) {
+    if (summarizeSectorCompletions(char, sector).runs > 0) {
+      total += 1;
+    }
+  }
+  return total;
+}
+
+function resolveInitialTab(subroute) {
+  const sub = String(subroute || "").trim().toLowerCase();
+  if (sub === "chronicle" || sub === "eras" || sub === "history") return "chronicle";
+  if (sub === "alliances" || sub === "factions") return "alliances";
+  if (sub === "slates" || sub === "lore" || sub === "codex") return "slates";
+  return "sectors";
 }
 
 export const worldModule = {
@@ -37,19 +137,38 @@ export const worldModule = {
   async mount(container, ctx) {
     this.unmount();
 
+    ctx.setAtmosphericContext?.({ location: "haven", watch: "day" });
+
     const state = {
       mounted: true,
       character: ctx.getActiveCharacter(),
       codex: null,
       loading: true,
       error: null,
-      activeTab: "chronicle",
+      activeTab: resolveInitialTab(ctx.subroute),
       slateFilter: "all",
+      allianceFilter: "all",
+      allianceSearch: "",
       unsubscribeChar: null,
     };
     activeWorldSession = state;
 
-    const { el, clearEl, apiJson } = ctx;
+    const { apiJson } = ctx;
+
+    function prepareSectorAtHavenGate(sector) {
+      try {
+        sessionStorage.setItem(SELECTED_SECTOR_STORAGE_KEY, String(sector.id));
+      } catch {
+        // ignore storage restrictions
+      }
+      ctx.audio?.playSfx("panel_shift");
+      showToast(`Charted ${sector.name} for Haven Gate deployment.`, "gold", 2800);
+      if (typeof ctx.navigate === "function") {
+        ctx.navigate("#haven/gate");
+      } else {
+        window.location.hash = "#haven/gate";
+      }
+    }
 
     async function loadCodex(charSheet) {
       state.character = charSheet || null;
@@ -76,7 +195,7 @@ export const worldModule = {
 
     function renderExplorerSpotlight(char, codex) {
       if (!char || !char.id) {
-        const roster = ctx.getRoster();
+        const roster = ctx.getRoster ? ctx.getRoster() : [];
         return el(
           "section",
           { className: "panel world-spotlight-panel" },
@@ -88,7 +207,7 @@ export const worldModule = {
             el(
               "p",
               { className: "muted" },
-              "Select an Active Explorer in the top bar to see how all 13 Cryptic Alliances judge their bloodline, mutations, Ancient gear, and Companion Robot — and track every Data-Slate uncovered in the wastes."
+              "Select an Active Explorer to track charted Frontier Sectors, see how all 13 Cryptic Alliances judge their bloodline, mutations, and Companion Robot, and decrypt Ancient Data-Slates uncovered across the Death Lands."
             ),
             el(
               "div",
@@ -103,9 +222,24 @@ export const worldModule = {
                     },
                     `Select ${roster[0].name}`
                   )
-                : null,
-              el("a", { className: "btn btn-secondary", href: "#expedition" }, "Open Wasteland Expedition"),
-              el("a", { className: "btn btn-secondary", href: "#characters" }, "Open Character Roster")
+                : el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-primary",
+                      onClick: () => ctx.navigate?.("#explorer/create"),
+                    },
+                    "+ Roll New Explorer"
+                  ),
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary",
+                  onClick: () => ctx.navigate?.("#haven"),
+                },
+                "Enter Haven Outpost"
+              )
             )
           )
         );
@@ -116,16 +250,16 @@ export const worldModule = {
         ...(char.physical_mutations || []),
         ...(char.mental_mutations || []),
       ];
-      const activeComp = (char.companions || []).find(
-        (c) => c && String(c.status || "active").toLowerCase() === "active" && Number(c.current_hp ?? c.hp ?? 0) > 0
-      );
+      const activeComp = getActiveCompanion(char);
       const hasExp = Boolean(char.expedition_state);
       const unlockedCount = codex?.unlocked_count ?? 3;
       const totalCount = codex?.total_lore_count ?? 24;
+      const sectors = Array.isArray(codex?.sectors) ? codex.sectors : [];
+      const chartedSectors = countUniqueCompletedSectors(char, sectors);
       const rawBio = (char.backstory || "").trim();
       const snippet = rawBio
-        ? rawBio.length > 320
-          ? `${rawBio.slice(0, 320).replace(/\s+\S*$/, "")}…`
+        ? rawBio.length > 290
+          ? `${rawBio.slice(0, 290).replace(/\s+\S*$/, "")}…`
           : rawBio
         : "A wasteland pioneer carving legend across the Death Lands of 2471 AD.";
 
@@ -159,34 +293,224 @@ export const worldModule = {
               "div",
               { className: "card-meta" },
               el("span", { className: "badge badge-ok" }, `HP ${char.current_hp}/${char.max_hp}`),
-              el("span", { className: "badge badge-gold" }, `${char.xp ?? 0} XP`),
+              el("span", { className: "badge badge-gold" }, `${Number(char.xp ?? 0).toLocaleString()} XP`),
               el("span", { className: "badge" }, `${char.domars ?? 0} Domars`),
-              el("span", { className: "badge badge-barrier" }, `Lore Slates: ${unlockedCount}/${totalCount}`),
+              el("span", { className: "badge badge-ok" }, `Sectors Charted: ${chartedSectors}/${sectors.length || 8}`),
+              el("span", { className: "badge badge-barrier" }, `Data-Slates: ${unlockedCount}/${totalCount}`),
               activeComp
                 ? el("span", { className: "badge badge-barrier" }, `Escort: ${activeComp.name}`)
                 : null,
               ...muts.slice(0, 4).map((m) =>
-                el(
-                  "span",
-                  { className: m.is_defect ? "badge badge-danger" : "badge" },
-                  m.name
-                )
+                el("span", { className: m.is_defect ? "badge badge-danger" : "badge" }, m.name)
               )
             ),
             el(
               "div",
               { className: "expedition-choice-row" },
+              hasExp
+                ? el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-primary",
+                      onClick: () => ctx.navigate?.("#wasteland"),
+                    },
+                    `Resume Expedition: ${char.expedition_state?.sector_name || "Active Sector"}`
+                  )
+                : el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-primary",
+                      onClick: () => ctx.navigate?.("#haven/gate"),
+                    },
+                    "Prepare Expedition at Haven Gate"
+                  ),
               el(
-                "a",
-                { className: "btn btn-primary", href: "#expedition" },
-                hasExp
-                  ? `Resume Expedition: ${char.expedition_state?.sector_name || "Sector"}`
-                  : "Deploy on Wasteland Expedition"
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary",
+                  onClick: () => ctx.navigate?.("#haven"),
+                },
+                "Return to Haven Outpost"
               ),
-              el("a", { className: "btn btn-secondary", href: "#characters" }, "View Character Sheet")
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary",
+                  onClick: () => ctx.navigate?.("#explorer/sheet"),
+                },
+                "Explorer Sheet"
+              )
             )
           )
         )
+      );
+    }
+
+    function renderSectorsTab(codex, char) {
+      const sectors = Array.isArray(codex?.sectors) ? codex.sectors : [];
+      const weatherList = Array.isArray(codex?.weather_conditions) ? codex.weather_conditions : [];
+      const chartedCount = countUniqueCompletedSectors(char, sectors);
+
+      const sectorCards = sectors.map((sector) => {
+        const comp = summarizeSectorCompletions(char, sector);
+        const radRange = Array.isArray(sector.rad_range) && sector.rad_range.length >= 2
+          ? `Rad ${sector.rad_range[0]}–${sector.rad_range[1]}`
+          : "Rad 6–10";
+
+        let statusPill;
+        if (comp.isActive) {
+          statusPill = renderStatusPill("● Active Expedition", "pulse");
+        } else if (comp.vaultBreached) {
+          statusPill = renderStatusPill(
+            comp.runs > 1 ? `★ Vault Breached (${comp.runs}×)` : "★ Vault Breached",
+            "gold"
+          );
+        } else if (comp.runs > 0) {
+          statusPill = renderStatusPill(
+            comp.bestHexes > 0 ? `✓ Charted (${comp.bestHexes} hexes)` : "✓ Charted",
+            "ok"
+          );
+        } else {
+          statusPill = renderStatusPill("Uncharted Frontier", "muted");
+        }
+
+        const cardBorderStyle = comp.isActive
+          ? "border-color: var(--gold); box-shadow: 0 0 18px rgba(215, 180, 120, 0.2);"
+          : comp.vaultBreached
+            ? "border-color: rgba(215, 180, 120, 0.62);"
+            : comp.runs > 0
+              ? "border-color: rgba(120, 196, 148, 0.45);"
+              : "";
+
+        return el(
+          "article",
+          {
+            className: "sector-atlas-card",
+            style: `cursor: default; ${cardBorderStyle}`,
+          },
+          sector.scene_image
+            ? el("img", {
+                className: "sector-atlas-thumb",
+                src: sector.scene_image,
+                alt: sector.name,
+                loading: "lazy",
+              })
+            : null,
+          el(
+            "div",
+            { className: "sector-atlas-copy", style: "flex: 1 1 auto; gap: 8px; padding: 12px 14px;" },
+            el(
+              "div",
+              { className: "card-meta", style: "justify-content: space-between; align-items: center;" },
+              renderStatusPill(sector.difficulty || "Frontier", difficultyVariant(sector.difficulty)),
+              statusPill
+            ),
+            el("strong", { style: "font-size: 1.05rem;" }, sector.name),
+            el("p", { className: "expedition-event-flavor", style: "font-size: 0.88rem;" }, sector.tagline || ""),
+            sector.vibe
+              ? el("p", { className: "muted", style: "margin: 0; font-size: 0.8rem;" }, sector.vibe)
+              : null,
+            el(
+              "div",
+              { className: "card-meta", style: "margin-top: auto; padding-top: 6px;" },
+              el("span", { className: "badge" }, formatBiomeLabel(sector.primary_biome)),
+              el("span", { className: "badge badge-warn" }, radRange)
+            ),
+            el(
+              "div",
+              { className: "expedition-choice-row", style: "margin-top: 4px;" },
+              comp.isActive
+                ? el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-primary btn-sm",
+                      style: "width: 100%;",
+                      onClick: () => ctx.navigate?.("#wasteland"),
+                    },
+                    "Resume Active Expedition"
+                  )
+                : el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-primary btn-sm",
+                      style: "width: 100%;",
+                      onClick: () => prepareSectorAtHavenGate(sector),
+                    },
+                    "Prepare Expedition at Haven Gate"
+                  )
+            )
+          )
+        );
+      });
+
+      const weatherPanel =
+        weatherList.length > 0
+          ? el(
+              "section",
+              { className: "panel" },
+              el("p", { className: "eyebrow" }, "Atmospheric Telemetry · 2471 AD"),
+              el("h3", { style: "margin-top: 0;" }, "Wasteland Weather Conditions"),
+              el(
+                "div",
+                { className: "haven-npc-grid" },
+                ...weatherList.map((w) =>
+                  el(
+                    "article",
+                    { className: "haven-npc-card" },
+                    el(
+                      "div",
+                      { className: "haven-npc-head" },
+                      el("span", { className: "haven-npc-glyph" }, w.glyph || "☀"),
+                      el("strong", {}, w.label)
+                    ),
+                    el("p", { className: "muted haven-npc-hint" }, w.atmosphere || ""),
+                    w.hint
+                      ? el("p", { style: "margin: 0; font-size: 0.78rem; color: var(--gold);" }, w.hint)
+                      : null
+                  )
+                )
+              )
+            )
+          : null;
+
+      return el(
+        "div",
+        { className: "world-tab-stack" },
+        el(
+          "section",
+          { className: "panel" },
+          el(
+            "div",
+            { className: "haven-hub-header" },
+            el(
+              "div",
+              {},
+              el("p", { className: "eyebrow", style: "margin: 0;" }, "Cartographic Survey · Beyond Haven Outpost"),
+              el("h2", { style: "margin: 2px 0 4px;" }, "8 Frontier Wasteland Sectors"),
+              el(
+                "p",
+                { className: "muted", style: "margin: 0; font-size: 0.88rem;" },
+                "Choose any frontier zone to pre-chart your route and step straight to Haven Gate for outfitting and deployment."
+              )
+            ),
+            el(
+              "div",
+              { className: "card-meta" },
+              renderStatusPill(
+                `${chartedCount} of ${sectors.length} Charted`,
+                chartedCount > 0 ? "ok" : "default"
+              )
+            )
+          ),
+          el("div", { className: "sector-atlas-grid" }, ...sectorCards)
+        ),
+        weatherPanel
       );
     }
 
@@ -225,19 +549,36 @@ export const worldModule = {
           ? el(
               "section",
               { className: "panel" },
-              el("p", { className: "eyebrow" }, "Frontier Sanctuary"),
-              el("h3", {}, "Notable Figures of Haven Outpost"),
+              el(
+                "div",
+                { className: "haven-hub-header", style: "margin-bottom: 12px;" },
+                el(
+                  "div",
+                  {},
+                  el("p", { className: "eyebrow", style: "margin: 0;" }, "Frontier Sanctuary"),
+                  el("h3", { style: "margin: 2px 0 0;" }, "Notable Figures of Haven Outpost")
+                ),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-secondary btn-sm",
+                    onClick: () => ctx.navigate?.("#haven/cantina"),
+                  },
+                  "Visit Haven Cantina"
+                )
+              ),
               el(
                 "div",
                 { className: "haven-npc-grid" },
                 ...npcs.map((npc) =>
                   el(
                     "article",
-                    { className: "haven-npc-card" },
+                    { className: "haven-npc-portrait-card" },
                     el(
                       "div",
                       { className: "haven-npc-head" },
-                      el("span", { className: "haven-npc-glyph" }, npc.glyph || "✦"),
+                      buildNpcAvatar(npc, "haven-npc-avatar"),
                       el(
                         "div",
                         {},
@@ -245,7 +586,20 @@ export const worldModule = {
                         el("span", { className: "muted" }, npc.role)
                       )
                     ),
-                    el("p", { className: "muted haven-npc-hint" }, npc.rumor_hint || "")
+                    el("p", { className: "muted haven-npc-hint" }, npc.rumor_hint || ""),
+                    el(
+                      "button",
+                      {
+                        type: "button",
+                        className: "btn btn-secondary btn-sm",
+                        style: "margin-top: auto;",
+                        onClick: () => {
+                          ctx.audio?.playSfx("panel_shift");
+                          ctx.navigate?.("#haven/cantina");
+                        },
+                      },
+                      `Speak with ${String(npc.name || "NPC").split(" ")[0]} in Haven`
+                    )
                   )
                 )
               )
@@ -255,80 +609,168 @@ export const worldModule = {
     }
 
     function renderAlliancesTab(codex, char) {
-      const alliances = Array.isArray(codex?.alliances) ? codex.alliances : [];
-      return el(
-        "div",
-        { className: "world-alliance-grid" },
-        ...alliances.map((a) => {
+      const allAlliances = Array.isArray(codex?.alliances) ? codex.alliances : [];
+      const cardsHost = el("div", { className: "world-alliance-grid" });
+      const emptyNotice = el(
+        "section",
+        { className: "panel", hidden: true },
+        el("p", { className: "muted" }, "No Cryptic Alliances match that filter.")
+      );
+
+      function paintAllianceCards() {
+        clearEl(cardsHost);
+        const q = state.allianceSearch.trim().toLowerCase();
+        const filtered = allAlliances.filter((a) => {
+          if (state.allianceFilter !== "all" && standingFilterGroup(a.standing) !== state.allianceFilter) {
+            return false;
+          }
+          if (!q) return true;
+          const hay = `${a.name || ""} ${(a.aliases || []).join(" ")} ${a.summary || ""} ${a.secret_sign || ""} ${a.headquarters_or_locations || ""}`.toLowerCase();
+          return hay.includes(q);
+        });
+
+        for (const a of filtered) {
           const pct = reputationPercent(a.reputation);
           const reasons = Array.isArray(a.explorer_verdict) ? a.explorer_verdict : [];
-          return el(
-            "article",
-            { className: "panel world-alliance-card" },
+          const repNum = Number(a.reputation || 0);
+          const reactNum = Number(a.reaction_mod || 0);
+
+          cardsHost.append(
             el(
-              "div",
-              { className: "world-alliance-head" },
-              el("span", { className: "world-alliance-emblem" }, a.emblem || "⚑"),
+              "article",
+              {
+                className: "panel world-alliance-card",
+                style: standingAccentBorder(a.standing),
+              },
               el(
                 "div",
-                { className: "world-alliance-title" },
-                el("h3", {}, a.name),
-                a.aliases?.length
-                  ? el("span", { className: "muted" }, `Also known as: ${a.aliases.join(", ")}`)
-                  : null
-              ),
-              el(
-                "span",
-                { className: standingBadgeClass(a.standing) },
-                `${a.standing} (${Number(a.reputation || 0) >= 0 ? "+" : ""}${a.reputation || 0})`
-              )
-            ),
-            el("p", { className: "expedition-event-flavor" }, a.summary || ""),
-            el(
-              "div",
-              { className: "world-alliance-meta" },
-              el("p", {}, el("strong", {}, "Goals: "), a.goals || ""),
-              el("p", {}, el("strong", {}, "Secret Sign: "), a.secret_sign || "None specified."),
-              el("p", {}, el("strong", {}, "Territory: "), a.headquarters_or_locations || "")
-            ),
-            el(
-              "div",
-              { className: "world-rep-box" },
-              el(
-                "div",
-                { className: "world-rep-head" },
+                { className: "world-alliance-head" },
+                el("span", { className: "world-alliance-emblem" }, a.emblem || "⚑"),
                 el(
-                  "span",
-                  { className: "eyebrow" },
-                  char ? `How They View ${char.name}` : "1978 Standing"
+                  "div",
+                  { className: "world-alliance-title" },
+                  el("h3", {}, a.name),
+                  a.aliases?.length
+                    ? el("span", { className: "muted" }, `Also known as: ${a.aliases.join(", ")}`)
+                    : null
                 ),
                 el(
                   "span",
-                  { className: "badge badge-gold" },
-                  `Reaction Mod: ${Number(a.reaction_mod || 0) >= 0 ? "+" : ""}${a.reaction_mod || 0}`
+                  { className: standingBadgeClass(a.standing) },
+                  `${a.standing} (${repNum >= 0 ? "+" : ""}${repNum})`
                 )
+              ),
+              el("p", { className: "expedition-event-flavor" }, a.summary || ""),
+              el(
+                "div",
+                { className: "world-alliance-meta" },
+                el("p", {}, el("strong", {}, "Goals: "), a.goals || ""),
+                el("p", {}, el("strong", {}, "Secret Sign: "), a.secret_sign || "None specified."),
+                el("p", {}, el("strong", {}, "Territory: "), a.headquarters_or_locations || "")
               ),
               el(
                 "div",
-                { className: "combat-hp-track world-rep-track" },
-                el("div", {
-                  className: `combat-hp-fill ${Number(a.reputation || 0) < 0 ? "hp-danger" : "hp-ok"}`,
-                  style: `width: ${pct}%;`,
-                })
-              ),
-              el(
-                "ul",
-                { className: "world-verdict-list" },
-                ...reasons.map((r) => el("li", {}, r))
+                { className: "world-rep-box" },
+                el(
+                  "div",
+                  { className: "world-rep-head" },
+                  el(
+                    "span",
+                    { className: "eyebrow" },
+                    char ? `How They View ${char.name}` : "1978 Standing"
+                  ),
+                  el(
+                    "span",
+                    { className: reactNum < 0 ? "badge badge-danger" : reactNum > 0 ? "badge badge-ok" : "badge badge-gold" },
+                    `Parley Reaction: ${reactNum >= 0 ? "+" : ""}${reactNum}`
+                  )
+                ),
+                el(
+                  "div",
+                  { className: "combat-hp-track world-rep-track" },
+                  el("div", {
+                    className: `combat-hp-fill ${repNum < 0 ? "hp-danger" : "hp-ok"}`,
+                    style: `width: ${pct}%;`,
+                  })
+                ),
+                reasons.length > 0
+                  ? el("ul", { className: "world-verdict-list" }, ...reasons.map((r) => el("li", {}, r)))
+                  : null
               )
             )
           );
-        })
+        }
+
+        cardsHost.hidden = filtered.length === 0;
+        emptyNotice.hidden = filtered.length > 0;
+      }
+
+      const searchInput = el("input", {
+        type: "search",
+        placeholder: "Filter alliance, secret sign, or territory…",
+        value: state.allianceSearch,
+        autocomplete: "off",
+        onInput: (ev) => {
+          state.allianceSearch = ev.currentTarget.value;
+          paintAllianceCards();
+        },
+      });
+
+      const filterBar = el(
+        "div",
+        { className: "panel", style: "padding: 12px 14px;" },
+        el(
+          "div",
+          { className: "haven-hub-header" },
+          el(
+            "div",
+            { className: "subtab-bar", style: "margin: 0;" },
+            ...[
+              { id: "all", label: `All (${allAlliances.length})` },
+              {
+                id: "favorable",
+                label: `Favorable (${allAlliances.filter((a) => standingFilterGroup(a.standing) === "favorable").length})`,
+              },
+              {
+                id: "neutral",
+                label: `Neutral (${allAlliances.filter((a) => standingFilterGroup(a.standing) === "neutral").length})`,
+              },
+              {
+                id: "hostile",
+                label: `Wary / Hostile (${allAlliances.filter((a) => standingFilterGroup(a.standing) === "hostile").length})`,
+              },
+            ].map((f) =>
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: `btn ${state.allianceFilter === f.id ? "btn-primary" : "btn-secondary"} btn-sm`,
+                  onClick: () => {
+                    state.allianceFilter = f.id;
+                    render();
+                  },
+                },
+                f.label
+              )
+            )
+          ),
+          el("div", { style: "min-width: 220px; flex: 0 1 280px;" }, searchInput)
+        ),
+        el(
+          "p",
+          { className: "muted", style: "margin: 8px 0 0; font-size: 0.8rem;" },
+          "Standing shifts your 1978 Reaction Modifier when encountering Wasteland envoys, patrols, and faction checkpoints on expeditions."
+        )
       );
+
+      paintAllianceCards();
+
+      return el("div", { className: "world-tab-stack" }, filterBar, cardsHost, emptyNotice);
     }
 
     function renderSlatesTab(codex) {
       const allSlates = Array.isArray(codex?.lore_slates) ? codex.lore_slates : [];
+      const unlockedTotal = codex?.unlocked_count ?? allSlates.filter((s) => s.unlocked).length;
       const filtered = allSlates.filter((s) => {
         if (state.slateFilter === "unlocked") return s.unlocked;
         if (state.slateFilter === "locked") return !s.unlocked;
@@ -343,10 +785,10 @@ export const worldModule = {
           { className: "subtab-bar" },
           ...[
             { id: "all", label: `All Data-Slates (${allSlates.length})` },
-            { id: "unlocked", label: `Recovered (${codex?.unlocked_count ?? 0})` },
+            { id: "unlocked", label: `Decrypted (${unlockedTotal})` },
             {
               id: "locked",
-              label: `Unrecovered (${Math.max(0, allSlates.length - (codex?.unlocked_count ?? 0))})`,
+              label: `Encrypted Signals (${Math.max(0, allSlates.length - unlockedTotal)})`,
             },
           ].map((f) =>
             el(
@@ -367,20 +809,63 @@ export const worldModule = {
           "div",
           { className: "world-slate-grid" },
           ...filtered.map((slate) =>
-            el(
-              "article",
-              { className: `panel world-slate-card${slate.unlocked ? " is-unlocked" : " is-locked"}` },
-              el(
-                "div",
-                { className: "world-slate-head" },
-                el("span", { className: slate.unlocked ? "badge badge-gold" : "badge" }, slate.code),
-                el("span", { className: "muted" }, slate.era)
-              ),
-              el("h3", {}, slate.unlocked ? slate.title : "Encrypted Ancient Signal"),
-              slate.unlocked
-                ? el("p", { className: "world-slate-excerpt" }, slate.excerpt || "")
-                : el("p", { className: "muted world-slate-hint" }, `Field Lead: ${slate.hint || "Explore wasteland ruins to recover."}`)
-            )
+            slate.unlocked
+              ? el(
+                  "article",
+                  { className: "panel world-slate-card is-unlocked crt-terminal" },
+                  el(
+                    "div",
+                    { className: "world-slate-head" },
+                    el(
+                      "span",
+                      {
+                        className: "badge badge-ok",
+                        style: "font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;",
+                      },
+                      `● ${slate.code}`
+                    ),
+                    el(
+                      "span",
+                      {
+                        className: "muted",
+                        style: "font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.72rem;",
+                      },
+                      `${slate.era}${slate.category ? ` · ${slate.category}` : ""}`
+                    )
+                  ),
+                  el("h3", { style: "color: #d9f7e3;" }, slate.title),
+                  el(
+                    "p",
+                    {
+                      className: "world-slate-excerpt",
+                      style: "color: #c8ebd4;",
+                    },
+                    slate.excerpt || ""
+                  )
+                )
+              : el(
+                  "article",
+                  { className: "panel world-slate-card is-locked" },
+                  el(
+                    "div",
+                    { className: "world-slate-head" },
+                    el(
+                      "span",
+                      {
+                        className: "badge",
+                        style: "font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;",
+                      },
+                      `◌ ${slate.code}`
+                    ),
+                    el("span", { className: "muted" }, slate.era)
+                  ),
+                  el("h3", {}, "Encrypted Ancient Signal"),
+                  el(
+                    "p",
+                    { className: "muted world-slate-hint" },
+                    `Field Lead: ${slate.hint || "Explore wasteland ruins and Ancient vaults to recover this archive."}`
+                  )
+                )
           )
         )
       );
@@ -390,34 +875,76 @@ export const worldModule = {
       if (!state.mounted) return;
       clearEl(container);
 
-      const heroImg = el("img", {
-        className: "module-hero-art",
-        src: "/assets/images/scenes/world-atlas-hero.webp",
-        alt: "Panoramic view of Gamma World in 2471 AD",
-        loading: "eager",
-      });
-      const heroWrap = el("div", { className: "module-hero-art-wrap" }, heroImg);
-      heroImg.addEventListener("error", () => {
-        heroWrap.hidden = true;
-      });
+      const char = state.character;
+      const hasExp = Boolean(char?.expedition_state);
+      const sectors = Array.isArray(state.codex?.sectors) ? state.codex.sectors : [];
+      const unlockedCount = state.codex?.unlocked_count ?? 0;
+      const totalLore = state.codex?.total_lore_count ?? 24;
+      const chartedCount = countUniqueCompletedSectors(char, sectors);
+
+      const bannerBadges = [
+        renderStatusPill(`Year ${state.codex?.year || 2471} AD`, "gold"),
+        renderStatusPill(`${sectors.length || 8} Frontier Sectors`, "ok"),
+        renderStatusPill("13 Cryptic Alliances", "default"),
+        renderStatusPill(`Data-Slates ${unlockedCount}/${totalLore}`, "barrier"),
+      ];
+      if (char && chartedCount > 0) {
+        bannerBadges.push(renderStatusPill(`${chartedCount} Charted`, "gold"));
+      }
+
+      const bannerActions = hasExp
+        ? [
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-primary btn-sm",
+                onClick: () => ctx.navigate?.("#wasteland"),
+              },
+              "Resume Expedition"
+            ),
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-secondary btn-sm",
+                onClick: () => ctx.navigate?.("#haven"),
+              },
+              "Haven Outpost"
+            ),
+          ]
+        : [
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-primary btn-sm",
+                onClick: () => ctx.navigate?.("#haven"),
+              },
+              "Return to Haven Outpost"
+            ),
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-secondary btn-sm",
+                onClick: () => ctx.navigate?.("#haven/gate"),
+              },
+              "Haven Gate"
+            ),
+          ];
 
       container.append(
-        el(
-          "section",
-          { className: "module-hero module-hero-with-art" },
-          el(
-            "div",
-            { className: "module-hero-copy" },
-            el("p", { className: "eyebrow" }, "Gamma World · World of 2471 AD"),
-            el("h1", {}, "The Wasteland Atlas & Lore Codex"),
-            el(
-              "p",
-              { className: "module-intro" },
-              "Explore the Shadow Years, the April 17 Apocalypse, all 13 Cryptic Alliances, and Ancient Data-Slates uncovered across your expeditions."
-            )
-          ),
-          heroWrap
-        )
+        renderSceneBanner({
+          imageUrl: state.codex?.hero_image || "/assets/images/scenes/world-atlas-hero.webp",
+          eyebrow: "Gamma World · 2471 AD Frontier Atlas & Codex",
+          title: "The Wasteland Atlas & Lore Codex",
+          subtitle:
+            "Survey the 8 Frontier Sectors around Haven Outpost, trace the April 17 Apocalypse, track all 13 Cryptic Alliances, and decrypt Pre-Collapse Data-Slates.",
+          badges: bannerBadges,
+          actions: bannerActions,
+          tone: "haven",
+        })
       );
 
       if (state.error) {
@@ -434,26 +961,27 @@ export const worldModule = {
       container.append(renderExplorerSpotlight(state.character, state.codex));
 
       const tabs = [
+        { id: "sectors", label: `Frontier Sectors (${sectors.length || 8})` },
         { id: "chronicle", label: "Chronicle of 2471 AD" },
         { id: "alliances", label: "13 Cryptic Alliances & Standing" },
-        {
-          id: "slates",
-          label: `Ancient Data-Slates (${state.codex?.unlocked_count ?? 0}/${state.codex?.total_lore_count ?? 24})`,
-        },
+        { id: "slates", label: `Ancient Data-Slates (${unlockedCount}/${totalLore})` },
       ];
 
       container.append(
         el(
           "div",
-          { className: "subtab-bar world-main-tabs" },
+          { className: "subtab-bar world-main-tabs", role: "tablist" },
           ...tabs.map((t) =>
             el(
               "button",
               {
                 type: "button",
+                role: "tab",
+                "aria-selected": String(state.activeTab === t.id),
                 className: `btn ${state.activeTab === t.id ? "btn-primary" : "btn-secondary"}`,
                 onClick: () => {
                   state.activeTab = t.id;
+                  ctx.audio?.playSfx("panel_shift");
                   render();
                 },
               },
@@ -463,7 +991,9 @@ export const worldModule = {
         )
       );
 
-      if (state.activeTab === "chronicle") {
+      if (state.activeTab === "sectors") {
+        container.append(renderSectorsTab(state.codex, state.character));
+      } else if (state.activeTab === "chronicle") {
         container.append(renderChronicleTab(state.codex));
       } else if (state.activeTab === "alliances") {
         container.append(renderAlliancesTab(state.codex, state.character));

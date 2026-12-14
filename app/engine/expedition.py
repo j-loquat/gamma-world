@@ -13,14 +13,16 @@ import uuid
 from typing import Any
 
 from app.engine.artifacts import roll_random_artifact, roll_salvage
-from app.engine.characters import CharacterSheet, InventoryItem
+from app.engine.characters import CharacterSheet, InventoryItem, default_campaign_stats
 from app.engine.creatures import roll_creature_encounter
 from app.engine.data_store import GameData
 from app.engine.dice import roll_dice
 from app.engine.encounters import TERRAIN_LABELS, roll_reaction, roll_terrain_encounter
+from app.engine.equipment import canonical_supply_notes
 from app.engine.expedition_flavor import (
     narrate_advanced_medical,
     narrate_alliance_encounter,
+    narrate_antidote_treatment,
     narrate_camp_rest,
     narrate_expedition_end,
     narrate_expedition_start,
@@ -36,29 +38,42 @@ from app.engine.experience import award_experience, get_experience_status
 from app.engine.survival import (
     POISON_HAZARD_KINDS,
     apply_advanced_medical_device,
+    apply_antidote_treatment,
     apply_poison_exposure,
     apply_radiation_exposure,
     tick_survival_day,
 )
-from app.engine.workshop import evaluate_robot_clearance, get_active_companion_robot
-from app.engine.workshop_store import repair_companion_on_character
+from app.engine.workshop import (
+    build_combat_creature_from_robot,
+    evaluate_robot_clearance,
+    get_active_companion_robot,
+    roll_companion_robot,
+)
+from app.engine.workshop_store import assign_robot_to_character, repair_companion_on_character
 from app.engine.world_lore import (
     HAVEN_NPCS,
     HAVEN_SUPPLIES,
+    SECTOR_NAMES_ALL,
     VIGNETTE_BY_ID,
     adjust_faction_reputation,
     appraise_curiosity_item,
+    build_frontier_bulletin,
+    build_npc_contextual_greeting,
     discover_lore_entry,
     enrich_expedition_map,
     ensure_expedition_living_fields,
     evaluate_alliance_standing,
     generate_campfire_reflection,
     generate_companion_banter,
+    get_sector_profile,
     get_signature_field_choices,
+    get_weather_modifiers,
     parse_salvage_domar_pouch,
     pick_alliance_envoy_dialogue,
     pick_wasteland_vignette,
     refresh_explorer_titles,
+    resolve_curiosity_interaction,
+    resolve_haven_npc,
     resolve_scene_image,
     roll_sector_weather,
     sync_sector_contract_progress,
@@ -73,14 +88,7 @@ WATCH_LABELS: dict[int, str] = {
     6: "Night",
 }
 
-SECTOR_NAMES: tuple[str, ...] = (
-    "Sector 7: The Shattered Spire",
-    "Glass Crater Basin",
-    "Bramble Verge",
-    "Rustbelt Deadlands",
-    "Old Metro Floodplain",
-    "Cinder Ridge Sector",
-)
+SECTOR_NAMES: tuple[str, ...] = SECTOR_NAMES_ALL
 
 HEX_NEIGHBOR_OFFSETS: tuple[tuple[int, int], ...] = (
     (1, 0),
@@ -153,6 +161,8 @@ _VALID_CHOICE_IDS: frozenset[str] = frozenset(
         "use_rejuv_bay",
         "scavenge_bunker",
         "breach_vault",
+        "use_antidote",
+        "use_cur_in",
         "dismiss",
         "sig_force_barrier",
         "sig_psychic_link",
@@ -285,13 +295,57 @@ def _stack_inventory_item(
 ) -> tuple[list[InventoryItem], int]:
     copied = [item.model_copy() for item in inventory]
     norm_name = name.strip().lower()
-    norm_notes = notes.strip()
+    canonical_note = canonical_supply_notes(name)
+    resolved_notes = canonical_note if canonical_note else notes.strip()
     for idx, entry in enumerate(copied):
-        if entry.name.strip().lower() == norm_name and entry.notes.strip() == norm_notes:
-            copied[idx] = entry.model_copy(update={"quantity": entry.quantity + quantity})
-            return copied, idx
-    copied.append(InventoryItem(name=name[:160], quantity=quantity, notes=notes[:500]))
+        if entry.name.strip().lower() == norm_name:
+            if canonical_note or entry.notes.strip() == resolved_notes:
+                copied[idx] = entry.model_copy(
+                    update={
+                        "quantity": entry.quantity + quantity,
+                        "notes": (canonical_note or entry.notes)[:500],
+                    }
+                )
+                return copied, idx
+    copied.append(InventoryItem(name=name[:160], quantity=quantity, notes=resolved_notes[:500]))
     return copied, len(copied) - 1
+
+
+def _primary_signature_mutation(character: CharacterSheet) -> str | None:
+    for mut in (*character.physical_mutations, *character.mental_mutations):
+        if not mut.is_defect and mut.name.strip():
+            return mut.name.strip()
+    return None
+
+
+def _bump_campaign_stat(character: CharacterSheet, key: str, delta: int = 1) -> CharacterSheet:
+    stats = default_campaign_stats()
+    if isinstance(character.campaign_stats, dict):
+        for k, v in character.campaign_stats.items():
+            if isinstance(v, int):
+                stats[k] = v
+    stats[key] = max(0, int(stats.get(key, 0)) + int(delta))
+    return character.model_copy(update={"campaign_stats": stats})
+
+
+def _maybe_upgrade_salvage_to_relic(
+    data: GameData,
+    salvage: dict[str, Any],
+    *,
+    chance: float,
+    rng: random.Random,
+) -> dict[str, Any]:
+    """Boost unidentified Ancient Relic discovery rate on ruins and trail caches without breaking curiosities."""
+    if salvage.get("matched_item") or chance <= 0.0:
+        return salvage
+    if rng.random() >= chance:
+        return salvage
+    random_art = roll_random_artifact(data, rng=rng)
+    upgraded = dict(salvage)
+    upgraded["matched_item"] = random_art["item"]
+    upgraded["condition"] = random_art["condition"]
+    upgraded["mystery_image_url"] = random_art["mystery_image_url"]
+    return upgraded
 
 
 def _has_inventory_item(character: CharacterSheet, item_name: str) -> bool:
@@ -485,11 +539,20 @@ def _build_vignette_event(
     )
 
 
-def _pick_weighted_terrain(rng: random.Random) -> str:
-    total = sum(weight for _, weight in _TERRAIN_WEIGHTS)
+def _pick_weighted_terrain(
+    rng: random.Random,
+    weights: dict[str, int] | tuple[tuple[str, int], ...] | None = None,
+) -> str:
+    if isinstance(weights, dict) and weights:
+        items: tuple[tuple[str, int], ...] = tuple((k, int(v)) for k, v in weights.items())
+    elif weights:
+        items = tuple(weights)
+    else:
+        items = _TERRAIN_WEIGHTS
+    total = sum(weight for _, weight in items)
     roll = rng.randint(1, total)
     cursor = 0
-    for terrain, weight in _TERRAIN_WEIGHTS:
+    for terrain, weight in items:
         cursor += weight
         if roll <= cursor:
             return terrain
@@ -847,6 +910,11 @@ def generate_expedition_map(
     rng = random.Random(actual_seed)
 
     chosen_sector = (sector_name or "").strip() or rng.choice(SECTOR_NAMES)
+    sector_profile = get_sector_profile(chosen_sector)
+    sector_weights = sector_profile.get("terrain_weights") or _TERRAIN_WEIGHTS
+    raw_rad_lo, raw_rad_hi = sector_profile.get("rad_range") or (6, 12)
+    rad_lo = max(6, min(14, int(raw_rad_lo)))
+    rad_hi = max(rad_lo, min(14, int(raw_rad_hi)))
 
     coords: list[tuple[int, int]] = []
     for r in range(-radius, radius + 1):
@@ -916,7 +984,7 @@ def generate_expedition_map(
         h["terrain"] = "radioactive_zones"
         h["poi"] = "rad_hotspot"
         h["poi_label"] = _RAD_HOTSPOT_LABELS[idx % len(_RAD_HOTSPOT_LABELS)]
-        h["hazard_intensity"] = rng.randint(4, 10)
+        h["hazard_intensity"] = rng.randint(rad_lo, rad_hi)
 
     # 4. 2-3 Cryptic Alliance outposts
     alliance_count = rng.randint(2, 3)
@@ -954,7 +1022,7 @@ def generate_expedition_map(
         hex_by_coord[coord]["terrain"] = terrain
 
     for coord in unassigned:
-        hex_by_coord[coord]["terrain"] = _pick_weighted_terrain(rng)
+        hex_by_coord[coord]["terrain"] = _pick_weighted_terrain(rng, sector_weights)
 
     hexes: list[dict[str, Any]] = []
     for coord in coords:
@@ -964,6 +1032,8 @@ def generate_expedition_map(
 
     raw_map = {
         "sector_name": chosen_sector,
+        "sector_id": sector_profile["id"],
+        "difficulty": sector_profile["difficulty"],
         "seed": actual_seed,
         "radius": radius,
         "day": 1,
@@ -1009,6 +1079,8 @@ def start_expedition(
         explorer_name,
         expedition["sector_name"],
         robot_name=robot_name,
+        species=character.base_animal_species,
+        signature_mutation=_primary_signature_mutation(character),
         rng=generator,
     )
     scout_note = (
@@ -1158,6 +1230,10 @@ def travel_to_hex(
     if watch in (1, 3, 5) or not isinstance(expedition.get("weather"), dict):
         expedition["weather"] = roll_sector_weather(terrain, watch, rng=meta_rng)
 
+    weather_id = str((expedition.get("weather") or {}).get("id") or "") or None
+    explorer_species = working_char.base_animal_species
+    explorer_sig_mut = _primary_signature_mutation(working_char)
+
     event: dict[str, Any]
 
     if poi == "vault_objective" and not target_hex.get("cleared"):
@@ -1167,6 +1243,9 @@ def travel_to_hex(
             watch_label,
             poi_kind="vault_objective",
             robot_name=robot_name,
+            species=explorer_species,
+            signature_mutation=explorer_sig_mut,
+            weather_id=weather_id,
             rng=generator,
         )
         event = {
@@ -1259,6 +1338,9 @@ def travel_to_hex(
         }
     elif poi == "rad_hotspot" or (terrain == "radioactive_zones" and generator.random() < 0.55):
         intensity = int(target_hex.get("hazard_intensity") or generator.randint(5, 11))
+        has_rad_detector = bool((working_char.haven_state or {}).get("has_rad_detector"))
+        if has_rad_detector:
+            intensity = max(3, intensity - 1)
         intensity = max(3, min(18, intensity))
         rad_res, working_char = apply_radiation_exposure(
             data,
@@ -1279,6 +1361,7 @@ def travel_to_hex(
             blocked_by_serum=bool(rad_res.get("blocked_by_serum", False)),
             rng=generator,
         )
+        detector_note = " (Pocket Radiation Detector -1 Intensity)" if has_rad_detector else ""
         event = {
             "id": _event_id(generator),
             "event_type": "radiation",
@@ -1290,7 +1373,7 @@ def travel_to_hex(
             "watch": watch,
             "watch_label": watch_label,
             "flavor_line": flavor_line,
-            "mechanics_line": str(rad_res["summary"]),
+            "mechanics_line": f"{rad_res['summary']}{detector_note}",
             "resolved": False,
             "radiation_result": rad_res,
             "choices": [
@@ -1310,6 +1393,7 @@ def travel_to_hex(
             working_char = working_char.model_copy(
                 update={"domars": working_char.domars + pouch_domars}
             )
+            working_char = _bump_campaign_stat(working_char, "domars_earned", pouch_domars)
             flavor_line = narrate_scavenge(
                 explorer_name,
                 terrain,
@@ -1338,6 +1422,8 @@ def travel_to_hex(
                 "choices": [],
             }
         else:
+            salvage = _maybe_upgrade_salvage_to_relic(data, salvage, chance=0.35, rng=meta_rng)
+            matched_item = salvage.get("matched_item")
             updated_inv, inv_idx, relic_name = _store_salvage_in_inventory(
                 working_char.inventory,
                 salvage,
@@ -1476,11 +1562,40 @@ def travel_to_hex(
                 robot_stage = _infer_robot_archetype_stage(archetype)
                 clearance = evaluate_robot_clearance(working_char, robot_stage)
                 robot_title = str(enc.get("name") or "Robotic Unit")
+                robot_slug = str(archetype.get("id") or "").strip()
+                combat_robot_meta: dict[str, Any] = {}
+                if robot_slug:
+                    combat_robot = build_combat_creature_from_robot(archetype, slug=robot_slug)
+                    budget = compute_party_power_budget(working_char)
+                    raw_hp = int(archetype.get("hit_points") or 40)
+                    balanced_hp = max(12, min(raw_hp, int(budget["max_single_hp"])))
+                    combat_robot_meta = {
+                        "creature_slug": robot_slug,
+                        "creature_name": robot_title,
+                        "creature_image": combat_robot.get("image_url"),
+                        "encounter_roll": {
+                            "count": 1,
+                            "total_hp": balanced_hp,
+                            "individuals": [{"index": 1, "hp": balanced_hp, "rolls": []}],
+                        },
+                        "gm_balance": {
+                            "balanced": True,
+                            "adjusted": balanced_hp < raw_hp,
+                            "tier_label": budget["tier_label"],
+                            "max_total_hp": budget["max_total_hp"],
+                            "max_single_hp": budget["max_single_hp"],
+                            "total_hp": balanced_hp,
+                            "count": 1,
+                        },
+                    }
                 travel_prose = narrate_hex_travel(
                     explorer_name,
                     terrain,
                     watch_label,
                     robot_name=robot_name,
+                    species=explorer_species,
+                    signature_mutation=explorer_sig_mut,
+                    weather_id=weather_id,
                     rng=generator,
                 )
                 flavor_line = (
@@ -1502,6 +1617,14 @@ def travel_to_hex(
                             "id": "stage_override",
                             "label": "Attempt PSH Stage Override",
                             "style": "primary",
+                        }
+                    )
+                if robot_slug:
+                    robot_choices.append(
+                        {
+                            "id": "fight_arena",
+                            "label": "Fight Robot in Combat Arena",
+                            "style": "danger",
                         }
                     )
                 robot_choices.extend(
@@ -1526,6 +1649,7 @@ def travel_to_hex(
                     "robot": enc["robot"],
                     "clearance": clearance,
                     "target_name": robot_title,
+                    **combat_robot_meta,
                     "choices": robot_choices,
                 }
             elif enc_type == "tribesmen":
@@ -1600,6 +1724,7 @@ def travel_to_hex(
                 working_char = working_char.model_copy(
                     update={"domars": working_char.domars + pouch_domars}
                 )
+                working_char = _bump_campaign_stat(working_char, "domars_earned", pouch_domars)
                 flavor_line = narrate_scavenge(
                     explorer_name,
                     terrain,
@@ -1628,6 +1753,8 @@ def travel_to_hex(
                     "choices": [],
                 }
             else:
+                salvage = _maybe_upgrade_salvage_to_relic(data, salvage, chance=0.30, rng=meta_rng)
+                matched_item = salvage.get("matched_item")
                 updated_inv, inv_idx, relic_name = _store_salvage_in_inventory(
                     working_char.inventory,
                     salvage,
@@ -1763,6 +1890,9 @@ def travel_to_hex(
                     watch_label,
                     poi_kind=poi if isinstance(poi, str) else None,
                     robot_name=robot_name,
+                    species=explorer_species,
+                    signature_mutation=explorer_sig_mut,
+                    weather_id=weather_id,
                     rng=generator,
                 )
                 landmark_title = str(target_hex.get("landmark_name") or f"Crossing {terrain_lbl}")
@@ -1940,6 +2070,7 @@ def scavenge_current_hex(
             working_char = working_char.model_copy(
                 update={"domars": working_char.domars + pouch_domars}
             )
+            working_char = _bump_campaign_stat(working_char, "domars_earned", pouch_domars)
             flavor_line = narrate_scavenge(
                 explorer_name,
                 terrain,
@@ -1968,6 +2099,8 @@ def scavenge_current_hex(
                 "choices": [],
             }
         else:
+            salvage = _maybe_upgrade_salvage_to_relic(data, salvage, chance=0.30, rng=meta_scav_rng)
+            matched_item = salvage.get("matched_item")
             updated_inv, inv_idx, relic_name = _store_salvage_in_inventory(
                 working_char.inventory,
                 salvage,
@@ -2018,6 +2151,7 @@ def scavenge_current_hex(
     elif outcome == "domars":
         domars_found = generator.randint(10, 45)
         working_char = working_char.model_copy(update={"domars": working_char.domars + domars_found})
+        working_char = _bump_campaign_stat(working_char, "domars_earned", domars_found)
         flavor_line = narrate_scavenge(
             explorer_name,
             terrain,
@@ -2133,6 +2267,9 @@ def scavenge_current_hex(
         )
         if terrain in ("radioactive_zones", "ruins"):
             intensity = generator.randint(5, 10)
+            has_rad_detector = bool((working_char.haven_state or {}).get("has_rad_detector"))
+            if has_rad_detector:
+                intensity = max(3, intensity - 1)
             rad_res, working_char = apply_radiation_exposure(
                 data,
                 working_char,
@@ -2140,6 +2277,7 @@ def scavenge_current_hex(
                 source="Scavenge Fallout Leak",
                 rng=generator,
             )
+            det_note = " (Pocket Radiation Detector -1 Intensity)" if has_rad_detector else ""
             event = {
                 "id": _event_id(generator),
                 "event_type": "radiation",
@@ -2151,7 +2289,7 @@ def scavenge_current_hex(
                 "watch": watch,
                 "watch_label": watch_label,
                 "flavor_line": base_flavor,
-                "mechanics_line": str(rad_res["summary"]),
+                "mechanics_line": f"{rad_res['summary']}{det_note}",
                 "resolved": False,
                 "radiation_result": rad_res,
                 "choices": [{"id": "dismiss", "label": "Step Back from Leak", "style": "secondary"}],
@@ -2350,18 +2488,24 @@ def camp_and_rest(
             "choices": [],
         }
     else:
+        weather_mods = get_weather_modifiers(expedition.get("weather"))
+        weather_label = str((expedition.get("weather") or {}).get("label") or "")
         heal_dice = 2 if (safe_haven or has_med_patch) else 1
         heal_roll = roll_dice(heal_dice, 6, rng=generator)
+        camp_weather_mod = 0 if safe_haven else int(weather_mods.get("camp_heal_mod", 0))
+        effective_heal_roll = max(1, heal_roll + camp_weather_mod)
         old_hp = working_char.current_hp
         new_hp = (
-            min(working_char.max_hp, old_hp + heal_roll)
+            min(working_char.max_hp, old_hp + effective_heal_roll)
             if old_hp < working_char.max_hp
             else old_hp
         )
         healed_hp = max(0, new_hp - old_hp)
         working_char = working_char.model_copy(update={"current_hp": new_hp})
 
-        ambush_chance = 0.0 if safe_haven else (0.10 if robot is not None else 0.25)
+        base_ambush = 0.0 if safe_haven else (0.10 if robot is not None else 0.25)
+        ambush_delta = 0.0 if safe_haven else float(weather_mods.get("ambush_delta", 0.0))
+        ambush_chance = 0.0 if safe_haven else max(0.0, min(0.85, base_ambush + ambush_delta))
         ambushed = generator.random() < ambush_chance
 
         flavor_line = narrate_camp_rest(
@@ -2424,8 +2568,13 @@ def camp_and_rest(
                     else "Wild Camp (1d6)"
                 )
             )
+            weather_camp_note = (
+                f" · {weather_label} ({camp_weather_mod:+d} HP exposure)"
+                if camp_weather_mod != 0 and weather_label
+                else ""
+            )
             mechanics_line = (
-                f"Rested until Day {day} Dawn ({heal_source}: rolled {heal_roll}, "
+                f"Rested until Day {day} Dawn ({heal_source}: rolled {heal_roll}{weather_camp_note}, "
                 f"restored {healed_hp} HP -> {new_hp}/{working_char.max_hp} HP)."
             )
             event = {
@@ -2584,6 +2733,8 @@ def resolve_expedition_choice(
         or (pending.get("alliance") or {}).get("name")
         or "the wasteland encounter"
     )
+    weather_mods = get_weather_modifiers(expedition.get("weather"))
+    weather_label = str((expedition.get("weather") or {}).get("label") or "")
 
     xp_awarded = 0
     domars_delta = 0
@@ -2622,6 +2773,7 @@ def resolve_expedition_choice(
         working_char = working_char.model_copy(
             update={"inventory": updated_inv, "discovered_lore": new_lore}
         )
+        working_char = _bump_campaign_stat(working_char, "vaults_breached", 1)
         current_hex["cleared"] = True
         current_hex["scavenged"] = True
         expedition["objective_completed"] = True
@@ -2724,6 +2876,7 @@ def resolve_expedition_choice(
                 "domars": working_char.domars + domars_delta,
             }
         )
+        working_char = _bump_campaign_stat(working_char, "domars_earned", domars_delta)
         current_hex["cleared"] = True
         current_hex["scavenged"] = True
         flavor_line = narrate_scavenge(
@@ -2821,6 +2974,7 @@ def resolve_expedition_choice(
             generator.randint(30, 70) if has_parley_bonus else generator.randint(15, 40)
         )
         working_char = working_char.model_copy(update={"domars": working_char.domars + domars_delta})
+        working_char = _bump_campaign_stat(working_char, "domars_earned", domars_delta)
         alliance_info = pending.get("alliance") if isinstance(pending.get("alliance"), dict) else {}
         alliance_id = str(alliance_info.get("id") or "").strip().lower()
         rep_note = ""
@@ -3017,9 +3171,13 @@ def resolve_expedition_choice(
             }
     elif cleaned_choice == "evade":
         dx_mod = int(working_char.modifiers.dx_to_hit_mod)
+        evade_weather = int(weather_mods.get("evade_mod", 0))
         raw_roll = roll_dice(2, 6, rng=generator)
-        total = raw_roll + dx_mod
+        total = raw_roll + dx_mod + evade_weather
         succeeded = total >= 7
+        weather_evade_note = (
+            f" {evade_weather:+d} {weather_label}" if evade_weather != 0 and weather_label else ""
+        )
         flavor_line = narrate_parley_or_evade(
             explorer_name,
             "evade",
@@ -3047,7 +3205,7 @@ def resolve_expedition_choice(
                 "watch_label": watch_label,
                 "flavor_line": flavor_line,
                 "mechanics_line": (
-                    f"DX Evasion 2d6={raw_roll} ({dx_mod:+d}) = {total} >= 7. Escaped cleanly (+{xp_awarded} XP)."
+                    f"DX Evasion 2d6={raw_roll} ({dx_mod:+d}{weather_evade_note}) = {total} >= 7. Escaped cleanly (+{xp_awarded} XP)."
                 ),
                 "resolved": True,
                 "choices": [],
@@ -3067,7 +3225,7 @@ def resolve_expedition_choice(
                     "watch_label": watch_label,
                     "flavor_line": flavor_line,
                     "mechanics_line": (
-                        f"DX Evasion 2d6={raw_roll} ({dx_mod:+d}) = {total} < 7. "
+                        f"DX Evasion 2d6={raw_roll} ({dx_mod:+d}{weather_evade_note}) = {total} < 7. "
                         f"{target_name} cuts off your retreat — you must Fight in Combat Arena!"
                     ),
                     "resolved": False,
@@ -3076,7 +3234,7 @@ def resolve_expedition_choice(
                     ],
                 }
             else:
-                # Non-creature encounter (robot/tribesmen) without Combat Arena statblock:
+                # Non-creature encounter (tribesmen) without Combat Arena statblock:
                 # explorer scrambles away under parting fire (1d6 damage) so failure has stakes.
                 graze_dmg = roll_dice(1, 6, rng=generator)
                 new_hp = max(0, working_char.current_hp - graze_dmg)
@@ -3096,7 +3254,7 @@ def resolve_expedition_choice(
                         f"{explorer_name} finally breaks free."
                     ),
                     "mechanics_line": (
-                        f"DX Evasion 2d6={raw_roll} ({dx_mod:+d}) = {total} < 7. "
+                        f"DX Evasion 2d6={raw_roll} ({dx_mod:+d}{weather_evade_note}) = {total} < 7. "
                         f"Took {graze_dmg} HP parting damage while breaking away (HP {new_hp}/{working_char.max_hp})."
                     ),
                     "resolved": True,
@@ -3114,10 +3272,16 @@ def resolve_expedition_choice(
         else:
             ch_mod = int(working_char.modifiers.ch_reaction_mod)
             psh_bonus = 2 if clearance.get("is_psh") else 0
+            override_weather = int(weather_mods.get("stage_override_mod", 0))
             raw_roll = roll_dice(2, 6, rng=generator)
-            total = raw_roll + ch_mod + psh_bonus
+            total = raw_roll + ch_mod + psh_bonus + override_weather
             succeeded = total >= 8
-            roll_detail = f"Override roll 2d6={raw_roll} ({ch_mod + psh_bonus:+d}) = {total} vs 8"
+            weather_ov_note = (
+                f" {override_weather:+d} {weather_label}" if override_weather != 0 and weather_label else ""
+            )
+            roll_detail = (
+                f"Override roll 2d6={raw_roll} ({ch_mod + psh_bonus:+d}{weather_ov_note}) = {total} vs 8"
+            )
 
         flavor_line = narrate_parley_or_evade(
             explorer_name,
@@ -3151,6 +3315,14 @@ def resolve_expedition_choice(
             }
         else:
             outcome = "stage_override_failed"
+            fail_robot_choices: list[dict[str, str]] = []
+            if pending.get("creature_slug"):
+                fail_robot_choices.append(
+                    {"id": "fight_arena", "label": "Fight Robot in Combat Arena", "style": "danger"}
+                )
+            fail_robot_choices.append(
+                {"id": "evade", "label": "Evade Sensors (DX Roll)", "style": "secondary"}
+            )
             resolved_event = {
                 **pending,
                 "id": _event_id(generator),
@@ -3162,12 +3334,47 @@ def resolve_expedition_choice(
                 "watch": watch,
                 "watch_label": watch_label,
                 "flavor_line": flavor_line,
-                "mechanics_line": f"{roll_detail}. Security unit remains on alert — evade sensors!",
+                "mechanics_line": f"{roll_detail}. Security unit remains on alert — fight or evade sensors!",
                 "resolved": False,
-                "choices": [
-                    {"id": "evade", "label": "Evade Sensors (DX Roll)", "style": "secondary"},
-                ],
+                "choices": fail_robot_choices,
             }
+    elif cleaned_choice in ("use_antidote", "use_cur_in"):
+        use_cur_in = cleaned_choice == "use_cur_in"
+        poison_int = pending.get("poison_intensity")
+        hazard_id = pending.get("hazard_id")
+        anti_res, working_char = apply_antidote_treatment(
+            data,
+            working_char,
+            antidote_intensity=int(poison_int) if poison_int is not None else None,
+            use_cur_in_dose=use_cur_in,
+            hazard_id=str(hazard_id) if hazard_id else None,
+            rng=generator,
+        )
+        flavor_line = narrate_antidote_treatment(
+            explorer_name,
+            succeeded=bool(anti_res.get("succeeded", False)),
+            converted_damage=int(anti_res.get("converted_damage") or 0),
+            matched=bool(anti_res.get("matched_intensity", True)),
+            used_cur_in=bool(anti_res.get("used_cur_in", False)),
+            rng=generator,
+        )
+        outcome = "cur_in_applied" if use_cur_in else "antidote_applied"
+        resolved_event = {
+            "id": _event_id(generator),
+            "event_type": "medical",
+            "title": "Cur-In Dose Administered" if use_cur_in else "Field Antidote Administered",
+            "terrain": terrain,
+            "terrain_label": terrain_lbl,
+            "hex_coord": hex_coord,
+            "day": day,
+            "watch": watch,
+            "watch_label": watch_label,
+            "flavor_line": flavor_line,
+            "mechanics_line": str(anti_res["summary"]),
+            "antidote_result": anti_res,
+            "resolved": True,
+            "choices": [],
+        }
     elif cleaned_choice in _SIGNATURE_CHOICE_IDS:
         raw_choices = pending.get("choices") if isinstance(pending.get("choices"), list) else []
         chosen_meta = next(
@@ -3204,6 +3411,8 @@ def resolve_expedition_choice(
             working_char = working_char.model_copy(
                 update={"inventory": updated_inv, "domars": working_char.domars + domars_delta}
             )
+            working_char = _bump_campaign_stat(working_char, "vaults_breached", 1)
+            working_char = _bump_campaign_stat(working_char, "domars_earned", domars_delta)
             slate, lore_xp, working_char = discover_lore_entry(
                 working_char, lore_id="slate-vault-echoes", rng=meta_rng
             )
@@ -3500,6 +3709,7 @@ def resolve_expedition_choice(
                 working_char = working_char.model_copy(
                     update={"domars": working_char.domars + domars_delta}
                 )
+                working_char = _bump_campaign_stat(working_char, "domars_earned", domars_delta)
                 notes_parts.append(f"+{domars_delta} Domars.")
             if "heal" in reward_kind:
                 heal_amt = roll_dice(1, 6, rng=generator) + 2
@@ -3528,9 +3738,14 @@ def resolve_expedition_choice(
                     xp_awarded += lore_xp
                     notes_parts.append(f"Unlocked Lore Slate: {slate['title']}!")
             notes_parts.append(f"+{xp_awarded} XP.")
+            raw_success_prose = str(vig.get("success_prose") or "").strip()
             flavor_line = (
-                f"{explorer_name} handles {vig.get('title') or 'the wasteland oddity'} with cool 2471 savvy, "
-                "walking away richer in lore, supplies, and hard-won frontier grit."
+                raw_success_prose.format(explorer=explorer_name)
+                if raw_success_prose
+                else (
+                    f"{explorer_name} handles {vig.get('title') or 'the wasteland oddity'} with cool 2471 savvy, "
+                    "walking away richer in lore, supplies, and hard-won frontier grit."
+                )
             )
             mechanics_line = " ".join(notes_parts)
         else:
@@ -3547,9 +3762,14 @@ def resolve_expedition_choice(
             )
             xp_awarded += lore_xp
             lore_bit = f" Still recovered Lore Slate: {slate['title']}." if slate else ""
+            raw_twist_prose = str(vig.get("twist_prose") or "").strip()
             flavor_line = (
-                f"Sparks snap and rusted latches kick back! {explorer_name} leaps clear of "
-                f"{vig.get('title') or 'the Ancient contraption'} with minor bruises but a sharp lesson learned."
+                raw_twist_prose.format(explorer=explorer_name)
+                if raw_twist_prose
+                else (
+                    f"Sparks snap and rusted latches kick back! {explorer_name} leaps clear of "
+                    f"{vig.get('title') or 'the Ancient contraption'} with minor bruises but a sharp lesson learned."
+                )
             )
             mechanics_line = (
                 f"{check_note} -> TWIST! Took {scrape_dmg} HP scrape (HP {new_hp}/{working_char.max_hp}), "
@@ -3656,14 +3876,18 @@ def end_expedition(
     *,
     reason: str | None = None,
     rng: random.Random | None = None,
+    data: GameData | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
-    """Exit the active sector map while preserving all character development, gear, and journal."""
+    """Exit the active sector map, auto-settle completed contracts, and store a rich Haven debrief."""
     if not isinstance(character.expedition_state, dict):
         raise ValueError("Character does not have an active expedition to end.")
 
     generator = _resolve_rng(rng)
-    expedition = character.expedition_state
+    working_char = character.model_copy(deep=True)
+    expedition = ensure_expedition_living_fields(copy.deepcopy(working_char.expedition_state))
     sector_name = str(expedition.get("sector_name") or "the Gamma Sector")
+    sector_profile = get_sector_profile(sector_name)
+    sector_id = str(expedition.get("sector_id") or sector_profile["id"])
     day = max(1, int(expedition.get("day", 1)))
     watch = max(1, min(6, int(expedition.get("watch", 1))))
     steps_taken = max(0, int(expedition.get("steps_taken", 0)))
@@ -3674,8 +3898,77 @@ def end_expedition(
     terrain = str((cur_hex or {}).get("terrain") or "clear")
     hex_coord = format_hex_coord(cur_q, cur_r)
 
-    explorer_name = character.name or "Explorer"
-    _robot, robot_name, _has_sensor, _has_med_patch = _get_companion_info(character)
+    # Auto-settle any completed, unclaimed Sector Contracts on return home.
+    contracts = sync_sector_contract_progress(expedition)
+    contracts_settled: list[dict[str, Any]] = []
+    contracts_domars = 0
+    contracts_xp = 0
+    for contract in contracts:
+        if bool(contract.get("completed")) and not bool(contract.get("claimed")):
+            contract["accepted"] = True
+            contract["claimed"] = True
+            r_domars = int(contract.get("reward_domars") or 0)
+            r_xp = int(contract.get("reward_xp") or 0)
+            if r_domars > 0:
+                working_char = working_char.model_copy(
+                    update={"domars": working_char.domars + r_domars}
+                )
+            if r_xp > 0:
+                xp_res, working_char = award_experience(
+                    working_char,
+                    r_xp,
+                    reason=f"Settled Haven contract on return: {contract.get('title', 'Contract')}",
+                )
+                r_xp = int(xp_res["xp_awarded"])
+            contracts_domars += r_domars
+            contracts_xp += r_xp
+            contracts_settled.append(
+                {
+                    "id": str(contract.get("id") or ""),
+                    "title": str(contract.get("title") or "Sector Contract"),
+                    "reward_domars": r_domars,
+                    "reward_xp": r_xp,
+                }
+            )
+
+    hexes = expedition.get("hexes", [])
+    hexes_charted = sum(1 for h in hexes if h.get("visited"))
+    total_hexes = len(hexes)
+
+    unidentified_relics_count = sum(
+        int(item.quantity)
+        for item in working_char.inventory
+        if item.quantity > 0
+        and (
+            item.name.strip().lower().startswith("unidentified ancient relic")
+            or "examine in artifact lab" in item.notes.lower()
+        )
+    )
+    curiosities_count = 0
+    curiosities_value = 0
+    for item in working_char.inventory:
+        if item.quantity <= 0:
+            continue
+        appraised = appraise_curiosity_item(item.name, item.notes)
+        if appraised is not None:
+            curiosities_count += int(item.quantity)
+            curiosities_value += int(appraised["offer_domars"]) * int(item.quantity)
+
+    explorer_name = working_char.name or "Explorer"
+    comp, robot_name, _has_sensor, _has_med_patch = _get_companion_info(working_char)
+    companion_needs_repair = False
+    companion_repair_cost = 0
+    if comp is not None:
+        c_max = int(comp.get("max_hp") or comp.get("hp") or 1)
+        c_cur = int(comp.get("current_hp") or comp.get("hp") or 0)
+        s_max = int(comp.get("energy_screen_max_hp") or 0)
+        s_cur = int(comp.get("energy_screen_hp") or 0)
+        miss_hp = max(0, c_max - c_cur)
+        miss_scr = max(0, s_max - s_cur)
+        if miss_hp > 0 or miss_scr > 0:
+            companion_needs_repair = True
+            companion_repair_cost = max(5, miss_hp * 2 + miss_scr)
+
     flavor_line = narrate_expedition_end(
         explorer_name,
         sector_name,
@@ -3684,11 +3977,27 @@ def end_expedition(
         robot_name=robot_name,
         rng=generator,
     )
-    status_label = "Vault objective breached" if objective_completed else "Returned safely to Haven Outpost"
+    is_fallen = is_explorer_fallen(working_char)
+    outcome = (
+        "vault_breached"
+        if objective_completed
+        else ("fallen_evac" if is_fallen else "returned_safe")
+    )
+    status_label = (
+        "Vault objective breached"
+        if objective_completed
+        else ("Evacuated back to Haven clinic" if is_fallen else "Returned safely to Haven Outpost")
+    )
     reason_suffix = f" ({reason.strip()})" if (reason or "").strip() else ""
+    contract_suffix = (
+        f" Auto-settled {len(contracts_settled)} contract(s) for +{contracts_domars} Domars & +{contracts_xp} XP."
+        if contracts_settled
+        else ""
+    )
     summary = (
         f"Expedition ended in {sector_name} after {day} day(s) and {steps_taken} step(s): "
-        f"{status_label}{reason_suffix}. All XP, inventory, mutations, companion robot, and journal entries preserved."
+        f"{status_label}{reason_suffix}.{contract_suffix} "
+        "All XP, inventory, mutations, companion robot, and journal entries preserved."
     )
     title = (
         f"Expedition Completed: {sector_name}"
@@ -3696,8 +4005,58 @@ def end_expedition(
         else f"Returned from {sector_name}"
     )
 
+    exp_status = get_experience_status(working_char)
+    completed_list = list(working_char.completed_sectors or [])
+    if objective_completed or steps_taken > 0:
+        completed_list.append(
+            {
+                "sector_id": sector_id,
+                "sector_name": sector_name,
+                "outcome": outcome,
+                "days_elapsed": day,
+                "steps_taken": steps_taken,
+                "hexes_charted": hexes_charted,
+                "objective_completed": objective_completed,
+            }
+        )
+        completed_list = completed_list[-50:]
+
+    working_char = _bump_campaign_stat(working_char, "expeditions_completed", 1)
+    if contracts_domars > 0:
+        working_char = _bump_campaign_stat(working_char, "domars_earned", contracts_domars)
+
+    debrief: dict[str, Any] = {
+        "sector_id": sector_id,
+        "sector_name": sector_name,
+        "outcome": outcome,
+        "days_elapsed": day,
+        "steps_taken": steps_taken,
+        "hexes_charted": hexes_charted,
+        "total_hexes": total_hexes,
+        "objective_completed": objective_completed,
+        "contracts_settled": contracts_settled,
+        "contracts_domars": contracts_domars,
+        "contracts_xp": contracts_xp,
+        "unidentified_relics_count": unidentified_relics_count,
+        "curiosities_count": curiosities_count,
+        "curiosities_value": curiosities_value,
+        "pending_milestones": int(exp_status.get("pending_count", 0)),
+        "hp_current": int(working_char.current_hp),
+        "hp_max": int(working_char.max_hp),
+        "needs_healing": int(working_char.current_hp) < int(working_char.max_hp) or is_fallen,
+        "is_fallen": is_fallen,
+        "companion_needs_repair": companion_needs_repair,
+        "companion_repair_cost": companion_repair_cost,
+        "narrative": flavor_line,
+        "completed_sectors_count": len(completed_list),
+        "acknowledged": False,
+    }
+
+    haven_state = copy.deepcopy(working_char.haven_state) if isinstance(working_char.haven_state, dict) else {}
+    haven_state["last_debrief"] = debrief
+
     updated_journal = append_journal_entry(
-        character,
+        working_char,
         day=day,
         watch=watch,
         hex_coord=hex_coord,
@@ -3707,13 +4066,18 @@ def end_expedition(
         flavor=flavor_line,
         mechanics=summary,
     )
-    updated_character = character.model_copy(
-        deep=True,
-        update={
-            "expedition_state": None,
-            "campaign_journal": updated_journal,
-        },
+    updated_character = refresh_explorer_titles(
+        working_char.model_copy(
+            deep=True,
+            update={
+                "expedition_state": None,
+                "completed_sectors": completed_list,
+                "haven_state": haven_state,
+                "campaign_journal": updated_journal,
+            },
+        )
     )
+    haven_snapshot = get_haven_outpost_state(data, updated_character, rng=generator)
     return (
         {
             "ended": True,
@@ -3721,6 +4085,9 @@ def end_expedition(
             "days_elapsed": day,
             "steps_taken": steps_taken,
             "objective_completed": objective_completed,
+            "contracts_settled": contracts_settled,
+            "debrief": debrief,
+            "haven": haven_snapshot,
             "flavor_line": flavor_line,
             "summary": summary,
             "experience_status": get_experience_status(updated_character),
@@ -3778,6 +4145,55 @@ def record_expedition_combat_return(
         summary = (
             f"Defeated by {foe} in {sector_name}. Expedition ended; all saved gear, XP, and wounds preserved."
         )
+        hexes = expedition.get("hexes", [])
+        hexes_charted = sum(1 for h in hexes if h.get("visited"))
+        sector_profile = get_sector_profile(sector_name)
+        haven_state = (
+            copy.deepcopy(character.haven_state) if isinstance(character.haven_state, dict) else {}
+        )
+        haven_state["last_debrief"] = {
+            "sector_id": str(expedition.get("sector_id") or sector_profile["id"]),
+            "sector_name": sector_name,
+            "outcome": "fallen_evac",
+            "days_elapsed": day,
+            "steps_taken": max(0, int(expedition.get("steps_taken", 0))),
+            "hexes_charted": hexes_charted,
+            "total_hexes": len(hexes),
+            "objective_completed": bool(expedition.get("objective_completed", False)),
+            "contracts_settled": [],
+            "contracts_domars": 0,
+            "contracts_xp": 0,
+            "unidentified_relics_count": sum(
+                int(it.quantity)
+                for it in character.inventory
+                if it.quantity > 0
+                and (
+                    it.name.strip().lower().startswith("unidentified ancient relic")
+                    or "examine in artifact lab" in it.notes.lower()
+                )
+            ),
+            "curiosities_count": sum(
+                int(it.quantity)
+                for it in character.inventory
+                if it.quantity > 0 and appraise_curiosity_item(it.name, it.notes) is not None
+            ),
+            "curiosities_value": sum(
+                int((appraise_curiosity_item(it.name, it.notes) or {}).get("offer_domars", 0))
+                * int(it.quantity)
+                for it in character.inventory
+                if it.quantity > 0 and appraise_curiosity_item(it.name, it.notes) is not None
+            ),
+            "pending_milestones": int(get_experience_status(character).get("pending_count", 0)),
+            "hp_current": int(character.current_hp),
+            "hp_max": int(character.max_hp),
+            "needs_healing": True,
+            "is_fallen": True,
+            "companion_needs_repair": False,
+            "companion_repair_cost": 0,
+            "narrative": flavor_line,
+            "completed_sectors_count": len(character.completed_sectors or []),
+            "acknowledged": False,
+        }
         updated_journal = append_journal_entry(
             character,
             day=day,
@@ -3793,6 +4209,7 @@ def record_expedition_combat_return(
             deep=True,
             update={
                 "expedition_state": None,
+                "haven_state": haven_state,
                 "campaign_journal": updated_journal,
             },
         )
@@ -3801,6 +4218,7 @@ def record_expedition_combat_return(
                 "outcome": "defeat",
                 "expedition_ended": True,
                 "expedition": None,
+                "debrief": haven_state["last_debrief"],
                 "flavor_line": flavor_line,
                 "summary": summary,
                 "experience_status": get_experience_status(updated_character),
@@ -3902,23 +4320,21 @@ def _hex_compass_direction(from_q: int, from_r: int, to_q: int, to_r: int) -> st
 
 
 def get_haven_outpost_state(
-    data: GameData,
+    data: GameData | None,
     character: CharacterSheet,
     *,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
-    """Return Haven Outpost NPCs, rumors, contracts, supplies, curiosities, and robot repair info."""
-    del data
+    """Return Haven Outpost NPCs, rumors, contracts, supplies, curiosities, readiness, and debrief."""
     gen = _resolve_rng(rng)
-    explorer_name = character.name or "Explorer"
-    ctype = character.character_type.value
 
     expedition = (
         ensure_expedition_living_fields(copy.deepcopy(character.expedition_state))
         if isinstance(character.expedition_state, dict)
         else None
     )
-    at_haven = False
+    in_active_expedition = expedition is not None
+    at_haven = True
     contracts: list[dict[str, Any]] = []
     unrevealed_pois = 0
     if expedition is not None:
@@ -3935,21 +4351,38 @@ def get_haven_outpost_state(
 
     npcs: list[dict[str, Any]] = []
     for npc in HAVEN_NPCS:
-        greeting = gen.choice(npc["greetings"]).format(explorer=explorer_name, ctype=ctype)
+        greeting = build_npc_contextual_greeting(
+            npc, character, expedition=expedition, rng=gen
+        )
         npcs.append(
             {
                 "id": npc["id"],
+                "short_id": npc["short_id"],
                 "name": npc["name"],
                 "role": npc["role"],
                 "glyph": npc["glyph"],
+                "portrait_url": npc["portrait_url"],
                 "greeting": greeting,
                 "rumor_hint": npc["rumor_hint"],
             }
         )
 
     curiosities: list[dict[str, Any]] = []
+    unidentified_relics: list[dict[str, Any]] = []
     for idx, item in enumerate(character.inventory):
         if item.quantity <= 0:
+            continue
+        low_name = item.name.strip().lower()
+        low_notes = item.notes.strip().lower()
+        if low_name.startswith("unidentified ancient relic") or "examine in artifact lab" in low_notes:
+            unidentified_relics.append(
+                {
+                    "inventory_index": idx,
+                    "name": item.name,
+                    "notes": item.notes,
+                    "quantity": int(item.quantity),
+                }
+            )
             continue
         appraised = appraise_curiosity_item(item.name, item.notes)
         if appraised is not None:
@@ -3960,6 +4393,10 @@ def get_haven_outpost_state(
                     **appraised,
                 }
             )
+
+    total_curiosity_value = sum(
+        int(c["offer_domars"]) * int(c["quantity"]) for c in curiosities
+    )
 
     comp = get_active_companion_robot(character)
     companion_repair: dict[str, Any] | None = None
@@ -3978,8 +4415,74 @@ def get_haven_outpost_state(
             "cost_domars": max(5, miss_hp * 2 + miss_scr) if (miss_hp > 0 or miss_scr > 0) else 0,
         }
 
+    active_hazards = [h for h in character.active_hazards if isinstance(h, dict)]
+    pending_mutations = [
+        h for h in active_hazards if str(h.get("kind") or "").strip().lower() == "pending_mutation"
+    ]
+    fallen = is_explorer_fallen(character)
+    medical_status = {
+        "current_hp": int(character.current_hp),
+        "max_hp": int(character.max_hp),
+        "is_fallen": fallen,
+        "needs_healing": int(character.current_hp) < int(character.max_hp) or fallen,
+        "active_hazards": active_hazards,
+        "active_hazard_count": len(active_hazards),
+        "pending_mutations": pending_mutations,
+        "pending_mutation_count": len(pending_mutations),
+        "rest_cost_domars": 0,
+        "rejuv_cost_domars": 50,
+    }
+
+    exp_status = get_experience_status(character)
+    has_weapon = len(character.equipped_weapons) > 0
+    has_armor = character.equipped_armor is not None
+    hp_pct = int(round((int(character.current_hp) / max(1, int(character.max_hp))) * 100))
+    haven_state = character.haven_state if isinstance(character.haven_state, dict) else {}
+    starter_kit_available = not bool(haven_state.get("starter_kit_claimed"))
+    pending_milestones = int(exp_status.get("pending_count", 0))
+
+    prep_hints: list[str] = []
+    if fallen or hp_pct < 65:
+        prep_hints.append("rest at Doc Vex's clinic")
+    if not has_weapon:
+        prep_hints.append("equip a weapon")
+    if unidentified_relics:
+        prep_hints.append(f"identify {len(unidentified_relics)} relic(s) in the Artifact Lab")
+    if curiosities:
+        prep_hints.append(f"sell {len(curiosities)} curiosity item(s) to Old Rustjaw")
+    if pending_milestones > 0:
+        prep_hints.append(f"claim {pending_milestones} XP milestone(s)")
+    if companion_repair and companion_repair.get("needs_repair"):
+        prep_hints.append(f"repair {companion_repair['name']}")
+
+    readiness = {
+        "ready": len(prep_hints) == 0,
+        "has_weapon": has_weapon,
+        "has_armor": has_armor,
+        "hp_pct": hp_pct,
+        "has_companion": comp is not None,
+        "unidentified_relics": len(unidentified_relics),
+        "curiosities_count": len(curiosities),
+        "pending_milestones": pending_milestones,
+        "active_hazards": len(active_hazards),
+        "starter_kit_available": starter_kit_available,
+        "summary": (
+            "Ready for the frontier — pack checked and steel sharp."
+            if not prep_hints
+            else "Before marching out: " + ", ".join(prep_hints[:3]) + "."
+        ),
+    }
+
+    last_debrief = (
+        copy.deepcopy(haven_state.get("last_debrief"))
+        if isinstance(haven_state.get("last_debrief"), dict)
+        else None
+    )
+
     return {
         "at_haven": at_haven,
+        "in_active_expedition": in_active_expedition,
+        "can_enter_haven": at_haven,
         "scene_image": resolve_scene_image("clear", poi="settlement"),
         "rumor_cost_domars": HAVEN_RUMOR_COST_DOMARS,
         "unrevealed_rumors_available": unrevealed_pois,
@@ -3987,7 +4490,14 @@ def get_haven_outpost_state(
         "contracts": contracts,
         "supplies": [dict(s) for s in HAVEN_SUPPLIES],
         "curiosities": curiosities,
+        "total_curiosity_value": total_curiosity_value,
+        "unidentified_relics": unidentified_relics,
         "companion_repair": companion_repair,
+        "can_recruit_companion": comp is None,
+        "medical_status": medical_status,
+        "readiness": readiness,
+        "last_debrief": last_debrief,
+        "frontier_bulletin": build_frontier_bulletin(data, character, expedition=expedition),
         "explorer_domars": character.domars,
     }
 
@@ -4001,9 +4511,11 @@ def perform_haven_action(
     item_id: str | None = None,
     inventory_index: int | None = None,
     contract_id: str | None = None,
+    tier: str = "random",
+    companion_name: str | None = None,
     rng: random.Random | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
-    """Execute a Haven Outpost interaction (talk, rumor, contract, buy supply, sell curiosity, repair)."""
+    """Execute a Haven Outpost interaction (NPCs, rumors, contracts, clinic, market, curiosities, companions)."""
     act = (action or "").strip().lower()
     valid_actions = {
         "talk_npc",
@@ -4013,6 +4525,11 @@ def perform_haven_action(
         "buy_supply",
         "sell_curiosity",
         "repair_companion",
+        "rest_heal",
+        "sell_all_curiosities",
+        "recruit_companion",
+        "dismiss_debrief",
+        "use_curiosity",
     }
     if act not in valid_actions:
         raise ValueError(f"Unsupported Haven Outpost action {action!r}.")
@@ -4028,7 +4545,7 @@ def perform_haven_action(
     day = int(expedition.get("day", 1)) if expedition else 1
     watch = int(expedition.get("watch", 1)) if expedition else 1
 
-    if expedition is not None:
+    if expedition is not None and act != "dismiss_debrief":
         cur_hex = _find_hex(
             expedition, int(expedition.get("current_q", 0)), int(expedition.get("current_r", 0))
         )
@@ -4044,23 +4561,41 @@ def perform_haven_action(
     summary = ""
     revealed_hex: dict[str, Any] | None = None
     unlocked_lore: dict[str, Any] | None = None
+    extra_result: dict[str, Any] = {}
+    record_journal = True
 
     if act == "talk_npc":
-        npc = next((n for n in HAVEN_NPCS if n["id"] == (npc_id or "")), HAVEN_NPCS[0])
+        npc = resolve_haven_npc(npc_id)
         speaker = str(npc["name"])
-        dialogue = generator.choice(npc["greetings"]).format(
-            explorer=explorer_name,
-            ctype=working_char.character_type.value,
+        dialogue = build_npc_contextual_greeting(
+            npc, working_char, expedition=expedition, rng=generator
         )
         if npc["id"] == "shaman-orla":
-            slate, lore_xp, working_char = discover_lore_entry(working_char, rng=generator)
-            if slate:
-                unlocked_lore = slate
-                xp_awarded += lore_xp
-                dialogue += f" Listen closely — I remember an old chronicle: '{slate['title']}.'"
-                summary = f"Spoke with {speaker} and unlocked Lore Entry: {slate['title']} (+{lore_xp} XP)."
+            haven_state = (
+                copy.deepcopy(working_char.haven_state)
+                if isinstance(working_char.haven_state, dict)
+                else {}
+            )
+            stats = working_char.campaign_stats if isinstance(working_char.campaign_stats, dict) else {}
+            exp_done = int(stats.get("expeditions_completed", 0))
+            orla_token = f"{exp_done}:{day}"
+            if haven_state.get("orla_lore_token") != orla_token:
+                slate, lore_xp, working_char = discover_lore_entry(working_char, rng=generator)
+                haven_state["orla_lore_token"] = orla_token
+                working_char = working_char.model_copy(update={"haven_state": haven_state})
+                if slate:
+                    unlocked_lore = slate
+                    xp_awarded += lore_xp
+                    dialogue += f" Listen closely — I remember an old chronicle: '{slate['title']}.'"
+                    summary = f"Spoke with {speaker} and unlocked Lore Entry: {slate['title']} (+{lore_xp} XP)."
+                else:
+                    summary = f"Spoke with {speaker} beside the Haven hearth — every known chronicle is already archived."
             else:
-                summary = f"Spoke with {speaker} beside the Haven hearth."
+                dialogue += (
+                    " Walk another day past the palisade or chart a fresh sector, friend — "
+                    "then sit by my fire again and I will stir another chronicle from the embers."
+                )
+                summary = f"Shared hearth wisdom with {speaker} at Haven Outpost."
         else:
             summary = f"Shared news with {speaker} ({npc['role']}) at Haven Outpost."
     elif act == "hear_rumor":
@@ -4130,6 +4665,7 @@ def perform_haven_action(
         working_char = working_char.model_copy(
             update={"domars": working_char.domars + reward_domars}
         )
+        working_char = _bump_campaign_stat(working_char, "domars_earned", reward_domars)
         xp_res, working_char = award_experience(
             working_char, reward_xp, reason=f"Completed contract: {target['title']}"
         )
@@ -4176,6 +4712,8 @@ def perform_haven_action(
         working_char = working_char.model_copy(
             update={"inventory": new_inv, "domars": working_char.domars + payout}
         )
+        working_char = _bump_campaign_stat(working_char, "curiosities_sold", 1)
+        working_char = _bump_campaign_stat(working_char, "domars_earned", payout)
         domars_delta = payout
         slate, lore_xp, working_char = discover_lore_entry(
             working_char, lore_id="slate-curiosity-value", rng=generator
@@ -4186,6 +4724,54 @@ def perform_haven_action(
         speaker = "Old Rustjaw"
         dialogue = str(appraised["appraisal_quote"])
         summary = f"Sold '{inv_item.name}' to Old Rustjaw for +{payout} Domars (Total: {working_char.domars})."
+    elif act == "sell_all_curiosities":
+        kept_inv: list[InventoryItem] = []
+        items_sold: list[dict[str, Any]] = []
+        total_domars = 0
+        total_qty = 0
+        for item in working_char.inventory:
+            if item.quantity <= 0:
+                continue
+            appraised = appraise_curiosity_item(item.name, item.notes)
+            if appraised is not None:
+                subtotal = int(appraised["offer_domars"]) * int(item.quantity)
+                total_domars += subtotal
+                total_qty += int(item.quantity)
+                items_sold.append(
+                    {
+                        "name": item.name,
+                        "quantity": int(item.quantity),
+                        "unit_domars": int(appraised["offer_domars"]),
+                        "subtotal_domars": subtotal,
+                    }
+                )
+            else:
+                kept_inv.append(item.model_copy())
+        if not items_sold:
+            raise ValueError("No pre-Collapse curiosities in your pack for Old Rustjaw to appraise.")
+        working_char = working_char.model_copy(
+            update={"inventory": kept_inv, "domars": working_char.domars + total_domars}
+        )
+        working_char = _bump_campaign_stat(working_char, "curiosities_sold", total_qty)
+        working_char = _bump_campaign_stat(working_char, "domars_earned", total_domars)
+        domars_delta = total_domars
+        slate, lore_xp, working_char = discover_lore_entry(
+            working_char, lore_id="slate-curiosity-value", rng=generator
+        )
+        if slate:
+            unlocked_lore = slate
+            xp_awarded += lore_xp
+        speaker = "Old Rustjaw"
+        dialogue = (
+            f"Sweet Ancients' chrome, {explorer_name} — what a haul! "
+            f"I'll take all {total_qty} pre-Collapse oddities off your hands for {total_domars} gleaming domars!"
+        )
+        summary = (
+            f"Sold {total_qty} curiosity item(s) to Old Rustjaw for +{total_domars} Domars "
+            f"(Total: {working_char.domars})."
+        )
+        extra_result["items_sold"] = items_sold
+        extra_result["total_domars"] = total_domars
     elif act == "repair_companion":
         rep_res, working_char = repair_companion_on_character(working_char, data)
         domars_delta = -int(rep_res["cost_domars"])
@@ -4196,19 +4782,116 @@ def perform_haven_action(
             f"Field-repaired {comp_name} (+{rep_res['repaired_hp']} HP, +{rep_res['repaired_screen']} Screen) "
             f"for {rep_res['cost_domars']} Domars."
         )
+    elif act == "rest_heal":
+        old_hp = int(working_char.current_hp)
+        max_hp = int(working_char.max_hp)
+        cleaned_hazards = [
+            h
+            for h in working_char.active_hazards
+            if isinstance(h, dict)
+            and not bool(h.get("fatal"))
+            and not bool(h.get("lethal_expired"))
+            and str(h.get("note") or "").strip().lower() != "radiation_fatal"
+        ]
+        stabilized = len(cleaned_hazards) < len(working_char.active_hazards) or old_hp <= 0
+        if expedition is None:
+            new_hp = max_hp
+            healed_hp = max(0, new_hp - old_hp)
+            working_char = working_char.model_copy(
+                update={"current_hp": new_hp, "active_hazards": cleaned_hazards}
+            )
+            speaker = "Doc Vex & Cog"
+            dialogue = (
+                f"Hot broth, clean dressings, and a quiet bunk by the hearth, {explorer_name}. "
+                "You're patched back to full fighting trim!"
+            )
+            stab_note = " Stabilized critical trauma." if stabilized else ""
+            summary = f"Full Haven clinic recovery: restored {healed_hp} HP ({new_hp}/{max_hp} HP).{stab_note}"
+        else:
+            heal_roll = roll_dice(2, 6, rng=generator)
+            new_hp = min(max_hp, max(1, old_hp + heal_roll))
+            healed_hp = max(0, new_hp - old_hp)
+            working_char = working_char.model_copy(
+                update={"current_hp": new_hp, "active_hazards": cleaned_hazards}
+            )
+            speaker = "Doc Vex & Cog"
+            dialogue = (
+                f"Hold still while Cog tapes that splint, {explorer_name} — good clean rest inside "
+                f"the stockade beats sleeping in radioactive scrub! (+{healed_hp} HP)"
+            )
+            summary = (
+                f"Rested at Haven Clinic (2d6={heal_roll}): restored {healed_hp} HP "
+                f"({new_hp}/{max_hp} HP)."
+            )
+        extra_result["healed_hp"] = healed_hp
+        extra_result["stabilized"] = stabilized
+    elif act == "recruit_companion":
+        if get_active_companion_robot(working_char) is not None:
+            raise ValueError(
+                "You already have an active Companion Robot assigned! "
+                "Repair it at Doc Vex's bay or release it in the Workshop before recruiting another."
+            )
+        rolled = roll_companion_robot(
+            data,
+            character=working_char,
+            tier=tier,
+            name=companion_name,
+            rng=generator,
+        )
+        assigned, working_char = assign_robot_to_character(working_char, rolled)
+        comp_name = str(assigned.get("name") or "Companion Robot")
+        comp_class = str(assigned.get("chassis_type") or assigned.get("classification") or "Robotic Unit")
+        speaker = "Doc Vex & Cog"
+        dialogue = (
+            f"Cog just cleared the logic diagnostics on {comp_name} ({comp_class}) — "
+            f"servos greased, Stage {assigned.get('security_stage', 1)} transponder synced to your voiceprint!"
+        )
+        summary = (
+            f"Recruited Companion Robot {comp_name} ({comp_class}, "
+            f"{assigned.get('max_hp')} HP, AC {assigned.get('armor_class')})."
+        )
+        extra_result["companion"] = assigned
+    elif act == "dismiss_debrief":
+        haven_state = (
+            copy.deepcopy(working_char.haven_state)
+            if isinstance(working_char.haven_state, dict)
+            else {}
+        )
+        if isinstance(haven_state.get("last_debrief"), dict):
+            haven_state["last_debrief"]["acknowledged"] = True
+            working_char = working_char.model_copy(update={"haven_state": haven_state})
+        speaker = "Haven Outpost"
+        dialogue = "Debrief archived in Haven's ledger — ready for your next frontier contract."
+        summary = "Acknowledged expedition debrief."
+        record_journal = False
+    elif act == "use_curiosity":
+        if inventory_index is None:
+            raise ValueError("Specify inventory_index to activate a curiosity item.")
+        use_res, working_char = resolve_curiosity_interaction(
+            working_char,
+            int(inventory_index),
+            rng=generator,
+        )
+        xp_awarded = int(use_res.get("xp_awarded") or 0)
+        speaker = "Old Rustjaw"
+        dialogue = str(use_res["dialogue"])
+        summary = str(use_res["summary"])
+        extra_result["curiosity_effect"] = use_res
 
     working_char = refresh_explorer_titles(working_char)
-    updated_journal = append_journal_entry(
-        working_char,
-        day=day,
-        watch=watch,
-        hex_coord="(0, 0)",
-        terrain="clear",
-        event_type="settlement",
-        title=f"Haven Outpost · {speaker}",
-        flavor=dialogue,
-        mechanics=summary,
-    )
+    updated_journal = working_char.campaign_journal
+    if record_journal:
+        updated_journal = append_journal_entry(
+            working_char,
+            day=day,
+            watch=watch,
+            hex_coord="(0, 0)",
+            terrain="clear",
+            event_type="settlement",
+            title=f"Haven Outpost · {speaker}",
+            flavor=dialogue,
+            mechanics=summary,
+        )
     updated_character = refresh_explorer_titles(
         working_char.model_copy(
             deep=True,
@@ -4228,6 +4911,7 @@ def perform_haven_action(
             "xp_awarded": xp_awarded,
             "revealed_hex": revealed_hex,
             "unlocked_lore": unlocked_lore,
+            **extra_result,
             "expedition": expedition,
             "haven": get_haven_outpost_state(data, updated_character, rng=generator),
             "experience_status": get_experience_status(updated_character),

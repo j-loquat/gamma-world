@@ -5,41 +5,40 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Gamma World · First Edition Companion</title>
-  <link rel="stylesheet" href="/web/styles/theme.css?v=19">
+  <link rel="stylesheet" href="/web/styles/theme.css?v=20">
 </head>
-<body>
-  <header class="site-header">
+<body data-mode="play" data-location="haven" data-watch="day">
+  <header class="site-header topbar">
     <div class="wrap site-header-inner">
       <div class="brand">
-        <p class="eyebrow">Gamma World · 2471 AD</p>
-        <a class="brand-title" href="#expedition">Field Companion</a>
+        <p class="eyebrow">Gamma World · 1978</p>
+        <a id="brand-home-link" class="brand-title" href="#haven">Field Companion</a>
       </div>
 
-      <nav class="main-nav" aria-label="Primary modules">
-        <a class="nav-tab" data-route="expedition" href="#expedition">Expedition</a>
-        <a class="nav-tab" data-route="world" href="#world">World &amp; Lore</a>
-        <a class="nav-tab" data-route="characters" href="#characters">Characters</a>
-        <a class="nav-tab" data-route="combat" href="#combat">Combat Arena</a>
-        <a class="nav-tab" data-route="artifact-lab" href="#artifact-lab">Artifact Lab</a>
-        <a class="nav-tab" data-route="bestiary" href="#bestiary">Bestiary</a>
-        <a class="nav-tab" data-route="workshop" href="#workshop">Workshop</a>
-        <a class="nav-tab" data-route="referee" href="#referee">Referee</a>
+      <nav id="main-nav" class="main-nav" aria-label="Primary navigation">
+        <div class="nav-group" data-nav-mode="play">
+          <a class="nav-tab" data-route="haven" href="#haven">Haven Outpost</a>
+          <a class="nav-tab nav-tab-wasteland" data-route="wasteland" href="#wasteland">
+            <span>Wasteland</span>
+            <span id="nav-expedition-dot" class="nav-live-dot" hidden title="Active expedition in progress" aria-label="Active expedition"></span>
+          </a>
+          <a class="nav-tab" data-route="explorer" href="#explorer">Explorer</a>
+          <a class="nav-tab" data-route="world" href="#world">World Atlas</a>
+        </div>
+
+        <div class="nav-group" data-nav-mode="referee" hidden>
+          <a class="nav-tab" data-route="referee" data-subroute="live" href="#referee/live">Run the Table</a>
+          <a class="nav-tab" data-route="referee" data-subroute="prep" href="#referee/prep">Campaign Prep</a>
+        </div>
       </nav>
 
       <div class="header-actions">
-        <div class="active-explorer-picker">
-          <div id="header-explorer-avatar" class="header-explorer-avatar" hidden></div>
-          <label class="sr-only" for="active-character-select">Active Explorer</label>
-          <select id="active-character-select" class="active-explorer-select" title="Active character from roster">
-            <option value="">Explorer: Manual</option>
-          </select>
-        </div>
         <button
           id="sound-toggle-btn"
           class="btn btn-secondary btn-sound"
           type="button"
           aria-pressed="false"
-          title="Toggle procedural wasteland ambience and RPG sound effects"
+          title="Toggle procedural wasteland ambience and 1978 RPG sound effects"
         >
           Sound: Off
         </button>
@@ -50,7 +49,16 @@
           aria-expanded="false"
           aria-controls="dice-tray"
         >
-          Dice Tray
+          Dice
+        </button>
+        <button
+          id="mode-toggle-btn"
+          class="btn mode-toggle-btn"
+          type="button"
+          aria-pressed="false"
+          title="Switch between Play & Explore and Physical Tabletop Referee Tools"
+        >
+          Referee Tools
         </button>
       </div>
     </div>
@@ -85,6 +93,8 @@
     </section>
   </header>
 
+  <section id="explorer-hud" class="explorer-hud" aria-label="Active Explorer Command Strip" hidden></section>
+
   <main id="module-root" class="wrap main-content" tabindex="-1">
     <noscript>
       <p class="empty">Enable JavaScript to use the Gamma World Field Companion.</p>
@@ -93,7 +103,7 @@
 
   <footer class="site-footer">
     <div class="wrap site-footer-inner">
-      <span>Gamma World · First Edition Companion</span>
+      <span>Gamma World · First Edition Companion · 2471 AD</span>
       <span id="footer-status" class="muted">Loading archive…</span>
     </div>
   </footer>
@@ -116,6 +126,8 @@
     <div id="dialog-body" class="modal-body"></div>
   </dialog>
 
-  <script type="module" src="/web/js/app.js?v=19"></script>
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
+
+  <script type="module" src="/web/js/app.js?v=20"></script>
 </body>
 </html>

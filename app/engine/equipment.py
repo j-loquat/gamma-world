@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import copy
 import random
 import re
+import uuid
 from typing import Any
 
 from app.engine.characters import (
     CharacterSheet,
+    CharacterType,
     EquippedArmor,
     EquippedWeapon,
+    InventoryItem,
     MutationEntry,
     compute_initial_ac,
 )
@@ -64,6 +68,80 @@ _PRIMITIVE_WEAPON_SPECS: tuple[
     ("crossbow", "Crossbow (with 15 Bolts)", "Crossbow Bolt", 9, "crossbow", True, 15, "Any Bow", "Mechanical crossbow with case of 15 bolts; 120m effective range."),
     ("sling", "Sling", "Sling Stone", 9, "standard", True, None, "Sling", "Simple leather sling using stones; 80m effective range."),
 )
+
+CANONICAL_SUPPLY_NOTES: dict[str, str] = {
+    "medi-kit": "Pre-Cataclysm trauma pack (restores 3d6 HP in combat or medical bay).",
+    "field antidote": "Wasteland emergency antitoxin for 1978 2-round poison windows.",
+    "anti-radiation serum": "Ancient isotope chelator negating radiation exposure.",
+    "cur-in dose": "Pre-Cataclysm universal poison cure (100% cure, 0 damage).",
+    "trail rations": "Preserved wasteland travel rations (1 day).",
+}
+
+_CONDITION_NOTE_RE = re.compile(
+    r"\b(obviously\s+broken|poor|fair|good|excellent|perfect)\b(?:\s*\(\s*(\d{1,3})\s*%\s*(?:works)?\s*\))?",
+    re.IGNORECASE,
+)
+_COND_PCT_DEFAULTS: dict[str, int] = {
+    "obviously broken": 0,
+    "poor": 20,
+    "fair": 40,
+    "good": 60,
+    "excellent": 80,
+    "perfect": 100,
+}
+
+
+def canonical_supply_notes(item_name: str, fallback: str = "") -> str:
+    """Return canonical stack-friendly notes for core frontier survival supplies."""
+    key = str(item_name or "").strip().lower()
+    return CANONICAL_SUPPLY_NOTES.get(key, fallback)
+
+
+def _stack_supply_item(
+    inventory: list[InventoryItem],
+    name: str,
+    notes: str = "",
+    quantity: int = 1,
+) -> list[InventoryItem]:
+    copied = [entry.model_copy() for entry in inventory]
+    norm_name = name.strip().lower()
+    canonical_note = canonical_supply_notes(name, notes.strip())
+    is_canonical_supply = norm_name in CANONICAL_SUPPLY_NOTES
+    for idx, entry in enumerate(copied):
+        if entry.name.strip().lower() == norm_name and (
+            is_canonical_supply or entry.notes.strip() == canonical_note
+        ):
+            copied[idx] = entry.model_copy(
+                update={
+                    "quantity": entry.quantity + quantity,
+                    "notes": canonical_note or entry.notes,
+                }
+            )
+            return copied
+    copied.append(InventoryItem(name=name[:160], quantity=quantity, notes=canonical_note[:500]))
+    return copied
+
+
+def _extract_condition_tag(notes: str) -> str | None:
+    if not notes:
+        return None
+    match = _CONDITION_NOTE_RE.search(notes)
+    if not match:
+        return None
+    raw_label = " ".join(match.group(1).lower().split())
+    title_label = "Obviously Broken" if raw_label == "obviously broken" else raw_label.title()
+    pct = int(match.group(2)) if match.group(2) is not None else _COND_PCT_DEFAULTS.get(raw_label, 40)
+    return f"Condition: {title_label} ({pct}% works)"
+
+
+def _merge_condition_into_notes(existing_notes: str, cond_tag: str | None) -> str:
+    cleaned = (existing_notes or "").strip()
+    if not cond_tag:
+        return cleaned[:500]
+    if cond_tag.lower() in cleaned.lower():
+        return cleaned[:500]
+    return f"{cond_tag} · {cleaned}"[:500] if cleaned else cond_tag[:500]
+
 
 _HEAL_MODES: dict[str, tuple[int, str, str]] = {
     "rest_day": (1, "Rest 1 Day", "1d6"),
@@ -322,8 +400,8 @@ def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
             "name": "Medi-Kit",
             "mode": "medi_kit",
             "heal_dice": "3d6",
-            "domars_cost": 150,
-            "notes": "Field trauma & surgical kit. Restores 3d6 HP.",
+            "domars_cost": 35,
+            "notes": CANONICAL_SUPPLY_NOTES["medi-kit"],
         },
         {
             "id": "stim_dose",
@@ -650,3 +728,250 @@ def heal_character(
         "referee_override": bool(referee_override),
         "note": note,
     }
+
+
+def _match_catalog_entry_by_name(
+    catalog: dict[str, Any],
+    item_name: str,
+) -> tuple[str, dict[str, Any]] | None:
+    """Resolve an inventory item name to ('weapon'|'armor'|'shield', catalog_dict)."""
+    target = str(item_name or "").strip().lower()
+    if not target:
+        return None
+    slug_target = re.sub(r"[^a-z0-9]+", "-", target).strip("-")
+
+    shield_entry = catalog.get("shield")
+    if isinstance(shield_entry, dict) and target in ("shield", "wooden shield", "metal shield"):
+        return ("shield", shield_entry)
+
+    for group in ("primitive_weapons", "artifact_weapons"):
+        for item in catalog.get(group, []):
+            item_id = str(item.get("id", "")).lower()
+            name_low = str(item.get("name", "")).lower()
+            base_name = re.sub(r"\s*\([^)]*\)", "", name_low).strip()
+            if target in (item_id, name_low, base_name) or slug_target == item_id:
+                return ("weapon", item)
+
+    for group in ("primitive_armors", "artifact_armors"):
+        for item in catalog.get(group, []):
+            item_id = str(item.get("id", "")).lower()
+            name_low = str(item.get("name", "")).lower()
+            base_name = re.sub(r"\s*\([^)]*\)", "", name_low).strip()
+            if target in (item_id, name_low, base_name) or slug_target == item_id:
+                return ("armor", item)
+
+    # Common 1978 Trading Post armor label fallback
+    if target == "armor":
+        sheath = _find_catalog_armor(catalog, "sheath-metal-armor")
+        if sheath is not None:
+            return ("armor", sheath)
+    return None
+
+
+def equip_inventory_item_on_character(
+    sheet: CharacterSheet,
+    data: GameData,
+    inventory_index: int,
+) -> tuple[dict[str, Any], CharacterSheet]:
+    """Equip an owned weapon, armor, or shield directly from inventory onto a character sheet."""
+    if inventory_index < 0 or inventory_index >= len(sheet.inventory):
+        raise ValueError(f"Invalid inventory_index: {inventory_index!r}.")
+    slot = sheet.inventory[inventory_index]
+    if slot.quantity <= 0:
+        raise ValueError(f"Inventory slot '{slot.name}' is empty.")
+
+    catalog = get_outfitter_catalog(data)
+    matched = _match_catalog_entry_by_name(catalog, slot.name)
+    if matched is None:
+        raise ValueError(f"'{slot.name}' cannot be equipped as a weapon, armor, or shield.")
+
+    kind, found = matched
+    cond_tag = _extract_condition_tag(slot.notes)
+    inventory = [entry.model_copy() for entry in sheet.inventory]
+
+    # Remove 1 unit from inventory
+    if slot.quantity > 1:
+        inventory[inventory_index] = slot.model_copy(update={"quantity": slot.quantity - 1})
+    else:
+        inventory.pop(inventory_index)
+
+    weapons = list(sheet.equipped_weapons)
+    armor = sheet.equipped_armor
+    shield_equipped = sheet.equipped_shield
+    stowed_previous: str | None = None
+
+    if kind == "weapon":
+        equipped_weapon = EquippedWeapon(
+            id=str(found["id"]),
+            name=str(found["name"]),
+            weapon_class=int(found["weapon_class"]),
+            damage_dice=str(found["damage_dice"]),
+            damage_large=found.get("damage_large"),
+            range_m=found.get("range_m"),
+            is_ranged=bool(found.get("is_ranged", False)),
+            is_powered=bool(found.get("is_powered", False)),
+            shots_remaining=found.get("max_shots"),
+            max_shots=found.get("max_shots"),
+            fatigue_key=found.get("fatigue_key"),
+            notes=_merge_condition_into_notes(str(found.get("notes", "")), cond_tag),
+            image_url=found.get("image_url"),
+        )
+        existing_same = next((w for w in weapons if w.id == equipped_weapon.id), None)
+        if existing_same is not None:
+            stowed_previous = existing_same.name
+            prev_tag = _extract_condition_tag(existing_same.notes) or "Stowed equipped weapon"
+            inventory = _stack_supply_item(inventory, existing_same.name, notes=prev_tag, quantity=1)
+            weapons = [w for w in weapons if w.id != equipped_weapon.id]
+        weapons.append(equipped_weapon)
+        message = f"Equipped {equipped_weapon.name} from pack."
+    elif kind == "armor":
+        if armor is not None:
+            stowed_previous = armor.name
+            prev_tag = _extract_condition_tag(armor.notes) or "Stowed equipped armor"
+            inventory = _stack_supply_item(inventory, armor.name, notes=prev_tag, quantity=1)
+        armor = EquippedArmor(
+            id=str(found["id"]),
+            name=str(found["name"]),
+            base_ac=int(found["base_ac"]),
+            is_powered=bool(found.get("is_powered", False)),
+            notes=_merge_condition_into_notes(str(found.get("notes", "")), cond_tag),
+            image_url=found.get("image_url"),
+        )
+        message = f"Equipped {armor.name} (base AC {armor.base_ac}) from pack."
+    else:
+        if shield_equipped:
+            raise ValueError("A Shield is already equipped.")
+        shield_equipped = True
+        message = "Equipped Shield (-1 AC) from pack."
+
+    new_ac = compute_armor_class(armor, shield_equipped, sheet.physical_mutations)
+    updated = sheet.model_copy(
+        deep=True,
+        update={
+            "inventory": inventory,
+            "equipped_weapons": weapons,
+            "equipped_armor": armor,
+            "equipped_shield": shield_equipped,
+            "armor_class": new_ac,
+        },
+    )
+    return (
+        {
+            "equipped_kind": kind,
+            "item_name": str(found["name"]),
+            "stowed_previous": stowed_previous,
+            "new_ac": new_ac,
+            "message": message,
+        },
+        updated,
+    )
+
+
+def apply_haven_starter_kit(
+    sheet: CharacterSheet,
+    data: GameData,
+) -> tuple[dict[str, Any], CharacterSheet]:
+    """Grant the once-per-explorer Haven Frontier Starter Kit (weapon, dagger, armor, meds, >=60 domars)."""
+    haven_state = copy.deepcopy(sheet.haven_state) if isinstance(sheet.haven_state, dict) else {}
+    if bool(haven_state.get("starter_kit_claimed")):
+        raise ValueError("Haven Frontier Starter Kit has already been claimed for this explorer.")
+
+    working = sheet.model_copy(deep=True)
+    ps_score = int(working.attributes.physical_strength)
+    cn_score = int(working.attributes.constitution)
+
+    primary_weapon_id = (
+        "spear"
+        if (ps_score >= 12 or working.character_type in (CharacterType.PSH, CharacterType.HUMANOID))
+        else "club"
+    )
+    armor_id = "cured-hide-armor" if (ps_score >= 13 or cn_score >= 13) else "furs-or-skins"
+
+    granted_items: list[str] = []
+    equipped_ids = {w.id.lower() for w in working.equipped_weapons}
+    for weapon_id in (primary_weapon_id, "dagger"):
+        if weapon_id not in equipped_ids:
+            working = equip_item_on_character(
+                working,
+                data,
+                item_id=weapon_id,
+                action="equip_weapon",
+                spend_domars=False,
+            )
+            equipped_ids.add(weapon_id)
+            granted_items.append(weapon_id.replace("-", " ").title())
+
+    if working.equipped_armor is None:
+        working = equip_item_on_character(
+            working,
+            data,
+            item_id=armor_id,
+            action="equip_armor",
+            spend_domars=False,
+        )
+        granted_items.append(
+            working.equipped_armor.name if working.equipped_armor is not None else armor_id
+        )
+
+    updated_inv = _stack_supply_item(
+        working.inventory,
+        "Medi-Kit",
+        notes=CANONICAL_SUPPLY_NOTES["medi-kit"],
+        quantity=1,
+    )
+    updated_inv = _stack_supply_item(
+        updated_inv,
+        "Field Antidote",
+        notes=CANONICAL_SUPPLY_NOTES["field antidote"],
+        quantity=1,
+    )
+    granted_items.extend(["1x Medi-Kit", "1x Field Antidote"])
+
+    domars_before = int(working.domars)
+    domars_after = max(60, domars_before)
+    domars_added = domars_after - domars_before
+    if domars_added > 0:
+        granted_items.append(f"+{domars_added} Domars (topped up to {domars_after})")
+
+    haven_state["starter_kit_claimed"] = True
+    explorer_name = working.name or "Explorer"
+    flavor = (
+        f"Caravan Master Tilda and Doc Vex press a weathered frontier pack into {explorer_name}'s hands "
+        "by the Haven stockade gate: 'No scout leaves our palisade bare-handed in 2471.'"
+    )
+    mechanics = f"Claimed Haven Frontier Starter Kit: {', '.join(granted_items)} (AC {working.armor_class})."
+    journal_entry = {
+        "id": f"jrnl-{uuid.uuid4().hex[:8]}",
+        "day": 1,
+        "watch": 1,
+        "watch_label": "Dawn",
+        "hex_coord": "(0, 0)",
+        "terrain": "clear",
+        "event_type": "settlement",
+        "title": "Haven Outpost · Frontier Starter Kit",
+        "flavor": flavor,
+        "mechanics": mechanics,
+    }
+    updated_journal = [journal_entry, *copy.deepcopy(working.campaign_journal)][:120]
+
+    updated = working.model_copy(
+        deep=True,
+        update={
+            "inventory": updated_inv,
+            "domars": domars_after,
+            "haven_state": haven_state,
+            "campaign_journal": updated_journal,
+        },
+    )
+    return (
+        {
+            "claimed": True,
+            "granted_items": granted_items,
+            "domars_added": domars_added,
+            "new_domars": domars_after,
+            "new_ac": updated.armor_class,
+            "flavor_line": flavor,
+            "message": mechanics,
+        },
+        updated,
+    )

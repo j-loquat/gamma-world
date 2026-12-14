@@ -3,9 +3,49 @@
  * Strictly uses safe DOM creation (el / clearEl) — zero innerHTML.
  */
 
+import { resolveCompanionPortraitUrl } from "/web/js/ui_shared.js?v=20";
+
 let cachedRobotsData = null;
 let cachedPlantMutations = null;
 let activeWorkshopUnsubscribe = null;
+
+function resolveArchetypeRobotImage(robot) {
+  if (!robot) return "/assets/images/robots/companion-utility.webp";
+  if (robot.image_url && robot.image_url !== "/assets/images/ui/web/workshop-hero.webp") {
+    return robot.image_url;
+  }
+  const cat = String(robot.category || "").toLowerCase();
+  const name = String(robot.name || "").toLowerCase();
+  const combined = `${cat} ${name}`;
+  if (
+    combined.includes("security") ||
+    combined.includes("military") ||
+    combined.includes("borg") ||
+    combined.includes("war") ||
+    combined.includes("defense") ||
+    combined.includes("attack") ||
+    combined.includes("enforcer") ||
+    combined.includes("death")
+  ) {
+    return "/assets/images/robots/companion-security.webp";
+  }
+  if (
+    combined.includes("med") ||
+    combined.includes("ecology") ||
+    combined.includes("recon") ||
+    combined.includes("scout") ||
+    combined.includes("science") ||
+    combined.includes("think") ||
+    combined.includes("supervisory")
+  ) {
+    return "/assets/images/robots/companion-medical-recon.webp";
+  }
+  return resolveCompanionPortraitUrl({
+    name: robot.name,
+    classification: robot.category,
+    chassis_type: robot.category,
+  });
+}
 
 const STAGE_ROMAN = { 1: "I", 2: "II", 3: "III", 4: "IV", 5: "V" };
 
@@ -312,18 +352,32 @@ function openRobotArchetypeModal(robot, trigger, ctx) {
         )
       : null;
 
-  const modalActions = el("div", { className: "char-form-actions" }, fightBtn, assignBtn);
+  const robotPortrait = el("img", {
+    className: "detail-image",
+    src: resolveArchetypeRobotImage(robot),
+    alt: robot.name,
+    loading: "lazy",
+  });
+
+  const modalActions = ctx.refereeMode
+    ? el("div", { className: "char-form-actions" }, assignBtn)
+    : el("div", { className: "char-form-actions" }, fightBtn, assignBtn);
 
   const content = el(
     "div",
-    { className: "details" },
-    statsList,
-    modalActions,
-    modalFeedback,
-    el("h3", {}, "Technical Specifications"),
-    specList,
-    el("h3", {}, "Equipment & Armament"),
-    el("p", { className: "description" }, robot.description || "")
+    { className: "creature-detail-grid" },
+    robotPortrait,
+    el(
+      "div",
+      { className: "details" },
+      statsList,
+      modalActions,
+      modalFeedback,
+      el("h3", {}, "Technical Specifications"),
+      specList,
+      el("h3", {}, "Equipment & Armament"),
+      el("p", { className: "description" }, robot.description || "")
+    )
   );
 
   openDialog({
@@ -355,17 +409,19 @@ export async function mountWorkshop(container, ctx) {
     savedItems: [],
   };
 
-  const hero = el(
-    "section",
-    { className: "module-hero" },
-    el("p", { className: "eyebrow" }, "Gamma World · First Edition Workshop"),
-    el("h1", {}, "Mutant Creature & Robot Workshop"),
-    el(
-      "p",
-      { className: "module-intro" },
-      "Generate 1–10 generation mutant animals, sentient plants, and humanoids using the official rulebook tables, design custom robotic units from the official Design Checklist, save creations for the Combat Arena, or browse all 44 vegetable mutations."
-    )
-  );
+  const hero = ctx.embedded
+    ? null
+    : el(
+        "section",
+        { className: "module-hero" },
+        el("p", { className: "eyebrow" }, "Gamma World · First Edition Workshop"),
+        el("h1", {}, "Mutant Creature & Robot Workshop"),
+        el(
+          "p",
+          { className: "module-intro" },
+          "Generate 1–10 generation mutant animals, sentient plants, and humanoids using the official rulebook tables, design custom robotic units from the official Design Checklist, save creations, or browse all 44 vegetable mutations."
+        )
+      );
 
   const tabDefs = [
     { id: "mutants", label: "Mutant Creature & Plant Lab" },
@@ -398,7 +454,10 @@ export async function mountWorkshop(container, ctx) {
   );
 
   const bodyHost = el("div", { className: "characters-body" });
-  container.append(hero, subtabBar, bodyHost);
+  if (hero) {
+    container.append(hero);
+  }
+  container.append(subtabBar, bodyHost);
 
   function updateTabButtons() {
     for (const [id, btn] of tabButtons.entries()) {
@@ -1265,6 +1324,11 @@ export async function mountWorkshop(container, ctx) {
             className: "ws-archetype-main",
             onClick: (ev) => openRobotArchetypeModal(robot, ev.currentTarget, ctx),
           },
+          el("img", {
+            src: resolveArchetypeRobotImage(robot),
+            alt: robot.name,
+            loading: "lazy",
+          }),
           el(
             "span",
             { className: "card-copy" },
@@ -1355,11 +1419,17 @@ export async function mountWorkshop(container, ctx) {
               )
             : null;
 
+        const cardActionsRow = ctx.refereeMode
+          ? assignBtn
+            ? el("div", { className: "ws-card-actions" }, assignBtn)
+            : null
+          : el("div", { className: "ws-card-actions" }, buildFightBtn, assignBtn);
+
         const card = el(
           "article",
           { className: "card ws-archetype-card" },
           mainBtn,
-          el("div", { className: "ws-card-actions" }, buildFightBtn, assignBtn),
+          cardActionsRow,
           cardNote
         );
         archetypeGrid.append(card);

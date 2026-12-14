@@ -75,48 +75,171 @@ def resolve_scene_image(
 # 2. Named Sector Profiles & 84+ Wasteland Landmarks
 # ---------------------------------------------------------------------------
 
-SECTOR_ATLAS: tuple[dict[str, str], ...] = (
+SECTOR_ATLAS: tuple[dict[str, Any], ...] = (
     {
+        "id": "sector-7-shattered-spire",
         "name": "Sector 7: The Shattered Spire",
         "tagline": "Fallen orbital relay tower surrounded by overgrown commuter highways and restless scavengers.",
         "vibe": "Classic mixed ruins, amber prairie, and hidden subterranean vaults.",
+        "difficulty": "Frontier",
+        "primary_biome": "ruins",
+        "scene_image": "/assets/images/scenes/terrain-ruins.webp",
+        "rad_range": (6, 10),
+        "terrain_weights": {
+            "clear": 24,
+            "forest": 18,
+            "mountains": 12,
+            "desert": 12,
+            "water_areas": 10,
+            "ruins": 18,
+            "radioactive_zones": 6,
+        },
     },
     {
+        "id": "glass-crater-basin",
         "name": "Glass Crater Basin",
         "tagline": "A fusion-scarred depression from April 17, 2322 ringed by trinitite flats and bold relic hunters.",
         "vibe": "High-stakes isotope craters, desert vitrification, and Radioactivist shrines.",
+        "difficulty": "Deadzone",
+        "primary_biome": "radioactive_zones",
+        "scene_image": "/assets/images/scenes/terrain-radioactive_zones.webp",
+        "rad_range": (8, 14),
+        "terrain_weights": {
+            "clear": 10,
+            "forest": 6,
+            "mountains": 12,
+            "desert": 28,
+            "water_areas": 4,
+            "ruins": 14,
+            "radioactive_zones": 26,
+        },
     },
     {
+        "id": "bramble-verge",
         "name": "Bramble Verge",
         "tagline": "Bioluminescent timberlands swallowing pre-Cataclysm suburbs and runaway Mech-Land hedgerows.",
         "vibe": "Mutant flora, dense timber shadows, and Brotherhood of Thought safe trails.",
+        "difficulty": "Frontier",
+        "primary_biome": "forest",
+        "scene_image": "/assets/images/scenes/terrain-forest.webp",
+        "rad_range": (6, 9),
+        "terrain_weights": {
+            "clear": 18,
+            "forest": 36,
+            "mountains": 10,
+            "desert": 4,
+            "water_areas": 16,
+            "ruins": 12,
+            "radioactive_zones": 4,
+        },
     },
     {
+        "id": "rustbelt-deadlands",
         "name": "Rustbelt Deadlands",
         "tagline": "Skeletal factory yards and collapsed duralloy overpasses patrolled by erratic Ancient service drones.",
         "vibe": "Heavy salvage yards, rogue robotic protocols, and Iron Society ambush lanes.",
+        "difficulty": "Hazardous",
+        "primary_biome": "ruins",
+        "scene_image": "/assets/images/scenes/terrain-ruins.webp",
+        "rad_range": (7, 12),
+        "terrain_weights": {
+            "clear": 16,
+            "forest": 8,
+            "mountains": 12,
+            "desert": 18,
+            "water_areas": 6,
+            "ruins": 28,
+            "radioactive_zones": 12,
+        },
     },
     {
+        "id": "old-metro-floodplain",
         "name": "Old Metro Floodplain",
         "tagline": "Half-drowned subway concourses and sunken barge channels humming with marsh mutagens.",
         "vibe": "Brackish causeways, sunken transit caches, and amphibious predators.",
+        "difficulty": "Hazardous",
+        "primary_biome": "water_areas",
+        "scene_image": "/assets/images/scenes/terrain-water_areas.webp",
+        "rad_range": (6, 11),
+        "terrain_weights": {
+            "clear": 12,
+            "forest": 18,
+            "mountains": 6,
+            "desert": 4,
+            "water_areas": 34,
+            "ruins": 20,
+            "radioactive_zones": 6,
+        },
     },
     {
+        "id": "cinder-ridge-sector",
         "name": "Cinder Ridge Sector",
         "tagline": "Jagged volcanic-scarred basalt passes guarding sealed Cold-War style Ancient mountain bunkers.",
         "vibe": "Highland switchbacks, buried triage clinics, and steep ambush crags.",
+        "difficulty": "Hazardous",
+        "primary_biome": "mountains",
+        "scene_image": "/assets/images/scenes/terrain-mountains.webp",
+        "rad_range": (7, 12),
+        "terrain_weights": {
+            "clear": 14,
+            "forest": 12,
+            "mountains": 36,
+            "desert": 14,
+            "water_areas": 6,
+            "ruins": 10,
+            "radioactive_zones": 8,
+        },
     },
     {
+        "id": "mech-land-fringe-44",
         "name": "Mech-Land Fringe 44",
         "tagline": "Perimeter of a still-active automated robot farm where glowing crops grow behind humming duralloy fences.",
         "vibe": "Surreal retro-tech agriculture, Followers of the Voice pilgrims, and preserved rations.",
+        "difficulty": "Frontier",
+        "primary_biome": "clear",
+        "scene_image": "/assets/images/scenes/poi-mech-land.webp",
+        "rad_range": (6, 10),
+        "terrain_weights": {
+            "clear": 34,
+            "forest": 22,
+            "mountains": 8,
+            "desert": 8,
+            "water_areas": 12,
+            "ruins": 12,
+            "radioactive_zones": 4,
+        },
     },
     {
+        "id": "starport-omega-deadzone",
         "name": "Starport Omega Deadzone",
         "tagline": "Cratered shuttle aprons and half-melted launch gantries rumored to hide starship salvage.",
         "vibe": "Extreme Ancient relics, scorched shuttle pods, and fierce Archivist expeditions.",
+        "difficulty": "Deadzone",
+        "primary_biome": "desert",
+        "scene_image": "/assets/images/scenes/terrain-desert.webp",
+        "rad_range": (8, 14),
+        "terrain_weights": {
+            "clear": 12,
+            "forest": 4,
+            "mountains": 10,
+            "desert": 28,
+            "water_areas": 4,
+            "ruins": 24,
+            "radioactive_zones": 18,
+        },
     },
 )
+
+SECTOR_NAMES_ALL: tuple[str, ...] = tuple(str(s["name"]) for s in SECTOR_ATLAS)
+
+
+def get_sector_profile(sector_name: str | None) -> dict[str, Any]:
+    """Return the canonical Sector Atlas profile matching ``sector_name`` (or Sector 7 fallback)."""
+    needle = str(sector_name or "").strip().lower()
+    for entry in SECTOR_ATLAS:
+        if entry["name"].lower() == needle or entry["id"].lower() == needle:
+            return copy.deepcopy(entry)
+    return copy.deepcopy(SECTOR_ATLAS[0])
 
 TERRAIN_LANDMARKS: dict[str, tuple[tuple[str, str], ...]] = {
     "clear": (
@@ -224,20 +347,22 @@ TERRAIN_LANDMARKS: dict[str, tuple[tuple[str, str], ...]] = {
 # 3. Dynamic 2471 AD Wasteland Weather System
 # ---------------------------------------------------------------------------
 
-WEATHER_CONDITIONS: tuple[dict[str, str], ...] = (
+WEATHER_CONDITIONS: tuple[dict[str, Any], ...] = (
     {
         "id": "clear_sky",
         "label": "Clear Fallout Sky",
         "glyph": "☀",
         "atmosphere": "Pale amber sunlight cuts cleanly across the ruins; visibility stretches to the distant ridges.",
         "hint": "Ideal scouting visibility across open terrain.",
+        "modifiers": {"evade_mod": 0, "stage_override_mod": 0, "ambush_delta": 0.0, "shelter_advised": False},
     },
     {
         "id": "dust_squall",
         "label": "Amber Dust Squall",
         "glyph": "≈",
         "atmosphere": "Hot gusts whip fine ochre grit across weathered steel, softening footsteps and silhouettes.",
-        "hint": "Evasion rolls feel easier under blowing dust.",
+        "hint": "Blowing grit grants +1 on DX Evasion rolls.",
+        "modifiers": {"evade_mod": 1, "stage_override_mod": 0, "ambush_delta": 0.0, "shelter_advised": False},
     },
     {
         "id": "spore_drift",
@@ -245,36 +370,54 @@ WEATHER_CONDITIONS: tuple[dict[str, str], ...] = (
         "glyph": "✦",
         "atmosphere": "Luminous golden pollen and weird drifting spores float lazily through the heavy air.",
         "hint": "Mutant flora and beasts stir restlessly across the sector.",
+        "modifiers": {"evade_mod": 0, "stage_override_mod": 0, "ambush_delta": 0.03, "shelter_advised": False},
     },
     {
         "id": "acid_drizzle",
         "label": "Stinging Acid Drizzle",
         "glyph": "☂",
         "atmosphere": "A thin coppery rain hisses softly against alloy armor and leaves pitted droplets on stone.",
-        "hint": "Shelter at Haven Outpost or camp cover keeps spirits steady.",
+        "hint": "Shelter at Haven Outpost or camp cover keeps spirits steady (-1 wild camp HP).",
+        "modifiers": {"evade_mod": 0, "stage_override_mod": 0, "ambush_delta": -0.02, "shelter_advised": True},
     },
     {
         "id": "ion_static",
         "label": "Ion Static Storm",
         "glyph": "⚡",
         "atmosphere": "High-altitude static crackles in bruised green clouds, making Ancient tech hum faintly.",
-        "hint": "Ancient terminals and robots pulse with strange diagnostic chatter.",
+        "hint": "Charged relays grant +1 on Robot Stage Overrides & stir Companion chatter.",
+        "modifiers": {"evade_mod": 0, "stage_override_mod": 1, "ambush_delta": 0.0, "shelter_advised": False},
     },
     {
         "id": "phosphor_fog",
         "label": "Phosphorescent Fog",
         "glyph": "☁",
         "atmosphere": "Eerie pale-emerald mist curls around shattered girders, lending every shadow an uncanny glow.",
-        "hint": "Keep alert — ambushes and weird encounters hide in the mist.",
+        "hint": "Dense mist raises wild ambush odds (+8%) — keep Companion sensors sweeping.",
+        "modifiers": {"evade_mod": 0, "stage_override_mod": 0, "ambush_delta": 0.08, "shelter_advised": False},
     },
 )
+
+
+def get_weather_modifiers(weather: dict[str, Any] | None) -> dict[str, Any]:
+    """Return active mechanical weather modifiers for expedition checks."""
+    default = {"evade_mod": 0, "stage_override_mod": 0, "ambush_delta": 0.0, "shelter_advised": False}
+    if not isinstance(weather, dict):
+        return default
+    if isinstance(weather.get("modifiers"), dict):
+        return {**default, **weather["modifiers"]}
+    w_id = str(weather.get("id") or "").strip().lower()
+    for entry in WEATHER_CONDITIONS:
+        if entry["id"] == w_id:
+            return {**default, **entry["modifiers"]}
+    return default
 
 
 def roll_sector_weather(
     terrain: str = "clear",
     watch: int = 1,
     rng: random.Random | None = None,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """Deterministically roll atmospheric 2471 wasteland weather biased by terrain & watch."""
     gen = rng if rng is not None else random.Random()
     weights: dict[str, int] = {
@@ -311,8 +454,8 @@ def roll_sector_weather(
             break
     for entry in WEATHER_CONDITIONS:
         if entry["id"] == chosen_id:
-            return dict(entry)
-    return dict(WEATHER_CONDITIONS[0])
+            return copy.deepcopy(entry)
+    return copy.deepcopy(WEATHER_CONDITIONS[0])
 
 
 # ---------------------------------------------------------------------------
@@ -1363,6 +1506,14 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
             "golden corn beneath a cracked geodesic silo dome. Crates of sealed Ancient food cans sit stacked "
             "just inside the loading gate."
         ),
+        "success_prose": (
+            "Green status lamps blink down the Mech-Land chute! {explorer} outsmarts Harvester-07's century-old "
+            "crop ledger and hauls away sealed Golden Age provisions while chrome mowers chime politely."
+        ),
+        "twist_prose": (
+            "An overzealous irrigation nozzle blasts {explorer} with scalding fertilizer steam as Harvester-07 "
+            "squawks an agricultural citation — stinging bruises, yet a priceless data-card pops out of the chute!"
+        ),
         "lore_id": "slate-mech-land-directive",
         "choices": [
             {"id": "vig_primary", "label": "Reprogram Dispenser Terminal (IN Check · Rations & Lore)", "style": "primary"},
@@ -1389,6 +1540,14 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
         "prose": (
             "Half-buried in ivy-draped marble, an amber CRT kiosk flickers to life as you pass, spitting "
             "sparks and cheerful pre-Cataclysm chimes. Its vault-drawer still hums with sealed maintenance tokens."
+        ),
+        "success_prose": (
+            "CIVIC-7 plays a jaunty pre-Collapse chime as its amber screen unlocks! {explorer} downloads "
+            "crisp sector bearings and empties the municipal token drawer before the CRT flickers quiet."
+        ),
+        "twist_prose": (
+            "CIVIC-7 shrieks 'UNPAID PARKING ARREARS!' and discharges an electrostatic warning jolt across "
+            "{explorer}'s knuckles before spitting out a scorched archival printout anyway."
         ),
         "lore_id": "slate-stage-id-protocol",
         "choices": [
@@ -1417,6 +1576,14 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
             "Three streamlined air-cushion haulers rest tilted along a sheared duralloy overpass, their alloy "
             "hulls untouched by rust even after a century and a half. One armored pod latch still blinks amber."
         ),
+        "success_prose": (
+            "Pneumatic seals sigh open for the first time since April 2322! {explorer} pulls preserved freight "
+            "cleanly from Pod Three while the old Shadow Years distress loop finally clicks silent."
+        ),
+        "twist_prose": (
+            "A spring-loaded cargo lock snaps violently back across {explorer}'s forearm as pressurized dust "
+            "erupts from the hauler, leaving a smarting bruise and a charred transit log."
+        ),
         "lore_id": "slate-duralloy-charter",
         "choices": [
             {"id": "vig_primary", "label": "Crack Pod Three Seal (IN/DX Check · Relic or Meds + Lore)", "style": "primary"},
@@ -1443,6 +1610,14 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
         "prose": (
             "A scorched white-and-gold orbital escape pod lies wedged deep in vitrified rock. Pale heat "
             "shimmers from the rear thruster ring, but the intact cockpit locker glints with genuine Ancient gear."
+        ),
+        "success_prose": (
+            "Braving the warm titanium deck, {explorer} unlatches the astronaut crew bay and pulls genuine "
+            "pre-Cataclysm starport hardware out of the cracked escape pod!"
+        ),
+        "twist_prose": (
+            "Superheated coolant hisses from a fractured thruster valve, scorching {explorer}'s glove as they "
+            "dive clear with the pod's black-box flight log clutched tight."
         ),
         "lore_id": "slate-spaceport-bay-9",
         "choices": [
@@ -1471,6 +1646,14 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
             "Six shaggy mutant pack-beasts jingle with hanging lanterns, copper kettles, and salvaged alloy "
             "plates. The cheerful caravan crew waves you over beside their steaming tea samovar."
         ),
+        "success_prose": (
+            "Both of Bramble's heads burst into laughter over spiced reed tea! {explorer} wins the caravan's "
+            "trust, walking off with fresh frontier intel, sharp barter coin, and full canteens."
+        ),
+        "twist_prose": (
+            "A spooked six-legged pack-beast kicks a kettle rack onto {explorer}'s shin mid-haggle — Bramble "
+            "apologizes profusely in stereo and presses trail notes into your palm."
+        ),
         "lore_id": "slate-curiosity-value",
         "choices": [
             {"id": "vig_primary", "label": "Swap Maps & Trail Stories (CH Check · Reveal Hidden Hex & Domars)", "style": "primary"},
@@ -1497,6 +1680,14 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
         "prose": (
             "Translucent emerald-gold crystal spires ring a narrow canyon, humming in uncanny harmony whenever "
             "the wasteland breeze brushes their faceted edges."
+        ),
+        "success_prose": (
+            "The crystalline chorus snaps into razor focus inside {explorer}'s mind, revealing a crystal-clear "
+            "echo of the final Shadow Years broadcasts and glittering shards worth heavy domars!"
+        ),
+        "twist_prose": (
+            "A sudden high-pitched dissonance shatters a nearby quartz needle, nicking {explorer}'s cheek "
+            "while leaving a haunting fragment of 2322 memory ringing in their temples."
         ),
         "lore_id": "slate-apocalypse-rumor",
         "choices": [
@@ -1525,6 +1716,14 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
             "A rusted poacher's snare pins a clever-eyed mutant hound beneath a fallen highway sign. "
             "No raiders appear nearby, though its frantic whining might draw predators."
         ),
+        "success_prose": (
+            "Freed from the rusted wire, the three-tailed hound-kit licks {explorer}'s gauntlet gratefully, "
+            "digs up a hidden poacher's coin tube, and bounds happily into the brambles."
+        ),
+        "twist_prose": (
+            "Panicking for a split second before the snare pops free, the hound-kit nips {explorer}'s wrist "
+            "and sprints away — leaving behind a small scout badge scratched in the roots."
+        ),
         "lore_id": "slate-healers-oath",
         "choices": [
             {"id": "vig_primary", "label": "Calm & Free the Snared Beast (CH Check · Hidden Cache & +75 XP)", "style": "primary"},
@@ -1551,6 +1750,14 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
         "prose": (
             "Standing calmly beside a mossy bridge piling in impossibly clean boots, the traveler smiles with "
             "mathematical symmetry. Not a single mosquito lands on their skin — a classic sign of The Created."
+        ),
+        "success_prose": (
+            "'Brother' Corin's left eyelid clicks half a beat late as {explorer} calls the bluff! Rather than "
+            "risk exposure, the synthetic agent surrenders genuine sector coordinates and vanishes down the reeds."
+        ),
+        "twist_prose": (
+            "Corin flashes a blinding wrist-strobe that leaves {explorer} blinking bruised spots in the gravel, "
+            "though a dropped Created cipher-tag remains gleaming at the crossroads."
         ),
         "lore_id": "slate-created-infiltration",
         "choices": [
@@ -1579,6 +1786,14 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
             "Behind a cracked display window miraculously spared from rain, bizarre domestic wonders of the "
             "Ancients gleam on dusty chrome shelves — treasures to village shamans and Archivists alike."
         ),
+        "success_prose": (
+            "Stepping smoothly around the blinking hologram projector, {explorer} clears the back security "
+            "cage and packs pristine Ancient wares that will turn heads back at Haven Outpost!"
+        ),
+        "twist_prose": (
+            "A rusted rolling shutter drops half a meter onto {explorer}'s shoulder as the display alarm "
+            "honks weakly — a scraped collarbone, yet the kiosk catalog survives intact."
+        ),
         "lore_id": "slate-curiosity-value",
         "choices": [
             {"id": "vig_primary", "label": "Check Back Security Office (IN Check · True Ancient Relic Chance!)", "style": "primary"},
@@ -1606,6 +1821,14 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
             "Lantern-sized glowing toadstools ring a crystal spring bubbling up through a cracked ceramic pipe. "
             "A serene moss-cloaked hermit tends dried herbs beside woven wind-chimes."
         ),
+        "success_prose": (
+            "Cool mineral water and glowing root-tea knit {explorer}'s fatigue away while Mallow traces "
+            "secret subterranean bearings across the wet flagstones."
+        ),
+        "twist_prose": (
+            "A startled puffball bursts in golden coughing spores across {explorer}'s face — eyes watering "
+            "and lungs burning briefly before Mallow hands over a dried lore parchment."
+        ),
         "lore_id": "slate-mutation-awakening",
         "choices": [
             {"id": "vig_primary", "label": "Share Wasteland Tales & Meditate (MS/CH Check · Heal & Reveal Hex)", "style": "primary"},
@@ -1616,6 +1839,216 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
         "primary_reward": "heal_and_reveal",
         "secondary_attr": "intelligence",
         "secondary_reward": "supplies_guaranteed",
+        "safe_reward": "heal_and_xp",
+    },
+    {
+        "id": "submerged_subway_car",
+        "title": "The Drowned Air-Train Car",
+        "terrains": ("water_areas", "ruins"),
+        "scene_image": "/assets/images/scenes/terrain-water_areas.webp",
+        "speaker": "Conductor Loop #12",
+        "speaker_role": "Half-Sunken Mag-Rail Commuter Car",
+        "dialogue": (
+            "NEXT STOP: CENTRAL EXCHANGE PLAZA... PLEASE MIND THE FLOODED PLATFORM AND RETAIN YOUR "
+            "COMMUTER PASS FOR STAGE II INSPECTION..."
+        ),
+        "prose": (
+            "Half-submerged in emerald marsh water, a sleek pre-Collapse transit car tilts against broken "
+            "concrete piers. Dry luggage racks above the waterline still hold sealed aluminum valises."
+        ),
+        "success_prose": (
+            "Balancing nimbly across corroded handrails above the dark water, {explorer} pries open the "
+            "conductor's dry lockbox and recovers genuine pre-Cataclysm salvage!"
+        ),
+        "twist_prose": (
+            "A slick floorplate tips {explorer} knee-deep into rusted rebar and brackish sludge — scraped "
+            "shins, yet a waterproof transit map floats straight into hand."
+        ),
+        "lore_id": "slate-shadow-years-dispatch",
+        "choices": [
+            {"id": "vig_primary", "label": "Climb to Conductor's Lockbox (DX Check · Guaranteed Relic Chance!)", "style": "primary"},
+            {"id": "vig_secondary", "label": "Fish Out Commuter Valises (PS Check · Domars & Curiosity)", "style": "secondary"},
+            {"id": "vig_safe", "label": "Read Preserved Subway Route Map (+Lore & XP)", "style": "secondary"},
+        ],
+        "primary_attr": "dexterity",
+        "primary_reward": "relic_and_lore",
+        "secondary_attr": "physical_strength",
+        "secondary_reward": "domars_and_curiosity",
+        "safe_reward": "lore_and_xp",
+    },
+    {
+        "id": "radioactivist_procession",
+        "title": "Pilgrims of the Radiant Cairn",
+        "terrains": ("radioactive_zones", "desert"),
+        "scene_image": "/assets/images/scenes/terrain-radioactive_zones.webp",
+        "speaker": "Cantor Radia",
+        "speaker_role": "Ash-Robed Fallout Pilgrim",
+        "dialogue": (
+            "Praise the warm emerald light, traveler! Leave an offering upon our glass cairn and receive "
+            "the blessed coordinates of an untouched Tomb of the Ancients!"
+        ),
+        "prose": (
+            "Seven chanting pilgrims wrapped in lead-threaded cloaks ring a pyramid of fused green trinitite "
+            "glass. Sealed pre-Collapse supply tins sit neatly beside their smoking censers."
+        ),
+        "success_prose": (
+            "Impressed by {explorer}'s steady nerve beside the glowing glass, Cantor Radia blesses their "
+            "pack with trail intel and a gleaming pouch of frontier domars."
+        ),
+        "twist_prose": (
+            "A hot shard of trinitite blisters {explorer}'s palm through thin leather as the pilgrims gasp "
+            "and hurry onward, dropping a folded fallout chant-sheet in the ash."
+        ),
+        "lore_id": "slate-radioactivists-glory",
+        "choices": [
+            {"id": "vig_primary", "label": "Speak Reverently of the Radiant Glory (CH Check · Reveal POI & Lore)", "style": "primary"},
+            {"id": "vig_secondary", "label": "Endure the Warm Glass Circle (CN Check · High Domars & Lore)", "style": "secondary"},
+            {"id": "vig_safe", "label": "Bow Respectfully from Upwind (+Lore & XP)", "style": "secondary"},
+        ],
+        "primary_attr": "charisma",
+        "primary_reward": "reveal_and_lore",
+        "secondary_attr": "constitution",
+        "secondary_reward": "domars_high",
+        "safe_reward": "lore_and_xp",
+    },
+    {
+        "id": "rogue_household_servo",
+        "title": "The Polite Household Servo",
+        "terrains": ("ruins", "clear"),
+        "scene_image": "/assets/images/scenes/poi-mech-land.webp",
+        "speaker": "Unit 'JEEVES-4'",
+        "speaker_role": "Dust-Covered Household Robotoid",
+        "dialogue": (
+            "Good afternoon, guest! The suburban dining terrace appears mildly cratered today. Shall I "
+            "fetch first-aid bandages or polish your curious primitive footwear?"
+        ),
+        "prose": (
+            "A dented pastel-blue household servo sweeps imaginary dust off a collapsed bungalow patio with "
+            "a bent chrome broom, its belly compartment rattling with intact domestic curiosities."
+        ),
+        "success_prose": (
+            "Delighted to serve a polite guest after 149 lonely years, JEEVES-4 pops open its polished "
+            "pantry hatch and presents {explorer} with fresh medical salves and gleaming pre-Collapse trinkets!"
+        ),
+        "twist_prose": (
+            "JEEVES-4's malfunctioning vacuum hose latches fiercely onto {explorer}'s sleeve before shorting "
+            "out in a puff of sparks — bruised elbow, plus an intact domestic service manual."
+        ),
+        "lore_id": "slate-golden-age",
+        "choices": [
+            {"id": "vig_primary", "label": "Issue Proper Household Guest Code (IN Check · Supplies & Curiosity)", "style": "primary"},
+            {"id": "vig_secondary", "label": "Compliment Its Sweeping Form (CH Check · Heal & Domars)", "style": "secondary"},
+            {"id": "vig_safe", "label": "Accept a Sterile Bandage & Wave Goodbye (+Heal & XP)", "style": "secondary"},
+        ],
+        "primary_attr": "intelligence",
+        "primary_reward": "domars_and_curiosity",
+        "secondary_attr": "charisma",
+        "secondary_reward": "heal_and_xp",
+        "safe_reward": "heal_and_xp",
+    },
+    {
+        "id": "archivist_relic_auction",
+        "title": "The Archivists' Lantern Bazaar",
+        "terrains": ("mountains", "ruins"),
+        "scene_image": "/assets/images/scenes/poi-alliance-outpost.webp",
+        "speaker": "Polisher Mib",
+        "speaker_role": "Velvet-Gloved Archivist Broker",
+        "dialogue": (
+            "Hush, hush! Behold our cave-lit shrine of chrome miracles! Show us sharp eyes for genuine "
+            "Ancients-craft and we'll trade coin or whisper where a locked bunker sleeps!"
+        ),
+        "prose": (
+            "Inside a dry limestone overhang, a dozen small hooded humanoids arrange polished toasters, "
+            "copper wires, and a silent deactivated cargo robot beneath swinging oil lamps."
+        ),
+        "success_prose": (
+            "Mib claps tiny gloved hands in delight! Recognizing {explorer} as a fellow connoisseur of "
+            "pre-Collapse craft, the Archivists hand over a heavy coin purse and a secret ruin marker."
+        ),
+        "twist_prose": (
+            "A stack of sacred hubcaps topples when {explorer} leans too close, earning a chorus of angry "
+            "Archivist hisses and a flying brass candlestick before you beat a hasty retreat."
+        ),
+        "lore_id": "slate-archivists-temples",
+        "choices": [
+            {"id": "vig_primary", "label": "Appraise Their Sacred Relics (IN Check · Reveal POI & Lore)", "style": "primary"},
+            {"id": "vig_secondary", "label": "Haggle Over Shiny Trinkets (CH Check · High Domars)", "style": "secondary"},
+            {"id": "vig_safe", "label": "Admire the Robot Statues Quietly (+Lore & XP)", "style": "secondary"},
+        ],
+        "primary_attr": "intelligence",
+        "primary_reward": "reveal_and_lore",
+        "secondary_attr": "charisma",
+        "secondary_reward": "domars_high",
+        "safe_reward": "lore_and_xp",
+    },
+    {
+        "id": "ancient_weather_tower",
+        "title": "Shattered Ion Weather Spire",
+        "terrains": ("mountains", "radioactive_zones"),
+        "scene_image": "/assets/images/scenes/terrain-mountains.webp",
+        "speaker": "METEO-RELAY 08",
+        "speaker_role": "Crackling Alpine Antenna Mast",
+        "dialogue": (
+            "BAROMETRIC WARNING: ATMOSPHERIC IONIZATION AT 410% ABOVE 2320 BASELINE. "
+            "CALIBRATE DISH ARRAY TO DOWNLOAD REGIONAL SATELLITE TOPOGRAPHY."
+        ),
+        "prose": (
+            "Perched on a windswept basalt saddle, a lattice radar tower hums with pale violet arcs. "
+            "Its sealed instrument bunker still houses working pre-Collapse diagnostic gear."
+        ),
+        "success_prose": (
+            "The dish groans around into lock and paints a crisp holographic map across the cracked glass! "
+            "{explorer} pockets an intact field artifact from the technician's locker."
+        ),
+        "twist_prose": (
+            "Static leaps off the copper grounding rod straight through {explorer}'s boot soles, numbing "
+            "fingers briefly before the terminal prints a final archival weather log."
+        ),
+        "lore_id": "slate-tomb-security",
+        "choices": [
+            {"id": "vig_primary", "label": "Align the Radar Dish (IN Check · Reveal Vault & Lore)", "style": "primary"},
+            {"id": "vig_secondary", "label": "Crack the Tech Locker (PS/DX Check · Relic Chance!)", "style": "secondary"},
+            {"id": "vig_safe", "label": "Log Barometer Telemetry (+XP & Lore)", "style": "secondary"},
+        ],
+        "primary_attr": "intelligence",
+        "primary_reward": "reveal_and_lore",
+        "secondary_attr": "dexterity",
+        "secondary_reward": "relic_and_lore",
+        "safe_reward": "lore_and_xp",
+    },
+    {
+        "id": "ironbark_signal_tree",
+        "title": "The Iron-Bark Signal Canopy",
+        "terrains": ("forest", "clear"),
+        "scene_image": "/assets/images/scenes/terrain-forest.webp",
+        "speaker": "Brotherhood Trail Cache",
+        "speaker_role": "Carved Infinity Mark in Mutant Oak",
+        "dialogue": (
+            "Carved neatly into steel-hard bark sits the infinity mark of the Brotherhood of Thought, "
+            "pointing up toward a waterproof satchel wedged high in the luminous canopy."
+        ),
+        "prose": (
+            "Shafts of amber light cut through giant mutant oaks whose metallic leaves chime softly in "
+            "the breeze. Scout ribbons flutter around a concealed drop-cache left for worthy travelers."
+        ),
+        "success_prose": (
+            "Scaling the iron-bark limbs cleanly, {explorer} retrieves a waterproof Brotherhood field drop "
+            "stocked with fresh antidote vials, stamped coin, and hidden trail coordinates!"
+        ),
+        "twist_prose": (
+            "A razor-sharp mutant seedpod snaps loose from the upper fork, grazing {explorer}'s brow on "
+            "the climb down — stinging pride, though the etched Brotherhood creed sticks in memory."
+        ),
+        "lore_id": "slate-brotherhood-creed",
+        "choices": [
+            {"id": "vig_primary", "label": "Climb the Iron-Bark Trunk (DX Check · Supplies & Domars)", "style": "primary"},
+            {"id": "vig_secondary", "label": "Trace the Scout Ribbon Trail (MS/IN Check · Reveal POI & Lore)", "style": "secondary"},
+            {"id": "vig_safe", "label": "Rest Beneath the Canopy (+Heal & XP)", "style": "secondary"},
+        ],
+        "primary_attr": "dexterity",
+        "primary_reward": "domars_and_supplies",
+        "secondary_attr": "intelligence",
+        "secondary_reward": "reveal_and_lore",
         "safe_reward": "heal_and_xp",
     },
 )
@@ -1822,33 +2255,39 @@ def generate_campfire_reflection(
 HAVEN_NPCS: tuple[dict[str, Any], ...] = (
     {
         "id": "shaman-orla",
+        "short_id": "orla",
         "name": "Shaman Orla",
         "role": "Village Elder & Keeper of Old Tales",
         "glyph": "✦",
+        "portrait_url": "/assets/images/npcs/orla.png",
         "greetings": (
             "The embers whispered you'd return with dust on your cloak, {explorer}. Sit — the Black Years grow shorter whenever bold scouts map the Death Lands.",
             "Good iron and steady eyes, {explorer}. Tell me what weird relic hums in your pack today, and I'll share an old story from before the fire.",
             "Mind the glow-craters after dusk, {explorer}. Even tough {ctype} blood remembers the seven-day fever.",
         ),
-        "rumor_hint": "Shares free oral lore and whispers where untouched ruins sleep.",
+        "rumor_hint": "Shares free oral lore (1 chronicle per day/run) and whispers where untouched ruins sleep.",
     },
     {
         "id": "old-rustjaw",
+        "short_id": "rustjaw",
         "name": "Old Rustjaw",
         "role": "Curiosity Appraiser & Scrap Baron",
         "glyph": "⚙",
+        "portrait_url": "/assets/images/npcs/rustjaw.png",
         "greetings": (
             "Ha! Don't tell me you threw away a perfectly good pre-Collapse toaster, {explorer}! Bring me your weirdest ruin curiosities — I pay honest domars!",
             "Got brass nameplates? Musical tubes? Shiny Ancient boxes nobody understands? Lay 'em on my crate, {explorer}!",
             "The Archivists go wild for shiny old-world kitchenware, {explorer}. Help me stock my stall and we both eat well!",
         ),
-        "rumor_hint": "Appraises and buys weird 1978 salvage curiosities for crisp Domars.",
+        "rumor_hint": "Appraises and buys weird 1978 salvage curiosities (individually or all at once!) for crisp Domars.",
     },
     {
         "id": "master-tilda",
+        "short_id": "tilda",
         "name": "Caravan Master Tilda",
         "role": "Rumor Broker & Bounty Quartermaster",
         "glyph": "⚑",
+        "portrait_url": "/assets/images/npcs/tilda.png",
         "greetings": (
             "My riders just limped in off the duralloy overpass, {explorer}. For 15 domars I'll pin a live Vault, Bunker, or Alliance coordinate right onto your chart.",
             "Want steady coin on top of salvage, {explorer}? Check my Sector Contract board before you march past the stockade.",
@@ -1858,24 +2297,305 @@ HAVEN_NPCS: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "doc-vex",
+        "short_id": "doc_vex",
         "name": "Doc Vex & Cog",
         "role": "Field Apothecary & Robot Tinker",
         "glyph": "✚",
+        "portrait_url": "/assets/images/npcs/doc_vex.png",
         "greetings": (
             "Still breathing and mostly the right color! Need Field Antidotes, Anti-Radiation Serum, or fresh weld-plates for a companion chassis, {explorer}?",
             "Listen to Doc Vex: a two-round poison window is no joke out in the brambles. Never step past the gate without an Antidote or Medi-Kit!",
             "My wrench-arm Cog can patch a dented Security Escort faster than a Rejuv-Chamber blinks. Just bring domars!",
         ),
-        "rumor_hint": "Stocks essential wasteland meds and field-repairs Companion Robots.",
+        "rumor_hint": "Heals wounds, stocks wasteland meds, and recruits or repairs Companion Robots.",
     },
 )
+
+_HAVEN_NPC_ALIASES: dict[str, str] = {
+    "shaman-orla": "shaman-orla",
+    "orla": "shaman-orla",
+    "old-rustjaw": "old-rustjaw",
+    "rustjaw": "old-rustjaw",
+    "master-tilda": "master-tilda",
+    "tilda": "master-tilda",
+    "doc-vex": "doc-vex",
+    "doc_vex": "doc-vex",
+    "vex": "doc-vex",
+}
+
+
+def resolve_haven_npc(npc_id: str | None) -> dict[str, Any]:
+    """Resolve either full ID ('shaman-orla') or short ID ('orla') to a Haven NPC profile."""
+    key = str(npc_id or "").strip().lower()
+    canonical = _HAVEN_NPC_ALIASES.get(key, "shaman-orla")
+    for npc in HAVEN_NPCS:
+        if npc["id"] == canonical:
+            return npc
+    return HAVEN_NPCS[0]
+
+
+def build_npc_contextual_greeting(
+    npc: dict[str, Any],
+    character: CharacterSheet,
+    *,
+    expedition: dict[str, Any] | None = None,
+    rng: random.Random | None = None,
+) -> str:
+    """Build a living Haven NPC greeting reacting to homecoming debrief, wounds, companion, species, titles, & rep."""
+    gen = rng if rng is not None else random.Random()
+    explorer = character.name or "Explorer"
+    ctype = character.character_type.value
+    species = (character.base_animal_species or "").strip()
+    npc_id = str(npc["id"])
+    haven_state = character.haven_state if isinstance(character.haven_state, dict) else {}
+    debrief = haven_state.get("last_debrief") if isinstance(haven_state.get("last_debrief"), dict) else None
+    fresh_debrief = debrief if (debrief and not debrief.get("acknowledged", False)) else None
+    robot = get_active_companion_robot(character)
+    robot_name = str(robot.get("name") or "that alloy escort") if robot else ""
+    hp_ratio = (character.current_hp / max(1, character.max_hp))
+    has_hazards = bool(character.active_hazards)
+    unid_count = sum(
+        item.quantity
+        for item in character.inventory
+        if item.quantity > 0
+        and (
+            item.name.strip().lower().startswith("unidentified ancient relic")
+            or ("unidentified" in item.name.lower() and "relic" in item.name.lower())
+        )
+    )
+    titles = list(character.explorer_titles or [])
+    muts = [m.name for m in (*character.physical_mutations, *character.mental_mutations) if not m.is_defect]
+
+    # Top faction relationship if notable
+    rep_items = list((character.faction_reputation or {}).items())
+    top_faction = max(rep_items, key=lambda kv: abs(kv[1]), default=None)
+
+    if npc_id == "doc-vex":
+        if character.current_hp <= 0 or has_hazards:
+            return (
+                f"Sit down NOW, {explorer}! Cog, warm the triage lamps — we've got bruises, toxins, or fallout "
+                "to patch before you even look at the frontier gate again!"
+            )
+        if hp_ratio < 0.75:
+            return (
+                f"Rough haul out there, {explorer} ({character.current_hp}/{character.max_hp} HP)! "
+                "Take a bunk by my clinic stove and let Doc Vex stitch you back to fighting trim."
+            )
+        if robot is not None:
+            miss_hp = max(0, int(robot.get("max_hp") or 0) - int(robot.get("current_hp") or 0))
+            if miss_hp > 0:
+                return (
+                    f"Good to see you whole, {explorer} — though {robot_name} looks like it chewed a warbot! "
+                    "Cog's got fresh duralloy plates ready whenever you want repairs."
+                )
+            return (
+                f"{robot_name}'s chassis is purring smoothly, {explorer}! Stock up on Field Antidotes "
+                "and Anti-Radiation Serum before you head back past the palisade."
+            )
+        if fresh_debrief and fresh_debrief.get("objective_completed"):
+            return (
+                f"Back from cracking {fresh_debrief.get('sector_name', 'the Vault')} in one piece, {explorer}! "
+                "If you're heading deeper next run, let Cog weld you a Companion Robot right here in the bay!"
+            )
+
+    if npc_id == "old-rustjaw":
+        cur_count = sum(
+            1 for item in character.inventory
+            if item.quantity > 0 and appraise_curiosity_item(item.name, item.notes) is not None
+        )
+        if cur_count >= 2:
+            return (
+                f"Aha! I can hear {cur_count} weird pre-Collapse trinkets clinking in your pack from ten paces, {explorer}! "
+                "Drop 'em on my crate and I'll count out crisp Haven domars!"
+            )
+        if unid_count > 0:
+            return (
+                f"Whoa — steady hands, {explorer}! That humming mystery relic in your sack isn't scrap — "
+                "take it over to the Artifact Bench before you accidentally vaporize my stall!"
+            )
+        if fresh_debrief and fresh_debrief.get("objective_completed"):
+            return (
+                f"Word's already flying down Market Row that you breached {fresh_debrief.get('sector_name', 'the Vault')}, "
+                f"{explorer}! Show Old Rustjaw whatever pre-Collapse oddities fell out of the lockers!"
+            )
+        if robot is not None:
+            return (
+                f"Hah! Don't worry, {explorer} — I promise not to slip {robot_name} into my spare-parts bin "
+                "while you browse my salvage table!"
+            )
+
+    if npc_id == "master-tilda":
+        if fresh_debrief and fresh_debrief.get("objective_completed"):
+            return (
+                f"Fine work conquering {fresh_debrief.get('sector_name', 'the sector')}, {explorer}! "
+                "My outriders have fresh charts pinned to the board whenever you're ready to strike another Deadzone."
+            )
+        if fresh_debrief and not fresh_debrief.get("objective_completed"):
+            return (
+                f"Smart scout knows when to haul loot home from {fresh_debrief.get('sector_name', 'the waste')}, {explorer}. "
+                "Rest up, upgrade your kit, and pick a fresh sector chart when you're itching for the trail."
+            )
+        if top_faction and abs(top_faction[1]) >= 15:
+            fname = top_faction[0].replace("-", " ").title()
+            stance = "singing your praises" if top_faction[1] > 0 else "asking pointed questions about you"
+            return (
+                f"Caravan runners say {fname} agents have been {stance} along the overpass, {explorer}. "
+                "Keep your trade smile sharp and check my contract board."
+            )
+        if titles:
+            return (
+                f"Here comes {explorer}, '{titles[0]}' of the frontier! "
+                "Need live Vault bearings or a paying Sector Contract before you step out?"
+            )
+
+    if npc_id == "shaman-orla":
+        if fresh_debrief and fresh_debrief.get("objective_completed"):
+            return (
+                f"The hearth-sparks danced high tonight, {explorer} — breaching {fresh_debrief.get('sector_name', 'the Vault')} "
+                "pulls our little world one league closer to ending the Black Years!"
+            )
+        if unid_count > 0:
+            return (
+                f"The Ancients whisper from your pack, {explorer}. You carry {unid_count} sealed relic(s) — "
+                "study them calmly at the Artifact Bench before waking their sleeping fire."
+            )
+        if species:
+            return (
+                f"Welcome beside the fire, {explorer} of {species} kin. "
+                "In 2471, keen instincts and clear minds outlast every crumbling tower of the Ancients."
+            )
+        if muts:
+            return (
+                f"I feel the quiet resonance of {muts[0]} as you step near the hearth, {explorer}. "
+                "Sit a spell — I still hold chronicles from the Golden Age and the Shadow Years."
+            )
+
+    base = gen.choice(npc["greetings"]).format(explorer=explorer, ctype=ctype)
+    if expedition and isinstance(expedition.get("weather"), dict):
+        w_label = str(expedition["weather"].get("label") or "")
+        if w_label and w_label != "Clear Fallout Sky":
+            return f"{base} Mind the {w_label} rolling across the sector."
+    return base
+
+
+def build_frontier_bulletin(
+    data: GameData,
+    character: CharacterSheet,
+    *,
+    expedition: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
+    """Build 2-3 dynamic 2471 world news bulletins reacting to the explorer's deeds & standing."""
+    del data
+    items: list[dict[str, str]] = []
+    explorer = character.name or "Explorer"
+    completed = list(character.completed_sectors or [])
+    titles = list(character.explorer_titles or [])
+    rep_map = dict(character.faction_reputation or {})
+
+    if completed:
+        latest = completed[-1]
+        sec = str(latest.get("sector_name") or "the outer waste")
+        if latest.get("objective_completed"):
+            items.append(
+                {
+                    "tag": "FRONTIER DISPATCH",
+                    "headline": f"Vault Seal Broken in {sec}!",
+                    "detail": (
+                        f"Caravan runners carry word that {explorer} breached the Ancient Vault of {sec}, "
+                        "drawing fresh Archivist traders and curious scouts toward Haven Outpost."
+                    ),
+                }
+            )
+        else:
+            items.append(
+                {
+                    "tag": "SCOUT REPORT",
+                    "headline": f"Fresh Trail Charts from {sec}",
+                    "detail": (
+                        f"{explorer}'s recent expedition across {sec} updated Haven's outer-ring maps "
+                        "with newly logged landmarks and salvage bearings."
+                    ),
+                }
+            )
+    else:
+        items.append(
+            {
+                "tag": "HAVEN NOTICE",
+                "headline": "Eight Frontier Sectors Open for Charter",
+                "detail": (
+                    "Caravan Master Tilda has posted fresh bounty contracts from Sector 7 to Starport Omega Deadzone. "
+                    "Equip up at the stockade gate before venturing beyond the first ring."
+                ),
+            }
+        )
+
+    if rep_map:
+        top_aid, top_score = max(rep_map.items(), key=lambda kv: abs(kv[1]))
+        fname = top_aid.replace("-", " ").title()
+        if top_score >= 15:
+            items.append(
+                {
+                    "tag": "CRYPTIC WIRE",
+                    "headline": f"{fname} Envoys Watch the Road",
+                    "detail": (
+                        f"Your {standing_label_for_score(top_score)} reputation ({top_score:+d}) with {fname} "
+                        "opens warmer parley and richer trade along their hidden trail posts."
+                    ),
+                }
+            )
+        elif top_score <= -15:
+            items.append(
+                {
+                    "tag": "FACTION ALERT",
+                    "headline": f"{fname} Patrols Mark Your Trail",
+                    "detail": (
+                        f"Word of friction with {fname} ({top_score:+d}) has spread past the duralloy overpass — "
+                        "keep blasters charged when sighting their banners."
+                    ),
+                }
+            )
+
+    if expedition and isinstance(expedition.get("weather"), dict):
+        w = expedition["weather"]
+        items.append(
+            {
+                "tag": "WEATHER WATCH",
+                "headline": f"{w.get('glyph', '☀')} {w.get('label', 'Clear Fallout Sky')} Over {expedition.get('sector_name', 'Sector')}",
+                "detail": str(w.get("hint") or w.get("atmosphere") or "Frontier skies hold steady."),
+            }
+        )
+    elif titles:
+        items.append(
+            {
+                "tag": "HEARTH LEGEND",
+                "headline": f"Known Across 2471 as '{titles[-1]}'",
+                "detail": (
+                    f"{len(get_unlocked_lore_ids(character))}/{len(LORE_CODEX)} Ancient Data-Slates archived in "
+                    f"{explorer}'s chronicle; {len(completed)} sector run(s) logged."
+                ),
+            }
+        )
+    else:
+        items.append(
+            {
+                "tag": "WHISPER FROM 2322",
+                "headline": "Mech-Land Harvesters Still Hum at Dusk",
+                "detail": (
+                    "Outriders report glowing golden corn and blinking 2321 transit kiosks out past the second ring — "
+                    "and rumors of an uncracked Ancient Vault spire waiting for a bold scout."
+                ),
+            }
+        )
+
+    return items[:3]
+
 
 HAVEN_SUPPLIES: tuple[dict[str, Any], ...] = (
     {
         "id": "field-antidote",
         "name": "Field Antidote",
         "cost_domars": 18,
-        "notes": "Wasteland field antidote kit purchased at Haven Outpost.",
+        "notes": "Wasteland emergency antitoxin for 1978 2-round poison windows.",
         "desc": "Emergency antitoxin for 1978 2-round poison windows.",
     },
     {
@@ -1909,19 +2629,78 @@ HAVEN_SUPPLIES: tuple[dict[str, Any], ...] = (
 )
 
 _CURIOSITY_APPRAISALS: tuple[tuple[str, int, str], ...] = (
-    ("microwave", 26, "Old Rustjaw whistles! 'An Ancient warming-box! The village chief's gonna store ceremonial jerky in this!'"),
-    ("saxophone", 32, "Rustjaw blows a booming brass honk that startles three chickens! 'A war-horn of the Ancients! Worth every domar!'"),
-    ("vending", 34, "Rustjaw taps the faded glass. 'An altar of bottled nectar! The Archivists will pay double for this shell!'"),
+    ("savage dictator", 95, "Old Rustjaw drops his wrench! 'A solid duralloy starship model?! The Restorationists will fight a duel for this centerpiece!'"),
+    ("gold crown", 85, "Rustjaw bites the rim and grins wide. 'Real Ancient gold and jewels — even missing a stone, a river-city chief will pay handsomely!'"),
+    ("martian snovi", 50, "Rustjaw pinches his nose! 'Whoa — #303 Martian Snovi! Smells like swamp rot, though bold mutants swear eating it can toughen bone... or wreck your gut!'"),
     ("diamond", 55, "Rustjaw's goggles fog up. 'Real pre-Collapse sparkle-stone! Cleanest cut I've seen in ten winters!'"),
-    ("brass nameplate", 24, "'Chairman of the Board!' Rustjaw salutes. 'A sacred chieftain's badge — I know a tribal elder who'll wear this on his helmet!'"),
-    ("pencil sharpener", 18, "Rustjaw cranks the tiny steel gears in awe. 'A precision dart-whittler of the Ancients!'"),
-    ("soap", 16, "Rustjaw sniffs deeply. 'Smells like ancient lilac rain! Luxury barter for river-city traders!'"),
-    ("battery", 22, "Rustjaw checks the terminals. 'Even drained, clean lead and alloy plates are worth good coin to Tinkers!'"),
+    ("lead plates", 65, "Rustjaw knocks on the hinged cart sides. 'Radiation-shielded cargo plates! Caravan masters pay top domars for lead-lined rigs!'"),
+    ("liquid duralloy", 60, "Rustjaw handles the sealed tin gingerly. 'Unset liquid duralloy! Patch a fortress gate or seal a bunker hatch — pure gold!'"),
+    ("four-handed sword", 58, "Rustjaw hefts the gleaming four-grip blade. 'Orlen-forged steel! Every mutant mercenary in the sector will bid on this!'"),
+    ("swiss infantry sabre", 48, "Rustjaw whistles down the polished fuller. 'An antique 1859 cavalry blade! Fine balanced steel!'"),
+    ("samurai sword", 44, "Rustjaw runs a careful thumb beside the keen edge. 'Old-world folded steel! Slap a fresh leather wrap on that tang and she'll slice armor!'"),
     ("inanimator", 42, "Rustjaw blinks twice. 'A 3-dimensional-animate-inanimator?! Nobody knows what it does, which makes it priceless!'"),
     ("vetkon", 38, "Rustjaw handles the glowing tubes gingerly. 'Still holds charges! Restorationist scholars crave weird lab glass!'"),
-    ("duralloy", 28, "Rustjaw raps his knuckles on the tube. 'Pure duralloy! Won't dent if a Brutorz sits on it!'"),
+    ("radiation intensity indicator", 45, "Rustjaw taps the ticking dial! 'A working pocket Geiger counter! Keep it or sell it — every Deathland scout dreams of one!'"),
+    ("time capsule", 46, "Rustjaw wipes sweat off his forehead. 'Had me sweating like it was a neutron bomb! A 2076 time capsule — Archivists adore sealed history!'"),
+    ("tsr hobbies", 40, "Rustjaw polishes the pewter buckle. 'Cryptic runes reading T-S-R! Must be the emblem of an ancient wizards' guild!'"),
+    ("military medals", 42, "Rustjaw jingles the velvet tray. 'Pre-Collapse war ribbons! Tribal chieftains love pinning shiny honors across their cloaks!'"),
+    ("mickey mouse", 36, "Rustjaw holds the celluloid strip to his lantern. 'A silver reel of the sacred rodent trickster! Rare Golden Age relic!'"),
+    ("slot machine", 38, "Rustjaw pulls the chrome lever with a delighted clatter! 'A one-armed fortune shrine! Haven's cantina will pay double!'"),
+    ("vending", 34, "Rustjaw taps the faded glass. 'An altar of bottled nectar! The Archivists will pay double for this shell!'"),
+    ("saxophone", 32, "Rustjaw blows a booming brass honk that startles three chickens! 'A war-horn of the Ancients! Worth every domar!'"),
+    ("binoculars", 34, "Rustjaw peers out toward the overpass. 'Clean twin-lenses! Scouts pay crisp coin to spot raiders a league off!'"),
+    ("pleasure globe", 35, "Rustjaw's eyebrows shoot up as he grips the smooth sphere. 'Whoa — steady there! Village nobles pay a fortune for Ancient comfort-orbs!'"),
+    ("moonflier", 34, "Rustjaw marvels at the gleaming tune-up kit. 'Chrysler-General 407 spark-coils! Tinkers will strip every brass nut out of this box!'"),
+    ("chemical explosive", 36, "Rustjaw backs up two steps fast! 'No fuses? Good — keep it far from my brazier! Demolition crews pay well for soft-pack charge!'"),
+    ("fire extinguisher", 28, "Rustjaw hefts the red cylinder. 'Pressurized foam-blaster! Handy when plasma fire catches a thatch roof!'"),
+    ("duralloy", 28, "Rustjaw raps his knuckles on the alloy. 'Pure duralloy! Won't dent if a Brutorz sits on it!'"),
+    ("mygnyl chorts", 32, "Rustjaw peeks into the fresh plastic packets. 'Still sealed Mygnyl Chorts! Nobody remembers the recipe, yet caravan beasts go crazy for 'em!'"),
+    ("breen/gola", 30, "Rustjaw inspects the five-forked duralloy tool. 'Missing one tine, still the weirdest ceremonial scepter I've seen all season!'"),
+    ("lead figurines", 28, "Rustjaw lines up the tiny painted warriors on his crate. 'Miniature tin armies of the Ancients! Chieftains use 'em to plan raids!'"),
+    ("stained glass", 32, "Rustjaw holds the circular pane to the amber sun. 'Intact cathedral glass! Any river-city temple will treasure this!'"),
+    ("microwave", 26, "Old Rustjaw whistles! 'An Ancient warming-box! The village chief's gonna store ceremonial jerky in this!'"),
+    ("brass nameplate", 24, "'Chairman of the Board!' Rustjaw salutes. 'A sacred chieftain's badge — I know a tribal elder who'll wear this on his helmet!'"),
     ("detractor", 24, "Rustjaw squints at the leaky casing. 'Retractable detractors — classic pre-Collapse mystery hardware!'"),
+    ("calculator", 26, "Rustjaw taps the tiny rubber buttons. 'A pocket thinking-slate! Needs power cells, yet scribes swear it counts faster than ten elders!'"),
+    ("compass", 28, "Rustjaw watches the red needle swing true. 'A pristine Ancient wayfinder! Every frontier scout wants one on their belt!'"),
+    ("television", 25, "Rustjaw knocks on the pocket glass screen. 'A tiny picture-window of the Ancients! Even dark, it looks wondrous on a shaman's shelf!'"),
+    ("cuckoo clock", 26, "Rustjaw opens the carved wooden door. 'A miniature mechanical bird-shrine! Missing weights, still a beauty!'"),
+    ("jerrycan", 28, "Rustjaw sloshes the heavy red can. 'High-octane petrol! Rare as rain in the alkali waste!'"),
+    ("sunglasses", 26, "Rustjaw slips the dark lenses over his goggles. 'Pure frontier cool — cuts desert glare right in half!'"),
+    ("locket", 22, "Rustjaw clicks the tiny brass clasp softly. 'Two ghosts from before the fire smiling inside... folks still treasure old memories.'"),
+    ("coffee cup", 22, "Rustjaw squints at the fused portrait on the mug. 'Director of Genetic Security! Even chipped, Pure Strain collectors will haggle over this!'"),
+    ("copper wire", 26, "Rustjaw hefts the gleaming spool. 'Clean double-zero copper! Every tinker and settlement electrician needs wire!'"),
+    ("shotgun", 30, "Rustjaw peers down the clogged bore. 'Give Cog an hour with a drill-rod and this old boom-tube will bark again!'"),
+    ("slugs", 28, "Rustjaw rattles the plastic ammo box. 'Clean .17 cal clips! Pistoleros pay prompt coin for dry rounds!'"),
+    ("cartridges", 26, "Rustjaw whistles at the heavy brass shells. 'Half-inch Ancient cannon-teeth! Heavy brass alone fetches prime domars!'"),
+    ("battery", 22, "Rustjaw checks the terminals. 'Even drained, clean lead and alloy plates are worth good coin to Tinkers!'"),
+    ("wrench", 22, "Rustjaw spins the adjustable jaws approvingly. 'Pre-Collapse chrome vanadium! Never strips a bolt!'"),
+    ("stopwatch", 24, "Rustjaw listens to the crisp mechanical tick. 'Measures heartbeats to the tenth! Racing clans love these!'"),
+    ("laser optics projector", 26, "Rustjaw grins at the prism lenses. 'An Ancient light-show lantern! Wait till the village sees rainbow beams at harvest!'"),
+    ("sempila", 24, "Rustjaw holds the humming TS-3 module to his ear. 'Barely audible, yet definitely pre-Collapse voiceware!'"),
+    ("dog whistle", 18, "Rustjaw puffs silently and three camp hounds perk their ears. 'Ghost-horn for mutant trackers! Nifty!'"),
+    ("bicycle pump", 20, "Rustjaw pumps a brisk puff of air across his beard. 'Handy bellows for a tinker's forge!'"),
+    ("movie camera", 18, "Rustjaw peers through the cracked lens. 'Busted moving-picture box — still packed with fine brass gears inside!'"),
+    ("stamp machine", 18, "Rustjaw cranks the rusty lever. 'An Ancient sealing press! Village clerks love stamping official passes!'"),
+    ("pencil sharpener", 18, "Rustjaw cranks the tiny steel gears in awe. 'A precision dart-whittler of the Ancients!'"),
+    ("soap", 16, "Rustjaw sniffs deeply. 'Smells like ancient lilac rain! Luxury barter for river-city traders!'"),
+    ("parking meter", 20, "Rustjaw taps the red flag behind the glass. 'A silver toll-totem of the old highways! Makes a grand tavern post!'"),
+    ("alarm clock", 16, "Rustjaw winds the tiny brass bell until it rattles. 'Fine watch-springs inside — always worth coin!'"),
+    ("wristwatch", 16, "Rustjaw loops the band over his thumb. 'Tiny wrist-chronometer — traders wear 'em as status rings even stopped!'"),
+    ("typewriter", 18, "Rustjaw clacks a jammed key. 'Broken word-hammer, still packed with good springs and steel bars!'"),
+    ("scissors", 18, "Rustjaw snips a scrap of canvas cleanly. 'Sharp as 2320! Every tailor and medic needs good shears!'"),
+    ("suitcase", 24, "Rustjaw pops the rusty latches on the synthetic furs. 'Moth-proof Ancient finery! Warm as rakox wool!'"),
+    ("cedar chest", 28, "Rustjaw lifts the fragrant lid. 'Late 21st-century finery! River-city merchants pay richly for intact cloth!'"),
+    ("hallucination pills", 30, "Rustjaw lowers his voice. 'Sealed dream-tablets! Certain bold caravaneers trade steep coin for four hours of painted skies!'"),
+    ("sauerkraut", 14, "Rustjaw pushes the bulging rusted can back gently. 'Whoa — spoiled tin! Intensity 10 belly-rot inside, though alchemists buy toxic cans!'"),
+    ("folding metal chairs", 18, "Rustjaw eyes his Geiger needle nervously. 'Warm chairs — intensity 5 glow! I'll store 'em behind the lead wall for Radioactivist buyers!'"),
+    ("radioactive wastes", 22, "Rustjaw waves tongs at the rusty drum. 'Intensity 6 hot sludge! Only Radioactivist pilgrims buy these — let's move it quick!'"),
+    ("mnemoxing", 20, "Rustjaw admires his reflection in the paired plates. 'Polished like mirror-steel even broken!'"),
+    ("pocket elevator", 24, "Rustjaw turns the heavy dead cylinder over. 'Dead cells, yet real anti-grav micro-coils inside!'"),
     ("pollinator", 15, "Rustjaw chuckles. 'Busted pollinator, still got shiny brass mesh inside for my parts bin!'"),
+    ("toaster", 24, "Rustjaw gleams! 'A chrome bread-burner of the Ancients — Archivists practically weep over polished chrome!'"),
+    ("harmonica", 20, "Rustjaw blows a dusty blues chord! 'Campfire music keeps morale high out past the stockade!'"),
+    ("vinyl record", 18, "Rustjaw tilts the black grooved disc in the firelight. 'An Ancient sound-platter! Glossy black ritual disc!'"),
 )
 
 _NON_CURIOSITY_NAMES: frozenset[str] = frozenset(
@@ -1954,12 +2733,15 @@ def appraise_curiosity_item(item_name: str, notes: str = "") -> dict[str, Any] |
     is_salvage_note = any(
         tok in low_notes for tok in ("salvage", "scavenge", "curiosity", "d100=", "ruin cache")
     )
+    interactive_kind = _detect_interactive_curiosity(low)
     for keyword, base_price, quip in _CURIOSITY_APPRAISALS:
         if keyword in low:
             return {
                 "name": name,
                 "offer_domars": base_price,
                 "appraisal_quote": quip,
+                "usable_curiosity": interactive_kind is not None,
+                "curiosity_action_label": _INTERACTIVE_CURIOSITY_LABELS.get(interactive_kind or ""),
             }
     if is_salvage_note:
         return {
@@ -1969,8 +2751,156 @@ def appraise_curiosity_item(item_name: str, notes: str = "") -> dict[str, Any] |
                 f"Old Rustjaw turns '{name}' over with a brass loupe. "
                 "'Genuine pre-Collapse oddity! Some village shaman will treasure this.'"
             ),
+            "usable_curiosity": interactive_kind is not None,
+            "curiosity_action_label": _INTERACTIVE_CURIOSITY_LABELS.get(interactive_kind or ""),
         }
     return None
+
+
+_INTERACTIVE_CURIOSITY_LABELS: dict[str, str] = {
+    "martian_snovi": "Taste Martian Snovi (1978 Gamble: Permanent +2 CN/+2d6 HP vs Cramps!)",
+    "rad_detector": "Clip Pocket Radiation Detector to Belt (Permanent Fallout Warning)",
+    "pleasure_globe": "Activate Pleasure Globe (Soothing +1d4 HP Morale Boost)",
+    "film_can": "Host Haven Lantern Screening (+25 XP Hearth Tale)",
+}
+
+
+def _detect_interactive_curiosity(lower_name: str) -> str | None:
+    if "martian snovi" in lower_name or "regeneration grass" in lower_name:
+        return "martian_snovi"
+    if "radiation intensity indicator" in lower_name:
+        return "rad_detector"
+    if "pleasure globe" in lower_name:
+        return "pleasure_globe"
+    if "film can" in lower_name or "mickey mouse" in lower_name:
+        return "film_can"
+    return None
+
+
+def resolve_curiosity_interaction(
+    character: CharacterSheet,
+    inventory_index: int,
+    rng: random.Random | None = None,
+) -> tuple[dict[str, Any], CharacterSheet]:
+    """Execute fun interactive 1978 Gamma World effects on iconic salvage curiosities at Haven."""
+    if inventory_index < 0 or inventory_index >= len(character.inventory):
+        raise ValueError("Invalid inventory slot for curiosity interaction.")
+    slot = character.inventory[inventory_index]
+    if slot.quantity <= 0:
+        raise ValueError("That inventory slot is empty.")
+
+    kind = _detect_interactive_curiosity(slot.name.strip().lower())
+    if kind is None:
+        raise ValueError(
+            f"'{slot.name}' has no special activation effect — sell it to Old Rustjaw for Domars!"
+        )
+
+    gen = rng if rng is not None else random.Random()
+    explorer = character.name or "Explorer"
+    working = character.model_copy(deep=True)
+    haven_state = copy.deepcopy(working.haven_state) if isinstance(working.haven_state, dict) else {}
+    inv = [entry.model_copy() for entry in working.inventory]
+
+    def _consume_one() -> None:
+        if inv[inventory_index].quantity > 1:
+            inv[inventory_index] = inv[inventory_index].model_copy(
+                update={"quantity": inv[inventory_index].quantity - 1}
+            )
+        else:
+            inv.pop(inventory_index)
+
+    xp_awarded = 0
+    if kind == "martian_snovi":
+        if bool(haven_state.get("snovi_consumed")):
+            raise ValueError(
+                "1978 Rule: Only one dose of Martian Snovi may ever be consumed per explorer! Sell extra cans to Old Rustjaw."
+            )
+        _consume_one()
+        haven_state["snovi_consumed"] = True
+        if gen.random() < 0.50:
+            hp_gain = roll_dice(2, 6, rng=gen)
+            old_cn = int(working.attributes.constitution)
+            new_cn = min(18, old_cn + 2)
+            new_attrs = working.attributes.model_copy(update={"constitution": new_cn})
+            new_max = working.max_hp + hp_gain
+            new_cur = working.current_hp + hp_gain
+            working = working.model_copy(
+                deep=True,
+                update={
+                    "attributes": new_attrs,
+                    "max_hp": new_max,
+                    "current_hp": new_cur,
+                    "inventory": inv,
+                    "haven_state": haven_state,
+                },
+            )
+            dialogue = (
+                f"Braving the horrific swamp-rot smell, {explorer} swallows the #303 Martian Snovi — "
+                f"and surges with glowing regeneration! Permanently gained CN {old_cn} -> {new_cn} and +{hp_gain} Max HP!"
+            )
+            summary = f"Consumed Martian Snovi: permanent +{new_cn - old_cn} CN & +{hp_gain} Max HP ({new_cur}/{new_max} HP)!"
+        else:
+            cramp_dmg = roll_dice(1, 6, rng=gen)
+            new_cur = max(1, working.current_hp - cramp_dmg)
+            working = working.model_copy(
+                deep=True,
+                update={
+                    "current_hp": new_cur,
+                    "inventory": inv,
+                    "haven_state": haven_state,
+                },
+            )
+            dialogue = (
+                f"Gagging at the foul taste of ancient regeneration grass, {explorer} doubles over with violent "
+                f"wasteland stomach cramps ({cramp_dmg} HP)! Doc Vex shakes their head and pours strong mint tea."
+            )
+            summary = f"Consumed Martian Snovi: violent stomach cramps dealt {cramp_dmg} HP ({new_cur}/{working.max_hp} HP)."
+    elif kind == "rad_detector":
+        if bool(haven_state.get("has_rad_detector")):
+            raise ValueError("Explorer already carries an active Pocket Radiation Detector on their belt!")
+        _consume_one()
+        haven_state["has_rad_detector"] = True
+        working = working.model_copy(deep=True, update={"inventory": inv, "haven_state": haven_state})
+        dialogue = (
+            f"{explorer} clips the pristine Pocket Radiation Intensity Indicator to their utility belt — "
+            "its amber needle ticks reassuringly, reducing wasteland radiation hazard intensity by 1 in future Deathlands!"
+        )
+        summary = "Equipped Pocket Radiation Detector (-1 incoming wilderness radiation intensity, min 3)."
+    elif kind == "pleasure_globe":
+        heal_amt = roll_dice(1, 4, rng=gen)
+        old_hp = working.current_hp
+        new_hp = min(working.max_hp, old_hp + heal_amt)
+        healed = max(0, new_hp - old_hp)
+        working = working.model_copy(deep=True, update={"current_hp": new_hp})
+        dialogue = (
+            f"Grasping the smooth pre-Collapse Pleasure Globe firmly beside the Haven hearth, {explorer} "
+            f"feels deep serene warmth wash away trail aches (+{healed} HP)."
+        )
+        summary = f"Used Pleasure Globe: restored {healed} HP ({new_hp}/{working.max_hp} HP)."
+    else:
+        _consume_one()
+        xp_res, working = award_experience(
+            working.model_copy(deep=True, update={"inventory": inv}),
+            25,
+            reason="Hosted Haven hearth screening of pre-Collapse film reel",
+        )
+        xp_awarded = int(xp_res["xp_awarded"])
+        dialogue = (
+            f"Old Rustjaw rigs a lantern behind the salvaged film can! Half of Haven Outpost cheers in wonder "
+            f"as the ancient 'Mickey Mouse' silhouette dances across the stockade wall (+{xp_awarded} XP)!"
+        )
+        summary = f"Screened pre-Collapse Film Can for Haven Outpost (+{xp_awarded} XP)."
+
+    return (
+        {
+            "curiosity_kind": kind,
+            "item_name": slot.name,
+            "dialogue": dialogue,
+            "summary": summary,
+            "xp_awarded": xp_awarded,
+        },
+        working,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2154,16 +3084,21 @@ def parse_salvage_domar_pouch(
     description: str,
     rng: random.Random | None = None,
 ) -> int | None:
-    """If a 1978 salvage description is a domar pouch (e.g. '10-60 domars (10d6)'), roll it cleanly."""
+    """If a 1978 salvage description is a domar/coin stash (e.g. '10d6' or '5d10 x 10'), roll it cleanly."""
     text = str(description or "")
     if "domar" not in text.lower():
         return None
     gen = rng if rng is not None else random.Random()
-    dice_match = re.search(r"\((\d+)d(\d+)\)", text, re.IGNORECASE)
-    if dice_match:
-        count = max(1, min(30, int(dice_match.group(1))))
-        sides = max(2, min(100, int(dice_match.group(2))))
-        return roll_dice(count, sides, rng=gen)
+    dice_mult_match = re.search(
+        r"\((\d+)d(\d+)(?:\s*[x×*]\s*(\d+))?\)",
+        text,
+        re.IGNORECASE,
+    )
+    if dice_mult_match:
+        count = max(1, min(30, int(dice_mult_match.group(1))))
+        sides = max(2, min(100, int(dice_mult_match.group(2))))
+        mult = max(1, min(100, int(dice_mult_match.group(3)))) if dice_mult_match.group(3) else 1
+        return roll_dice(count, sides, rng=gen) * mult
     range_match = re.search(r"(\d+)\s*[-–]\s*(\d+)\s*domars", text, re.IGNORECASE)
     if range_match:
         lo, hi = int(range_match.group(1)), int(range_match.group(2))
@@ -2341,9 +3276,11 @@ def build_world_codex_payload(
         "haven_npcs": [
             {
                 "id": npc["id"],
+                "short_id": npc["short_id"],
                 "name": npc["name"],
                 "role": npc["role"],
                 "glyph": npc["glyph"],
+                "portrait_url": npc["portrait_url"],
                 "rumor_hint": npc["rumor_hint"],
             }
             for npc in HAVEN_NPCS

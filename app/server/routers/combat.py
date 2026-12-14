@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import random
+import uuid
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from app.engine.artifacts import roll_random_artifact
 from app.engine.character_store import (
     CharacterStore,
     CharacterUpdateRequest,
@@ -17,6 +19,7 @@ from app.engine.characters import (
     CharacterSheet,
     EquippedWeapon,
     InventoryItem,
+    default_campaign_stats,
     has_total_carapace,
 )
 from app.engine.combat import (
@@ -39,12 +42,15 @@ from app.engine.combat_catalog import (
 from app.engine.creatures import get_creature
 from app.engine.data_store import GameData
 from app.engine.equipment import (
+    equip_inventory_item_on_character,
     equip_item_on_character,
     get_outfitter_catalog,
     heal_character,
 )
 from app.engine.experience import get_experience_status
+from app.engine.workshop import build_combat_creature_from_robot
 from app.engine.workshop_store import sync_companion_combat_state
+from app.engine.world_lore import parse_salvage_domar_pouch, refresh_explorer_titles
 
 router = APIRouter(prefix="/api/combat", tags=["combat"])
 
@@ -88,6 +94,21 @@ def _resolve_creature_or_404(request: Request, slug: str) -> dict[str, Any]:
         if custom is not None:
             return custom
 
+    robot_archetypes = (
+        (data.robots or {}).get("archetypes", []) if isinstance(data.robots, dict) else []
+    )
+    slug_norm = slug.strip().lower()
+    robot_match = next(
+        (
+            arch
+            for arch in robot_archetypes
+            if isinstance(arch, dict) and str(arch.get("id") or "").strip().lower() == slug_norm
+        ),
+        None,
+    )
+    if robot_match is not None:
+        return build_combat_creature_from_robot(robot_match, slug=str(robot_match["id"]))
+
     raise HTTPException(status_code=404, detail=f"Creature '{slug}' not found")
 
 
@@ -102,6 +123,11 @@ class EquipRequest(BaseModel):
     ]
     item_id: str | None = Field(default=None, max_length=120)
     spend_domars: bool = False
+
+
+class EquipInventoryRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=120)
+    inventory_index: int = Field(..., ge=0, le=1000)
 
 
 class HealRequest(BaseModel):
@@ -320,6 +346,32 @@ async def api_equip_item(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     return store.save_character(updated)
+
+
+@router.post("/equip-inventory")
+async def api_equip_inventory_item(
+    request: Request,
+    payload: EquipInventoryRequest,
+) -> dict[str, Any]:
+    """Equip an owned weapon, armor, or shield directly from inventory onto a saved explorer."""
+    data = _get_game_data(request)
+    store = _get_store(request)
+    sheet = _load_character_or_404(store, payload.char_id)
+
+    try:
+        result, updated = equip_inventory_item_on_character(
+            sheet,
+            data,
+            inventory_index=payload.inventory_index,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated)
+    return {
+        **result,
+        "character": saved.model_dump(mode="json"),
+    }
 
 
 @router.post("/heal")
@@ -892,17 +944,58 @@ async def api_combat_aftermath(
         rng=_make_rng(payload.seed),
     )
 
+    meta_rng = (
+        random.Random(int(payload.seed) ^ 0x51F3)
+        if payload.seed is not None
+        else random.Random()
+    )
+    salvage = aftermath.get("salvage")
+    domars_found = 0
+    added_inv_index: int | None = None
+    relic_name: str | None = None
+
+    if isinstance(salvage, dict):
+        matched = salvage.get("matched_item")
+        pouch_domars = (
+            None
+            if matched
+            else parse_salvage_domar_pouch(str(salvage.get("description") or ""), rng=meta_rng)
+        )
+        if pouch_domars is not None:
+            domars_found = pouch_domars
+            aftermath["domars_found"] = domars_found
+            aftermath["log_line"] = (
+                f"Combat victory! Earned {aftermath['xp_awarded']} XP from "
+                f"{aftermath['defeated_count']} defeated foe(s). "
+                f"Recovered a weathered coin stash holding +{domars_found} Domars!"
+            )
+        elif not matched and meta_rng.random() < 0.30:
+            # Upgrade ~30% of non-pouch combat salvage into a cloaked Ancient Relic so Artifact Lab shines
+            random_art = roll_random_artifact(data, rng=meta_rng)
+            salvage["matched_item"] = random_art["item"]
+            salvage["condition"] = random_art["condition"]
+            chart_label = str(random_art["item"].get("chart") or "A").upper()
+            cond = str(random_art["condition"]["condition"])
+            aftermath["log_line"] = (
+                f"Combat victory! Earned {aftermath['xp_awarded']} XP from "
+                f"{aftermath['defeated_count']} defeated foe(s). "
+                f"Salvage (d100={salvage['roll']}): Unidentified Ancient Relic "
+                f"(Chart {chart_label}, Condition: {cond}) — examine in Artifact Lab to identify."
+            )
+
     saved_sheet: CharacterSheet | None = None
     if payload.char_id and payload.save_to_character:
         sheet = _load_character_or_404(store, payload.char_id)
         inventory = list(sheet.inventory)
-        salvage = aftermath.get("salvage")
-        if salvage:
+        new_domars = int(sheet.domars) + domars_found
+
+        if isinstance(salvage, dict) and domars_found == 0:
             matched = salvage.get("matched_item")
             cond = salvage["condition"]["condition"]
             if matched:
                 chart_label = matched.get("chart") or "A"
                 item_name = f"Unidentified Ancient Relic (Chart {chart_label}, d100={salvage['roll']})"
+                relic_name = item_name
                 item_notes = (
                     f"Combat salvage · Condition: {cond} "
                     f"({salvage['condition']['chance_of_functioning']}% works). "
@@ -918,24 +1011,66 @@ async def api_combat_aftermath(
                     notes=item_notes,
                 )
             )
+            added_inv_index = len(inventory) - 1
+
         new_hp = (
             payload.remaining_hp
             if payload.remaining_hp is not None
             else sheet.current_hp
         )
+        stats = {**default_campaign_stats(), **(sheet.campaign_stats or {})}
+        stats["combats_won"] = int(stats.get("combats_won", 0)) + 1
+        if domars_found > 0:
+            stats["domars_earned"] = int(stats.get("domars_earned", 0)) + domars_found
+
+        exp_state = sheet.expedition_state if isinstance(sheet.expedition_state, dict) else None
+        j_day = int(exp_state.get("day", 1)) if exp_state else 1
+        j_watch = int(exp_state.get("watch", 1)) if exp_state else 1
+        watch_labels = {1: "Dawn", 2: "Morning", 3: "Midday", 4: "Afternoon", 5: "Dusk", 6: "Night"}
+        j_hex = (
+            f"({int(exp_state.get('current_q', 0))}, {int(exp_state.get('current_r', 0))})"
+            if exp_state
+            else "Arena"
+        )
+        journal_entry = {
+            "id": f"jrnl-{uuid.uuid4().hex[:8]}",
+            "day": j_day,
+            "watch": j_watch,
+            "watch_label": watch_labels.get(j_watch, "Midday"),
+            "hex_coord": j_hex,
+            "terrain": "clear",
+            "event_type": "combat",
+            "title": f"Combat Victory (+{int(aftermath['xp_awarded'])} XP)",
+            "flavor": str(aftermath["log_line"]),
+            "mechanics": (
+                f"Defeated {aftermath['defeated_count']} foe(s); HP {new_hp}/{sheet.max_hp}"
+                + (f"; +{domars_found} Domars" if domars_found > 0 else "")
+                + (f"; recovered {relic_name}" if relic_name else "")
+                + "."
+            ),
+        }
+        updated_journal = [journal_entry, *list(sheet.campaign_journal or [])][:120]
+
         updated = sheet.model_copy(
             update={
                 "xp": sheet.xp + int(aftermath["xp_awarded"]),
+                "domars": new_domars,
                 "current_hp": new_hp,
                 "inventory": inventory,
+                "campaign_stats": stats,
+                "campaign_journal": updated_journal,
             }
         )
         if payload.companion_robot_state is not None:
             updated = sync_companion_combat_state(updated, payload.companion_robot_state)
+        updated = refresh_explorer_titles(updated)
         saved_sheet = store.save_character(updated)
 
     response: dict[str, Any] = {
         **aftermath,
+        "domars_found": domars_found,
+        "inventory_index": added_inv_index,
+        "relic_name": relic_name,
         "saved": saved_sheet is not None,
         "character": saved_sheet.model_dump(mode="json") if saved_sheet is not None else None,
     }

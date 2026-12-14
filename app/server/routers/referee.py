@@ -8,6 +8,13 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from app.engine.campaign_store import (
+    CampaignStore,
+    SessionPrepPacket,
+    SessionPrepSummary,
+    validate_packet_slug,
+)
+from app.engine.character_store import CharacterStore, validate_char_id
 from app.engine.data_store import GameData
 from app.engine.encounters import (
     list_alliances,
@@ -16,6 +23,7 @@ from app.engine.encounters import (
     roll_reaction,
     roll_terrain_encounter,
 )
+from app.engine.experience import award_experience, get_experience_status
 from app.engine.matrices import (
     resolve_mental_attack,
     resolve_physical_attack_m1,
@@ -23,12 +31,37 @@ from app.engine.matrices import (
     resolve_poison,
     resolve_radiation,
 )
+from app.engine.referee_prep import (
+    export_prep_packet_markdown,
+    generate_encounter_card,
+    generate_tabletop_npc,
+    generate_treasure_hoard,
+    generate_wasteland_location,
+    get_full_reference_matrices,
+    resolve_group_hazard,
+    roll_quick_mutations,
+)
+from app.engine.survival import apply_poison_exposure, apply_radiation_exposure
 
 router = APIRouter(prefix="/api/referee", tags=["referee"])
 
 
 def _get_game_data(request: Request) -> GameData:
     return request.app.state.game_data
+
+
+def _get_campaign_store(request: Request) -> CampaignStore:
+    store = getattr(request.app.state, "campaign_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="Campaign store is not initialized")
+    return store
+
+
+def _get_character_store(request: Request) -> CharacterStore:
+    store = getattr(request.app.state, "character_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="Character store is not initialized")
+    return store
 
 
 def _make_rng(seed: int | None) -> random.Random:
@@ -278,3 +311,566 @@ async def api_resolve_radiation(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==================== Tabletop Referee Screen & Campaign Prep ====================
+
+
+class EncounterCardRequest(BaseModel):
+    terrain: str = Field(..., min_length=1, max_length=64)
+    party_size: int = Field(default=4, ge=1, le=20)
+    include_salvage: bool = True
+    seed: int | None = None
+
+
+class GroupHazardTarget(BaseModel):
+    char_id: str | None = Field(default=None, max_length=96)
+    name: str | None = Field(default=None, max_length=120)
+    constitution: int | None = Field(default=None, ge=3, le=30)
+    anti_rad_serum: bool = False
+
+
+class GroupHazardRequest(BaseModel):
+    hazard_type: Literal["poison", "radiation"]
+    intensity: int = Field(..., ge=3, le=18)
+    targets: list[GroupHazardTarget] = Field(..., min_length=1, max_length=10)
+    source: str = Field(default="Tabletop Hazard", max_length=160)
+    paralytic: bool = False
+    immediate_manifest: bool = False
+    apply_to_sheets: bool = False
+    seed: int | None = None
+
+
+class QuickMutationRequest(BaseModel):
+    category: str = Field(default="physical", min_length=1, max_length=32)
+    count: int = Field(default=1, ge=1, le=5)
+    seed: int | None = None
+
+
+class BatchXpRequest(BaseModel):
+    char_ids: list[str] = Field(..., min_length=1, max_length=20)
+    amount: int = Field(..., ge=1, le=10_000_000)
+    reason: str = Field(default="Session Experience", max_length=240)
+
+
+class PrepLocationRequest(BaseModel):
+    kind: str = Field(default="random", min_length=1, max_length=64)
+    terrain: str = Field(default="ruins", min_length=1, max_length=64)
+    seed: int | None = None
+
+
+class PrepHoardRequest(BaseModel):
+    tier: str = Field(default="ruin_locker", min_length=1, max_length=64)
+    seed: int | None = None
+
+
+class PrepNpcRequest(BaseModel):
+    archetype: str = Field(default="random", min_length=1, max_length=64)
+    alliance_slug: str | None = Field(default=None, max_length=96)
+    seed: int | None = None
+
+
+class SessionPrepPacketCreateRequest(BaseModel):
+    slug: str | None = Field(default=None, max_length=64)
+    title: str = Field(..., min_length=1, max_length=160)
+    campaign_name: str = Field(default="", max_length=160)
+    session_number: int = Field(default=1, ge=1, le=9999)
+    sector_notes: str = Field(default="", max_length=20000)
+    locations: list[dict[str, Any]] = Field(default_factory=list)
+    encounters: list[dict[str, Any]] = Field(default_factory=list)
+    npcs: list[dict[str, Any]] = Field(default_factory=list)
+    hoards: list[dict[str, Any]] = Field(default_factory=list)
+    handouts: list[dict[str, Any]] = Field(default_factory=list)
+    referee_notes: str = Field(default="", max_length=20000)
+
+
+class SessionPrepPacketUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    campaign_name: str | None = Field(default=None, max_length=160)
+    session_number: int | None = Field(default=None, ge=1, le=9999)
+    sector_notes: str | None = Field(default=None, max_length=20000)
+    locations: list[dict[str, Any]] | None = None
+    encounters: list[dict[str, Any]] | None = None
+    npcs: list[dict[str, Any]] | None = None
+    hoards: list[dict[str, Any]] | None = None
+    handouts: list[dict[str, Any]] | None = None
+    referee_notes: str | None = Field(default=None, max_length=20000)
+
+
+@router.get("/matrices")
+async def api_get_full_matrices(request: Request) -> dict[str, Any]:
+    """Return full 1978 Gamma World lookup grids and quick-reference tables."""
+    data = _get_game_data(request)
+    try:
+        return get_full_reference_matrices(data)
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.post("/encounter-card")
+async def api_generate_encounter_card(
+    request: Request,
+    payload: EncounterCardRequest,
+) -> dict[str, Any]:
+    """Generate a tabletop encounter card with individual HP checkboxes, distance, surprise & salvage."""
+    data = _get_game_data(request)
+    try:
+        return generate_encounter_card(
+            data,
+            terrain=payload.terrain,
+            party_size=payload.party_size,
+            include_salvage=payload.include_salvage,
+            rng=_make_rng(payload.seed),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/group-hazard")
+async def api_resolve_group_hazard(
+    request: Request,
+    payload: GroupHazardRequest,
+) -> dict[str, Any]:
+    """Resolve a 1978 Poison or Radiation Matrix exposure across 1-10 tabletop targets."""
+    data = _get_game_data(request)
+    rng = _make_rng(payload.seed)
+    char_store: CharacterStore | None = getattr(request.app.state, "character_store", None)
+
+    resolved_targets: list[dict[str, Any]] = []
+    for idx, target in enumerate(payload.targets, start=1):
+        cn = target.constitution
+        name = target.name
+        char_id = target.char_id.strip() if isinstance(target.char_id, str) and target.char_id.strip() else None
+
+        if char_id and char_store is not None and (cn is None or not name):
+            try:
+                safe_id = validate_char_id(char_id)
+                sheet = char_store.get_character(safe_id)
+                if sheet is not None:
+                    if cn is None:
+                        cn = int(sheet.attributes.constitution)
+                    if not name:
+                        name = sheet.name
+            except ValueError:
+                pass
+
+        if cn is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Target #{idx} requires 'constitution' or a valid saved 'char_id'.",
+            )
+
+        resolved_targets.append(
+            {
+                "char_id": char_id,
+                "name": name or f"Target #{idx}",
+                "constitution": cn,
+                "anti_rad_serum": target.anti_rad_serum,
+            }
+        )
+
+    try:
+        result = resolve_group_hazard(
+            data,
+            hazard_type=payload.hazard_type,
+            intensity=payload.intensity,
+            targets=resolved_targets,
+            rng=rng,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    sheets_updated: list[dict[str, Any]] = []
+    sheets_skipped: list[dict[str, Any]] = []
+
+    if payload.apply_to_sheets:
+        store = _get_character_store(request)
+        for entry in result["results"]:
+            raw_cid = entry.get("char_id")
+            if not raw_cid:
+                entry["applied_to_sheet"] = False
+                continue
+            try:
+                safe_id = validate_char_id(str(raw_cid))
+            except ValueError:
+                entry["applied_to_sheet"] = False
+                sheets_skipped.append({"char_id": str(raw_cid), "reason": "Invalid character ID"})
+                continue
+
+            sheet = store.get_character(safe_id)
+            if sheet is None:
+                entry["applied_to_sheet"] = False
+                sheets_skipped.append({"char_id": safe_id, "reason": "Character not found"})
+                continue
+
+            try:
+                if payload.hazard_type == "radiation":
+                    if entry.get("anti_rad_serum"):
+                        has_serum = any(
+                            item.quantity > 0
+                            and item.name.strip().lower() == "anti-radiation serum"
+                            for item in sheet.inventory
+                        )
+                        if has_serum:
+                            surv_res, updated = apply_radiation_exposure(
+                                data,
+                                sheet,
+                                payload.intensity,
+                                source=payload.source,
+                                immediate_manifest=payload.immediate_manifest,
+                                use_anti_radiation_serum=True,
+                                rng=rng,
+                            )
+                            saved = store.save_character(updated)
+                            entry["applied_to_sheet"] = True
+                            entry["new_hp"] = saved.current_hp
+                            entry["max_hp"] = saved.max_hp
+                            entry["survival_summary"] = surv_res["summary"]
+                            sheets_updated.append(
+                                {
+                                    "char_id": saved.id,
+                                    "name": saved.name,
+                                    "outcome": surv_res["outcome"],
+                                    "new_hp": saved.current_hp,
+                                    "max_hp": saved.max_hp,
+                                    "summary": surv_res["summary"],
+                                }
+                            )
+                        else:
+                            override_note = (
+                                "Neutralized by tabletop Anti-Radiation Serum "
+                                "(not in digital inventory; HP unchanged)."
+                            )
+                            entry["applied_to_sheet"] = True
+                            entry["new_hp"] = sheet.current_hp
+                            entry["max_hp"] = sheet.max_hp
+                            entry["survival_summary"] = override_note
+                            sheets_updated.append(
+                                {
+                                    "char_id": sheet.id,
+                                    "name": sheet.name,
+                                    "outcome": "immune",
+                                    "new_hp": sheet.current_hp,
+                                    "max_hp": sheet.max_hp,
+                                    "summary": override_note,
+                                }
+                            )
+                    else:
+                        surv_res, updated = apply_radiation_exposure(
+                            data,
+                            sheet,
+                            payload.intensity,
+                            source=payload.source,
+                            immediate_manifest=payload.immediate_manifest,
+                            prebuilt_matrix_result=entry.get("matrix_result"),
+                            rng=rng,
+                        )
+                        saved = store.save_character(updated)
+                        entry["applied_to_sheet"] = True
+                        entry["new_hp"] = saved.current_hp
+                        entry["max_hp"] = saved.max_hp
+                        entry["survival_summary"] = surv_res["summary"]
+                        sheets_updated.append(
+                            {
+                                "char_id": saved.id,
+                                "name": saved.name,
+                                "outcome": surv_res["outcome"],
+                                "new_hp": saved.current_hp,
+                                "max_hp": saved.max_hp,
+                                "summary": surv_res["summary"],
+                            }
+                        )
+                else:
+                    surv_res, updated = apply_poison_exposure(
+                        data,
+                        sheet,
+                        payload.intensity,
+                        source=payload.source,
+                        paralytic=payload.paralytic,
+                        prebuilt_matrix_result=entry.get("matrix_result"),
+                        rng=rng,
+                    )
+                    saved = store.save_character(updated)
+                    entry["applied_to_sheet"] = True
+                    entry["new_hp"] = saved.current_hp
+                    entry["max_hp"] = saved.max_hp
+                    entry["survival_summary"] = surv_res["summary"]
+                    sheets_updated.append(
+                        {
+                            "char_id": saved.id,
+                            "name": saved.name,
+                            "outcome": surv_res["outcome"],
+                            "new_hp": saved.current_hp,
+                            "max_hp": saved.max_hp,
+                            "summary": surv_res["summary"],
+                        }
+                    )
+            except ValueError as exc:
+                entry["applied_to_sheet"] = False
+                sheets_skipped.append({"char_id": safe_id, "reason": str(exc)})
+
+    return {
+        **result,
+        "applied_to_sheets": bool(payload.apply_to_sheets),
+        "sheets_updated": sheets_updated,
+        "sheets_skipped": sheets_skipped,
+    }
+
+
+@router.post("/quick-mutation")
+async def api_roll_quick_mutations(
+    request: Request,
+    payload: QuickMutationRequest,
+) -> dict[str, Any]:
+    """Roll 1-5 distinct 1978 Physical, Mental, Plant, or Defect mutations."""
+    data = _get_game_data(request)
+    try:
+        rolled = roll_quick_mutations(
+            data,
+            category=payload.category,
+            count=payload.count,
+            rng=_make_rng(payload.seed),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "category": payload.category.strip().lower(),
+        "count": len(rolled),
+        "mutations": rolled,
+    }
+
+
+@router.post("/batch-xp")
+async def api_award_batch_xp(
+    request: Request,
+    payload: BatchXpRequest,
+) -> dict[str, Any]:
+    """Award session XP to multiple saved party characters and report newly unlocked milestones."""
+    store = _get_character_store(request)
+    seen: set[str] = set()
+    ordered_ids: list[str] = []
+    for raw_id in payload.char_ids:
+        cleaned = raw_id.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            ordered_ids.append(cleaned)
+
+    awarded: list[dict[str, Any]] = []
+    missing_ids: list[str] = []
+
+    for cid in ordered_ids:
+        try:
+            safe_id = validate_char_id(cid)
+        except ValueError:
+            missing_ids.append(cid)
+            continue
+
+        sheet = store.get_character(safe_id)
+        if sheet is None:
+            missing_ids.append(safe_id)
+            continue
+
+        before_status = get_experience_status(sheet)
+        before_earned = set(before_status["earned_milestones"])
+        try:
+            award_res, updated = award_experience(sheet, payload.amount, reason=payload.reason)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        saved = store.save_character(updated)
+        after_status = award_res["experience_status"]
+        after_earned = set(after_status["earned_milestones"])
+        newly_unlocked = sorted(after_earned - before_earned)
+
+        awarded.append(
+            {
+                "char_id": saved.id,
+                "name": saved.name,
+                "previous_xp": sheet.xp,
+                "xp_awarded": payload.amount,
+                "new_xp": saved.xp,
+                "newly_unlocked_milestones": newly_unlocked,
+                "experience_status": after_status,
+            }
+        )
+
+    if not awarded:
+        raise HTTPException(status_code=404, detail="No matching saved characters found")
+
+    return {
+        "xp_awarded": payload.amount,
+        "reason": payload.reason.strip(),
+        "awarded_count": len(awarded),
+        "results": awarded,
+        "missing_char_ids": missing_ids,
+    }
+
+
+@router.post("/prep/location")
+async def api_prep_location(
+    request: Request,
+    payload: PrepLocationRequest | None = None,
+) -> dict[str, Any]:
+    """Generate a 1978 Gamma World settlement, Mech-Land, fortification, or spaceport."""
+    data = _get_game_data(request)
+    req = payload if payload is not None else PrepLocationRequest()
+    try:
+        return generate_wasteland_location(
+            data,
+            kind=req.kind,
+            terrain=req.terrain,
+            rng=_make_rng(req.seed),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/prep/hoard")
+async def api_prep_hoard(
+    request: Request,
+    payload: PrepHoardRequest | None = None,
+) -> dict[str, Any]:
+    """Generate a 1978 treasure hoard with spoiler-free offline artifact read-alouds."""
+    data = _get_game_data(request)
+    req = payload if payload is not None else PrepHoardRequest()
+    try:
+        return generate_treasure_hoard(
+            data,
+            tier=req.tier,
+            rng=_make_rng(req.seed),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/prep/npc")
+async def api_prep_npc(
+    request: Request,
+    payload: PrepNpcRequest | None = None,
+) -> dict[str, Any]:
+    """Generate a ready-to-run 1978 tabletop NPC with stats, mutations, alliance, and hook."""
+    data = _get_game_data(request)
+    req = payload if payload is not None else PrepNpcRequest()
+    try:
+        return generate_tabletop_npc(
+            data,
+            archetype=req.archetype,
+            alliance_slug=req.alliance_slug,
+            rng=_make_rng(req.seed),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/packets", response_model=list[SessionPrepSummary])
+async def api_list_packets(request: Request) -> list[SessionPrepSummary]:
+    """List all saved tabletop Referee session prep packets."""
+    store = _get_campaign_store(request)
+    return store.list_packets()
+
+
+@router.get("/packets/{slug}", response_model=SessionPrepPacket)
+async def api_get_packet(request: Request, slug: str) -> SessionPrepPacket:
+    """Fetch a single saved session prep packet by slug."""
+    try:
+        safe_slug = validate_packet_slug(slug)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Session packet not found") from exc
+
+    store = _get_campaign_store(request)
+    packet = store.get_packet(safe_slug)
+    if packet is None:
+        raise HTTPException(status_code=404, detail=f"Session packet '{safe_slug}' not found")
+    return packet
+
+
+@router.post("/packets", response_model=SessionPrepPacket, status_code=201)
+async def api_create_packet(
+    request: Request,
+    payload: SessionPrepPacketCreateRequest,
+) -> SessionPrepPacket:
+    """Create and persist a new tabletop Referee session prep packet."""
+    store = _get_campaign_store(request)
+    try:
+        packet = SessionPrepPacket(
+            slug=(payload.slug or "").strip(),
+            title=payload.title,
+            campaign_name=payload.campaign_name,
+            session_number=payload.session_number,
+            sector_notes=payload.sector_notes,
+            locations=payload.locations,
+            encounters=payload.encounters,
+            npcs=payload.npcs,
+            hoards=payload.hoards,
+            handouts=payload.handouts,
+            referee_notes=payload.referee_notes,
+        )
+        return store.save_packet(packet)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/packets/{slug}", response_model=SessionPrepPacket)
+async def api_update_packet(
+    request: Request,
+    slug: str,
+    payload: SessionPrepPacketUpdateRequest,
+) -> SessionPrepPacket:
+    """Update an existing saved session prep packet."""
+    try:
+        safe_slug = validate_packet_slug(slug)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Session packet not found") from exc
+
+    store = _get_campaign_store(request)
+    existing = store.get_packet(safe_slug)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Session packet '{safe_slug}' not found")
+
+    updates: dict[str, Any] = {}
+    for field in payload.model_fields_set:
+        value = getattr(payload, field)
+        if value is not None:
+            updates[field] = value
+
+    try:
+        merged = existing.model_copy(update=updates)
+        return store.save_packet(merged)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/packets/{slug}")
+async def api_delete_packet(request: Request, slug: str) -> dict[str, Any]:
+    """Delete a saved session prep packet by slug."""
+    try:
+        safe_slug = validate_packet_slug(slug)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Session packet not found") from exc
+
+    store = _get_campaign_store(request)
+    deleted = store.delete_packet(safe_slug)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Session packet '{safe_slug}' not found")
+    return {"deleted": True, "slug": safe_slug}
+
+
+@router.get("/packets/{slug}/export")
+async def api_export_packet(request: Request, slug: str) -> dict[str, Any]:
+    """Export a saved session prep packet as printable Referee + Player Handouts Markdown."""
+    try:
+        safe_slug = validate_packet_slug(slug)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Session packet not found") from exc
+
+    store = _get_campaign_store(request)
+    packet = store.get_packet(safe_slug)
+    if packet is None:
+        raise HTTPException(status_code=404, detail=f"Session packet '{safe_slug}' not found")
+
+    markdown = export_prep_packet_markdown(packet.model_dump(mode="json"))
+    return {
+        "slug": packet.slug,
+        "title": packet.title,
+        "markdown": markdown,
+    }

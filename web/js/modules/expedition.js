@@ -1,9 +1,29 @@
 /**
  * Wasteland Expedition 2.0 — Living 1978 Gamma World Hex Crawl, Illustrated Scenes,
- * Weird Wasteland Vignettes, Signature Mutation Choices, & Haven Outpost Hub.
+ * Weird Wasteland Vignettes, Signature Mutation Choices, Inline Field Relic Examination,
+ * Tabbed Field Pack & Journal Drawer, and Seamless Haven & Combat Integration.
  *
  * Safe DOM rendering only (zero innerHTML, SVG via createElementNS, never pass null to .append()).
  */
+
+import {
+  buildItemIcon,
+  clearEl,
+  countUnidentifiedRelics,
+  el,
+  getActiveCompanion,
+  getCompanionCurrentHp,
+  getCompanionMaxHp,
+  getInitials,
+  isExplorerFallen,
+  isUnidentifiedRelicName,
+  parseConditionFromNotes,
+  renderSceneBanner,
+  renderStatusPill,
+  resolveCompanionPortraitUrl,
+  showToast,
+} from "/web/js/ui_shared.js?v=20";
+import { openFieldArtifactExaminerModal } from "/web/js/modules/artifact_lab.js?v=20";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const MAP_WIDTH = 560;
@@ -11,6 +31,7 @@ const MAP_HEIGHT = 490;
 const MAP_CENTER_X = 280;
 const MAP_CENTER_Y = 245;
 const HEX_SIZE = 38;
+const COMBAT_EXPEDITION_CTX_KEY = "gw_combat_expedition_ctx_v1";
 
 const WATCH_LABELS = {
   1: "Dawn",
@@ -49,48 +70,115 @@ const POI_META = {
   vault_objective: { glyph: "♛", label: "Vault Objective", scene: "/assets/images/scenes/poi-vault.webp" },
 };
 
-const SECTOR_PROFILES = [
-  {
-    name: "Sector 7: The Shattered Spire",
-    tagline: "Fallen orbital relay tower ringed by overgrown highways and hidden vaults.",
-    scene: "/assets/images/scenes/terrain-ruins.webp",
-  },
-  {
-    name: "Glass Crater Basin",
-    tagline: "Trinitite blast plains from April 17, 2322 haunted by Radioactivists.",
-    scene: "/assets/images/scenes/terrain-radioactive_zones.webp",
-  },
-  {
-    name: "Bramble Verge",
-    tagline: "Bioluminescent iron-bark forest swallowing pre-Collapse suburbs.",
-    scene: "/assets/images/scenes/terrain-forest.webp",
-  },
-  {
-    name: "Rustbelt Deadlands",
-    tagline: "Skeletal factory yards and rogue Ancient service drones.",
-    scene: "/assets/images/scenes/terrain-desert.webp",
-  },
-  {
-    name: "Old Metro Floodplain",
-    tagline: "Half-drowned subway concourses and mossy river barge channels.",
-    scene: "/assets/images/scenes/terrain-water_areas.webp",
-  },
-  {
-    name: "Cinder Ridge Sector",
-    tagline: "Jagged basalt highland switchbacks hiding sealed triage bunkers.",
-    scene: "/assets/images/scenes/terrain-mountains.webp",
-  },
-  {
-    name: "Mech-Land Fringe 44",
-    tagline: "Automated chrome robot farms tending glowing mutated golden corn.",
-    scene: "/assets/images/scenes/poi-mech-land.webp",
-  },
-  {
-    name: "Starport Omega Deadzone",
-    tagline: "Scorched shuttle aprons rumored to hold pre-Cataclysm starship gear.",
-    scene: "/assets/images/scenes/poi-vault.webp",
-  },
+const FRONTIER_QUICK_SECTORS = [
+  "Sector 7: The Shattered Spire",
+  "Bramble Verge",
+  "Mech-Land Fringe 44",
 ];
+
+const SECTOR_DIFFICULTY_BY_NAME = {
+  "sector 7: the shattered spire": "Frontier",
+  "bramble verge": "Frontier",
+  "mech-land fringe 44": "Frontier",
+  "rustbelt deadlands": "Hazardous",
+  "old metro floodplain": "Hazardous",
+  "cinder ridge sector": "Hazardous",
+  "glass crater basin": "Deadzone",
+  "starport omega deadzone": "Deadzone",
+};
+
+const BLOCKING_ENCOUNTER_TYPES = new Set(["encounter", "ambush", "robot", "alliance"]);
+
+let cachedOutfitterLookup = null;
+
+function normalizeItemKey(raw) {
+  return String(raw || "")
+    .replace(/\s*\([^)]*\)/g, "")
+    .trim()
+    .toLowerCase();
+}
+
+function slugifyItemKey(raw) {
+  return normalizeItemKey(raw)
+    .replace(/['’]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+async function ensureOutfitterLookup(apiJson) {
+  if (cachedOutfitterLookup) return cachedOutfitterLookup;
+  try {
+    const data = await apiJson("/api/combat/outfitter");
+    const weaponKeys = new Set();
+    const armorKeys = new Set(["armor"]);
+    for (const group of ["primitive_weapons", "artifact_weapons"]) {
+      for (const item of data?.[group] || []) {
+        if (item.id) weaponKeys.add(String(item.id).toLowerCase());
+        if (item.name) {
+          weaponKeys.add(normalizeItemKey(item.name));
+          weaponKeys.add(slugifyItemKey(item.name));
+        }
+      }
+    }
+    for (const group of ["primitive_armors", "artifact_armors"]) {
+      for (const item of data?.[group] || []) {
+        if (item.id) armorKeys.add(String(item.id).toLowerCase());
+        if (item.name) {
+          armorKeys.add(normalizeItemKey(item.name));
+          armorKeys.add(slugifyItemKey(item.name));
+        }
+      }
+    }
+    cachedOutfitterLookup = { weaponKeys, armorKeys };
+  } catch {
+    cachedOutfitterLookup = { weaponKeys: new Set(), armorKeys: new Set(["armor"]) };
+  }
+  return cachedOutfitterLookup;
+}
+
+function isRelicInventorySlot(item) {
+  if (!item || typeof item !== "object") return false;
+  if (Number(item.quantity ?? 1) <= 0) return false;
+  if (isUnidentifiedRelicName(item.name)) return true;
+  return String(item.notes || "").toLowerCase().includes("examine in artifact lab");
+}
+
+function classifyPackItem(item, lookup) {
+  const name = String(item?.name || "");
+  const lower = name.trim().toLowerCase();
+  const baseKey = normalizeItemKey(name);
+  const slugKey = slugifyItemKey(name);
+
+  if (isRelicInventorySlot(item)) {
+    return { kind: "relic", isRelic: true, equippable: false };
+  }
+  if (lower.includes("medi-kit") || lower.includes("medikit") || lower.includes("medical kit")) {
+    return { kind: "medical", isMediKit: true, equippable: false };
+  }
+  if (lower.includes("cur-in")) {
+    return { kind: "medical", isCurIn: true, equippable: false };
+  }
+  if (lower.includes("antidote")) {
+    return { kind: "medical", isAntidote: true, equippable: false };
+  }
+  if (baseKey === "shield" || slugKey === "shield") {
+    return { kind: "shield", equippable: true, equipKind: "shield" };
+  }
+  if (lookup?.weaponKeys && (lookup.weaponKeys.has(baseKey) || lookup.weaponKeys.has(slugKey))) {
+    return { kind: "weapon", equippable: true, equipKind: "weapon" };
+  }
+  if (lookup?.armorKeys && (lookup.armorKeys.has(baseKey) || lookup.armorKeys.has(slugKey))) {
+    return { kind: "armor", equippable: true, equipKind: "armor" };
+  }
+  const notesLower = String(item?.notes || "").toLowerCase();
+  if (notesLower.includes("curiosity") || notesLower.includes("salvage")) {
+    return { kind: "curiosity", equippable: false };
+  }
+  if (lower.includes("serum") || lower.includes("ration") || lower.includes("stim")) {
+    return { kind: "supply", equippable: false };
+  }
+  return { kind: "gear", equippable: false };
+}
 
 function svgEl(tag, attrs = {}, ...children) {
   const node = document.createElementNS(SVG_NS, tag);
@@ -158,16 +246,6 @@ function compassArrow(fromQ, fromR, toQ, toR) {
   return "•";
 }
 
-function getInitials(name) {
-  const words = String(name || "EX")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (words.length === 0) return "EX";
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return (words[0][0] + words[words.length - 1][0]).toUpperCase();
-}
-
 function formatTerrainLabel(terrain) {
   const meta = TERRAIN_META[terrain];
   if (meta) return meta.label;
@@ -181,51 +259,83 @@ function formatWatchLabel(watch, watchLabel) {
   return WATCH_LABELS[Number(watch)] || "Dawn";
 }
 
+function resolveWatchMood(expedition) {
+  const label = String(expedition?.watch_label || "").trim().toLowerCase();
+  const num = Number(expedition?.watch || 2);
+  if (label.includes("night") || num === 6) return "night";
+  if (label.includes("dusk") || num === 5) return "dusk";
+  if (label.includes("dawn") || num === 1) return "dawn";
+  return "day";
+}
+
+function resolveDifficulty(expedition) {
+  if (expedition?.difficulty) return String(expedition.difficulty);
+  const key = String(expedition?.sector_name || "").trim().toLowerCase();
+  return SECTOR_DIFFICULTY_BY_NAME[key] || "Frontier";
+}
+
+function difficultyTone(difficulty) {
+  const d = String(difficulty || "Frontier").toLowerCase();
+  if (d === "deadzone") return "danger";
+  if (d === "hazardous") return "warn";
+  return "ok";
+}
+
+function formatWeatherMechanicBadge(weather) {
+  if (!weather) return null;
+  const mods = weather.modifiers || {};
+  const glyph = weather.glyph || "☀";
+  const shortLabel = weather.label || "Clear Fallout Sky";
+  const effects = [];
+  let tone = "default";
+
+  const evadeMod = Number(mods.evade_mod || 0);
+  const stageMod = Number(mods.stage_override_mod || 0);
+  const ambushDelta = Number(mods.ambush_delta || 0);
+  const campMod = Number(mods.camp_heal_mod || 0);
+  const shelterAdvised = Boolean(mods.shelter_advised);
+
+  if (evadeMod > 0) {
+    effects.push(`+${evadeMod} Evade`);
+    tone = "ok";
+  }
+  if (stageMod > 0) {
+    effects.push(`+${stageMod} Stage ID`);
+    tone = "barrier";
+  }
+  if (ambushDelta >= 0.05) {
+    effects.push(`+${Math.round(ambushDelta * 100)}% Ambush`);
+    tone = "danger";
+  } else if (ambushDelta > 0) {
+    effects.push(`+${Math.round(ambushDelta * 100)}% Ambush`);
+    tone = "warn";
+  }
+  if (campMod < 0) {
+    effects.push(`${campMod} Wild Camp`);
+    tone = "warn";
+  } else if (shelterAdvised) {
+    effects.push("-1 Wild Camp");
+    tone = "warn";
+  }
+
+  const label =
+    effects.length > 0
+      ? `${glyph} ${shortLabel} · ${effects.join(", ")}`
+      : `${glyph} ${shortLabel}`;
+
+  return {
+    label,
+    tone,
+    title: `${weather.atmosphere || ""} ${weather.hint || ""}`.trim(),
+  };
+}
+
 function resolveSceneUrl(ev, curHex) {
   if (ev?.scene_image) return ev.scene_image;
   if (curHex?.scene_image) return curHex.scene_image;
   if (curHex?.poi && POI_META[curHex.poi]?.scene) return POI_META[curHex.poi].scene;
   const terrain = ev?.terrain || curHex?.terrain || "clear";
   return TERRAIN_META[terrain]?.scene || "/assets/images/scenes/terrain-clear.webp";
-}
-
-function getActiveCompanion(character) {
-  if (!character || !Array.isArray(character.companions)) {
-    return null;
-  }
-  for (const entry of character.companions) {
-    if (!entry || typeof entry !== "object") continue;
-    const status = String(entry.status || "active").toLowerCase();
-    const hp = Number(entry.current_hp ?? entry.hp ?? 0);
-    if (status === "active" && hp > 0) {
-      return entry;
-    }
-  }
-  return null;
-}
-
-function resolveCompanionPortraitUrl(comp) {
-  if (
-    comp &&
-    comp.image_url &&
-    comp.image_url !== "/assets/images/ui/web/workshop-hero.webp"
-  ) {
-    return comp.image_url;
-  }
-  const tier = String(comp?.tier || "").trim().toLowerCase();
-  if (tier === "security") return "/assets/images/robots/companion-security.webp";
-  if (tier === "medical_recon") {
-    return "/assets/images/robots/companion-medical-recon.webp";
-  }
-  if (tier === "utility") return "/assets/images/robots/companion-utility.webp";
-  const text = `${comp?.classification || ""} ${comp?.chassis_type || ""} ${comp?.name || ""}`.toLowerCase();
-  if (text.includes("security") || text.includes("military") || text.includes("escort")) {
-    return "/assets/images/robots/companion-security.webp";
-  }
-  if (text.includes("med") || text.includes("recon") || text.includes("ecology")) {
-    return "/assets/images/robots/companion-medical-recon.webp";
-  }
-  return "/assets/images/robots/companion-utility.webp";
 }
 
 function companionHasFeature(comp, featureKey) {
@@ -260,19 +370,28 @@ function hasInventoryRelic(character, relicName) {
   );
 }
 
-function isExplorerFallen(char) {
-  if (!char) return false;
-  if (Number(char?.current_hp ?? 0) <= 0) {
-    return true;
+function findRelicInventoryIndex(character, ev) {
+  const inv = Array.isArray(character?.inventory) ? character.inventory : [];
+  if (
+    Number.isInteger(ev?.inventory_index) &&
+    ev.inventory_index >= 0 &&
+    ev.inventory_index < inv.length &&
+    isRelicInventorySlot(inv[ev.inventory_index])
+  ) {
+    return ev.inventory_index;
   }
-  const hazards = Array.isArray(char?.active_hazards) ? char.active_hazards : [];
-  return hazards.some(
-    (h) =>
-      h &&
-      (Boolean(h.fatal) ||
-        Boolean(h.lethal_expired) ||
-        h.note === "radiation_fatal")
-  );
+  const targetName = String(ev?.relic_name || "").trim().toLowerCase();
+  if (targetName) {
+    const exactIdx = inv.findIndex(
+      (it) =>
+        it &&
+        Number(it.quantity ?? 0) > 0 &&
+        String(it.name || "").trim().toLowerCase() === targetName
+    );
+    if (exactIdx >= 0) return exactIdx;
+  }
+  const firstIdx = inv.findIndex((it) => isRelicInventorySlot(it));
+  return firstIdx >= 0 ? firstIdx : null;
 }
 
 function findFirstPoisonHazard(character) {
@@ -285,8 +404,6 @@ function findFirstPoisonHazard(character) {
     ) || null
   );
 }
-
-const BLOCKING_ENCOUNTER_TYPES = new Set(["encounter", "ambush", "robot", "alliance"]);
 
 function isEncounterBlocking(ev, expedition) {
   const target = ev || expedition?.pending_event || null;
@@ -310,8 +427,17 @@ function findCurrentHex(expedition) {
   );
 }
 
+function isStandingAtHavenHex(expedition) {
+  if (!expedition) return false;
+  const curHex = findCurrentHex(expedition);
+  return (
+    (Number(expedition.current_q ?? -1) === 0 && Number(expedition.current_r ?? -1) === 0) ||
+    curHex?.poi === "settlement"
+  );
+}
+
 function formatHexReadout(hex, expedition) {
-  if (!hex) return "Click any glowing adjacent hex to march (+1 Watch).";
+  if (!hex) return "Hover any hex to inspect · Click a glowing adjacent hex to march (+1 Watch).";
   const dist = hexDistance(
     Number(expedition.current_q),
     Number(expedition.current_r),
@@ -319,10 +445,11 @@ function formatHexReadout(hex, expedition) {
     Number(hex.r)
   );
   const coord = `(${hex.q}, ${hex.r})`;
+  const distText = dist === 0 ? "Here" : dist === 1 ? "1 hex away" : `${dist} hexes away`;
   if (!hex.scouted && !hex.visited) {
     return dist === 1
-      ? `Uncharted Frontier ${coord} · Click to march (+1 Watch)`
-      : `Uncharted Frontier ${coord} · Shrouded in fog`;
+      ? `Uncharted Frontier ${coord} · ${distText} · Fog · Click to march (+1 Watch)`
+      : `Uncharted Frontier ${coord} · ${distText} · Shrouded in fog`;
   }
   const landmark = hex.landmark_name || formatTerrainLabel(hex.terrain);
   const terrainName = formatTerrainLabel(hex.terrain);
@@ -330,15 +457,15 @@ function formatHexReadout(hex, expedition) {
   const poiPart = poi
     ? ` · ${poi.glyph} ${hex.poi_label || poi.label}${hex.cleared ? " (Cleared)" : ""}`
     : "";
-  const rumorPart = hex.rumored ? " · Rumored Site!" : "";
+  const rumorPart = hex.rumored && !hex.visited ? " · Rumored Site!" : "";
   const statusPart =
     dist === 0
       ? " · Current Position"
       : dist === 1
-        ? " · Click to march (+1 Watch)"
+        ? ` · ${distText} · Click to march (+1 Watch)`
         : hex.visited
-          ? " · Visited"
-          : " · Scouted";
+          ? ` · ${distText} · Visited`
+          : ` · ${distText} · Scouted`;
   return `${landmark} · ${terrainName} ${coord}${poiPart}${rumorPart}${statusPart}`;
 }
 
@@ -405,33 +532,6 @@ function buildTerrainGlyph(terrain, x, y) {
   return g;
 }
 
-function buildHeroWithArt(el, title, intro) {
-  const img = el("img", {
-    className: "module-hero-art",
-    src: "/assets/images/ui/web/expedition-hero.webp",
-    alt: "Scout and companion robot overlooking the Gamma World wasteland",
-    loading: "eager",
-    decoding: "async",
-  });
-  img.style.objectPosition = "28% center";
-  const wrap = el("div", { className: "module-hero-art-wrap" }, img);
-  img.addEventListener("error", () => {
-    wrap.hidden = true;
-  });
-  return el(
-    "section",
-    { className: "module-hero module-hero-with-art" },
-    el(
-      "div",
-      { className: "module-hero-copy" },
-      el("p", { className: "eyebrow" }, "Gamma World · First Edition · 2471 AD"),
-      el("h1", {}, title),
-      el("p", { className: "module-intro" }, intro)
-    ),
-    wrap
-  );
-}
-
 let activeSession = null;
 
 export const expeditionModule = {
@@ -454,12 +554,9 @@ export const expeditionModule = {
       mounted: true,
       container,
       ctx,
-      character: ctx.getActiveCharacter(),
+      character: ctx.getActiveCharacter ? ctx.getActiveCharacter() : null,
       expedition: null,
       haven: null,
-      havenOpen: true,
-      havenTab: "cantina",
-      havenMessage: null,
       campfireOverlay: null,
       activeEvent: null,
       experienceStatus: null,
@@ -468,23 +565,58 @@ export const expeditionModule = {
       busyAction: "",
       errorMessage: null,
       noticeBanner: null,
-      customSectorName: "",
       confirmingEndExpedition: false,
+      drawerTab: "pack", // "pack" | "contracts" | "journal"
+      outfitterLookup: cachedOutfitterLookup,
       unsubscribeChar: null,
     };
     activeSession = state;
 
-    const { el, clearEl, apiJson } = ctx;
+    const { apiJson } = ctx;
 
-    function syncAmbience() {
-      if (!ctx.audio) return;
-      const exp = state.expedition;
-      if (!exp) {
-        ctx.audio.setAmbience("clear", 2, "settlement");
-        return;
+    // Warm outfitter lookup for accurate 1-click Pack Equip buttons
+    ensureOutfitterLookup(apiJson).then((lookup) => {
+      if (state.mounted) {
+        state.outfitterLookup = lookup;
+        if (state.drawerTab === "pack" && state.expedition) {
+          render();
+        }
       }
-      const curHex = findCurrentHex(exp);
-      ctx.audio.setAmbience(curHex?.terrain || "clear", exp.watch || 2, curHex?.poi || null);
+    });
+
+    function syncAtmosphereAndHud(charSheet = null) {
+      const activeChar = charSheet || state.character;
+      const exp = state.expedition;
+      if (typeof ctx.setAtmosphericContext === "function") {
+        if (exp) {
+          const curHex = findCurrentHex(exp);
+          ctx.setAtmosphericContext({
+            location: "wasteland",
+            watch: resolveWatchMood(exp),
+            weather: exp.weather?.id || "clear_sky",
+            terrain: curHex?.terrain || "clear",
+            poi: curHex?.poi || null,
+          });
+        } else {
+          ctx.setAtmosphericContext({
+            location: "haven",
+            watch: "day",
+            terrain: "haven",
+            poi: "settlement",
+          });
+        }
+      } else if (ctx.audio) {
+        if (!exp) {
+          ctx.audio.setAmbience("haven", 2, "settlement");
+        } else {
+          const curHex = findCurrentHex(exp);
+          ctx.audio.setAmbience(curHex?.terrain || "clear", exp.watch || 2, curHex?.poi || null);
+        }
+      }
+
+      if (activeChar && typeof ctx.refreshActiveExplorerHud === "function") {
+        ctx.refreshActiveExplorerHud(activeChar);
+      }
     }
 
     async function syncCharacterFromResponse(res, fallbackCharId) {
@@ -510,27 +642,45 @@ export const expeditionModule = {
         state.expedition = res.expedition;
       }
 
+      syncAtmosphereAndHud(state.character);
+
       const targetId = state.character?.id || fallbackCharId;
       if (targetId) {
         try {
-          await ctx.setActiveCharacter(targetId);
-          await ctx.refreshRoster();
+          if (typeof ctx.refreshRoster === "function") {
+            await ctx.refreshRoster();
+          }
+          if (typeof ctx.setActiveCharacter === "function") {
+            const refreshed = await ctx.setActiveCharacter(targetId);
+            if (refreshed && state.mounted) {
+              state.character = refreshed;
+              if (!res?.ended && refreshed.expedition_state) {
+                state.expedition = refreshed.expedition_state;
+              }
+            }
+          }
         } catch {
           // Keep local response state if background roster refresh fails
         }
       }
-      syncAmbience();
+      syncAtmosphereAndHud(state.character);
     }
 
-    async function refreshHavenQuietly(charId) {
-      if (!charId) return;
+    async function reloadExpeditionStateQuietly() {
+      const charId = state.character?.id;
+      if (!charId || !state.mounted) return;
       try {
-        const havenData = await apiJson(`/api/expedition/${encodeURIComponent(charId)}/haven`);
-        if (state.mounted && state.loadedCharId === charId) {
-          state.haven = havenData;
-        }
+        const res = await apiJson(`/api/expedition/${encodeURIComponent(charId)}`);
+        if (!state.mounted || state.loadedCharId !== charId) return;
+        if (res.character) state.character = res.character;
+        state.expedition = res.has_expedition ? res.expedition : null;
+        state.haven = res.haven || state.haven;
+        state.activeEvent = state.expedition?.pending_event || state.activeEvent;
+        state.experienceStatus = res.experience_status || state.experienceStatus;
+        syncAtmosphereAndHud(state.character);
+        render();
       } catch {
-        // ignore background haven refresh error
+        render();
       }
     }
 
@@ -544,6 +694,7 @@ export const expeditionModule = {
         state.confirmingEndExpedition = false;
         state.loadedCharId = null;
         state.errorMessage = null;
+        syncAtmosphereAndHud(null);
         render();
         return;
       }
@@ -556,9 +707,7 @@ export const expeditionModule = {
       render();
 
       try {
-        const res = await apiJson(
-          `/api/expedition/${encodeURIComponent(charSheet.id)}`
-        );
+        const res = await apiJson(`/api/expedition/${encodeURIComponent(charSheet.id)}`);
         if (!state.mounted || state.loadedCharId !== charSheet.id) return;
         if (res.character) {
           state.character = res.character;
@@ -568,7 +717,7 @@ export const expeditionModule = {
         state.activeEvent = state.expedition?.pending_event || null;
         state.experienceStatus = res.experience_status || null;
         state.confirmingEndExpedition = false;
-        syncAmbience();
+        syncAtmosphereAndHud(state.character);
       } catch (err) {
         if (!state.mounted) return;
         state.errorMessage = err.message || "Could not load expedition state.";
@@ -584,28 +733,25 @@ export const expeditionModule = {
     }
 
     async function runExpeditionRequest(url, payload, busyLabel, onSuccess) {
-      if (state.loading) return;
+      if (state.loading) return null;
       state.loading = true;
       state.busyAction = busyLabel;
       state.errorMessage = null;
       render();
+      let response = null;
       try {
         const res = await apiJson(url, {
           method: "POST",
           body: JSON.stringify(payload),
         });
-        if (!state.mounted) return;
+        response = res;
+        if (!state.mounted) return res;
         onSuccess(res);
         await syncCharacterFromResponse(res, payload.char_id);
-        if (state.expedition && !res.haven) {
-          const curHex = findCurrentHex(state.expedition);
-          if (curHex?.poi === "settlement") {
-            await refreshHavenQuietly(payload.char_id);
-          }
-        }
       } catch (err) {
-        if (!state.mounted) return;
+        if (!state.mounted) return null;
         state.errorMessage = err.message || "Expedition action failed.";
+        ctx.audio?.playSfx("hazard_alarm");
       } finally {
         if (state.mounted) {
           state.loading = false;
@@ -613,39 +759,28 @@ export const expeditionModule = {
           render();
         }
       }
+      return response;
     }
 
-    async function handleStartExpedition(sectorNameOverride = null) {
+    async function handleQuickLaunchFrontier() {
       const char = state.character;
-      if (!char || !char.id) return;
-      const chosenSector =
-        sectorNameOverride !== null
-          ? String(sectorNameOverride).trim()
-          : state.customSectorName.trim();
-      const body = { char_id: char.id };
-      if (chosenSector) {
-        body.sector_name = chosenSector;
-      }
+      if (!char || !char.id || isExplorerFallen(char)) return;
+      const picked =
+        FRONTIER_QUICK_SECTORS[Math.floor(Math.random() * FRONTIER_QUICK_SECTORS.length)];
       await runExpeditionRequest(
         "/api/expedition/start",
-        body,
-        "Charting new sector…",
+        { char_id: char.id, sector_name: picked },
+        `Charting ${picked}…`,
         (res) => {
           state.expedition = res.expedition || res.character?.expedition_state || null;
           state.activeEvent = res.event || state.expedition?.pending_event || null;
           state.confirmingEndExpedition = false;
-          state.customSectorName = "";
           state.campfireOverlay = null;
-          state.havenMessage = null;
-          state.havenOpen = true;
           state.noticeBanner = null;
           ctx.audio?.playSfx("discovery");
+          showToast(`Deployed into ${state.expedition?.sector_name || picked}!`, "gold", 3200);
         }
       );
-      if (state.character?.id) {
-        await refreshHavenQuietly(state.character.id);
-        render();
-      }
     }
 
     async function handleTravel(targetQ, targetR) {
@@ -660,11 +795,16 @@ export const expeditionModule = {
           state.expedition = res.expedition || res.character?.expedition_state || state.expedition;
           state.activeEvent = res.event || state.expedition?.pending_event || null;
           state.campfireOverlay = null;
-          const evType = state.activeEvent?.event_type;
-          if (evType === "radiation" || evType === "poison" || evType === "ambush") {
-            ctx.audio?.playSfx("hazard");
-          } else if (evType === "vault_objective" || evType === "salvage" || evType === "vignette") {
+          const ev = state.activeEvent;
+          const evType = ev?.event_type;
+          if (evType === "radiation" || evType === "poison" || evType === "ambush" || evType === "encounter" || evType === "robot") {
+            ctx.audio?.playSfx("hazard_alarm");
+          } else if (ev?.relic_name || evType === "salvage" || evType === "vault_objective") {
+            ctx.audio?.playSfx("artifact_ping");
+          } else if (evType === "vignette") {
             ctx.audio?.playSfx("discovery");
+          } else if (ev?.companion_banter?.line) {
+            ctx.audio?.playSfx("companion_chirp");
           }
           if (
             Array.isArray(res.manifested_mutations) &&
@@ -696,12 +836,17 @@ export const expeditionModule = {
           state.activeEvent = res.event || state.expedition?.pending_event || null;
           state.campfireOverlay = null;
           state.noticeBanner = null;
-          const evType = state.activeEvent?.event_type;
-          ctx.audio?.playSfx(
-            evType === "encounter" || evType === "radiation" || evType === "poison"
-              ? "hazard"
-              : "discovery"
-          );
+          const ev = state.activeEvent;
+          const evType = ev?.event_type;
+          if (evType === "encounter" || evType === "radiation" || evType === "poison" || evType === "ambush") {
+            ctx.audio?.playSfx("hazard_alarm");
+          } else if (ev?.relic_name || ev?.matched_item) {
+            ctx.audio?.playSfx("artifact_ping");
+          } else if (Number(res.domars_delta || ev?.domars_found || 0) > 0) {
+            ctx.audio?.playSfx("coin_clink");
+          } else {
+            ctx.audio?.playSfx("discovery");
+          }
         }
       );
     }
@@ -717,7 +862,7 @@ export const expeditionModule = {
           state.expedition = res.expedition || res.character?.expedition_state || state.expedition;
           state.activeEvent = res.event || state.expedition?.pending_event || null;
           state.campfireOverlay = null;
-          ctx.audio?.playSfx(res.ambushed ? "hazard" : "camp");
+          ctx.audio?.playSfx(res.ambushed ? "hazard_alarm" : "campfire_crackle");
           const parts = [];
           if (Number(res.healed_hp || 0) > 0) {
             parts.push(`Recovered +${res.healed_hp} HP.`);
@@ -751,34 +896,29 @@ export const expeditionModule = {
         mode === "star_chart" ? "Consulting wasteland star-chart…" : "Listening to the wasteland night…",
         (res) => {
           state.campfireOverlay = res;
-          ctx.audio?.playSfx(mode === "star_chart" ? "chime" : "camp");
+          if (mode === "star_chart") {
+            ctx.audio?.playSfx("artifact_ping");
+          } else {
+            ctx.audio?.playSfx(res?.companion_banter?.line ? "companion_chirp" : "campfire_crackle");
+          }
         }
       );
     }
 
-    async function handleHavenAction(action, extras = {}) {
+    async function handleContractAction(action, contractId) {
       const char = state.character;
       if (!char || !char.id) return;
       await runExpeditionRequest(
         "/api/expedition/haven-action",
-        { char_id: char.id, action, ...extras },
-        "Checking Haven Outpost…",
+        { char_id: char.id, action, contract_id: contractId },
+        action === "claim_contract" ? "Collecting contract bounty…" : "Accepting sector contract…",
         (res) => {
           state.haven = res.haven || state.haven;
           if (res.expedition) {
             state.expedition = res.expedition;
           }
-          state.havenMessage = {
-            speaker: res.speaker || "Haven Outpost",
-            dialogue: res.dialogue || "",
-            summary: res.summary || "",
-            unlockedLore: res.unlocked_lore || null,
-          };
-          if (res.revealed_hex || res.unlocked_lore || action === "claim_contract") {
-            ctx.audio?.playSfx("victory");
-          } else {
-            ctx.audio?.playSfx("discovery");
-          }
+          ctx.audio?.playSfx(action === "claim_contract" ? "coin_clink" : "panel_shift");
+          showToast(res.summary || "Contract updated.", "gold", 3200);
         }
       );
     }
@@ -800,11 +940,10 @@ export const expeditionModule = {
         body,
         useCurIn ? "Administering Cur-In Dose…" : "Administering Antidote…",
         (res) => {
-          ctx.audio?.playSfx(res.succeeded ? "discovery" : "hazard");
-          state.noticeBanner = {
-            tone: res.succeeded ? "ok" : "danger",
-            text: res.flavor_line || res.summary || "Antidote treatment resolved.",
-          };
+          ctx.audio?.playSfx(res.succeeded ? "heal_chime" : "hazard_alarm");
+          const msg = res.flavor_line || res.summary || "Antidote treatment resolved.";
+          state.noticeBanner = { tone: res.succeeded ? "ok" : "danger", text: msg };
+          showToast(res.summary || msg, res.succeeded ? "ok" : "danger", 3400);
           if (state.activeEvent && state.activeEvent.event_type === "poison") {
             state.activeEvent = {
               ...state.activeEvent,
@@ -825,7 +964,7 @@ export const expeditionModule = {
         { char_id: char.id, device_mode: deviceMode },
         "Activating medical procedure…",
         (res) => {
-          ctx.audio?.playSfx("discovery");
+          ctx.audio?.playSfx("heal_chime");
           state.noticeBanner = {
             tone: deviceMode === "manifest_mutations" ? "warn" : "ok",
             text: res.flavor_line || res.summary || "Medical treatment completed.",
@@ -842,41 +981,125 @@ export const expeditionModule = {
         {},
         "Rolling 1978 Experience Bonus Matrix…",
         (res) => {
-          ctx.audio?.playSfx("victory");
+          ctx.audio?.playSfx("fanfare_milestone");
           const b = res.bonus || res;
           const milestoneTxt = Number(b.milestone || 0).toLocaleString();
           const rollTxt = b.roll !== undefined ? `1d10 = ${b.roll}` : "Bonus rolled";
           const detail = b.summary || b.effect || "Experience bonus applied.";
-          state.noticeBanner = {
-            tone: "gold",
-            text: `1978 XP Milestone (${milestoneTxt} XP · ${rollTxt}): ${detail}`,
-          };
+          const text = `1978 XP Milestone (${milestoneTxt} XP · ${rollTxt}): ${detail}`;
+          state.noticeBanner = { tone: "gold", text };
+          showToast(text, "gold", 4400);
         }
       );
+    }
+
+    async function handlePackEquip(inventoryIndex) {
+      const char = state.character;
+      if (!char || !char.id || state.loading) return;
+      await runExpeditionRequest(
+        "/api/combat/equip-inventory",
+        { char_id: char.id, inventory_index: inventoryIndex },
+        "Equipping gear from pack…",
+        (res) => {
+          ctx.audio?.playSfx("panel_shift");
+          const msg = res.message || `Equipped ${res.item_name || "item"}.`;
+          showToast(msg, "ok", 2800);
+        }
+      );
+    }
+
+    async function handlePackMediKit() {
+      const char = state.character;
+      if (!char || !char.id || state.loading) return;
+      await runExpeditionRequest(
+        "/api/combat/heal",
+        { char_id: char.id, mode: "medi_kit" },
+        "Applying Medi-Kit…",
+        (res) => {
+          ctx.audio?.playSfx("heal_chime");
+          showToast(res.note || `Healed HP (${res.current_hp}/${res.max_hp}).`, "ok", 3200);
+        }
+      );
+    }
+
+    function openInlineFieldExaminer({ inventoryIndex = null, expectedRelicName = null, ev = null, trigger = null } = {}) {
+      const char = state.character;
+      if (!char || !char.id) return;
+      const resolvedIndex =
+        Number.isInteger(inventoryIndex) && inventoryIndex >= 0
+          ? inventoryIndex
+          : findRelicInventoryIndex(char, ev);
+      if (resolvedIndex === null) {
+        showToast("No unidentified relics currently in your field pack.", "warn", 2600);
+        return;
+      }
+      ctx.audio?.playSfx("artifact_ping");
+      openFieldArtifactExaminerModal(ctx, {
+        character: char,
+        inventoryIndex: resolvedIndex,
+        expectedRelicName: expectedRelicName || ev?.relic_name || char.inventory?.[resolvedIndex]?.name || null,
+        item: ev?.matched_item || ev?.salvage?.matched_item || null,
+        salvage: ev?.salvage || null,
+        condition: ev?.salvage?.condition || null,
+        locationLabel: "Field Inspection",
+        allowSell: false,
+        trigger,
+        onComplete: async (result) => {
+          if (result?.character && state.mounted) {
+            state.character = result.character;
+            if (result.experience_status) {
+              state.experienceStatus = result.experience_status;
+            }
+            if (typeof ctx.refreshActiveExplorerHud === "function") {
+              ctx.refreshActiveExplorerHud(result.character);
+            }
+          }
+          if (result?.artifact_name) {
+            state.noticeBanner = {
+              tone: "gold",
+              text: `Field Inspection complete: ${result.artifact_name}${
+                Number(result.xp_awarded || 0) > 0 ? ` (+${result.xp_awarded} XP)` : ""
+              }.`,
+            };
+          }
+          await reloadExpeditionStateQuietly();
+        },
+      });
     }
 
     async function handleEndExpedition() {
       const char = state.character;
       if (!char || !char.id) return;
-      await runExpeditionRequest(
+      const res = await runExpeditionRequest(
         "/api/expedition/end",
         { char_id: char.id },
-        "Returning to Haven Outpost…",
-        (res) => {
+        "Returning home to Haven Outpost…",
+        (data) => {
           state.expedition = null;
           state.activeEvent = null;
           state.campfireOverlay = null;
           state.confirmingEndExpedition = false;
-          ctx.audio?.playSfx("camp");
-          state.noticeBanner = {
-            tone: "gold",
-            text: res.flavor_line || res.summary || "Expedition ended. All progress and gear saved to your Character Sheet.",
-          };
+          ctx.audio?.playSfx("discovery");
+          const settledCount = Array.isArray(data?.contracts_settled) ? data.contracts_settled.length : 0;
+          showToast(
+            settledCount > 0
+              ? `Returned to Haven Outpost! ${settledCount} contract(s) auto-settled.`
+              : "Returned safely to Haven Outpost. Debrief ready!",
+            "gold",
+            3600
+          );
         }
       );
+      if (res && state.mounted) {
+        if (typeof ctx.navigate === "function") {
+          ctx.navigate("#haven");
+        } else {
+          window.location.hash = "#haven";
+        }
+      }
     }
 
-    async function handleEventChoice(choice, ev) {
+    async function handleEventChoice(choice, ev, triggerEl = null) {
       const char = state.character;
       if (!char || !char.id || !choice) return;
       const choiceId = String(choice.id || "");
@@ -884,63 +1107,73 @@ export const expeditionModule = {
       if (choiceId === "fight_arena") {
         const slug = ev.creature_slug || ev.encounter?.creature_slug;
         if (!slug) {
-          state.errorMessage = "Encounter creature slug is missing for Combat Arena handoff.";
+          state.errorMessage = "Encounter target slug is missing for Combat handoff.";
           render();
           return;
         }
-        ctx.audio?.playSfx("hazard");
+        const exp = state.expedition;
+        const curHex = findCurrentHex(exp);
+        const expeditionContext = {
+          sector_name: exp?.sector_name || null,
+          sector_id: exp?.sector_id || null,
+          difficulty: resolveDifficulty(exp),
+          terrain: ev?.terrain || curHex?.terrain || "clear",
+          terrain_label: ev?.terrain_label || formatTerrainLabel(ev?.terrain || curHex?.terrain),
+          landmark: ev?.landmark_name || curHex?.landmark_name || formatTerrainLabel(curHex?.terrain),
+          scene_image: resolveSceneUrl(ev, curHex),
+          weather: exp?.weather ? { ...exp.weather } : null,
+          watch: exp?.watch ?? 2,
+          watch_label: formatWatchLabel(exp?.watch, exp?.watch_label),
+          encounter_type: ev?.event_type || "encounter",
+          q: Number(exp?.current_q ?? 0),
+          r: Number(exp?.current_r ?? 0),
+        };
+        try {
+          window.sessionStorage.setItem(
+            COMBAT_EXPEDITION_CTX_KEY,
+            JSON.stringify(expeditionContext)
+          );
+        } catch {
+          // ignore storage errors
+        }
+        ctx.audio?.playSfx("hazard_alarm");
         ctx.launchCombat({
           creatureSlug: slug,
           individuals: ev.encounter_roll?.individuals || null,
           fromExpedition: true,
-          expeditionSector: state.expedition?.sector_name || null,
+          expeditionSector: exp?.sector_name || null,
+          mode: "play",
+          returnRoute: "#wasteland",
+          returnLabel: "Return to Wasteland",
+          expeditionContext,
         });
         return;
       }
 
       if (choiceId === "examine_lab") {
-        if (ev.relic_name && !hasInventoryRelic(char, ev.relic_name)) {
-          return;
-        }
-        ctx.launchArtifactLab({
-          item: ev.matched_item || ev.salvage?.matched_item || null,
-          salvage: ev.salvage || null,
-          condition: ev.salvage?.condition || null,
-          cloaked: true,
-          examinerCharId: char.id,
-          inventoryIndex:
-            Number.isInteger(ev.inventory_index) ? ev.inventory_index : null,
-          relicName: ev.relic_name || null,
-        });
-        return;
-      }
-
-      if (choiceId === "use_antidote") {
-        const poisonHaz = findFirstPoisonHazard(char);
-        const targetIntensity =
-          ev.poison_intensity ?? ev.hazard_intensity ?? ev.intensity ?? poisonHaz?.intensity ?? 8;
-        await handleAntidote({
-          useCurIn: false,
-          intensity: targetIntensity,
-          hazardId: ev.hazard_id || poisonHaz?.id || null,
-        });
-        return;
-      }
-
-      if (choiceId === "use_cur_in") {
-        const poisonHaz = findFirstPoisonHazard(char);
-        await handleAntidote({
-          useCurIn: true,
-          hazardId: ev.hazard_id || poisonHaz?.id || null,
+        openInlineFieldExaminer({
+          inventoryIndex: Number.isInteger(ev.inventory_index) ? ev.inventory_index : null,
+          expectedRelicName: ev.relic_name || null,
+          ev,
+          trigger: triggerEl,
         });
         return;
       }
 
       const isSignature = choiceId.startsWith("sig_");
+      const busyText =
+        choiceId === "use_cur_in"
+          ? "Injecting Cur-In Dose…"
+          : choiceId === "use_antidote"
+            ? "Administering Field Antidote…"
+            : isSignature
+              ? `Channeling ${choice.signature_source || "signature talent"}…`
+              : "Resolving field decision…";
+
       await runExpeditionRequest(
         "/api/expedition/resolve-choice",
         { char_id: char.id, choice_id: choiceId },
-        isSignature ? `Channeling ${choice.signature_source || "signature talent"}…` : "Resolving field decision…",
+        busyText,
         (res) => {
           state.expedition = res.expedition || res.character?.expedition_state || state.expedition;
           if (res.event) {
@@ -950,12 +1183,21 @@ export const expeditionModule = {
               ? { ...state.activeEvent, resolved: true, choices: [] }
               : null;
           }
+
           if (res.outcome === "vault_breached") {
             ctx.audio?.playSfx("victory");
+          } else if (res.experience_status?.pending_milestones?.length > 0) {
+            ctx.audio?.playSfx("fanfare_milestone");
+          } else if (choiceId === "use_antidote" || choiceId === "use_cur_in" || choiceId === "use_rejuv_bay") {
+            ctx.audio?.playSfx(res.event?.antidote_result?.succeeded === false ? "hazard_alarm" : "heal_chime");
           } else if (isSignature) {
             ctx.audio?.playSfx("signature");
+          } else if (res.event?.relic_name) {
+            ctx.audio?.playSfx("artifact_ping");
+          } else if (Number(res.domars_delta || 0) > 0) {
+            ctx.audio?.playSfx("coin_clink");
           } else if (String(res.outcome || "").includes("fail") || res.outcome === "vignette_twist") {
-            ctx.audio?.playSfx("hazard");
+            ctx.audio?.playSfx("hazard_alarm");
           } else if (choiceId !== "dismiss") {
             ctx.audio?.playSfx("discovery");
           }
@@ -981,9 +1223,10 @@ export const expeditionModule = {
       const titles = Array.isArray(char.explorer_titles) ? char.explorer_titles : [];
       const phys = Array.isArray(char.physical_mutations) ? char.physical_mutations : [];
       const ment = Array.isArray(char.mental_mutations) ? char.mental_mutations : [];
-      const rep = char.faction_reputation && typeof char.faction_reputation === "object"
-        ? Object.entries(char.faction_reputation)
-        : [];
+      const rep =
+        char.faction_reputation && typeof char.faction_reputation === "object"
+          ? Object.entries(char.faction_reputation)
+          : [];
       const loreCount = Array.isArray(char.discovered_lore) ? char.discovered_lore.length : 0;
 
       const body = el(
@@ -1066,22 +1309,28 @@ export const expeditionModule = {
           "div",
           { className: "expedition-choice-row" },
           el(
-            "a",
+            "button",
             {
+              type: "button",
               className: "btn btn-primary btn-sm",
-              href: "#world",
-              onClick: () => ctx.closeDialog(),
+              onClick: () => {
+                ctx.closeDialog();
+                ctx.navigate("#world");
+              },
             },
-            "Open Full World & Lore Codex"
+            "Open 2471 World Atlas"
           ),
           el(
-            "a",
+            "button",
             {
+              type: "button",
               className: "btn btn-secondary btn-sm",
-              href: "#characters",
-              onClick: () => ctx.closeDialog(),
+              onClick: () => {
+                ctx.closeDialog();
+                ctx.navigate("#explorer/sheet");
+              },
             },
-            "Open Character Play Sheet"
+            "Open Explorer Sheet"
           )
         )
       );
@@ -1094,74 +1343,37 @@ export const expeditionModule = {
     }
 
     function renderNoExplorerView() {
-      const roster = ctx.getRoster();
-      const selectNode = el(
-        "select",
-        {
-          id: "expedition-inline-explorer-select",
-          className: "expedition-picker-select",
-        },
-        el("option", { value: "" }, "Select a saved Explorer…"),
-        ...roster.map((c) =>
-          el(
-            "option",
-            { value: c.id },
-            `${c.name} (${c.character_type} · HP ${c.current_hp}/${c.max_hp})`
-          )
-        )
-      );
-
-      const loadBtn = el(
-        "button",
-        {
-          type: "button",
-          className: "btn btn-primary",
-          disabled: roster.length === 0,
-          onClick: () => {
-            if (selectNode.value) {
-              ctx.setActiveCharacter(selectNode.value);
-            }
-          },
-        },
-        "Deploy Explorer"
-      );
-
-      selectNode.addEventListener("change", () => {
-        if (selectNode.value) {
-          ctx.setActiveCharacter(selectNode.value);
-        }
-      });
-
+      const roster = ctx.getRoster ? ctx.getRoster() : [];
       container.append(
-        buildHeroWithArt(
-          el,
-          "Wasteland Expedition",
-          "Wander a living 37-hex Gamma World frontier with dynamic weather, named ruins, Mech-Land encounters, Cryptic Alliance intrigue, signature mutation choices, and a bustling Haven Outpost."
-        ),
-        el(
-          "section",
-          { className: "panel expedition-empty-panel" },
-          el("h2", {}, "Select a Saved Explorer"),
-          el(
-            "p",
-            { className: "muted" },
+        renderSceneBanner({
+          imageUrl: "/assets/images/ui/web/expedition-hero.webp",
+          eyebrow: "Gamma World · First Edition · 2471 AD",
+          title: "Wasteland Expedition",
+          subtitle:
             roster.length > 0
-              ? "Maps, weather, faction standing, discovered Data-Slates, and your Campaign Journal save directly onto your active Explorer."
-              : "You have no saved Explorers in your roster yet. Roll and save an Explorer in the Characters module first."
-          ),
-          el(
-            "div",
-            { className: "expedition-picker-row" },
-            roster.length > 0 ? selectNode : null,
-            roster.length > 0 ? loadBtn : null,
+              ? "Choose an Explorer from your camp roster to step beyond Haven Outpost's palisade and chart the 2471 AD frontier."
+              : "Roll your first 1978 Gamma World pioneer to begin charting the Wasteland.",
+          actions: [
             el(
-              "a",
-              { className: "btn btn-secondary", href: "#characters" },
-              roster.length > 0 ? "Open Character Roster" : "Create New Explorer"
+              "button",
+              {
+                type: "button",
+                className: "btn btn-primary",
+                onClick: () => ctx.navigate(roster.length > 0 ? "#explorer/roster" : "#explorer/create"),
+              },
+              roster.length > 0 ? "Choose Explorer from Roster" : "Roll New Explorer"
             ),
-            el("a", { className: "btn btn-secondary", href: "#world" }, "Explore 2471 World & Lore")
-          )
-        )
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-secondary",
+                onClick: () => ctx.navigate("#world"),
+              },
+              "Explore 2471 World Atlas"
+            ),
+          ],
+        })
       );
     }
 
@@ -1344,130 +1556,147 @@ export const expeditionModule = {
       );
     }
 
-    function renderJournalSection(char, compact = true) {
-      const entries = Array.isArray(char?.campaign_journal) ? char.campaign_journal : [];
-      return el(
-        "section",
-        {
-          className: `panel expedition-journal-panel${compact ? " is-compact" : ""}`,
-        },
-        el(
-          "div",
-          { className: "expedition-journal-head" },
-          el("h3", {}, "Campaign Journal"),
-          el("span", { className: "badge badge-gold" }, `${entries.length} entries`)
-        ),
-        entries.length === 0
-          ? el(
-              "p",
-              { className: "muted expedition-journal-empty" },
-              "No field log entries recorded yet. March across the sector to chronicle your expedition."
-            )
-          : el(
-              "div",
-              { className: "expedition-journal-list" },
-              ...entries.map((entry) => {
-                const watchTxt = formatWatchLabel(entry.watch, entry.watch_label);
-                return el(
-                  "article",
-                  { className: "expedition-journal-entry" },
-                  el(
-                    "div",
-                    { className: "expedition-journal-meta" },
-                    el("span", { className: "badge badge-gold" }, `Day ${entry.day ?? 1} · ${watchTxt}`),
-                    entry.terrain
-                      ? el("span", { className: "badge" }, formatTerrainLabel(entry.terrain))
-                      : null,
-                    entry.hex_coord
-                      ? el("span", { className: "muted expedition-journal-coord" }, entry.hex_coord)
-                      : null
-                  ),
-                  entry.title ? el("h4", { className: "expedition-journal-title" }, entry.title) : null,
-                  entry.flavor ? el("p", { className: "expedition-journal-flavor" }, entry.flavor) : null,
-                  entry.mechanics ? el("p", { className: "expedition-journal-mech" }, entry.mechanics) : null
-                );
-              })
-            )
-      );
-    }
-
-    function renderLaunchSectorView(char) {
+    function renderReadyAtHavenBridge(char) {
       const comp = getActiveCompanion(char);
-      const hasSensors = companionHasFeature(comp, "sensor_targeting");
-      const titles = Array.isArray(char.explorer_titles) ? char.explorer_titles : [];
-      const sectorInput = el("input", {
-        type: "text",
-        value: state.customSectorName,
-        placeholder: "Name a custom frontier sector or pick an illustrated region below…",
-        maxLength: "80",
-        onInput: (e) => {
-          state.customSectorName = e.currentTarget.value;
-        },
-      });
+      const weapons = Array.isArray(char.equipped_weapons) ? char.equipped_weapons : [];
+      const primaryWeapon = weapons.length > 0 ? weapons[0].name : null;
+      const armorName = char.equipped_armor?.name || null;
+      const curHp = Math.max(0, Number(char.current_hp ?? 0));
+      const maxHp = Math.max(1, Number(char.max_hp ?? 1));
+      const hpPct = Math.round((curHp / maxHp) * 100);
+      const fallen = isExplorerFallen(char);
+      const relicCount = countUnidentifiedRelics(char.inventory);
+      const hazards = Array.isArray(char.active_hazards) ? char.active_hazards : [];
+      const activeHazardCount = hazards.filter(
+        (h) => h && String(h.kind || "").toLowerCase() !== "stasis"
+      ).length;
 
-      const form = el(
-        "form",
-        {
-          className: "expedition-launch-form",
-          onSubmit: (e) => {
-            e.preventDefault();
-            handleStartExpedition();
-          },
-        },
-        sectorInput,
-        el(
-          "button",
-          {
-            type: "submit",
-            className: "btn btn-primary",
-            disabled: state.loading,
-          },
-          state.loading ? state.busyAction || "Charting…" : "Chart Sector & Deploy"
-        )
-      );
+      const readinessPills = [
+        renderStatusPill(
+          primaryWeapon ? `⚔ ${primaryWeapon}` : "⚠ Unarmed (Club Fallback)",
+          primaryWeapon ? "ok" : "warn",
+          () => ctx.navigate("#haven/market")
+        ),
+        renderStatusPill(
+          armorName ? `🛡 ${armorName} · AC ${char.armor_class ?? 10}` : `⚠ Unarmored · AC ${char.armor_class ?? 10}`,
+          armorName ? "ok" : "warn",
+          () => ctx.navigate("#haven/market")
+        ),
+        renderStatusPill(
+          fallen ? "☠ Fallen (Stabilize at Med-Bay)" : `♥ HP ${curHp}/${maxHp}`,
+          fallen || hpPct <= 25 ? "danger" : hpPct <= 55 ? "warn" : "ok",
+          () => ctx.navigate("#haven/bays")
+        ),
+        renderStatusPill(
+          comp
+            ? `⚙ ${comp.name} (${getCompanionCurrentHp(comp)}/${getCompanionMaxHp(comp)} HP)`
+            : "⚙ Solo · No Escort Robot",
+          comp ? "barrier" : "muted",
+          () => ctx.navigate("#haven/bays")
+        ),
+      ];
 
-      const sectorCards = el(
-        "div",
-        { className: "sector-atlas-grid" },
-        ...SECTOR_PROFILES.map((sec) =>
+      if (relicCount > 0) {
+        readinessPills.push(
+          renderStatusPill(
+            `❖ ${relicCount} Unidentified Relic${relicCount === 1 ? "" : "s"}`,
+            "gold",
+            (e) => openInlineFieldExaminer({ trigger: e.currentTarget })
+          )
+        );
+      }
+      if (activeHazardCount > 0) {
+        readinessPills.push(
+          renderStatusPill(
+            `☢ ${activeHazardCount} Active Hazard${activeHazardCount === 1 ? "" : "s"}`,
+            "danger",
+            () => ctx.navigate("#haven/bays")
+          )
+        );
+      }
+
+      const banner = renderSceneBanner({
+        imageUrl: "/assets/images/ui/web/expedition-hero.webp",
+        eyebrow: "Haven Outpost Stockade Gate · 2471 AD",
+        title: "Ready at Haven Gate",
+        subtitle: fallen
+          ? `${char.name} is critically injured at the stockade gate. Visit Doc Vex's Med-Bay in Haven Outpost before venturing back into the Death Lands.`
+          : `${char.name} stands beneath the lantern-lit timbers of Broken Spindle. Resupply at Haven Outpost, pick your target sector at the Deploy Gate, or march straight into a random frontier sector.`,
+        tone: "haven",
+        badges: [
+          renderStatusPill(`${Number(char.domars ?? 0).toLocaleString()} Domars`, "gold"),
+          renderStatusPill(`${Number(char.xp ?? 0).toLocaleString()} XP`, "default"),
+          renderStatusPill(
+            `${(char.completed_sectors || []).length} Sector${(char.completed_sectors || []).length === 1 ? "" : "s"} Charted`,
+            "ok"
+          ),
+        ],
+        actions: [
           el(
             "button",
             {
               type: "button",
-              className: "sector-atlas-card",
+              className: "btn btn-primary",
               disabled: state.loading,
               onClick: () => {
-                state.customSectorName = sec.name;
-                handleStartExpedition(sec.name);
+                ctx.audio?.playSfx("panel_shift");
+                ctx.navigate("#haven");
               },
             },
-            el("img", {
-              className: "sector-atlas-thumb",
-              src: sec.scene,
-              alt: sec.name,
-              loading: "lazy",
-            }),
-            el(
-              "div",
-              { className: "sector-atlas-copy" },
-              el("strong", {}, sec.name),
-              el("span", { className: "muted" }, sec.tagline)
+            "Enter Haven Outpost & Prepare"
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary",
+              disabled: state.loading,
+              onClick: () => {
+                ctx.audio?.playSfx("panel_shift");
+                ctx.navigate("#haven/gate");
+              },
+            },
+            "Open Deploy Gate (Pick Sector)"
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary",
+              disabled: state.loading || fallen,
+              title: fallen
+                ? "Stabilize at Haven Med-Bay before deploying"
+                : "Chart a random Frontier sector and deploy immediately",
+              onClick: handleQuickLaunchFrontier,
+            },
+            state.loading ? state.busyAction || "Charting…" : "Quick-Launch Random Frontier Sector"
+          ),
+        ],
+      });
+
+      const readinessCard = el(
+        "section",
+        { className: "haven-readiness-bar" },
+        el(
+          "div",
+          { className: "haven-readiness-items" },
+          el("span", { className: "eyebrow", style: "margin: 0 4px 0 0;" }, "Field Readiness"),
+          ...readinessPills
+        ),
+        relicCount > 0
+          ? el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-secondary btn-sm",
+                onClick: (e) => openInlineFieldExaminer({ trigger: e.currentTarget }),
+              },
+              "Examine Relic Now (Chart A/B/C)"
             )
-          )
-        )
+          : null
       );
 
-      const survivalNode = renderSurvivalStrip(char);
-      const xpCalloutNode = renderXpMilestoneCallout(char);
-
-      container.append(
-        buildHeroWithArt(
-          el,
-          "Wasteland Expedition",
-          `Send ${char.name} beyond the stockade walls of 2471 AD. Discover named landmarks, automated Mech-Lands, weird Ancient relics, and Cryptic Alliance intrigues on the road to the Vault Spire.`
-        )
-      );
-
+      container.append(banner);
       if (state.errorMessage) {
         container.append(el("div", { className: "expedition-banner is-danger" }, state.errorMessage));
       }
@@ -1480,58 +1709,48 @@ export const expeditionModule = {
           )
         );
       }
+      container.append(readinessCard);
 
-      container.append(
-        el(
-          "section",
-          { className: "panel expedition-launch-panel" },
+      const xpNode = renderXpMilestoneCallout(char);
+      if (xpNode) container.append(xpNode);
+
+      const survNode = renderSurvivalStrip(char);
+      if (survNode) container.append(survNode);
+
+      const entries = Array.isArray(char.campaign_journal) ? char.campaign_journal : [];
+      if (entries.length > 0) {
+        container.append(
           el(
-            "div",
-            { className: "expedition-launch-head" },
+            "section",
+            { className: "panel expedition-journal-panel is-compact", style: "margin-top: 14px;" },
             el(
               "div",
-              { className: "expedition-launch-hero-id" },
-              char.portrait_url
-                ? el("img", {
-                    className: "expedition-avatar-img",
-                    src: char.portrait_url,
-                    alt: char.name,
-                  })
-                : null,
-              el(
-                "div",
-                {},
-                el("h2", {}, `Ready to Deploy: ${char.name}`),
-                titles.length > 0
-                  ? el("span", { className: "muted" }, titles.join(" · "))
-                  : null
-              )
+              { className: "expedition-journal-head" },
+              el("h3", {}, "Recent Wasteland Dispatches"),
+              el("span", { className: "badge badge-gold" }, `${entries.length} entries`)
             ),
             el(
               "div",
-              { className: "card-meta" },
-              el("span", { className: "badge badge-gold" }, char.character_type),
-              el("span", { className: "badge badge-ok" }, `HP ${char.current_hp}/${char.max_hp}`),
-              el("span", { className: "badge" }, `AC ${char.armor_class}`),
-              el("span", { className: "badge" }, `${char.domars ?? 0} Domars`),
-              comp
-                ? el(
-                    "span",
-                    { className: "badge badge-barrier" },
-                    `Escort: ${comp.name}${hasSensors ? " (+2 Scout Ring)" : ""}`
-                  )
-                : null
+              { className: "expedition-journal-list" },
+              ...entries.slice(0, 6).map((entry) => {
+                const watchTxt = formatWatchLabel(entry.watch, entry.watch_label);
+                return el(
+                  "article",
+                  { className: "expedition-journal-entry" },
+                  el(
+                    "div",
+                    { className: "expedition-journal-meta" },
+                    el("span", { className: "badge badge-gold" }, `Day ${entry.day ?? 1} · ${watchTxt}`),
+                    entry.terrain ? el("span", { className: "badge" }, formatTerrainLabel(entry.terrain)) : null,
+                    entry.hex_coord ? el("span", { className: "muted expedition-journal-coord" }, entry.hex_coord) : null
+                  ),
+                  entry.title ? el("h4", { className: "expedition-journal-title" }, entry.title) : null,
+                  entry.flavor ? el("p", { className: "expedition-journal-flavor" }, entry.flavor) : null
+                );
+              })
             )
-          ),
-          form,
-          sectorCards
-        )
-      );
-
-      if (xpCalloutNode) container.append(xpCalloutNode);
-      if (survivalNode) container.append(survivalNode);
-      if (Array.isArray(char.campaign_journal) && char.campaign_journal.length > 0) {
-        container.append(renderJournalSection(char, false));
+          )
+        );
       }
     }
 
@@ -1545,11 +1764,14 @@ export const expeditionModule = {
       const fallenLocked = isExplorerFallen(char);
       const encounterLocked = isEncounterBlocking(state.activeEvent, expedition);
       const travelLocked = fallenLocked || encounterLocked;
+      const atHaven = isStandingAtHavenHex(expedition);
+      const vaultBreached = Boolean(expedition.objective_completed);
+      const endExpeditionLocked = encounterLocked && !fallenLocked;
 
       const defaultReadout = fallenLocked
-        ? "Explorer is fallen (0 HP / fatal affliction). Stabilize in Medical Bay or End Expedition."
+        ? "Explorer is fallen (0 HP / fatal affliction). Evacuate to Haven Med-Bay or End Expedition."
         : encounterLocked
-          ? "Encounter in progress! Resolve the active encounter before marching onward."
+          ? "Encounter in progress! Resolve the active encounter on the right before marching onward."
           : formatHexReadout(curHex, expedition);
 
       const readoutEl = el(
@@ -1563,7 +1785,6 @@ export const expeditionModule = {
         hexByKey.set(`${h.q},${h.r}`, h);
       }
 
-      // Sort hexes so reachable and current hexes paint last (crisp strokes on top)
       const sortedHexes = [...hexes].sort((a, b) => {
         const da = hexDistance(curQ, curR, Number(a.q), Number(a.r));
         const db = hexDistance(curQ, curR, Number(b.q), Number(b.r));
@@ -1595,11 +1816,7 @@ export const expeditionModule = {
         if (isReachable) classes.push("is-reachable");
         if (isCurrent) classes.push("is-current");
 
-        const titleText = fallenLocked
-          ? "Explorer is fallen (0 HP / fatal affliction). Stabilize in Medical Bay or End Expedition."
-          : encounterLocked
-            ? "Resolve the active encounter before marching to another hex."
-            : formatHexReadout(hex, expedition);
+        const titleText = formatHexReadout(hex, expedition);
 
         const gAttrs = {
           className: classes.join(" "),
@@ -1608,6 +1825,12 @@ export const expeditionModule = {
             readoutEl.textContent = titleText;
           },
           onMouseleave: () => {
+            readoutEl.textContent = defaultReadout;
+          },
+          onFocus: () => {
+            readoutEl.textContent = titleText;
+          },
+          onBlur: () => {
             readoutEl.textContent = defaultReadout;
           },
         };
@@ -1711,7 +1934,6 @@ export const expeditionModule = {
         hexNodes.push(svgEl("g", gAttrs, ...gChildren));
       }
 
-      // Duralloy Highway segments between scouted highway hexes
       const highwayNodes = [];
       const highway = Array.isArray(expedition.duralloy_highway)
         ? expedition.duralloy_highway
@@ -1736,7 +1958,6 @@ export const expeditionModule = {
         }
       }
 
-      // Visited breadcrumb trail
       const trailNodes = [];
       const visitedPath = Array.isArray(expedition.visited_path)
         ? expedition.visited_path
@@ -1756,7 +1977,6 @@ export const expeditionModule = {
         );
       }
 
-      // Explorer portrait marker on (curQ, curR)
       const curPos = axialToPixel(curQ, curR);
       const clipId = `explorer-hex-clip-${String(char.id || "pc").replace(/[^a-z0-9]/gi, "")}`;
       const markerChildren = [];
@@ -1904,7 +2124,6 @@ export const expeditionModule = {
         svgEl("g", { className: "hex-marker-layer" }, ...markerChildren)
       );
 
-      // Quick compass march chips for adjacent hexes
       const compassChips =
         !travelLocked && adjacentHexes.length > 0
           ? el(
@@ -1938,7 +2157,6 @@ export const expeditionModule = {
             )
           : null;
 
-      // Legend strip
       const terrainLegend = el(
         "div",
         { className: "expedition-legend-row" },
@@ -1963,6 +2181,94 @@ export const expeditionModule = {
             meta.label
           )
         )
+      );
+
+      // Haven Return Controls cleanly anchored below the map
+      const havenControls = el(
+        "div",
+        {
+          className: "expedition-haven-controls",
+          style: "display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line);",
+        },
+        atHaven
+          ? el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-signature",
+                style: "width: 100%; justify-content: center;",
+                disabled: state.loading,
+                onClick: () => {
+                  ctx.audio?.playSfx("panel_shift");
+                  ctx.navigate("#haven");
+                },
+              },
+              "★ Enter Haven Outpost (Resupply, Bench & NPCs)"
+            )
+          : null,
+        state.confirmingEndExpedition && !endExpeditionLocked
+          ? el(
+              "div",
+              {
+                className: "expedition-end-confirm",
+                style: "display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 7px; border: 1px solid rgba(230, 169, 92, 0.5); background: rgba(230, 169, 92, 0.08);",
+              },
+              el(
+                "span",
+                { className: "muted", style: "font-size: 0.8rem;" },
+                "Vault Spire not breached yet — return home to Haven and debrief?"
+              ),
+              el(
+                "div",
+                { style: "display: flex; gap: 6px;" },
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-primary btn-sm",
+                    disabled: state.loading,
+                    onClick: handleEndExpedition,
+                  },
+                  "Confirm Return Home"
+                ),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-secondary btn-sm",
+                    disabled: state.loading,
+                    onClick: () => {
+                      state.confirmingEndExpedition = false;
+                      render();
+                    },
+                  },
+                  "Stay in Sector"
+                )
+              )
+            )
+          : el(
+              "button",
+              {
+                type: "button",
+                className: vaultBreached ? "btn btn-primary" : "btn btn-secondary",
+                style: "width: 100%;",
+                disabled: state.loading || endExpeditionLocked,
+                title: endExpeditionLocked
+                  ? "Resolve the active encounter first before returning home."
+                  : "End this expedition, settle completed contracts, and open your Homecoming Debrief at Haven Outpost.",
+                onClick: () => {
+                  if (vaultBreached || fallenLocked) {
+                    handleEndExpedition();
+                  } else {
+                    state.confirmingEndExpedition = true;
+                    render();
+                  }
+                },
+              },
+              vaultBreached
+                ? "♛ Return Home & Claim Victory Debrief →"
+                : "Return Home & End Expedition"
+            )
       );
 
       const curLandmark = curHex?.landmark_name || formatTerrainLabel(curHex?.terrain);
@@ -1993,148 +2299,8 @@ export const expeditionModule = {
         el("div", { className: "hex-map-stage" }, svgNode),
         readoutEl,
         compassChips,
-        el("div", { className: "expedition-legend" }, terrainLegend, poiLegend)
-      );
-    }
-
-    function renderExplorerStrip(char) {
-      const safeMax = Math.max(1, Number(char.max_hp || 1));
-      const safeCur = Number(char.current_hp ?? 0);
-      const pct = Math.max(0, Math.min(100, Math.round((safeCur / safeMax) * 100)));
-      const hpTone =
-        safeCur <= 0 || pct <= 25 ? "hp-danger" : pct <= 50 ? "hp-warn" : "hp-ok";
-
-      const avatar = char.portrait_url
-        ? el("img", {
-            className: "expedition-avatar-img",
-            src: char.portrait_url,
-            alt: char.name || "Explorer portrait",
-            onError: (e) => {
-              e.currentTarget.hidden = true;
-            },
-          })
-        : el(
-            "div",
-            { className: "expedition-avatar-initials", "aria-hidden": "true" },
-            getInitials(char.name)
-          );
-
-      const titles = Array.isArray(char.explorer_titles) ? char.explorer_titles : [];
-      const topTitle = titles.length > 0 ? titles[titles.length - 1] : null;
-      const comp = getActiveCompanion(char);
-      let compStrip = null;
-      if (comp) {
-        const compMaxHp = Math.max(1, Number(comp.max_hp ?? comp.hp ?? 1));
-        const compCurHp = Math.max(0, Number(comp.current_hp ?? comp.hp ?? 0));
-        const compPct = Math.max(
-          0,
-          Math.min(100, Math.round((compCurHp / compMaxHp) * 100))
-        );
-        const perks = [];
-        if (companionHasFeature(comp, "sensor_targeting")) perks.push("+2 Scout Ring");
-        if (companionHasFeature(comp, "medical_patch")) perks.push("2d6 Camp Heal");
-        compStrip = el(
-          "div",
-          { className: "companion-combat-strip expedition-companion-mini" },
-          el("img", {
-            className: "companion-portrait-strip",
-            src: resolveCompanionPortraitUrl(comp),
-            alt: comp.name || "Companion Robot",
-            onError: (e) => {
-              e.currentTarget.hidden = true;
-            },
-          }),
-          el(
-            "div",
-            { className: "companion-strip-main" },
-            el(
-              "div",
-              { className: "companion-strip-head" },
-              el(
-                "div",
-                { className: "companion-strip-id" },
-                el("span", { className: "companion-strip-tag" }, "Escort"),
-                el("strong", { className: "companion-strip-name" }, comp.name || "Companion")
-              ),
-              ...perks.map((p) => el("span", { className: "badge badge-barrier" }, p))
-            ),
-            el(
-              "div",
-              { className: "companion-strip-bars" },
-              el(
-                "div",
-                { className: "combat-hp-track companion-hp-track companion-bar-chassis" },
-                el("div", {
-                  className: "combat-hp-fill hp-ok",
-                  style: `width: ${compPct}%;`,
-                })
-              ),
-              el("span", { className: "companion-hp-num" }, `HP ${compCurHp}/${compMaxHp}`)
-            )
-          )
-        );
-      }
-
-      const survivalNode = renderSurvivalStrip(char);
-      const xpCalloutNode = renderXpMilestoneCallout(char);
-
-      return el(
-        "section",
-        { className: "panel expedition-explorer-strip" },
-        el(
-          "div",
-          { className: "expedition-explorer-row" },
-          avatar,
-          el(
-            "div",
-            { className: "expedition-explorer-meta" },
-            el(
-              "div",
-              { className: "expedition-explorer-title" },
-              el("strong", {}, char.name || "Explorer"),
-              el("span", { className: "muted" }, char.character_type || ""),
-              topTitle ? el("span", { className: "badge badge-gold" }, topTitle) : null
-            ),
-            el(
-              "div",
-              { className: "expedition-hp-row" },
-              el(
-                "div",
-                {
-                  className: "combat-hp-track expedition-hp-track",
-                  role: "progressbar",
-                  "aria-valuenow": String(Math.max(0, safeCur)),
-                  "aria-valuemin": "0",
-                  "aria-valuemax": String(safeMax),
-                },
-                el("div", {
-                  className: `combat-hp-fill ${hpTone}`,
-                  style: `width: ${pct}%;`,
-                })
-              ),
-              el("span", { className: `expedition-hp-val ${hpTone}` }, `HP ${safeCur}/${safeMax}`)
-            )
-          ),
-          el(
-            "div",
-            { className: "expedition-explorer-stats" },
-            el("span", { className: "badge badge-gold" }, `${char.domars ?? 0} Domars`),
-            el("span", { className: "badge" }, `${char.xp ?? 0} XP`),
-            el("span", { className: "badge" }, `AC ${char.armor_class ?? 10}`),
-            el(
-              "button",
-              {
-                type: "button",
-                className: "btn btn-secondary btn-sm",
-                onClick: () => openExplorerDossierDialog(char),
-              },
-              "Dossier"
-            )
-          )
-        ),
-        xpCalloutNode,
-        compStrip,
-        survivalNode
+        el("div", { className: "expedition-legend" }, terrainLegend, poiLegend),
+        havenControls
       );
     }
 
@@ -2145,6 +2311,7 @@ export const expeditionModule = {
       const sceneUrl = resolveSceneUrl(ev, curHex);
       const landmarkName = ev?.landmark_name || curHex?.landmark_name || formatTerrainLabel(curHex?.terrain);
       const landmarkHook = ev?.landmark_hook || curHex?.landmark_hook || "";
+      const packRelics = countUnidentifiedRelics(char.inventory);
 
       const sceneBanner = el(
         "div",
@@ -2186,7 +2353,22 @@ export const expeditionModule = {
             "p",
             { className: "expedition-event-flavor" },
             "The wasteland stretches quiet under the broken sky of 2471 AD. Select an adjacent hex on the sector chart to press onward, scavenge this sector, or pitch camp."
-          )
+          ),
+          packRelics > 0
+            ? el(
+                "div",
+                { className: "expedition-choice-row" },
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-primary btn-sm",
+                    onClick: (e) => openInlineFieldExaminer({ trigger: e.currentTarget }),
+                  },
+                  `❖ Examine Relic in Field (Chart A/B/C) · ${packRelics} in Pack`
+                )
+              )
+            : null
         );
       }
 
@@ -2196,11 +2378,18 @@ export const expeditionModule = {
       const choices = Array.isArray(ev.choices) ? ev.choices : [];
 
       const creatureSlug = ev.creature_slug || ev.encounter?.creature_slug || null;
-      const creatureName = ev.creature_name || ev.encounter?.creature_name || null;
+      const creatureName =
+        ev.creature_name ||
+        ev.encounter?.creature_name ||
+        (ev.event_type === "robot" ? ev.robot?.name || ev.target_name : null);
       const creatureImgSrc =
         ev.creature_image ||
         ev.creature_image_url ||
-        (creatureSlug ? `/assets/images/creatures/${creatureSlug}.png` : null);
+        (ev.event_type === "robot" && ev.robot
+          ? resolveCompanionPortraitUrl(ev.robot)
+          : creatureSlug
+            ? `/assets/images/creatures/${creatureSlug}.png`
+            : null);
 
       let creatureBlock = null;
       if (creatureImgSrc || creatureName) {
@@ -2212,7 +2401,7 @@ export const expeditionModule = {
             ? el("img", {
                 className: "expedition-creature-portrait",
                 src: creatureImgSrc,
-                alt: creatureName || "Encountered wasteland creature",
+                alt: creatureName || "Encountered wasteland foe",
                 onError: (e) => {
                   e.currentTarget.hidden = true;
                 },
@@ -2226,6 +2415,9 @@ export const expeditionModule = {
               "div",
               { className: "card-meta" },
               count ? el("span", { className: "badge badge-danger" }, `${count} encountered`) : null,
+              ev.event_type === "robot" && ev.robot?.security_stage
+                ? el("span", { className: "badge badge-barrier" }, `Stage ${ev.robot.security_stage} Unit`)
+                : null,
               ev.gm_balance?.total_hp
                 ? el(
                     "span",
@@ -2233,10 +2425,10 @@ export const expeditionModule = {
                       className: "badge badge-ok",
                       title: `GM level-set for ${ev.gm_balance.tier_label || "Solo"}`,
                     },
-                    `GM Scaled · ${ev.gm_balance.total_hp} HP`
+                    `Scaled · ${ev.gm_balance.total_hp} HP`
                   )
                 : null,
-              (ev.reaction?.reaction || ev.reaction?.attitude)
+              ev.reaction?.reaction || ev.reaction?.attitude
                 ? el(
                     "span",
                     { className: "badge badge-warn" },
@@ -2248,34 +2440,36 @@ export const expeditionModule = {
         );
       }
 
-      const dialogueBlock =
-        ev.dialogue
-          ? el(
-              "blockquote",
-              { className: "expedition-dialogue-box" },
-              el(
-                "div",
-                { className: "expedition-dialogue-head" },
-                ev.emblem ? el("span", { className: "expedition-emblem-pill" }, ev.emblem) : null,
-                el("strong", {}, ev.speaker || "Wasteland Voice"),
-                ev.speaker_role ? el("span", { className: "muted" }, ev.speaker_role) : null
-              ),
-              el("p", { className: "expedition-dialogue-quote" }, `“${ev.dialogue}”`)
-            )
-          : null;
+      const dialogueBlock = ev.dialogue
+        ? el(
+            "blockquote",
+            { className: "expedition-dialogue-box" },
+            el(
+              "div",
+              { className: "expedition-dialogue-head" },
+              ev.emblem ? el("span", { className: "expedition-emblem-pill" }, ev.emblem) : null,
+              el("strong", {}, ev.speaker || "Wasteland Voice"),
+              ev.speaker_role ? el("span", { className: "muted" }, ev.speaker_role) : null
+            ),
+            el("p", { className: "expedition-dialogue-quote" }, `“${ev.dialogue}”`)
+          )
+        : null;
 
       const banterBlock =
         ev.companion_banter && ev.companion_banter.line
           ? el(
               "div",
               { className: "expedition-robot-comms" },
-              ev.companion_banter.portrait_url
-                ? el("img", {
-                    className: "expedition-comms-avatar",
-                    src: ev.companion_banter.portrait_url,
-                    alt: ev.companion_banter.speaker || "Companion Robot",
-                  })
-                : null,
+              el("img", {
+                className: "expedition-comms-avatar",
+                src:
+                  ev.companion_banter.portrait_url ||
+                  resolveCompanionPortraitUrl(getActiveCompanion(char)),
+                alt: ev.companion_banter.speaker || "Companion Robot",
+                onError: (e) => {
+                  e.currentTarget.hidden = true;
+                },
+              }),
               el(
                 "div",
                 { className: "expedition-comms-body" },
@@ -2289,16 +2483,16 @@ export const expeditionModule = {
             )
           : null;
 
-      const campfireBlock =
-        ev.campfire_reflection
-          ? el(
-              "div",
-              { className: "expedition-campfire-note" },
-              el("span", { className: "eyebrow" }, "Campfire Reflection"),
-              el("p", {}, ev.campfire_reflection)
-            )
-          : null;
+      const campfireBlock = ev.campfire_reflection
+        ? el(
+            "div",
+            { className: "expedition-campfire-note" },
+            el("span", { className: "eyebrow" }, "Campfire Reflection"),
+            el("p", {}, ev.campfire_reflection)
+          )
+        : null;
 
+      let hasActiveExamineChoice = false;
       const choiceButtons = choices.map((choice) => {
         const style = String(choice.style || "secondary").toLowerCase();
         let btnClass = "btn btn-secondary";
@@ -2312,6 +2506,9 @@ export const expeditionModule = {
           isExamineLab &&
           Boolean(ev.relic_name) &&
           !hasInventoryRelic(char, ev.relic_name);
+        if (isExamineLab && !relicAlreadyClaimed) {
+          hasActiveExamineChoice = true;
+        }
         const disabled =
           state.loading ||
           (isCurIn && !hasCurInDose(char)) ||
@@ -2319,10 +2516,13 @@ export const expeditionModule = {
 
         let buttonLabel = choice.label || choice.id;
         let buttonTitle;
-        if (isCurIn && !hasCurInDose(char)) {
+        if (isExamineLab && !relicAlreadyClaimed) {
+          buttonLabel = "❖ Examine Relic in Field (Chart A/B/C)";
+          buttonTitle = "Inspect this Ancient relic right here in the field without leaving your hex.";
+        } else if (isCurIn && !hasCurInDose(char)) {
           buttonTitle = "Requires a Cur-In Dose in inventory";
         } else if (relicAlreadyClaimed) {
-          buttonLabel = "Relic Already Claimed";
+          buttonLabel = "Relic Already Identified";
           buttonTitle = "This relic has already been identified or removed from your pack.";
         }
 
@@ -2341,11 +2541,27 @@ export const expeditionModule = {
             className: btnClass,
             disabled,
             title: buttonTitle,
-            onClick: () => handleEventChoice(choice, ev),
+            onClick: (e) => handleEventChoice(choice, ev, e.currentTarget),
           },
           ...btnChildren
         );
       });
+
+      // Offer quick inline relic examination if explorer carries unidentified relics & event isn't blocking combat
+      if (packRelics > 0 && !hasActiveExamineChoice && !isEncounterBlocking(ev, expedition)) {
+        choiceButtons.push(
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary",
+              disabled: state.loading,
+              onClick: (e) => openInlineFieldExaminer({ trigger: e.currentTarget }),
+            },
+            `❖ Examine Pack Relic (${packRelics})`
+          )
+        );
+      }
 
       return el(
         "section",
@@ -2371,316 +2587,6 @@ export const expeditionModule = {
         mechanicsText ? el("p", { className: "expedition-event-mechanics" }, mechanicsText) : null,
         choiceButtons.length > 0
           ? el("div", { className: "expedition-choice-row" }, ...choiceButtons)
-          : null
-      );
-    }
-
-    function renderHavenOutpostHub(char, expedition) {
-      const curHex = findCurrentHex(expedition);
-      if (!curHex || curHex.poi !== "settlement") return null;
-      const haven = state.haven;
-      if (!haven) return null;
-
-      const tabs = [
-        { id: "cantina", label: "Cantina & Rumors" },
-        { id: "contracts", label: `Contracts (${(haven.contracts || []).length})` },
-        { id: "market", label: `Quartermaster & Curiosities (${(haven.curiosities || []).length})` },
-      ];
-
-      let tabBody = null;
-      if (state.havenTab === "cantina") {
-        const rumorCost = Number(haven.rumor_cost_domars || 15);
-        const rumorsLeft = Number(haven.unrevealed_rumors_available || 0);
-        tabBody = el(
-          "div",
-          { className: "haven-tab-body" },
-          el(
-            "div",
-            { className: "haven-rumor-bar" },
-            el(
-              "div",
-              {},
-              el("strong", {}, "Caravan Master Tilda's Sector Rumor Board"),
-              el(
-                "p",
-                { className: "muted" },
-                rumorsLeft > 0
-                  ? `Pay ${rumorCost} Domars to reveal a hidden Vault, Medical Bunker, Alliance Outpost, or Ruin Cache on your hex map (${rumorsLeft} rumors left).`
-                  : "All major POIs in this sector have been charted!"
-              )
-            ),
-            el(
-              "button",
-              {
-                type: "button",
-                className: "btn btn-primary btn-sm",
-                disabled: state.loading || rumorsLeft === 0 || Number(char.domars || 0) < rumorCost,
-                onClick: () => handleHavenAction("hear_rumor"),
-              },
-              rumorsLeft > 0 ? `Buy Rumor (${rumorCost} Domars)` : "Sector Fully Rumored"
-            )
-          ),
-          el(
-            "div",
-            { className: "haven-npc-grid" },
-            ...(haven.npcs || []).map((npc) =>
-              el(
-                "article",
-                { className: "haven-npc-card" },
-                el(
-                  "div",
-                  { className: "haven-npc-head" },
-                  el("span", { className: "haven-npc-glyph" }, npc.glyph || "✦"),
-                  el(
-                    "div",
-                    {},
-                    el("strong", {}, npc.name),
-                    el("span", { className: "muted" }, npc.role)
-                  )
-                ),
-                el("p", { className: "muted haven-npc-hint" }, npc.rumor_hint || ""),
-                el(
-                  "button",
-                  {
-                    type: "button",
-                    className: "btn btn-secondary btn-sm",
-                    disabled: state.loading,
-                    onClick: () => handleHavenAction("talk_npc", { npc_id: npc.id }),
-                  },
-                  `Talk to ${npc.name.split(" ")[0]}`
-                )
-              )
-            )
-          )
-        );
-      } else if (state.havenTab === "contracts") {
-        const contracts = Array.isArray(haven.contracts) ? haven.contracts : [];
-        tabBody = el(
-          "div",
-          { className: "haven-tab-body haven-contract-list" },
-          ...contracts.map((c) => {
-            const prog = Number(c.progress || 0);
-            const target = Math.max(1, Number(c.target || 1));
-            const pct = Math.min(100, Math.round((prog / target) * 100));
-            return el(
-              "article",
-              { className: `haven-contract-card${c.completed ? " is-complete" : ""}` },
-              el(
-                "div",
-                { className: "haven-contract-head" },
-                el("strong", {}, c.title),
-                el(
-                  "span",
-                  { className: c.claimed ? "badge badge-ok" : c.completed ? "badge badge-gold" : "badge" },
-                  c.claimed ? "Claimed" : c.completed ? "Ready to Claim!" : `${prog}/${target}`
-                )
-              ),
-              el("p", { className: "muted" }, `${c.patron}: ${c.description}`),
-              el(
-                "div",
-                { className: "combat-hp-track haven-contract-track" },
-                el("div", { className: "combat-hp-fill hp-ok", style: `width: ${pct}%;` })
-              ),
-              el(
-                "div",
-                { className: "haven-contract-foot" },
-                el(
-                  "span",
-                  { className: "badge badge-gold" },
-                  `Reward: +${c.reward_domars} Domars · +${c.reward_xp} XP`
-                ),
-                c.claimed
-                  ? null
-                  : c.completed
-                    ? el(
-                        "button",
-                        {
-                          type: "button",
-                          className: "btn btn-primary btn-sm",
-                          disabled: state.loading,
-                          onClick: () => handleHavenAction("claim_contract", { contract_id: c.id }),
-                        },
-                        "Claim Bounty"
-                      )
-                    : !c.accepted
-                      ? el(
-                          "button",
-                          {
-                            type: "button",
-                            className: "btn btn-secondary btn-sm",
-                            disabled: state.loading,
-                            onClick: () => handleHavenAction("accept_contract", { contract_id: c.id }),
-                          },
-                          "Accept Contract"
-                        )
-                      : el("span", { className: "muted" }, "In progress")
-              )
-            );
-          })
-        );
-      } else {
-        const curiosities = Array.isArray(haven.curiosities) ? haven.curiosities : [];
-        const supplies = Array.isArray(haven.supplies) ? haven.supplies : [];
-        const repair = haven.companion_repair;
-        tabBody = el(
-          "div",
-          { className: "haven-tab-body" },
-          repair
-            ? el(
-                "div",
-                { className: "haven-rumor-bar" },
-                el(
-                  "div",
-                  {},
-                  el("strong", {}, `Doc Vex Robot Bay · ${repair.name}`),
-                  el(
-                    "p",
-                    { className: "muted" },
-                    repair.needs_repair
-                      ? `Missing ${repair.missing_hp} HP and ${repair.missing_screen} Screen. Field repair costs ${repair.cost_domars} Domars.`
-                      : `${repair.name} is at full chassis and screen integrity.`
-                  )
-                ),
-                repair.needs_repair
-                  ? el(
-                      "button",
-                      {
-                        type: "button",
-                        className: "btn btn-primary btn-sm",
-                        disabled: state.loading || Number(char.domars || 0) < repair.cost_domars,
-                        onClick: () => handleHavenAction("repair_companion"),
-                      },
-                      `Repair (${repair.cost_domars} Domars)`
-                    )
-                  : el("span", { className: "badge badge-ok" }, "100% Ready")
-              )
-            : null,
-          el("h4", { className: "haven-subhead" }, "Old Rustjaw's Curiosity Appraiser"),
-          curiosities.length === 0
-            ? el(
-                "p",
-                { className: "muted" },
-                "No pre-Collapse salvage curiosities in pack right now. Scavenge ruins to bring Rustjaw weird treasures!"
-              )
-            : el(
-                "div",
-                { className: "haven-supply-list" },
-                ...curiosities.map((cur) =>
-                  el(
-                    "div",
-                    { className: "haven-supply-row" },
-                    el(
-                      "div",
-                      {},
-                      el("strong", {}, cur.name),
-                      cur.quantity > 1 ? el("span", { className: "muted" }, ` (x${cur.quantity})`) : null
-                    ),
-                    el(
-                      "button",
-                      {
-                        type: "button",
-                        className: "btn btn-primary btn-sm",
-                        disabled: state.loading,
-                        onClick: () =>
-                          handleHavenAction("sell_curiosity", {
-                            inventory_index: cur.inventory_index,
-                          }),
-                      },
-                      `Sell +${cur.offer_domars} Domars`
-                    )
-                  )
-                )
-              ),
-          el("h4", { className: "haven-subhead" }, "Doc Vex's Field Apothecary"),
-          el(
-            "div",
-            { className: "haven-supply-list" },
-            ...supplies.map((sup) =>
-              el(
-                "div",
-                { className: "haven-supply-row" },
-                el(
-                  "div",
-                  {},
-                  el("strong", {}, sup.name),
-                  el("p", { className: "muted" }, sup.desc)
-                ),
-                el(
-                  "button",
-                  {
-                    type: "button",
-                    className: "btn btn-secondary btn-sm",
-                    disabled: state.loading || Number(char.domars || 0) < Number(sup.cost_domars || 0),
-                    onClick: () => handleHavenAction("buy_supply", { item_id: sup.id }),
-                  },
-                  `Buy (${sup.cost_domars} Domars)`
-                )
-              )
-            )
-          )
-        );
-      }
-
-      return el(
-        "section",
-        { className: "panel haven-hub-panel" },
-        el(
-          "div",
-          { className: "haven-hub-header" },
-          el(
-            "div",
-            {},
-            el("span", { className: "eyebrow" }, "★ Frontier Settlement Hub"),
-            el("h3", {}, "Haven Outpost · Broken Spindle Market")
-          ),
-          el(
-            "button",
-            {
-              type: "button",
-              className: "btn btn-secondary btn-sm",
-              onClick: () => {
-                state.havenOpen = !state.havenOpen;
-                render();
-              },
-            },
-            state.havenOpen ? "Hide Hub" : "Enter Haven Outpost"
-          )
-        ),
-        state.havenOpen
-          ? el(
-              "div",
-              { className: "haven-hub-content" },
-              state.havenMessage
-                ? el(
-                    "blockquote",
-                    { className: "expedition-dialogue-box is-haven" },
-                    el("strong", {}, state.havenMessage.speaker),
-                    el("p", { className: "expedition-dialogue-quote" }, `“${state.havenMessage.dialogue}”`),
-                    state.havenMessage.summary
-                      ? el("p", { className: "muted" }, state.havenMessage.summary)
-                      : null
-                  )
-                : null,
-              el(
-                "div",
-                { className: "subtab-bar haven-subtabs" },
-                ...tabs.map((t) =>
-                  el(
-                    "button",
-                    {
-                      type: "button",
-                      className: `btn ${state.havenTab === t.id ? "btn-primary" : "btn-secondary"} btn-sm`,
-                      onClick: () => {
-                        state.havenTab = t.id;
-                        render();
-                      },
-                    },
-                    t.label
-                  )
-                )
-              ),
-              tabBody
-            )
           : null
       );
     }
@@ -2734,10 +2640,18 @@ export const expeditionModule = {
           el(
             "span",
             {},
-            `${char.name || "Explorer"} is fallen (0 HP / fatal affliction). Stabilize immediately via Rejuv-Chamber, Life Ray, or Medi-Kit in the Medical Bay, or End Expedition to return to base.`
+            `${char.name || "Explorer"} is down (0 HP / fatal affliction). Stabilize in Haven's Med-Bay or Return Home & End Expedition to evacuate.`
           )
         ),
-        el("a", { className: "btn btn-primary btn-sm", href: "#characters" }, "Open Medical Bay (#characters)")
+        el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-primary btn-sm",
+            onClick: () => ctx.navigate("#haven/bays"),
+          },
+          "Haven Med-Bay →"
+        )
       );
     }
 
@@ -2747,7 +2661,6 @@ export const expeditionModule = {
       const alreadyScavenged = Boolean(curHex?.scavenged);
       const fallenLocked = isExplorerFallen(char);
       const encounterLocked = isEncounterBlocking(state.activeEvent, expedition);
-      const endExpeditionLocked = encounterLocked && !fallenLocked;
       const scavengeDisabled =
         state.loading || fallenLocked || encounterLocked || isSettlement || alreadyScavenged;
 
@@ -2766,7 +2679,7 @@ export const expeditionModule = {
             ? "Hex Scavenged"
             : isSettlement
               ? "Safe Haven"
-              : "Scavenge Hex"
+              : "Scavenge Hex (+1 Watch)"
         ),
         el(
           "button",
@@ -2776,7 +2689,7 @@ export const expeditionModule = {
             disabled: state.loading || fallenLocked || encounterLocked,
             onClick: handleCamp,
           },
-          "Make Camp (+1 Day)"
+          "Make Camp (Rest to Dawn)"
         ),
         el(
           "button",
@@ -2795,72 +2708,388 @@ export const expeditionModule = {
             type: "button",
             className: "btn btn-secondary",
             disabled: state.loading || fallenLocked,
-            title: "Log an in-character campfire reflection & Companion Robot chatter",
+            title: "Log an in-character campfire moment & Companion Robot chatter",
             onClick: () => handleCampfireMoment("reflect"),
           },
-          "Campfire Watch"
+          "Campfire Moment"
         ),
-        state.confirmingEndExpedition && !endExpeditionLocked
-          ? el(
-              "div",
-              { className: "expedition-end-confirm" },
-              el(
-                "button",
-                {
-                  type: "button",
-                  className: "btn btn-danger",
-                  disabled: state.loading,
-                  onClick: handleEndExpedition,
-                },
-                "Confirm End Expedition"
-              ),
-              el(
-                "button",
-                {
-                  type: "button",
-                  className: "btn btn-secondary",
-                  disabled: state.loading,
-                  onClick: () => {
-                    state.confirmingEndExpedition = false;
-                    render();
-                  },
-                },
-                "Cancel"
-              )
-            )
-          : el(
-              "button",
-              {
-                type: "button",
-                className: "btn btn-secondary",
-                disabled: state.loading || endExpeditionLocked,
-                onClick: () => {
-                  state.confirmingEndExpedition = true;
-                  render();
-                },
-              },
-              "End Expedition"
-            ),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-secondary btn-sm",
+            onClick: () => openExplorerDossierDialog(char),
+          },
+          "Field Dossier"
+        ),
         fallenLocked
           ? el(
               "span",
               { className: "muted", style: "width: 100%; font-size: 0.8rem;" },
-              "Explorer is fallen — stabilize in Medical Bay or End Expedition to return to Haven Outpost."
+              "Explorer is fallen — stabilize at Haven Med-Bay or Return Home & End Expedition."
             )
           : encounterLocked
             ? el(
                 "span",
                 { className: "muted", style: "width: 100%; font-size: 0.8rem;" },
-                "Resolve the active encounter above before traveling, scavenging, camping, or ending the expedition."
+                "Resolve the active encounter above before marching, scavenging, or camping."
               )
             : null
       );
     }
 
+    function renderFieldDrawer(char, expedition) {
+      const inv = Array.isArray(char.inventory) ? char.inventory : [];
+      const activeInvSlots = inv
+        .map((item, index) => ({ item, index }))
+        .filter(({ item }) => item && Number(item.quantity ?? 1) > 0);
+      const relicCount = countUnidentifiedRelics(inv);
+      const contracts = Array.isArray(expedition.contracts)
+        ? expedition.contracts
+        : Array.isArray(state.haven?.contracts)
+          ? state.haven.contracts
+          : [];
+      const readyClaims = contracts.filter((c) => c.completed && !c.claimed).length;
+      const journalEntries = Array.isArray(char.campaign_journal) ? char.campaign_journal : [];
+      const atHaven = isStandingAtHavenHex(expedition);
+      const poisonHaz = findFirstPoisonHazard(char);
+      const isWounded = Number(char.current_hp ?? 0) < Number(char.max_hp ?? 1);
+
+      const tabDefs = [
+        {
+          id: "pack",
+          label: `Field Pack (${activeInvSlots.length})${relicCount > 0 ? ` · ❖${relicCount}` : ""}`,
+        },
+        {
+          id: "contracts",
+          label: `Contracts (${contracts.length})${readyClaims > 0 ? ` · ★${readyClaims}` : ""}`,
+        },
+        {
+          id: "journal",
+          label: `Field Journal (${journalEntries.length})`,
+        },
+      ];
+
+      let panelContent = null;
+
+      if (state.drawerTab === "pack") {
+        const eqWeapons = Array.isArray(char.equipped_weapons) ? char.equipped_weapons : [];
+        const equippedBar = el(
+          "div",
+          {
+            className: "card-meta",
+            style: "margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line);",
+          },
+          el(
+            "span",
+            { className: "badge badge-gold" },
+            `Weapon: ${eqWeapons.length > 0 ? eqWeapons.map((w) => w.name).join(", ") : "Improvised Club"}`
+          ),
+          el(
+            "span",
+            { className: "badge" },
+            `Armor: ${char.equipped_armor?.name || "None"} (AC ${char.armor_class ?? 10})`
+          ),
+          char.equipped_shield ? el("span", { className: "badge badge-ok" }, "Shield (-1 AC)") : null
+        );
+
+        if (activeInvSlots.length === 0) {
+          panelContent = el(
+            "div",
+            {},
+            equippedBar,
+            el(
+              "p",
+              { className: "muted", style: "margin: 4px 0;" },
+              "Your field pack is empty. Scavenge ruins or resupply at Haven Outpost."
+            )
+          );
+        } else {
+          const rows = activeInvSlots.map(({ item, index }) => {
+            const meta = classifyPackItem(item, state.outfitterLookup);
+            const cond = parseConditionFromNotes(item.notes);
+            const actions = [];
+
+            if (meta.isRelic) {
+              actions.push(
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-primary btn-chip",
+                    disabled: state.loading,
+                    onClick: (e) =>
+                      openInlineFieldExaminer({
+                        inventoryIndex: index,
+                        expectedRelicName: item.name,
+                        trigger: e.currentTarget,
+                      }),
+                  },
+                  "Examine"
+                )
+              );
+            } else if (meta.equippable) {
+              const shieldAlreadyOn = meta.equipKind === "shield" && Boolean(char.equipped_shield);
+              actions.push(
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-secondary btn-chip",
+                    disabled: state.loading || shieldAlreadyOn,
+                    title: shieldAlreadyOn ? "Shield already equipped" : `Equip ${item.name}`,
+                    onClick: () => handlePackEquip(index),
+                  },
+                  shieldAlreadyOn ? "Equipped" : "Equip"
+                )
+              );
+            } else if (meta.isMediKit) {
+              actions.push(
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-primary btn-chip",
+                    disabled: state.loading || !isWounded,
+                    title: isWounded ? "Use Medi-Kit to heal 3d6 HP" : "Already at full HP",
+                    onClick: handlePackMediKit,
+                  },
+                  isWounded ? "Use Medi-Kit" : "Full HP"
+                )
+              );
+            } else if (meta.isCurIn && poisonHaz) {
+              actions.push(
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-primary btn-chip",
+                    disabled: state.loading,
+                    onClick: () =>
+                      handleAntidote({ useCurIn: true, hazardId: poisonHaz.id || null }),
+                  },
+                  "Use Cur-In"
+                )
+              );
+            } else if (meta.isAntidote && poisonHaz) {
+              actions.push(
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-primary btn-chip",
+                    disabled: state.loading,
+                    onClick: () =>
+                      handleAntidote({
+                        useCurIn: false,
+                        intensity: Number(poisonHaz.intensity || 8),
+                        hazardId: poisonHaz.id || null,
+                      }),
+                  },
+                  "Treat Poison"
+                )
+              );
+            }
+
+            return el(
+              "div",
+              { className: "haven-supply-row" },
+              el(
+                "div",
+                { className: "item-with-icon", style: "flex: 1 1 200px; min-width: 0;" },
+                buildItemIcon(item, meta.kind, "is-sm"),
+                el(
+                  "div",
+                  { style: "min-width: 0;" },
+                  el(
+                    "div",
+                    { className: "card-meta", style: "gap: 6px; align-items: center;" },
+                    el("strong", { style: "font-size: 0.86rem;" }, item.name),
+                    el("span", { className: "badge" }, `×${item.quantity ?? 1}`),
+                    cond
+                      ? el(
+                          "span",
+                          { className: "badge badge-gold" },
+                          `${cond.condition} (${cond.chance_of_functioning}%)`
+                        )
+                      : null
+                  ),
+                  item.notes
+                    ? el("p", { className: "muted", style: "margin: 2px 0 0; font-size: 0.76rem;" }, item.notes)
+                    : null
+                )
+              ),
+              actions.length > 0 ? el("div", { className: "card-meta" }, ...actions) : null
+            );
+          });
+          panelContent = el(
+            "div",
+            {},
+            equippedBar,
+            el("div", { className: "haven-supply-list" }, ...rows)
+          );
+        }
+      } else if (state.drawerTab === "contracts") {
+        if (contracts.length === 0) {
+          panelContent = el(
+            "div",
+            {},
+            el("p", { className: "muted" }, "No active sector contracts posted yet."),
+            atHaven
+              ? el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-secondary btn-sm",
+                    onClick: () => ctx.navigate("#haven/cantina"),
+                  },
+                  "Visit Haven Cantina"
+                )
+              : null
+          );
+        } else {
+          panelContent = el(
+            "div",
+            { className: "haven-contract-list", style: "display: flex; flex-direction: column; gap: 8px;" },
+            ...contracts.map((c) => {
+              const prog = Number(c.progress || 0);
+              const target = Math.max(1, Number(c.target || 1));
+              const pct = Math.min(100, Math.round((prog / target) * 100));
+              return el(
+                "article",
+                { className: `haven-contract-card${c.completed ? " is-complete" : ""}` },
+                el(
+                  "div",
+                  { className: "haven-contract-head" },
+                  el("strong", {}, c.title),
+                  el(
+                    "span",
+                    { className: c.claimed ? "badge badge-ok" : c.completed ? "badge badge-gold" : "badge" },
+                    c.claimed ? "Claimed" : c.completed ? "Ready to Claim!" : `${prog}/${target}`
+                  )
+                ),
+                el("p", { className: "muted" }, `${c.patron}: ${c.description}`),
+                el(
+                  "div",
+                  { className: "combat-hp-track haven-contract-track" },
+                  el("div", { className: "combat-hp-fill hp-ok", style: `width: ${pct}%;` })
+                ),
+                el(
+                  "div",
+                  { className: "haven-contract-foot" },
+                  el(
+                    "span",
+                    { className: "badge badge-gold" },
+                    `+${c.reward_domars} Domars · +${c.reward_xp} XP`
+                  ),
+                  c.claimed
+                    ? null
+                    : c.completed
+                      ? atHaven
+                        ? el(
+                            "button",
+                            {
+                              type: "button",
+                              className: "btn btn-primary btn-sm",
+                              disabled: state.loading,
+                              onClick: () => handleContractAction("claim_contract", c.id),
+                            },
+                            "Claim Bounty"
+                          )
+                        : el(
+                            "span",
+                            { className: "muted", style: "font-size: 0.78rem;" },
+                            "Auto-pays on Return Home or at Haven (0,0)"
+                          )
+                      : !c.accepted && atHaven
+                        ? el(
+                            "button",
+                            {
+                              type: "button",
+                              className: "btn btn-secondary btn-sm",
+                              disabled: state.loading,
+                              onClick: () => handleContractAction("accept_contract", c.id),
+                            },
+                            "Accept Contract"
+                          )
+                        : el("span", { className: "muted", style: "font-size: 0.78rem;" }, "Tracking in field")
+                )
+              );
+            })
+          );
+        }
+      } else {
+        panelContent =
+          journalEntries.length === 0
+            ? el(
+                "p",
+                { className: "muted expedition-journal-empty" },
+                "No field log entries recorded yet. March across the sector to chronicle your expedition."
+              )
+            : el(
+                "div",
+                { className: "expedition-journal-list" },
+                ...journalEntries.slice(0, 24).map((entry) => {
+                  const watchTxt = formatWatchLabel(entry.watch, entry.watch_label);
+                  return el(
+                    "article",
+                    { className: "expedition-journal-entry" },
+                    el(
+                      "div",
+                      { className: "expedition-journal-meta" },
+                      el("span", { className: "badge badge-gold" }, `Day ${entry.day ?? 1} · ${watchTxt}`),
+                      entry.terrain
+                        ? el("span", { className: "badge" }, formatTerrainLabel(entry.terrain))
+                        : null,
+                      entry.hex_coord
+                        ? el("span", { className: "muted expedition-journal-coord" }, entry.hex_coord)
+                        : null
+                    ),
+                    entry.title ? el("h4", { className: "expedition-journal-title" }, entry.title) : null,
+                    entry.flavor ? el("p", { className: "expedition-journal-flavor" }, entry.flavor) : null,
+                    entry.mechanics ? el("p", { className: "expedition-journal-mech" }, entry.mechanics) : null
+                  );
+                })
+              );
+      }
+
+      return el(
+        "section",
+        { className: "panel field-drawer" },
+        el(
+          "div",
+          { className: "field-drawer-tabs", role: "tablist", "aria-label": "Field pack, contracts, and journal" },
+          ...tabDefs.map((tab) => {
+            const active = state.drawerTab === tab.id;
+            return el(
+              "button",
+              {
+                type: "button",
+                role: "tab",
+                "aria-selected": String(active),
+                className: `btn ${active ? "btn-primary" : "btn-secondary"} btn-sm`,
+                onClick: () => {
+                  if (state.drawerTab !== tab.id) {
+                    state.drawerTab = tab.id;
+                    ctx.audio?.playSfx("panel_shift");
+                    render();
+                  }
+                },
+              },
+              tab.label
+            );
+          })
+        ),
+        el("div", { className: "field-drawer-panel", role: "tabpanel" }, panelContent)
+      );
+    }
+
     function renderCockpitHeader(expedition) {
       const watchTxt = formatWatchLabel(expedition.watch, expedition.watch_label);
+      const difficulty = resolveDifficulty(expedition);
       const objectiveDone = Boolean(expedition.objective_completed);
       const weather = expedition.weather || null;
+      const weatherBadge = formatWeatherMechanicBadge(weather);
       const contracts = Array.isArray(expedition.contracts) ? expedition.contracts : [];
       const readyClaims = contracts.filter((c) => c.completed && !c.claimed).length;
 
@@ -2879,30 +3108,41 @@ export const expeditionModule = {
           el(
             "div",
             { className: "expedition-cockpit-badges" },
-            el("span", { className: "badge badge-gold" }, `Day ${expedition.day ?? 1} · ${watchTxt}`),
-            weather
+            renderStatusPill(difficulty, difficultyTone(difficulty)),
+            renderStatusPill(`Day ${expedition.day ?? 1} · ${watchTxt}`, "gold"),
+            weatherBadge
               ? el(
                   "span",
                   {
-                    className: "badge expedition-weather-badge",
-                    title: `${weather.atmosphere || ""} ${weather.hint || ""}`.trim(),
+                    className: `status-pill is-${weatherBadge.tone} expedition-weather-badge`,
+                    title: weatherBadge.title,
                   },
-                  `${weather.glyph || "☀"} ${weather.label || "Clear Sky"}`
+                  weatherBadge.label
                 )
               : null,
-            el("span", { className: "badge" }, `Steps: ${expedition.steps_taken ?? 0}`),
+            renderStatusPill(`Steps: ${expedition.steps_taken ?? 0}`, "default"),
             readyClaims > 0
-              ? el("span", { className: "badge badge-ok" }, `★ ${readyClaims} Contract Ready at Haven!`)
+              ? renderStatusPill(
+                  `★ ${readyClaims} Contract Ready`,
+                  "ok",
+                  () => {
+                    state.drawerTab = "contracts";
+                    render();
+                  }
+                )
               : null,
-            el(
-              "span",
-              { className: objectiveDone ? "badge badge-ok" : "badge badge-warn" },
-              objectiveDone ? "♛ Vault Breached" : "♛ Objective: Ancient Vault"
+            renderStatusPill(
+              objectiveDone ? "♛ Vault Breached" : "♛ Objective: Ancient Vault",
+              objectiveDone ? "ok" : "warn"
             )
           )
         ),
         weather?.atmosphere
-          ? el("p", { className: "expedition-weather-line muted" }, `${weather.atmosphere} ${weather.hint || ""}`)
+          ? el(
+              "p",
+              { className: "expedition-weather-line muted" },
+              `${weather.atmosphere}${weather.hint ? ` ${weather.hint}` : ""}`
+            )
           : null
       );
     }
@@ -2934,13 +3174,13 @@ export const expeditionModule = {
           el(
             "div",
             { className: "expedition-side-col" },
-            renderExplorerStrip(char),
             renderFallenCallout(char),
+            renderXpMilestoneCallout(char),
+            renderSurvivalStrip(char),
             renderEventCard(char, expedition),
             renderCampfireOverlay(),
-            renderHavenOutpostHub(char, expedition),
             renderFieldActionBar(char, expedition),
-            renderJournalSection(char, true)
+            renderFieldDrawer(char, expedition)
           )
         )
       );
@@ -2958,7 +3198,7 @@ export const expeditionModule = {
       }
 
       if (!state.expedition) {
-        renderLaunchSectorView(char);
+        renderReadyAtHavenBridge(char);
         return;
       }
 
@@ -2972,8 +3212,8 @@ export const expeditionModule = {
         state.activeEvent = null;
         state.noticeBanner = null;
         state.errorMessage = null;
-        state.havenMessage = null;
         state.campfireOverlay = null;
+        state.confirmingEndExpedition = false;
         loadExpeditionForCharacter(nextChar);
       } else if (nextChar) {
         state.character = nextChar;
@@ -2987,6 +3227,7 @@ export const expeditionModule = {
     if (state.character && state.character.id) {
       await loadExpeditionForCharacter(state.character);
     } else {
+      syncAtmosphereAndHud(null);
       render();
     }
   },

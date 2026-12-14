@@ -61,14 +61,19 @@ def _clamp_cn(constitution: int) -> int:
     return max(3, min(18, int(constitution)))
 
 
-def _optional_flavor(event_key: str, context: dict[str, Any], default: str) -> str:
+def _optional_flavor(
+    event_key: str,
+    context: dict[str, Any],
+    default: str,
+    rng: random.Random | None = None,
+) -> str:
     """Use optional expedition_flavor narration when available; fall back to clean prose."""
     try:
         from app.engine import expedition_flavor  # type: ignore[attr-defined]
 
         narrator = getattr(expedition_flavor, "narrate_survival_event", None)
         if callable(narrator):
-            rendered = narrator(event_key, **context)
+            rendered = narrator(event_key, rng=rng, **context)
             if isinstance(rendered, str) and rendered.strip():
                 return rendered.strip()
     except Exception:

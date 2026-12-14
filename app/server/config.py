@@ -20,6 +20,7 @@ class Settings:
     web_dir: Path = REPO_ROOT / "web"
     characters_dir: Path = REPO_ROOT / "characters"
     workshop_dir: Path = REPO_ROOT / "workshop_creatures"
+    campaigns_dir: Path = REPO_ROOT / "campaigns"
     legacy_characters_dir: Path | None = None
     images_dir: Path = REPO_ROOT / "assets" / "images"
 
@@ -38,6 +39,12 @@ def load_settings() -> Settings:
         if workshop_env
         else REPO_ROOT / "workshop_creatures"
     )
+    campaigns_env = os.environ.get("GW_CAMPAIGNS_DIR")
+    campaigns_dir = (
+        Path(campaigns_env).expanduser().resolve()
+        if campaigns_env
+        else REPO_ROOT / "campaigns"
+    )
     return Settings(
         app_root=APP_ROOT,
         repo_root=REPO_ROOT,
@@ -45,6 +52,7 @@ def load_settings() -> Settings:
         web_dir=REPO_ROOT / "web",
         characters_dir=REPO_ROOT / "characters",
         workshop_dir=workshop_dir,
+        campaigns_dir=campaigns_dir,
         legacy_characters_dir=None,
         images_dir=images_dir,
     )

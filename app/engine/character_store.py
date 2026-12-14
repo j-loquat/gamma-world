@@ -29,6 +29,7 @@ from app.engine.characters import (
     normalize_raw_mutation,
 )
 from app.engine.data_store import GameData
+from app.engine.experience import get_experience_status
 
 SAFE_CHAR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,95}$")
 MAX_PORTRAIT_BYTES = 8 * 1024 * 1024  # 8 MiB raw upload limit
@@ -40,6 +41,7 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 class CharacterUpdateRequest(BaseModel):
     name: str | None = Field(default=None, max_length=120)
     base_animal_species: str | None = Field(default=None, max_length=120)
+    origin: str | None = Field(default=None, max_length=160)
     current_hp: int | None = Field(default=None, ge=-999, le=9999)
     max_hp: int | None = Field(default=None, ge=1, le=9999)
     armor_class: int | None = Field(default=None, ge=1, le=10)
@@ -62,6 +64,9 @@ class CharacterUpdateRequest(BaseModel):
     faction_reputation: dict[str, int] | None = None
     discovered_lore: list[str] | None = None
     explorer_titles: list[str] | None = None
+    completed_sectors: list[dict[str, Any]] | None = None
+    campaign_stats: dict[str, int] | None = None
+    haven_state: dict[str, Any] | None = None
     notes: str | None = Field(default=None, max_length=10000)
     backstory: str | None = Field(default=None, max_length=20000)
     portrait_url: str | None = None
@@ -320,17 +325,60 @@ class CharacterStore:
         )
 
     def _to_summary(self, sheet: CharacterSheet) -> CharacterSummary:
+        exp_state = sheet.expedition_state if isinstance(sheet.expedition_state, dict) else None
+        active_comp = next(
+            (
+                c
+                for c in (sheet.companions or [])
+                if isinstance(c, dict)
+                and str(c.get("status") or "active").strip().lower() != "destroyed"
+                and int(c.get("current_hp", c.get("hp", 1)) or 0) > 0
+            ),
+            None,
+        )
+        exp_status = get_experience_status(sheet)
+        unid_count = sum(
+            max(0, int(item.quantity))
+            for item in (sheet.inventory or [])
+            if (
+                item.name.strip().lower().startswith("unidentified ancient relic")
+                or ("unidentified" in item.name.lower() and "relic" in item.name.lower())
+            )
+        )
+        stats = sheet.campaign_stats if isinstance(sheet.campaign_stats, dict) else {}
+        expeditions_done = max(
+            int(stats.get("expeditions_completed", 0) or 0),
+            len(sheet.completed_sectors or []),
+        )
+        raw_bio = " ".join(str(sheet.backstory or "").split())
+        if len(raw_bio) > 140:
+            preview = raw_bio[:140].rsplit(" ", 1)[0].rstrip(",.;:-") + "..."
+        else:
+            preview = raw_bio
+
         return CharacterSummary(
             id=sheet.id or "",
             name=sheet.name or "Unnamed",
             character_type=sheet.character_type,
             base_animal_species=sheet.base_animal_species,
+            origin=sheet.origin or "",
             max_hp=sheet.max_hp,
             current_hp=sheet.current_hp,
             armor_class=sheet.armor_class,
             xp=sheet.xp,
+            domars=sheet.domars,
             portrait_url=sheet.portrait_url,
             mutation_count=len(sheet.physical_mutations) + len(sheet.mental_mutations),
+            has_expedition=exp_state is not None,
+            active_sector=str(exp_state.get("sector_name") or "") if exp_state else "",
+            companion_name=str(active_comp.get("name") or "") if active_comp else "",
+            companion_tier=str(active_comp.get("tier") or "") if active_comp else "",
+            explorer_titles=list(sheet.explorer_titles or []),
+            pending_milestones=int(exp_status.get("pending_count", 0)),
+            unidentified_relic_count=unid_count,
+            active_hazard_count=len(sheet.active_hazards or []),
+            expeditions_completed=expeditions_done,
+            backstory_preview=preview,
             created_at=sheet.created_at,
             updated_at=sheet.updated_at,
         )
@@ -431,6 +479,7 @@ class CharacterStore:
 
         _non_nullable_fields = {
             "name",
+            "origin",
             "current_hp",
             "max_hp",
             "armor_class",
@@ -450,6 +499,9 @@ class CharacterStore:
             "faction_reputation",
             "discovered_lore",
             "explorer_titles",
+            "completed_sectors",
+            "campaign_stats",
+            "haven_state",
             "notes",
             "backstory",
         }

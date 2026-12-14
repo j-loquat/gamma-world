@@ -150,6 +150,9 @@ def narrate_expedition_start(
     sector_name: str,
     robot_name: str | None = None,
     rng: random.Random | None = None,
+    *,
+    species: str | None = None,
+    signature_mutation: str | None = None,
 ) -> str:
     """Return 1978 Gamma World narration for launching an expedition into a sector."""
     gen = _rng(rng)
@@ -161,6 +164,13 @@ def narrate_expedition_start(
             sector=sector,
         )
     )
+    parts = [base]
+    sp = (species or "").strip()
+    mut = (signature_mutation or "").strip()
+    if sp:
+        parts.append(f"Keen {sp} instincts read the frontier wind ahead.")
+    elif mut:
+        parts.append(f"A quiet hum of {mut} steadies {explorer} past the stockade gate.")
     robot = (robot_name or "").strip()
     if robot:
         cameo = _sentence_case(
@@ -169,8 +179,8 @@ def narrate_expedition_start(
                 robot=robot,
             )
         )
-        return f"{base} {cameo}"
-    return base
+        parts.append(cameo)
+    return " ".join(parts)
 
 
 # ---------------------------------------------------------------------------
@@ -335,6 +345,15 @@ TRAVEL_ROBOT_CAMEOS: tuple[str, ...] = (
 )
 
 
+_WEATHER_TRAVEL_FLAIR: dict[str, str] = {
+    "dust_squall": "Blowing amber dust masks footsteps and blurs distant silhouettes.",
+    "spore_drift": "Luminous mutant spores drift lazily across every trail marker.",
+    "acid_drizzle": "Thin coppery acid rain hisses against pack straps and weathered steel.",
+    "ion_static": "Charged green clouds crackle overhead, waking faint static in buried Ancient relays.",
+    "phosphor_fog": "Pale phosphorescent fog curls around broken beams, hiding every ambush lane.",
+}
+
+
 def narrate_hex_travel(
     explorer_name: str,
     terrain: str,
@@ -342,6 +361,10 @@ def narrate_hex_travel(
     poi_kind: str | None = None,
     robot_name: str | None = None,
     rng: random.Random | None = None,
+    *,
+    species: str | None = None,
+    signature_mutation: str | None = None,
+    weather_id: str | None = None,
 ) -> str:
     """Return 1978 Gamma World hex-travel narration across terrain, watch, POI, and robot cameo."""
     gen = _rng(rng)
@@ -354,6 +377,16 @@ def narrate_hex_travel(
         explorer=explorer,
     )
     parts = [_sentence_case(f"{watch_clause}, {travel_clause}")]
+
+    if weather_id and weather_id in _WEATHER_TRAVEL_FLAIR:
+        parts.append(_WEATHER_TRAVEL_FLAIR[weather_id])
+
+    sp = (species or "").strip()
+    mut = (signature_mutation or "").strip()
+    if sp:
+        parts.append(f"{explorer}'s sharp {sp} senses catch subtle shifts along the verge.")
+    elif mut:
+        parts.append(f"Ever alert, {explorer} keeps {mut} poised at a hair-trigger.")
 
     if poi_kind:
         poi_key = _normalize_key(poi_kind, POI_KINDS, "")
@@ -1224,3 +1257,136 @@ def narrate_expedition_end(
         )
         return f"{base} {cameo}"
     return base
+
+
+# ---------------------------------------------------------------------------
+# 14. Unified Survival Engine Hook (called by app/engine/survival.py)
+# ---------------------------------------------------------------------------
+
+
+def narrate_survival_event(
+    event_key: str,
+    *,
+    rng: random.Random | None = None,
+    **context: object,
+) -> str:
+    """Dispatch vivid 1978 Gamma World prose for survival.py hazards and medical protocols."""
+    key = str(event_key or "").strip().lower()
+    explorer = str(context.get("character_name") or "the explorer").strip() or "the explorer"
+    gen = rng if rng is not None else random.Random(hash((key, explorer)) & 0xFFFFFFFF)
+
+    if key == "radiation_immune":
+        return narrate_radiation_event(
+            explorer,
+            int(context.get("intensity") or 8),
+            "immune",
+            blocked_by_serum=True,
+            rng=gen,
+        )
+    if key.startswith("radiation_"):
+        raw_out = key.removeprefix("radiation_")
+        mapped = "defect" if raw_out == "mutational_defect" else raw_out
+        rolled = context.get("rolled_mutation")
+        mut_name = rolled.get("name") if isinstance(rolled, dict) else None
+        is_def = bool(rolled.get("is_defect")) if isinstance(rolled, dict) else (mapped == "defect")
+        return narrate_radiation_event(
+            explorer,
+            int(context.get("intensity") or 8),
+            mapped,
+            damage=int(context.get("damage_taken") or 0),
+            mutation_name=str(mut_name) if mut_name else None,
+            is_defect=is_def,
+            rng=gen,
+        )
+    if key.startswith("poison_"):
+        raw_out = key.removeprefix("poison_")
+        mapped = "death_window" if raw_out == "paralytic" else raw_out
+        return narrate_poison_event(
+            explorer,
+            int(context.get("intensity") or 8),
+            mapped,
+            damage=int(context.get("damage_taken") or 0),
+            source=str(context.get("source") or "wasteland venom"),
+            rng=gen,
+        )
+    if key == "antidote_cur_in":
+        return narrate_antidote_treatment(
+            explorer,
+            succeeded=True,
+            converted_damage=0,
+            matched=True,
+            used_cur_in=True,
+            rng=gen,
+        )
+    if key in ("antidote_success", "antidote_failure"):
+        p_int = int(context.get("poison_intensity") or 10)
+        a_int = int(context.get("antidote_intensity") or p_int)
+        return narrate_antidote_treatment(
+            explorer,
+            succeeded=(key == "antidote_success"),
+            converted_damage=int(context.get("converted_damage") or 0),
+            matched=(p_int == a_int),
+            used_cur_in=False,
+            rng=gen,
+        )
+    if key == "rejuv_chamber":
+        return narrate_advanced_medical(
+            explorer,
+            "rejuv_chamber",
+            healed_hp=int(context.get("hp_restored") or 0),
+            cured_count=int(context.get("cleared_count") or 0),
+            rng=gen,
+        )
+    if key in ("stasis_enter", "stasis_exit"):
+        return narrate_advanced_medical(
+            explorer,
+            "stasis_chamber",
+            entering_stasis=(key == "stasis_enter"),
+            rng=gen,
+        )
+    if key in ("life_ray_revive", "life_ray_heal"):
+        return narrate_advanced_medical(
+            explorer,
+            "life_ray",
+            revived=bool(context.get("revived", key == "life_ray_revive")),
+            rng=gen,
+        )
+    if key == "manifest_mutations":
+        manifested = context.get("manifested_mutations")
+        if isinstance(manifested, list) and manifested and isinstance(manifested[0], dict):
+            first = manifested[0]
+            return narrate_mutation_manifest(
+                explorer,
+                str(first.get("name") or "Unknown Mutation"),
+                str(first.get("category") or "physical"),
+                is_defect=bool(first.get("is_defect", False)),
+                rng=gen,
+            )
+        return f"The mutagenic calm holds — {explorer} has no pending mutations ready to manifest."
+    if key == "survival_day_stasis":
+        days = max(1, int(context.get("days") or 1))
+        return (
+            f"Time glides past the frost-rimmed Stasis Chamber ({days} day(s)): "
+            f"{explorer}'s wounds and toxins remain completely frozen."
+        )
+    if key == "survival_day_tick":
+        days = max(1, int(context.get("days") or 1))
+        manifested = context.get("manifested_mutations")
+        if isinstance(manifested, list) and manifested and isinstance(manifested[0], dict):
+            first = manifested[0]
+            return narrate_mutation_manifest(
+                explorer,
+                str(first.get("name") or "Unknown Mutation"),
+                str(first.get("category") or "physical"),
+                is_defect=bool(first.get("is_defect", False)),
+                rng=gen,
+            )
+        rem = context.get("remaining_pending")
+        rem_count = len(rem) if isinstance(rem, list) else 0
+        if rem_count > 0:
+            return (
+                f"{days} wasteland day(s) pass for {explorer}; "
+                f"{rem_count} latent mutation(s) continue rewriting flesh beneath the skin."
+            )
+        return f"{days} wasteland day(s) pass cleanly for {explorer} beneath the 2471 sky."
+    return ""

@@ -132,11 +132,24 @@ class EquippedArmor(BaseModel):
     image_url: str | None = None
 
 
+def default_campaign_stats() -> dict[str, int]:
+    """Return baseline persistent campaign telemetry counters for an explorer."""
+    return {
+        "expeditions_completed": 0,
+        "vaults_breached": 0,
+        "combats_won": 0,
+        "relics_identified": 0,
+        "domars_earned": 0,
+        "curiosities_sold": 0,
+    }
+
+
 class CharacterSheet(BaseModel):
     id: str | None = None
     name: str = Field(default="", max_length=120)
     character_type: CharacterType
     base_animal_species: str | None = Field(default=None, max_length=120)
+    origin: str = Field(default="", max_length=160)
     attributes: Attributes
     modifiers: DerivedModifiers
     max_hp: int = Field(..., ge=1, le=9999)
@@ -163,6 +176,9 @@ class CharacterSheet(BaseModel):
     faction_reputation: dict[str, int] = Field(default_factory=dict)
     discovered_lore: list[str] = Field(default_factory=list)
     explorer_titles: list[str] = Field(default_factory=list)
+    completed_sectors: list[dict[str, Any]] = Field(default_factory=list)
+    campaign_stats: dict[str, int] = Field(default_factory=default_campaign_stats)
+    haven_state: dict[str, Any] = Field(default_factory=dict)
     notes: str = Field(default="", max_length=10000)
     backstory: str = Field(default="", max_length=20000)
     portrait_url: str | None = None
@@ -176,12 +192,24 @@ class CharacterSummary(BaseModel):
     name: str
     character_type: CharacterType
     base_animal_species: str | None = None
+    origin: str = ""
     max_hp: int
     current_hp: int
     armor_class: int
     xp: int
+    domars: int = 0
     portrait_url: str | None = None
     mutation_count: int = 0
+    has_expedition: bool = False
+    active_sector: str = ""
+    companion_name: str = ""
+    companion_tier: str = ""
+    explorer_titles: list[str] = Field(default_factory=list)
+    pending_milestones: int = 0
+    unidentified_relic_count: int = 0
+    active_hazard_count: int = 0
+    expeditions_completed: int = 0
+    backstory_preview: str = ""
     created_at: int | None = None
     updated_at: int | None = None
 
@@ -1087,3 +1115,240 @@ def finalize_character(
         mental_mutations=final_mental,
         generation_log=log_list,
     )
+
+
+# ---------------------------------------------------------------------------
+# Offline 1978 Gamma World Origin, Backstory & Quirk Generator
+# ---------------------------------------------------------------------------
+
+_OFFLINE_ORIGINS_BY_TYPE: dict[str, tuple[tuple[str, str], ...]] = {
+    CharacterType.PSH.value: (
+        (
+            "Stockade Watch-Born",
+            "raised behind timber palisades where elders still guard tattered pre-Collapse primers and boast of unbroken Pure Strain blood",
+        ),
+        (
+            "River-City Freeholder",
+            "schooled along the teeming barge wharves of a coastal river city trading canned Mech-Land rations for ruin scrap",
+        ),
+        (
+            "Bunker-Line Descendant",
+            "born to quiet archivists whose ancestors walked out of a Shadow Years shelter three generations after the sky burned",
+        ),
+        (
+            "Duralloy Road Courier",
+            "seasoned carrying sealed wax-stamped dispatches between suspicious villages along the unbroken air-cushion super-highways",
+        ),
+    ),
+    CharacterType.HUMANOID.value: (
+        (
+            "Overpass Salvager",
+            "raised among braided ropes and lamp-lit lean-tos slung beneath a towering pre-Collapse monorail arcade",
+        ),
+        (
+            "Frontier Village Outrider",
+            "tasked since youth with ringing the watch-bell and scouting glowing craters beyond the village crossbow walls",
+        ),
+        (
+            "Nomad Clan Trail-Breaker",
+            "hardened by seasons roaming with a semi-nomadic tribe that reads windborne pollen and rusted mileposts like scripture",
+        ),
+        (
+            "Mech-Land Fence Runner",
+            "schooled in dodging humming chrome harvesters to trade preserved Ancient provisions at frontier barter posts",
+        ),
+    ),
+    CharacterType.MUTATED_ANIMAL.value: (
+        (
+            "Timberland Awakened Kin",
+            "awakened to sharp speech and cunning inside bioluminescent groves where ancient highway concrete cracks beneath iron-bark roots",
+        ),
+        (
+            "Caravan Pack-Scout",
+            "welcomed around tinker cookfires after proving keener instincts and steadier nerves than any two-legged guard on the road",
+        ),
+        (
+            "Ruin-Den Scavenger",
+            "reared inside a collapsed geodesic plaza where gleaming pre-Cataclysm gadgets became childhood toys and hard survival lessons",
+        ),
+        (
+            "Brotherhood Trail Ward",
+            "mentored by wandering mixed trios who taught that bright minds in fur, feather, or scale belong to 2471 as much as any human",
+        ),
+    ),
+}
+
+_OFFLINE_QUIRKS: tuple[str, ...] = (
+    "Taps every piece of unfamiliar Ancient metal twice with a knuckle before trusting it.",
+    "Keeps a notched brass coin from Haven Outpost tucked inside a bootlace for luck.",
+    "Always sweeps dust away from any fallen pre-Collapse nameplate to read the faded letters.",
+    "Hums a three-note chime copied from a cracked 2321 transit terminal when nervous.",
+    "Counts exits and high-ground cover automatically before sitting beside any stranger's fire.",
+    "Refuses to step past a stockade gate without checking canteen stopper and weapon wrap twice.",
+    "Collects small intact glass marbles and alloy rivets to trade with village children.",
+    "Watches birds and insects closely whenever entering ruins — if the wildlife goes quiet, steel comes out.",
+)
+
+_OFFLINE_CALLINGS: tuple[str, ...] = (
+    "Now standing by the timber gates of Haven Outpost, {name} has sworn to chart the Death Lands, crack sealed Ancient Vaults, and bring home the tools that can end the Black Years.",
+    "Drawn to Haven Outpost by caravan whispers of unbreached Vault Spires and restless Cryptic Alliances, {name} packs iron, grit, and curiosity for the wild sectors ahead.",
+    "Refusing to live out quiet days behind a village palisade, {name} signed onto the Haven Outpost scout rolls to claim pre-Cataclysm relics and carve a name across 2471 AD.",
+    "With rumors of glowing craters, stray warbots, and hidden Shadow Years archives echoing across the frontier, {name} steps out from Haven Outpost ready to meet whatever Gamma World throws next.",
+)
+
+
+def _extract_mutation_names(
+    items: list[MutationEntry] | list[dict[str, Any]] | list[str] | None,
+    *,
+    defects_only: bool | None = None,
+) -> list[str]:
+    names: list[str] = []
+    for raw in items or []:
+        if isinstance(raw, MutationEntry):
+            is_def = bool(raw.is_defect)
+            label = raw.name.strip()
+        elif isinstance(raw, dict):
+            is_def = bool(raw.get("is_defect", raw.get("isDefect", False)))
+            label = str(raw.get("name") or "").strip()
+        else:
+            is_def = False
+            label = str(raw or "").strip()
+        if not label:
+            continue
+        if defects_only is True and not is_def:
+            continue
+        if defects_only is False and is_def:
+            continue
+        if label not in names:
+            names.append(label)
+    return names
+
+
+def _resolve_char_type_label(character_type: CharacterType | str) -> str:
+    if isinstance(character_type, CharacterType):
+        return character_type.value
+    cleaned = str(character_type or "").strip().lower()
+    if "pure" in cleaned or cleaned == "psh":
+        return CharacterType.PSH.value
+    if "animal" in cleaned:
+        return CharacterType.MUTATED_ANIMAL.value
+    return CharacterType.HUMANOID.value
+
+
+def _extract_attr_dict(attributes: Attributes | dict[str, Any] | None) -> dict[str, int]:
+    if isinstance(attributes, Attributes):
+        return attributes.model_dump()
+    if isinstance(attributes, dict):
+        return {
+            "mental_strength": int(attributes.get("mental_strength", 10)),
+            "intelligence": int(attributes.get("intelligence", 10)),
+            "dexterity": int(attributes.get("dexterity", 10)),
+            "charisma": int(attributes.get("charisma", 10)),
+            "constitution": int(attributes.get("constitution", 10)),
+            "physical_strength": int(attributes.get("physical_strength", 10)),
+        }
+    return {
+        "mental_strength": 10,
+        "intelligence": 10,
+        "dexterity": 10,
+        "charisma": 10,
+        "constitution": 10,
+        "physical_strength": 10,
+    }
+
+
+def generate_offline_backstory(
+    *,
+    name: str = "",
+    character_type: CharacterType | str = CharacterType.HUMANOID,
+    base_animal_species: str | None = None,
+    physical_mutations: list[MutationEntry] | list[dict[str, Any]] | list[str] | None = None,
+    mental_mutations: list[MutationEntry] | list[dict[str, Any]] | list[str] | None = None,
+    defects: list[MutationEntry] | list[dict[str, Any]] | list[str] | None = None,
+    attributes: Attributes | dict[str, Any] | None = None,
+    rng: random.Random | None = None,
+) -> dict[str, str]:
+    """Deterministically generate a 1978 Gamma World origin, 2-3 paragraph backstory, and quirk offline."""
+    gen = _resolve_rng(rng)
+    explorer_name = (name or "").strip() or "This wanderer"
+    type_label = _resolve_char_type_label(character_type)
+    species = (base_animal_species or "").strip()
+
+    origin_pool = _OFFLINE_ORIGINS_BY_TYPE.get(type_label, _OFFLINE_ORIGINS_BY_TYPE[CharacterType.HUMANOID.value])
+    origin_title, origin_clause = gen.choice(origin_pool)
+    quirk = gen.choice(_OFFLINE_QUIRKS)
+
+    phys_good = _extract_mutation_names(physical_mutations, defects_only=False)
+    ment_good = _extract_mutation_names(mental_mutations, defects_only=False)
+    defect_names = _extract_mutation_names(defects, defects_only=None)
+    for extra_def in (
+        *_extract_mutation_names(physical_mutations, defects_only=True),
+        *_extract_mutation_names(mental_mutations, defects_only=True),
+    ):
+        if extra_def not in defect_names:
+            defect_names.append(extra_def)
+
+    attrs = _extract_attr_dict(attributes)
+    attr_labels = {
+        "physical_strength": ("raw physical might", "slight frame"),
+        "dexterity": ("whip-fast reflexes", "measured, deliberate stride"),
+        "constitution": ("iron wasteland endurance", "hard-tested constitution"),
+        "intelligence": ("sharp knack for puzzling out Ancient machinery", "practical streetwise instincts"),
+        "mental_strength": ("unshakable psionic discipline", "down-to-earth skepticism of mind-tricks"),
+        "charisma": ("commanding campfire presence", "guarded, solitary bearing"),
+    }
+    best_attr = max(attrs.items(), key=lambda kv: kv[1])[0]
+    best_phrase = attr_labels[best_attr][0]
+
+    if type_label == CharacterType.MUTATED_ANIMAL.value and species:
+        identity_desc = f"a sharp-eyed mutated {species}"
+    elif type_label == CharacterType.PSH.value:
+        identity_desc = "a Pure Strain Human whose unmutated biometric signature still makes old-world security doors blink green"
+    else:
+        identity_desc = "a resilient wasteland Humanoid forged by the lingering energies of the Black Years"
+
+    p1 = (
+        f"In the savage year of 2471 AD, {explorer_name} walks the frontier as {identity_desc}, "
+        f"{origin_clause}. Known around cookfires for {best_phrase}, {explorer_name} learned early "
+        "that sharp wits and intact steel decide who greets the next dawn."
+    )
+
+    trait_sentences: list[str] = []
+    if phys_good and ment_good:
+        trait_sentences.append(
+            f"Survival in the ruins sharpened both body and mind: {phys_good[0]} turns tight scrapes into "
+            f"tactical openings, while the psionic edge of {ment_good[0]} warns off raiders who mistake quiet travelers for easy prey."
+        )
+    elif phys_good:
+        joined = " and ".join(phys_good[:2])
+        trait_sentences.append(
+            f"The weird legacy of Gamma World shows unmistakably in {joined}, a physical gift that has already "
+            "pulled them clear of mutant predators and crumbling pre-Cataclysm traps."
+        )
+    elif ment_good:
+        joined = " and ".join(ment_good[:2])
+        trait_sentences.append(
+            f"Beneath an unassuming traveler's cloak hums the uncanny mental power of {joined}, allowing "
+            f"{explorer_name} to read hidden dangers and dominate sudden standoffs."
+        )
+    elif type_label == CharacterType.PSH.value:
+        trait_sentences.append(
+            "Lacking mutant gifts, they rely instead on disciplined aim, clear-headed diplomacy, and the rare "
+            "Pure Strain authority that makes stray Ancient robots pause before opening fire."
+        )
+
+    if defect_names:
+        trait_sentences.append(
+            f"Every gift in the wasteland carries a price — living with {defect_names[0]} taught {explorer_name} "
+            "to plan two moves ahead and never underestimate the Death Lands."
+        )
+
+    trait_sentences.append(f"Travelers remember one unmistakable habit: {quirk[0].lower()}{quirk[1:]}")
+    p2 = " ".join(trait_sentences)
+    p3 = gen.choice(_OFFLINE_CALLINGS).format(name=explorer_name)
+
+    return {
+        "origin": origin_title,
+        "backstory": f"{p1}\n\n{p2}\n\n{p3}",
+        "quirk": quirk,
+    }

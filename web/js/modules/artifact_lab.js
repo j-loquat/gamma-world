@@ -1,3 +1,29 @@
+/**
+ * Artifact Examination Bench, Field Relic Modal, Wasteland Trading Post & 1978 Catalog.
+ *
+ * Exports mountable inline components so Play & Explore never bounces out of
+ * Haven Outpost (#haven/bench, #haven/market) or Wasteland Expedition (#wasteland):
+ *   - renderInlineArtifactExaminer(container, ctx, options)
+ *   - openFieldArtifactExaminerModal(ctx, options)
+ *   - renderHavenTradingPostPanel(container, ctx, options)
+ *   - mountArtifactLab(container, ctx) / artifactLabModule (Referee Library & legacy #artifact-lab)
+ *
+ * Strictly zero-CDN, zero-innerHTML, and never passes null to native Element.prototype.append().
+ */
+
+import {
+  buildItemIcon,
+  clearEl,
+  copyTextToClipboard,
+  el,
+  isUnidentifiedRelicName,
+  parseConditionFromNotes,
+  renderReturnBreadcrumb,
+  renderSceneBanner,
+  renderStatusPill,
+  showToast,
+} from "/web/js/ui_shared.js?v=20";
+
 let cachedCatalog = null;
 let cachedCharts = null;
 let cachedMarket = null;
@@ -11,15 +37,6 @@ const CONDITION_INFO = {
   Good: { chance: 60, mult: 1.0 },
   Excellent: { chance: 80, mult: 1.35 },
   Perfect: { chance: 100, mult: 1.75 },
-};
-
-const CONDITION_LOWER_MAP = {
-  "obviously broken": "Obviously Broken",
-  poor: "Poor",
-  fair: "Fair",
-  good: "Good",
-  excellent: "Excellent",
-  perfect: "Perfect",
 };
 
 const REPAIRABLE_CONDITIONS = new Set(["Obviously Broken", "Poor", "Fair", "Good"]);
@@ -41,52 +58,37 @@ const CATEGORY_BASE_DOMARS = {
 
 const CHART_VALUE_MULTIPLIERS = { A: 1.0, B: 1.35, C: 1.8 };
 
-function conditionFromPercent(pct) {
-  if (pct <= 0) return "Obviously Broken";
-  if (pct <= 20) return "Poor";
-  if (pct <= 40) return "Fair";
-  if (pct <= 60) return "Good";
-  if (pct <= 80) return "Excellent";
-  return "Perfect";
-}
-
-function parseConditionFromNotes(notes) {
-  if (!notes || typeof notes !== "string") return null;
-  const labelMatch = notes.match(/\b(obviously\s+broken|poor|fair|good|excellent|perfect)\b/i);
-  const pctMatch = notes.match(/(?:\(\s*(\d{1,3})\s*%\s*(?:works)?\s*\)|\b(\d{1,3})\s*%\s*works\b)/i);
-  let label = null;
-  if (labelMatch) {
-    const key = labelMatch[1].toLowerCase().replace(/\s+/g, " ");
-    label = CONDITION_LOWER_MAP[key] || null;
+async function ensureArtifactAssets(apiJson) {
+  if (cachedCatalog && cachedCharts && cachedMarket) {
+    return {
+      catalog: cachedCatalog,
+      charts: cachedCharts,
+      market: cachedMarket,
+    };
   }
-  let pct = null;
-  if (pctMatch) {
-    const raw = pctMatch[1] ?? pctMatch[2];
-    const parsed = parseInt(raw, 10);
-    if (!Number.isNaN(parsed) && parsed >= 0 && parsed <= 100) {
-      pct = parsed;
-    }
+  const [catalogRes, chartsRes, marketRes] = await Promise.all([
+    cachedCatalog ? Promise.resolve(cachedCatalog) : apiJson("/api/artifacts"),
+    cachedCharts ? Promise.resolve(cachedCharts) : apiJson("/api/artifacts/charts"),
+    cachedMarket
+      ? Promise.resolve(cachedMarket)
+      : apiJson("/api/artifacts/market").catch(() => null),
+  ]);
+  cachedCatalog = catalogRes;
+  cachedCharts = chartsRes;
+  if (marketRes) {
+    cachedMarket = marketRes;
   }
-  if (label && pct !== null) {
-    return { condition: label, chance_of_functioning: pct };
-  }
-  if (label) {
-    return { condition: label, chance_of_functioning: CONDITION_INFO[label].chance };
-  }
-  if (pct !== null) {
-    return { condition: conditionFromPercent(pct), chance_of_functioning: pct };
-  }
-  return null;
+  return {
+    catalog: cachedCatalog,
+    charts: cachedCharts,
+    market: cachedMarket,
+  };
 }
 
 function parseChartFromText(text) {
   if (!text || typeof text !== "string") return null;
   const m = text.match(/\bChart\s+([ABC])\b/i);
   return m ? m[1].toUpperCase() : null;
-}
-
-function isUnidentifiedRelicName(name) {
-  return String(name || "").trim().toLowerCase().startsWith("unidentified ancient relic");
 }
 
 function findCatalogArtifact(catalog, idOrName) {
@@ -160,24 +162,43 @@ function isEquippableArtifact(item) {
   return false;
 }
 
-function resolveArtifactIconUrl(item) {
-  if (!item) return MYSTERY_ICON_URL;
-  return item.image_url || `/assets/images/items/${item.id}.webp`;
+function categoryFallbackKind(category) {
+  const cat = String(category || "").toLowerCase();
+  if (EQUIPPABLE_WEAPON_CATEGORIES.has(cat) || cat === "grenades" || cat === "bombs_and_missiles") {
+    return "weapon";
+  }
+  if (cat === "armor") return "armor";
+  if (cat === "medical_equipment") return "medical";
+  if (cat === "robotic_units") return "robot";
+  return "artifact";
 }
 
-function buildItemIcon(el, src, alt, className = "item-icon") {
-  return el("img", {
-    className,
-    src,
-    alt: alt || "",
-    loading: "lazy",
-    onError: (event) => {
-      event.currentTarget.hidden = true;
-    },
-  });
+function detectExplorerTraits(sheet) {
+  if (!sheet || typeof sheet !== "object") {
+    return { inScore: 12, hasGenius: false, hasMolecular: false };
+  }
+  const attrs = sheet.attributes || {};
+  const attrIn = attrs.intelligence ?? attrs.in ?? attrs.IN;
+  const inScore = typeof attrIn === "number" && Number.isFinite(attrIn) ? attrIn : 12;
+
+  const allMutations = [
+    ...(Array.isArray(sheet.mental_mutations) ? sheet.mental_mutations : []),
+    ...(Array.isArray(sheet.physical_mutations) ? sheet.physical_mutations : []),
+  ];
+
+  let hasGenius = false;
+  let hasMolecular = false;
+  for (const m of allMutations) {
+    if (!m || m.is_defect) continue;
+    const lower = String(m.name || "").trim().toLowerCase();
+    if (lower.includes("genius")) hasGenius = true;
+    if (lower.includes("molecular understanding")) hasMolecular = true;
+  }
+
+  return { inScore, hasGenius, hasMolecular };
 }
 
-function computeInModifier(inScore, hasGenius) {
+function computeExaminationModifiers(inScore, hasGenius, hasMolecular, chartId = "A") {
   const score = Number.isFinite(inScore) ? inScore : 10;
   let inMod = 0;
   if (score > 15) {
@@ -185,16 +206,25 @@ function computeInModifier(inScore, hasGenius) {
   } else if (score < 7) {
     inMod = 7 - score;
   }
+  const normChart = String(chartId || "A").trim().toUpperCase();
   const geniusMod = hasGenius ? -1 : 0;
+  const autoIdentify = Boolean(hasMolecular && normChart === "A");
+  const molecularMod = hasMolecular && normChart !== "A" ? -2 : 0;
   return {
     inMod,
     geniusMod,
-    totalMod: inMod + geniusMod,
+    molecularMod,
+    autoIdentify,
+    totalMod: inMod + geniusMod + molecularMod,
   };
 }
 
 function formatMod(value) {
   return value >= 0 ? `+${value}` : `${value}`;
+}
+
+function formatXpNum(value) {
+  return Math.max(0, Math.floor(Number(value || 0))).toLocaleString("en-US");
 }
 
 function shapeLabel(shape) {
@@ -218,14 +248,6 @@ function chartBadgeClass(chartId) {
   return "badge badge-ok";
 }
 
-async function copyTextToClipboard(text) {
-  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-    await navigator.clipboard.writeText(text);
-    return true;
-  }
-  return false;
-}
-
 function artifactMatches(item, query, category) {
   if (category && item.category !== category) {
     return false;
@@ -247,12 +269,28 @@ function artifactMatches(item, query, category) {
   return fields.some((val) => val && String(val).toLowerCase().includes(q));
 }
 
-function formatXpNum(value) {
-  return Math.max(0, Math.floor(Number(value || 0))).toLocaleString("en-US");
+function getUnidentifiedRelics(sheet) {
+  if (!sheet || !Array.isArray(sheet.inventory)) return [];
+  return sheet.inventory
+    .map((entry, idx) => ({ entry, idx }))
+    .filter(({ entry }) => entry && Number(entry.quantity ?? 1) > 0 && isUnidentifiedRelicName(entry.name));
+}
+
+async function syncServerCharacter(ctx, updatedChar, fallbackCharId) {
+  const charId = updatedChar?.id || fallbackCharId || null;
+  if (updatedChar && updatedChar.id && typeof ctx.refreshActiveExplorerHud === "function") {
+    ctx.refreshActiveExplorerHud(updatedChar);
+  }
+  if (charId && typeof ctx.setActiveCharacter === "function") {
+    await ctx.setActiveCharacter(charId);
+  }
+  if (typeof ctx.refreshRoster === "function") {
+    await ctx.refreshRoster();
+  }
 }
 
 function openArtifactModal(item, trigger, ctx, onExamine) {
-  const { el, openDialog, closeDialog } = ctx;
+  const { openDialog, closeDialog } = ctx;
   const idXp = Number(item.identification_xp || 0);
 
   const statRows = [
@@ -275,22 +313,25 @@ function openArtifactModal(item, trigger, ctx, onExamine) {
     )
   );
 
-  const actions = el(
-    "div",
-    { className: "char-form-actions" },
-    el(
-      "button",
-      {
-        type: "button",
-        className: "btn btn-primary",
-        onClick: () => {
-          closeDialog();
-          onExamine(item);
-        },
-      },
-      "Examine in Lab"
-    )
-  );
+  const actions =
+    typeof onExamine === "function"
+      ? el(
+          "div",
+          { className: "char-form-actions" },
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary",
+              onClick: () => {
+                closeDialog();
+                onExamine(item);
+              },
+            },
+            "Examine on Flowchart"
+          )
+        )
+      : null;
 
   const body = el(
     "div",
@@ -298,7 +339,7 @@ function openArtifactModal(item, trigger, ctx, onExamine) {
     el(
       "div",
       { className: "item-modal-hero" },
-      buildItemIcon(el, resolveArtifactIconUrl(item), item.name, "item-icon-lg"),
+      buildItemIcon(item, categoryFallbackKind(item.category), "is-lg"),
       statsList
     ),
     item.weight_or_notes
@@ -317,100 +358,71 @@ function openArtifactModal(item, trigger, ctx, onExamine) {
   });
 }
 
-export async function mountArtifactLab(container, ctx) {
-  const { el, clearEl, apiJson } = ctx;
+/**
+ * Mounts the full inline 1978 Artifact Examination Bench inside ANY container
+ * (Haven Outpost Artifact Bench, Wasteland Field Inspection Modal, or Referee Library).
+ */
+export async function renderInlineArtifactExaminer(container, ctx, options = {}) {
+  const { apiJson } = ctx;
+  const isRefereeMode = Boolean(options.refereeMode ?? ctx.refereeMode);
+  const allowSell = options.allowSell !== undefined ? Boolean(options.allowSell) : !isRefereeMode;
+  const allowManualSelect =
+    options.allowManualSelect !== undefined ? Boolean(options.allowManualSelect) : isRefereeMode;
+  const locationLabel =
+    options.locationLabel ||
+    (isRefereeMode ? "1978 Artifact Flowchart Simulator" : "Haven Artifact Bench");
+  const compact = Boolean(options.compact);
 
-  const hero = el(
-    "section",
-    { className: "module-hero" },
-    el("p", { className: "eyebrow" }, "Gamma World · First Edition Artifacts"),
-    el("h1", {}, "Artifact Examination Lab"),
-    el(
-      "p",
-      { className: "module-intro" },
-      "Walk the Examination Charts (A, B, and C), salvage Ancient relics in cloaked mystery mode, browse all 80 artifacts, and consult the Domars trade exchange."
-    )
-  );
+  clearEl(container);
+  container.append(el("p", { className: "muted" }, "Warming up Pre-Collapse diagnostic bench…"));
 
-  const subtabBar = el("div", { className: "subtab-bar", role: "tablist" });
-  const bodyHost = el("div", { className: "characters-body" });
-  container.append(hero, subtabBar, bodyHost);
-
-  if (!cachedCatalog || !cachedCharts || !cachedMarket) {
-    bodyHost.append(el("p", { className: "muted" }, "Loading artifact archives…"));
-    try {
-      const [catalogRes, chartsRes, marketRes] = await Promise.all([
-        cachedCatalog ? Promise.resolve(cachedCatalog) : apiJson("/api/artifacts"),
-        cachedCharts ? Promise.resolve(cachedCharts) : apiJson("/api/artifacts/charts"),
-        cachedMarket
-          ? Promise.resolve(cachedMarket)
-          : apiJson("/api/artifacts/market").catch(() => null),
-      ]);
-      cachedCatalog = catalogRes;
-      cachedCharts = chartsRes;
-      if (marketRes) {
-        cachedMarket = marketRes;
-      }
-    } catch (err) {
-      clearEl(bodyHost);
-      bodyHost.append(
-        el("div", { className: "char-banner char-banner-error" }, `Failed to load artifacts: ${err.message}`)
-      );
-      return;
-    }
-  }
-
-  // Sync with global Active Explorer roster
-  function applyActiveCharacterToLab(sheet) {
-    if (!sheet || !sheet.attributes) return;
-    const attrIn = sheet.attributes.intelligence ?? sheet.attributes.in ?? sheet.attributes.IN;
-    if (typeof attrIn === "number") {
-      state.inScore = attrIn;
-    }
-    const mental = Array.isArray(sheet.mental_mutations) ? sheet.mental_mutations : [];
-    state.hasGenius = mental.some((m) =>
-      String(m.name || "").toLowerCase().includes("genius")
+  let assets;
+  try {
+    assets = await ensureArtifactAssets(apiJson);
+  } catch (err) {
+    clearEl(container);
+    container.append(
+      el(
+        "div",
+        { className: "char-banner char-banner-error", role: "alert" },
+        `Failed to load artifact archives: ${err.message}`
+      )
     );
+    return { destroy() {} };
   }
 
-  let savedCharacters = ctx.getRoster ? ctx.getRoster() : [];
-  if (savedCharacters.length === 0) {
-    try {
-      const charsRes = await apiJson("/api/characters");
-      if (Array.isArray(charsRes)) {
-        savedCharacters = charsRes;
-      }
-    } catch {
-      savedCharacters = [];
-    }
-  }
+  const catalog = assets.catalog;
+  const charts = assets.charts;
+  const market = assets.market;
 
-  // Shared Lab State
+  let destroyed = false;
+  let currentChar = options.character || (ctx.getActiveCharacter ? ctx.getActiveCharacter() : null);
+
+  const initialTraits = detectExplorerTraits(currentChar);
+
   const state = {
-    activeTab: "lab",
-    selectedItem: cachedCatalog.items[0] || null,
+    selectedItem: null,
     condition: { roll: 8, dice: [4, 4], condition: "Fair", chance_of_functioning: 40 },
-    cloakedMystery: false,
-    chartId: (cachedCatalog.items[0] && cachedCatalog.items[0].chart) || "A",
-    inScore: 12,
-    hasGenius: false,
+    cloakedMystery: options.cloaked !== undefined ? Boolean(options.cloaked) : !isRefereeMode,
+    chartId: "A",
+    inScore: initialTraits.inScore,
+    hasGenius: initialTraits.hasGenius,
+    hasMolecular: initialTraits.hasMolecular,
+    manualOverride: isRefereeMode || !currentChar,
     currentNode: "S",
     trail: [{ id: "S", label: "Start (S)", shape: "square" }],
     logs: [],
     terminal: false,
     lastOutcome: null,
     lastStep: null,
-    salvageResult: null,
+    salvageResult: options.salvage || null,
     mysteryPrompt: "",
     promptFeedback: "",
     labError: "",
     explorerSwitchWarning: "",
-    equippedOnCharId: null,
-    examinerCharId: null,
+    examinerCharId: currentChar?.id ? String(currentChar.id) : null,
     pendingInventoryIndex: null,
     pendingRelicName: null,
-    sourceInventoryIndex: null,
-    sourceRelicName: null,
     claimFeedback: "",
     claimXpAwarded: 0,
     claimNewXp: null,
@@ -419,42 +431,35 @@ export async function mountArtifactLab(container, ctx) {
     claimBonusBusy: false,
     claimedThisSession: false,
     claimBusy: false,
-    tradeFeedback: "",
-    tradeError: "",
-    tradeBusy: false,
-    marketSearch: "",
-    marketCategory: "",
+    showPracticeControls: allowManualSelect,
   };
 
-  const initialActive = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
-  if (initialActive) {
-    state.examinerCharId = initialActive.id || null;
-    applyActiveCharacterToLab(initialActive);
+  function getActiveChar() {
+    if (ctx.getActiveCharacter) {
+      const live = ctx.getActiveCharacter();
+      if (live && (!options.character || live.id === options.character.id || live.id === currentChar?.id)) {
+        currentChar = live;
+      } else if (live && !options.character) {
+        currentChar = live;
+      }
+    }
+    return currentChar;
   }
 
-  function handleActiveExplorerSwitch(sheet) {
-    const nextId = sheet && sheet.id ? String(sheet.id) : null;
-    if (
-      state.examinerCharId &&
-      nextId !== state.examinerCharId &&
-      (state.pendingInventoryIndex !== null || state.pendingRelicName)
-    ) {
-      state.pendingInventoryIndex = null;
-      state.pendingRelicName = null;
-      state.sourceInventoryIndex = null;
-      state.sourceRelicName = null;
-      state.explorerSwitchWarning =
-        "Active Explorer changed — cleared the previous explorer's pack slot link so claims cannot target another explorer's inventory.";
-    }
-    state.examinerCharId = nextId;
-    if (sheet) {
-      applyActiveCharacterToLab(sheet);
+  function syncTraitsFromChar(sheet) {
+    if (!sheet || !sheet.attributes) return;
+    const t = detectExplorerTraits(sheet);
+    state.inScore = t.inScore;
+    state.hasGenius = t.hasGenius;
+    state.hasMolecular = t.hasMolecular;
+    if (!isRefereeMode) {
+      state.manualOverride = false;
     }
   }
 
   function resetExamination(chartId) {
-    const targetChart = (chartId || state.chartId || "A").toUpperCase();
-    const chartDef = cachedCharts.charts[targetChart] || cachedCharts.charts.A;
+    const targetChart = String(chartId || state.chartId || "A").toUpperCase();
+    const chartDef = charts.charts[targetChart] || charts.charts.A;
     const startId = chartDef.start_node || "S";
     const startNode = chartDef.nodes[startId];
 
@@ -466,7 +471,6 @@ export async function mountArtifactLab(container, ctx) {
     state.lastOutcome = null;
     state.lastStep = null;
     state.labError = "";
-    state.equippedOnCharId = null;
     state.claimFeedback = "";
     state.claimXpAwarded = 0;
     state.claimNewXp = null;
@@ -476,17 +480,17 @@ export async function mountArtifactLab(container, ctx) {
     state.claimedThisSession = false;
   }
 
-  function selectArtifactForLab(
+  function selectArtifactForBench(
     item,
     conditionObj = null,
-    enableMystery = false,
+    enableMystery = true,
     { sourceInventoryIndex = null, sourceRelicName = null, examinerCharId = undefined } = {}
   ) {
     state.selectedItem = item;
     if (conditionObj) {
       state.condition = conditionObj;
     }
-    state.cloakedMystery = enableMystery;
+    state.cloakedMystery = Boolean(enableMystery);
     state.mysteryPrompt = "";
     state.promptFeedback = "";
     state.explorerSwitchWarning = "";
@@ -494,18 +498,15 @@ export async function mountArtifactLab(container, ctx) {
       Number.isInteger(sourceInventoryIndex) && sourceInventoryIndex >= 0
         ? sourceInventoryIndex
         : null;
-    const resolvedRelicName = sourceRelicName ? String(sourceRelicName) : null;
     state.pendingInventoryIndex = resolvedIdx;
-    state.pendingRelicName = resolvedRelicName;
-    state.sourceInventoryIndex = resolvedIdx;
-    state.sourceRelicName = resolvedRelicName;
+    state.pendingRelicName = sourceRelicName ? String(sourceRelicName) : null;
     if (examinerCharId !== undefined) {
       state.examinerCharId = examinerCharId ? String(examinerCharId) : null;
-    } else if (resolvedIdx !== null || resolvedRelicName) {
-      const current = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
-      state.examinerCharId = current && current.id ? String(current.id) : null;
+    } else if (resolvedIdx !== null || state.pendingRelicName) {
+      const active = getActiveChar();
+      state.examinerCharId = active?.id ? String(active.id) : null;
     }
-    resetExamination(item.chart || "A");
+    resetExamination(item?.chart || "A");
   }
 
   async function loadMysteryRelicFromPack({
@@ -525,13 +526,16 @@ export async function mountArtifactLab(container, ctx) {
     const parsedCond =
       conditionObj ||
       parseConditionFromNotes(notes) ||
-      parseConditionFromNotes(relicName) ||
-      { roll: 8, dice: [4, 4], condition: "Fair", chance_of_functioning: 40 };
+      parseConditionFromNotes(relicName) || {
+        roll: 8,
+        dice: [4, 4],
+        condition: "Fair",
+        chance_of_functioning: 40,
+      };
 
     let chosenItem = null;
-    // Check explicit d100=90 salvage link -> Mark V Blaster
     if (/\bd100\s*=\s*90\b/i.test(combinedText)) {
-      chosenItem = findCatalogArtifact(cachedCatalog, "mark-v-blaster");
+      chosenItem = findCatalogArtifact(catalog, "mark-v-blaster");
     }
 
     if (!chosenItem) {
@@ -540,8 +544,11 @@ export async function mountArtifactLab(container, ctx) {
           method: "POST",
           body: JSON.stringify({}),
         });
-        const rolledCatalog = findCatalogArtifact(cachedCatalog, rolled?.item?.id);
-        if (rolledCatalog && (!targetChart || String(rolledCatalog.chart).toUpperCase() === targetChart)) {
+        const rolledCatalog = findCatalogArtifact(catalog, rolled?.item?.id);
+        if (
+          rolledCatalog &&
+          (!targetChart || String(rolledCatalog.chart).toUpperCase() === targetChart)
+        ) {
           chosenItem = rolledCatalog;
         }
       } catch {
@@ -551,426 +558,334 @@ export async function mountArtifactLab(container, ctx) {
 
     if (!chosenItem) {
       const pool = targetChart
-        ? cachedCatalog.items.filter((i) => String(i.chart || "A").toUpperCase() === targetChart)
-        : cachedCatalog.items;
-      const sourcePool = pool.length > 0 ? pool : cachedCatalog.items;
-      chosenItem = sourcePool[Math.floor(Math.random() * sourcePool.length)] || cachedCatalog.items[0];
+        ? catalog.items.filter((i) => String(i.chart || "A").toUpperCase() === targetChart)
+        : catalog.items;
+      const sourcePool = pool.length > 0 ? pool : catalog.items;
+      chosenItem =
+        sourcePool[Math.floor(Math.random() * sourcePool.length)] || catalog.items[0];
     }
 
     state.salvageResult = null;
-    selectArtifactForLab(chosenItem, parsedCond, true, {
+    selectArtifactForBench(chosenItem, parsedCond, true, {
       sourceInventoryIndex: inventoryIndex,
       sourceRelicName: relicName,
       examinerCharId,
     });
   }
 
-  // Consume any pending handoff from Combat Arena salvage or Character Sheet
-  const pendingLab = ctx.consumePendingArtifactLab ? ctx.consumePendingArtifactLab() : null;
-  if (pendingLab) {
-    state.activeTab = "lab";
-    if (pendingLab.examinerCharId && ctx.setActiveCharacter) {
-      const currentActive = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
-      if (!currentActive || currentActive.id !== pendingLab.examinerCharId) {
-        const loadedSheet = await ctx.setActiveCharacter(pendingLab.examinerCharId);
-        if (loadedSheet) {
-          applyActiveCharacterToLab(loadedSheet);
-        }
+  // Initialize starting artifact or pack relic
+  async function initializeSelection() {
+    const active = getActiveChar();
+    const explicitItem = options.item || options.salvage?.matched_item || null;
+    const explicitCond = options.condition || options.salvage?.condition || null;
+    const explicitIdx =
+      Number.isInteger(options.inventoryIndex) && options.inventoryIndex >= 0
+        ? options.inventoryIndex
+        : null;
+    const explicitRelicName = options.expectedRelicName || options.relicName || null;
+
+    if (explicitItem) {
+      const match =
+        findCatalogArtifact(catalog, explicitItem.id) ||
+        findCatalogArtifact(catalog, explicitItem.name) ||
+        explicitItem;
+      selectArtifactForBench(match, explicitCond, state.cloakedMystery, {
+        sourceInventoryIndex: explicitIdx,
+        sourceRelicName: explicitRelicName,
+        examinerCharId: active?.id || null,
+      });
+      return;
+    }
+
+    if (active && Array.isArray(active.inventory)) {
+      const packRelics = getUnidentifiedRelics(active);
+      let chosenEntry = null;
+      if (explicitIdx !== null) {
+        chosenEntry = packRelics.find((r) => r.idx === explicitIdx) || null;
+      }
+      if (!chosenEntry && explicitRelicName) {
+        const lowerTarget = String(explicitRelicName).trim().toLowerCase();
+        chosenEntry =
+          packRelics.find(
+            (r) => String(r.entry.name || "").trim().toLowerCase() === lowerTarget
+          ) || null;
+      }
+      if (!chosenEntry && !isRefereeMode && packRelics.length > 0) {
+        chosenEntry = packRelics[0];
+      }
+
+      if (chosenEntry) {
+        await loadMysteryRelicFromPack({
+          inventoryIndex: chosenEntry.idx,
+          relicName: chosenEntry.entry.name,
+          notes: chosenEntry.entry.notes || "",
+          conditionObj: explicitCond,
+          examinerCharId: active.id,
+        });
+        return;
       }
     }
-    const resolvedExaminerId =
-      pendingLab.examinerCharId ||
-      (ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id : null) ||
-      null;
-    state.examinerCharId = resolvedExaminerId ? String(resolvedExaminerId) : null;
-    if (pendingLab.salvage) {
-      state.salvageResult = pendingLab.salvage;
-    }
-    const targetItem = pendingLab.item || pendingLab.salvage?.matched_item || null;
-    const targetCondition = pendingLab.condition || pendingLab.salvage?.condition || null;
-    const pendingIdx =
-      Number.isInteger(pendingLab.inventoryIndex) && pendingLab.inventoryIndex >= 0
-        ? pendingLab.inventoryIndex
-        : null;
-    const pendingRelicName = pendingLab.relicName || null;
 
-    if (targetItem) {
-      const catalogMatch =
-        findCatalogArtifact(cachedCatalog, targetItem.id) ||
-        findCatalogArtifact(cachedCatalog, targetItem.name) ||
-        targetItem;
-      selectArtifactForLab(catalogMatch, targetCondition, pendingLab.cloaked !== false, {
-        sourceInventoryIndex: pendingIdx,
-        sourceRelicName: pendingRelicName,
-        examinerCharId: state.examinerCharId,
-      });
-    } else if (pendingRelicName || pendingIdx !== null) {
-      const activeForNotes = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
-      const invSlot =
-        activeForNotes && Array.isArray(activeForNotes.inventory) && pendingIdx !== null
-          ? activeForNotes.inventory[pendingIdx]
-          : null;
+    if (explicitRelicName) {
       await loadMysteryRelicFromPack({
-        inventoryIndex: pendingIdx,
-        relicName: pendingRelicName || invSlot?.name || null,
-        notes: invSlot?.notes || "",
-        conditionObj: targetCondition,
-        examinerCharId: state.examinerCharId,
+        inventoryIndex: explicitIdx,
+        relicName: explicitRelicName,
+        conditionObj: explicitCond,
+        examinerCharId: active?.id || null,
       });
-    } else if (targetCondition) {
-      state.condition = targetCondition;
+      return;
+    }
+
+    if (isRefereeMode || allowManualSelect) {
+      selectArtifactForBench(catalog.items[0] || null, explicitCond, isRefereeMode ? false : state.cloakedMystery);
     }
   }
 
-  const tabs = [
-    { id: "lab", label: "Interactive Examination Lab" },
-    { id: "catalog", label: `Artifact Catalog (${cachedCatalog.items.length})` },
-    { id: "exchange", label: "Wasteland Trading Post" },
-  ];
+  await initializeSelection();
+  if (destroyed || !container.isConnected) {
+    return { destroy() {} };
+  }
 
-  function renderTabs() {
-    clearEl(subtabBar);
-    for (const tab of tabs) {
-      const isActive = state.activeTab === tab.id;
-      subtabBar.append(
-        el(
+  function render() {
+    if (destroyed || !container.isConnected) return;
+    clearEl(container);
+
+    const activeChar = getActiveChar();
+    const packRelics = !isRefereeMode && activeChar ? getUnidentifiedRelics(activeChar) : [];
+    const chartDef = charts.charts[state.chartId] || charts.charts.A;
+    const nodeDef = chartDef.nodes[state.currentNode] || chartDef.nodes[chartDef.start_node];
+    const mods = computeExaminationModifiers(
+      state.inScore,
+      state.hasGenius,
+      state.hasMolecular,
+      state.chartId
+    );
+    const statsLockedToChar = Boolean(!isRefereeMode && activeChar && activeChar.attributes && !state.manualOverride);
+
+    const stack = el("div", {
+      className: `world-tab-stack${compact ? " is-compact" : ""}`,
+      style: compact ? "gap: 12px;" : "",
+    });
+
+    // 1. Unidentified Relics Queue Strip (Player Mode)
+    if (!isRefereeMode && activeChar && packRelics.length > 0) {
+      const queueCards = packRelics.map(({ entry, idx }) => {
+        const parsedChart =
+          parseChartFromText(entry.name) || parseChartFromText(entry.notes) || "A";
+        const parsedCond =
+          parseConditionFromNotes(entry.notes) || parseConditionFromNotes(entry.name);
+        const isLoaded =
+          state.pendingInventoryIndex === idx &&
+          (!state.examinerCharId || state.examinerCharId === activeChar.id);
+
+        const loadBtn = el(
           "button",
           {
             type: "button",
-            role: "tab",
-            "aria-selected": String(isActive),
-            className: isActive ? "btn btn-primary" : "btn btn-secondary",
-            onClick: () => {
-              state.activeTab = tab.id;
-              renderView();
-            },
-          },
-          tab.label
-        )
-      );
-    }
-  }
-
-  function renderLabView() {
-    const chartDef = cachedCharts.charts[state.chartId] || cachedCharts.charts.A;
-    const nodeDef = chartDef.nodes[state.currentNode] || chartDef.nodes[chartDef.start_node];
-    const mods = computeInModifier(state.inScore, state.hasGenius);
-
-    // 1. Setup & Artifact Selection Panel
-    const isCloakedActive = state.cloakedMystery && state.lastOutcome !== "figured_out";
-    const itemSelect = isCloakedActive
-      ? el(
-          "input",
-          {
-            id: "lab-artifact-select",
-            type: "text",
-            readonly: true,
-            value: `Unknown Ancient Relic (Chart ${state.chartId} · Cloaked)`,
-          }
-        )
-      : el(
-          "select",
-          {
-            id: "lab-artifact-select",
-            onChange: (event) => {
-              const found = cachedCatalog.items.find((i) => i.id === event.target.value);
-              if (found) {
-                selectArtifactForLab(found, null, state.cloakedMystery);
-                renderView();
+            className: isLoaded ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm",
+            onClick: async () => {
+              loadBtn.disabled = true;
+              ctx.audio?.playSfx("panel_shift");
+              try {
+                await loadMysteryRelicFromPack({
+                  inventoryIndex: idx,
+                  relicName: entry.name,
+                  notes: entry.notes || "",
+                  conditionObj: parsedCond,
+                  preferredChart: parsedChart,
+                  examinerCharId: activeChar.id,
+                });
+                render();
+              } catch (err) {
+                state.labError = err.message;
+                render();
               }
             },
           },
-          ...cachedCatalog.items.map((item) =>
-            el(
-              "option",
-              {
-                value: item.id,
-                selected: state.selectedItem && state.selectedItem.id === item.id,
-              },
-              `${item.name} (Chart ${item.chart})`
-            )
-          )
+          isLoaded ? "Active on Bench" : "Examine Relic"
         );
 
-    const chartSelect = el(
-      "select",
-      {
-        id: "lab-chart-select",
-        onChange: (event) => {
-          resetExamination(event.target.value);
-          renderView();
-        },
-      },
-      ...["A", "B", "C"].map((cid) =>
-        el(
-          "option",
-          { value: cid, selected: state.chartId === cid },
-          cachedCharts.charts[cid].title
-        )
-      )
-    );
-
-    const activeChar = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
-    const statsLockedToChar = Boolean(activeChar && activeChar.attributes);
-
-    // Compact strip: Unidentified Relics in Active Explorer's Pack
-    let packRelicsPanel = null;
-    if (activeChar && Array.isArray(activeChar.inventory)) {
-      const unidentifiedEntries = activeChar.inventory
-        .map((entry, idx) => ({ entry, idx }))
-        .filter(({ entry }) => isUnidentifiedRelicName(entry?.name));
-
-      if (unidentifiedEntries.length > 0) {
-        const relicItems = unidentifiedEntries.map(({ entry, idx }) => {
-          const parsedChart =
-            parseChartFromText(entry.name) || parseChartFromText(entry.notes) || "A";
-          const parsedCond =
-            parseConditionFromNotes(entry.notes) || parseConditionFromNotes(entry.name);
-          const isLoaded =
-            state.pendingInventoryIndex === idx &&
-            (!state.examinerCharId || state.examinerCharId === activeChar.id);
-
-          const examRelicBtn = el(
-            "button",
-            {
-              type: "button",
-              className: isLoaded ? "btn btn-secondary btn-chip" : "btn btn-primary btn-chip",
-              onClick: async () => {
-                examRelicBtn.disabled = true;
-                try {
-                  await loadMysteryRelicFromPack({
-                    inventoryIndex: idx,
-                    relicName: entry.name,
-                    notes: entry.notes || "",
-                    conditionObj: parsedCond,
-                    preferredChart: parsedChart,
-                    examinerCharId: activeChar.id,
-                  });
-                  renderView();
-                } catch (err) {
-                  state.labError = err.message;
-                  renderView();
-                }
-              },
-            },
-            isLoaded ? "Reload Relic" : "Examine"
-          );
-
-          return el(
-            "li",
-            {
-              className: "char-inv-item",
-              style: isLoaded ? "border-color: var(--gold);" : "",
-            },
+        return el(
+          "li",
+          {
+            className: "char-inv-item",
+            style: isLoaded ? "border-color: var(--gold); background: rgba(215, 180, 120, 0.08);" : "",
+          },
+          el(
+            "div",
+            { className: "item-with-icon", style: "flex: 1 1 220px;" },
+            buildItemIcon(entry, "relic", "is-sm"),
             el(
               "div",
-              { className: "card-meta", style: "align-items: center; gap: 8px;" },
-              el("strong", {}, entry.name),
-              entry.quantity > 1 ? el("span", { className: "badge" }, `×${entry.quantity}`) : null,
-              el("span", { className: chartBadgeClass(parsedChart) }, `Chart ${parsedChart}`),
-              parsedCond
-                ? el(
-                    "span",
-                    { className: "badge badge-gold" },
-                    `${parsedCond.condition} (${parsedCond.chance_of_functioning}%)`
-                  )
-                : null,
-              isLoaded ? el("span", { className: "badge badge-ok" }, "Loaded in Lab") : null
-            ),
-            examRelicBtn
-          );
-        });
+              {},
+              el(
+                "div",
+                { className: "card-meta", style: "align-items: center; gap: 6px;" },
+                el("strong", {}, entry.name),
+                Number(entry.quantity ?? 1) > 1
+                  ? el("span", { className: "badge" }, `×${entry.quantity}`)
+                  : null,
+                el("span", { className: chartBadgeClass(parsedChart) }, `Chart ${parsedChart}`),
+                parsedCond
+                  ? el(
+                      "span",
+                      { className: "badge badge-gold" },
+                      `${parsedCond.condition} (${parsedCond.chance_of_functioning}%)`
+                    )
+                  : null,
+                isLoaded ? el("span", { className: "badge badge-ok" }, "On Bench") : null
+              ),
+              entry.notes
+                ? el("div", { className: "muted", style: "font-size: 0.78rem; margin-top: 2px;" }, entry.notes)
+                : null
+            )
+          ),
+          loadBtn
+        );
+      });
 
-        packRelicsPanel = el(
+      stack.append(
+        el(
           "section",
           { className: "panel lab-relic-strip" },
           el(
             "div",
             { className: "char-sheet-header", style: "margin-bottom: 10px;" },
-            el("h2", { style: "margin: 0; font-size: 1.05rem;" }, "Unidentified Relics in Active Explorer's Pack"),
+            el(
+              "div",
+              {},
+              el("p", { className: "eyebrow", style: "margin: 0 0 2px;" }, locationLabel),
+              el(
+                "h2",
+                { style: "margin: 0; font-size: 1.05rem;" },
+                `Unidentified Ancient Relics in ${activeChar.name}'s Pack`
+              )
+            ),
             el(
               "span",
               { className: "badge badge-gold" },
-              `${activeChar.name} · ${unidentifiedEntries.length} relic${unidentifiedEntries.length === 1 ? "" : "s"}`
+              `${packRelics.length} relic slot${packRelics.length === 1 ? "" : "s"}`
             )
           ),
-          el("ul", { className: "char-inv-list", style: "margin: 0;" }, ...relicItems)
-        );
-      }
-    }
-
-    const inInput = el("input", {
-      id: "lab-in-score",
-      type: "number",
-      min: "3",
-      max: "25",
-      value: String(state.inScore),
-      disabled: statsLockedToChar,
-      onInput: (event) => {
-        const parsed = parseInt(event.target.value, 10);
-        if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= 30) {
-          state.inScore = parsed;
-          renderView();
-        }
-      },
-    });
-
-    const geniusCheckbox = el("input", {
-      id: "lab-genius-toggle",
-      type: "checkbox",
-      checked: state.hasGenius,
-      disabled: statsLockedToChar,
-      onChange: (event) => {
-        state.hasGenius = event.target.checked;
-        renderView();
-      },
-    });
-
-    const mysteryCheckbox = el("input", {
-      id: "lab-mystery-toggle",
-      type: "checkbox",
-      checked: state.cloakedMystery,
-      onChange: (event) => {
-        state.cloakedMystery = event.target.checked;
-        renderView();
-      },
-    });
-
-    const rosterList = (ctx.getRoster && ctx.getRoster().length > 0) ? ctx.getRoster() : savedCharacters;
-    let charPickerField = null;
-    if (rosterList.length > 0) {
-      const charSelect = el(
-        "select",
-        {
-          id: "lab-char-picker",
-          onChange: async (event) => {
-            const cid = event.target.value;
-            if (ctx.setActiveCharacter) {
-              await ctx.setActiveCharacter(cid);
-            }
-          },
-        },
-        el("option", { value: "" }, "Manual IN entry"),
-        ...rosterList.map((c) =>
-          el(
-            "option",
-            { value: c.id, selected: activeChar && activeChar.id === c.id },
-            `${c.name} (${c.character_type || "Explorer"})`
-          )
+          el("ul", { className: "char-inv-list", style: "margin: 0;" }, ...queueCards)
         )
       );
-      charPickerField = el(
-        "div",
-        { className: "char-field" },
-        el("label", { for: "lab-char-picker" }, "Examining Explorer (from Roster)"),
-        charSelect
-      );
     }
 
-    const salvageRandomBtn = el(
-      "button",
-      {
-        type: "button",
-        className: "btn btn-primary",
-        onClick: async () => {
-          state.labError = "";
-          try {
-            const res = await apiJson("/api/artifacts/roll-random", {
-              method: "POST",
-              body: JSON.stringify({}),
-            });
-            selectArtifactForLab(res.item, res.condition, true);
-            state.salvageResult = null;
-            renderView();
-          } catch (err) {
-            state.labError = err.message;
-            renderView();
-          }
-        },
-      },
-      "Salvage Random Ancient Gadget"
-    );
+    // Empty Bench Callout when explorer has 0 unidentified relics and no item selected
+    if (!isRefereeMode && !state.selectedItem && packRelics.length === 0) {
+      const emptyPanel = el(
+        "section",
+        { className: "panel" },
+        el("p", { className: "eyebrow" }, locationLabel),
+        el("h2", {}, "Artifact Bench Clear"),
+        el(
+          "p",
+          { className: "muted" },
+          activeChar
+            ? `${activeChar.name} carries no unidentified Ancient relics right now. Salvage Pre-Collapse ruins on a Wasteland Expedition to haul mysterious tech back to Haven, or open the Practice Salvage Bench below to test the 1978 Examination Charts.`
+            : "Select an Explorer to inspect unidentified relics from their pack, or open the Practice Salvage Bench below."
+        ),
+        el(
+          "div",
+          { className: "char-form-actions" },
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary",
+              onClick: async () => {
+                ctx.audio?.playSfx("dice_clack");
+                try {
+                  const res = await apiJson("/api/artifacts/roll-random", {
+                    method: "POST",
+                    body: JSON.stringify({}),
+                  });
+                  state.showPracticeControls = true;
+                  selectArtifactForBench(res.item, res.condition, true);
+                  render();
+                } catch (err) {
+                  state.labError = err.message;
+                  render();
+                }
+              },
+            },
+            "Salvage Practice Relic (Cloaked)"
+          ),
+          allowSell
+            ? el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary",
+                  onClick: () => {
+                    if (typeof options.onNavigateToMarket === "function") {
+                      options.onNavigateToMarket();
+                    } else {
+                      ctx.navigate?.("#haven/gate");
+                    }
+                  },
+                },
+                "Head to Haven Gate"
+              )
+            : null,
+          typeof options.onClose === "function"
+            ? el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary",
+                  onClick: () => options.onClose(),
+                },
+                "Close"
+              )
+            : null
+        )
+      );
+      stack.append(emptyPanel);
+      container.append(stack);
+      return;
+    }
 
-    const ruinsSalvageBtn = el(
-      "button",
-      {
-        type: "button",
-        className: "btn btn-secondary",
-        onClick: async () => {
-          state.labError = "";
-          try {
-            const res = await apiJson("/api/artifacts/roll-salvage", {
-              method: "POST",
-              body: JSON.stringify({}),
-            });
-            state.salvageResult = res;
-            if (res.matched_item) {
-              selectArtifactForLab(res.matched_item, res.condition, state.cloakedMystery);
-            } else if (!state.selectedItem) {
-              state.condition = res.condition;
-            }
-            renderView();
-          } catch (err) {
-            state.labError = err.message;
-            renderView();
-          }
-        },
-      },
-      "Roll 1d100 Ruins Salvage"
-    );
-
-    const promptBtn = el(
-      "button",
-      {
-        type: "button",
-        className: "btn btn-secondary",
-        disabled: !state.selectedItem,
-        onClick: async () => {
-          if (!state.selectedItem) return;
-          state.promptFeedback = "Generating 2471 mystery prompt…";
-          renderView();
-          try {
-            const res = await apiJson("/api/artifacts/mystery-prompt", {
-              method: "POST",
-              body: JSON.stringify({
-                item_name: state.selectedItem.name,
-                condition: state.condition ? state.condition.condition : "Fair",
-              }),
-            });
-            state.mysteryPrompt = res.prompt;
-            const copied = await copyTextToClipboard(res.prompt).catch(() => false);
-            state.promptFeedback = copied
-              ? "Copied 2471 mystery prompt to clipboard! Paste into Gemini or Antigravity."
-              : "2471 mystery prompt ready below (select and copy).";
-          } catch (err) {
-            state.promptFeedback = `Prompt error: ${err.message}`;
-          }
-          renderView();
-        },
-      },
-      "Copy 2471 Mystery Prompt"
-    );
-
+    // 2. Examiner Modifiers & Setup Strip
     const modPills = el(
       "div",
       { className: "char-mod-grid" },
       el(
         "span",
         { className: "char-mod-pill" },
-        el("span", { className: "char-mod-label" }, "1E IN Modifier"),
-        el("strong", { className: "char-mod-val" }, formatMod(mods.inMod))
+        el("span", { className: "char-mod-label" }, "Intelligence (IN)"),
+        el("strong", { className: "char-mod-val" }, `${state.inScore} (${formatMod(mods.inMod)})`)
       ),
+      state.hasGenius
+        ? el(
+            "span",
+            { className: "char-mod-pill" },
+            el("span", { className: "char-mod-label" }, "Scientific Genius"),
+            el("strong", { className: "char-mod-val" }, "-1")
+          )
+        : null,
+      state.hasMolecular
+        ? el(
+            "span",
+            { className: "char-mod-pill", style: "border-color: rgba(120, 196, 148, 0.55);" },
+            el("span", { className: "char-mod-label" }, "Molecular Understanding"),
+            el(
+              "strong",
+              { className: "char-mod-val", style: "color: var(--ok);" },
+              mods.autoIdentify ? "Chart A Auto-ID" : "-2 on B & C"
+            )
+          )
+        : null,
       el(
         "span",
         { className: "char-mod-pill" },
-        el("span", { className: "char-mod-label" }, "Genius Bonus"),
-        el("strong", { className: "char-mod-val" }, formatMod(mods.geniusMod))
-      ),
-      el(
-        "span",
-        { className: "char-mod-pill" },
-        el("span", { className: "char-mod-label" }, "Total Diagram Roll Mod"),
-        el("strong", { className: "char-mod-val" }, formatMod(mods.totalMod))
+        el("span", { className: "char-mod-label" }, "Diagram Roll Mod"),
+        el(
+          "strong",
+          { className: "char-mod-val" },
+          mods.autoIdentify ? "Auto-ID" : formatMod(mods.totalMod)
+        )
       ),
       state.condition
         ? el(
@@ -986,212 +901,404 @@ export async function mountArtifactLab(container, ctx) {
         : null
     );
 
-    const setupPanel = el(
-      "section",
-      { className: "panel" },
-      el("h2", {}, "1. Artifact & Examiner Setup"),
-      el(
-        "div",
-        { className: "char-form-grid" },
-        el(
-          "div",
-          { className: "char-field" },
-          el("label", { for: "lab-artifact-select" }, "Selected Artifact"),
-          itemSelect
-        ),
-        el(
-          "div",
-          { className: "char-field" },
-          el("label", { for: "lab-chart-select" }, "Examination Chart"),
-          chartSelect
-        ),
-        el(
-          "div",
-          { className: "char-field" },
-          el("label", { for: "lab-in-score" }, "Intelligence (IN)"),
-          inInput
-        ),
-        charPickerField
-      ),
-      el(
-        "div",
-        { className: "char-form-actions" },
-        el(
-          "label",
-          { className: "char-checkbox-row", for: "lab-genius-toggle" },
-          geniusCheckbox,
-          "Scientific Genius Capability (-1 on diagram rolls)"
-        ),
-        el(
-          "label",
-          { className: "char-checkbox-row", for: "lab-mystery-toggle" },
-          mysteryCheckbox,
-          "Cloaked Mystery Mode (hide modern name until Figured Out)"
-        )
-      ),
-      modPills,
-      el(
-        "div",
-        { className: "char-form-actions" },
-        salvageRandomBtn,
-        ruinsSalvageBtn,
-        promptBtn
-      ),
-      state.salvageResult
-        ? (() => {
-            const sr = state.salvageResult;
-            const cloakSalvage =
-              Boolean(state.cloakedMystery) &&
-              Boolean(sr.matched_item) &&
-              state.lastOutcome !== "figured_out";
-            const condSummary = sr.condition
-              ? ` · Condition: ${sr.condition.condition} (${sr.condition.chance_of_functioning}% works)`
-              : "";
-            if (cloakSalvage) {
-              return el(
-                "div",
-                { className: "char-banner", style: "margin-top: 14px;" },
-                el("strong", {}, `1d100 Salvage Roll #${sr.roll}: `),
-                `Unidentified Ancient Relic loaded into Examination Lab (Cloaked Mode active)${condSummary}`
-              );
-            }
-            return el(
-              "div",
-              { className: "char-banner", style: "margin-top: 14px;" },
-              el("strong", {}, `1d100 Salvage Roll #${sr.roll}: `),
-              sr.description,
-              condSummary,
-              sr.matched_item
-                ? ` · Matched Catalog Item: ${sr.matched_item.name}`
-                : ""
-            );
-          })()
-        : null,
-      state.promptFeedback
-        ? el("p", { className: "char-ai-feedback muted", style: "margin-top: 10px;" }, state.promptFeedback)
-        : null,
-      state.mysteryPrompt
-        ? el(
-            "div",
-            { className: "char-prompt-output", style: "margin-top: 8px;" },
-            el("label", { for: "mystery-prompt-text", className: "muted" }, "2471 Tribal-Perspective Prompt (Spoiler-Free)"),
-            el("textarea", {
-              id: "mystery-prompt-text",
-              rows: "7",
-              readonly: true,
-              value: state.mysteryPrompt,
-            }, state.mysteryPrompt)
-          )
-        : null
-    );
+    if (state.showPracticeControls || isRefereeMode || !activeChar) {
+      const isCloakedActive = state.cloakedMystery && state.lastOutcome !== "figured_out";
+      const itemSelect = isCloakedActive
+        ? el("input", {
+            id: "lab-artifact-select",
+            type: "text",
+            readonly: true,
+            value: `Unknown Ancient Relic (Chart ${state.chartId} · Cloaked)`,
+          })
+        : el(
+            "select",
+            {
+              id: "lab-artifact-select",
+              onChange: (event) => {
+                const found = catalog.items.find((i) => i.id === event.target.value);
+                if (found) {
+                  selectArtifactForBench(found, null, state.cloakedMystery);
+                  render();
+                }
+              },
+            },
+            ...catalog.items.map((item) =>
+              el(
+                "option",
+                {
+                  value: item.id,
+                  selected: state.selectedItem && state.selectedItem.id === item.id,
+                },
+                `${item.name} (Chart ${item.chart})`
+              )
+            )
+          );
 
-    // 2. Active Relic Banner (Cloaked vs Revealed)
-    const isRevealed = !state.cloakedMystery || state.lastOutcome === "figured_out";
-    const activeIconSrc = isRevealed
-      ? resolveArtifactIconUrl(state.selectedItem)
-      : (cachedCharts?.mystery_image_url || MYSTERY_ICON_URL);
-    const activeIconAlt = isRevealed
-      ? state.selectedItem?.name || "Artifact"
-      : "Cloaked Ancient Relic";
-    const relicHeader = state.selectedItem
-      ? el(
+      const chartSelect = el(
+        "select",
+        {
+          id: "lab-chart-select",
+          onChange: (event) => {
+            resetExamination(event.target.value);
+            render();
+          },
+        },
+        ...["A", "B", "C"].map((cid) =>
+          el(
+            "option",
+            { value: cid, selected: state.chartId === cid },
+            charts.charts[cid].title
+          )
+        )
+      );
+
+      const inInput = el("input", {
+        id: "lab-in-score",
+        type: "number",
+        min: "3",
+        max: "25",
+        value: String(state.inScore),
+        disabled: statsLockedToChar,
+        onChange: (event) => {
+          const parsed = parseInt(event.target.value, 10);
+          if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= 30) {
+            state.inScore = parsed;
+            render();
+          }
+        },
+      });
+
+      const geniusCheckbox = el("input", {
+        id: "lab-genius-toggle",
+        type: "checkbox",
+        checked: state.hasGenius,
+        disabled: statsLockedToChar,
+        onChange: (event) => {
+          state.hasGenius = event.target.checked;
+          render();
+        },
+      });
+
+      const molecularCheckbox = el("input", {
+        id: "lab-molecular-toggle",
+        type: "checkbox",
+        checked: state.hasMolecular,
+        disabled: statsLockedToChar,
+        onChange: (event) => {
+          state.hasMolecular = event.target.checked;
+          render();
+        },
+      });
+
+      const mysteryCheckbox = el("input", {
+        id: "lab-mystery-toggle",
+        type: "checkbox",
+        checked: state.cloakedMystery,
+        onChange: (event) => {
+          state.cloakedMystery = event.target.checked;
+          render();
+        },
+      });
+
+      const salvageRandomBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-primary btn-sm",
+          onClick: async () => {
+            state.labError = "";
+            ctx.audio?.playSfx("dice_clack");
+            try {
+              const res = await apiJson("/api/artifacts/roll-random", {
+                method: "POST",
+                body: JSON.stringify({}),
+              });
+              selectArtifactForBench(res.item, res.condition, !isRefereeMode);
+              state.salvageResult = null;
+              render();
+            } catch (err) {
+              state.labError = err.message;
+              render();
+            }
+          },
+        },
+        "Salvage Random Gadget"
+      );
+
+      const ruinsSalvageBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-secondary btn-sm",
+          onClick: async () => {
+            state.labError = "";
+            ctx.audio?.playSfx("dice_clack");
+            try {
+              const res = await apiJson("/api/artifacts/roll-salvage", {
+                method: "POST",
+                body: JSON.stringify({}),
+              });
+              state.salvageResult = res;
+              if (res.matched_item) {
+                selectArtifactForBench(res.matched_item, res.condition, state.cloakedMystery);
+              } else if (!state.selectedItem) {
+                state.condition = res.condition;
+              }
+              render();
+            } catch (err) {
+              state.labError = err.message;
+              render();
+            }
+          },
+        },
+        "Roll 1d100 Ruins Salvage"
+      );
+
+      stack.append(
+        el(
           "section",
           { className: "panel" },
+          el("h2", { style: "margin-top: 0;" }, isRefereeMode ? "Referee Flowchart Setup" : "Bench Setup & Salvage Tester"),
           el(
             "div",
-            { className: "char-sheet-header" },
+            { className: "char-form-grid" },
+            el("div", { className: "char-field" }, el("label", { for: "lab-artifact-select" }, "Artifact"), itemSelect),
+            el("div", { className: "char-field" }, el("label", { for: "lab-chart-select" }, "Examination Chart"), chartSelect),
+            el("div", { className: "char-field" }, el("label", { for: "lab-in-score" }, "Intelligence (IN)"), inInput)
+          ),
+          el(
+            "div",
+            { className: "char-form-actions", style: "margin-bottom: 10px;" },
+            el("label", { className: "char-checkbox-row", for: "lab-genius-toggle" }, geniusCheckbox, "Genius Capability (-1)"),
+            el("label", { className: "char-checkbox-row", for: "lab-molecular-toggle" }, molecularCheckbox, "Molecular Understanding (Auto-ID A / -2 B&C)"),
+            el("label", { className: "char-checkbox-row", for: "lab-mystery-toggle" }, mysteryCheckbox, "Cloaked Mystery Mode")
+          ),
+          modPills,
+          el("div", { className: "char-form-actions", style: "margin-top: 10px;" }, salvageRandomBtn, ruinsSalvageBtn),
+          state.salvageResult
+            ? (() => {
+                const sr = state.salvageResult;
+                const cloakSalvage =
+                  Boolean(state.cloakedMystery) &&
+                  Boolean(sr.matched_item) &&
+                  state.lastOutcome !== "figured_out";
+                const condSummary = sr.condition
+                  ? ` · Condition: ${sr.condition.condition} (${sr.condition.chance_of_functioning}% works)`
+                  : "";
+                return el(
+                  "div",
+                  { className: "char-banner", style: "margin-top: 12px;" },
+                  el("strong", {}, `1d100 Salvage Roll #${sr.roll}: `),
+                  cloakSalvage
+                    ? `Unidentified Ancient Relic loaded (Cloaked Mode active)${condSummary}`
+                    : `${sr.description}${condSummary}${sr.matched_item ? ` · Matched: ${sr.matched_item.name}` : ""}`
+                );
+              })()
+            : null
+        )
+      );
+    }
+
+    // 3. Active Relic Stage Banner (Cloaked vs Celebratory Revealed)
+    const isRevealed = !state.cloakedMystery || state.lastOutcome === "figured_out";
+    const mysteryBtn = el(
+      "button",
+      {
+        type: "button",
+        className: "btn btn-secondary btn-sm",
+        disabled: !state.selectedItem,
+        onClick: async () => {
+          if (!state.selectedItem) return;
+          state.promptFeedback = "Scanning Pre-Collapse casing for tribal impressions…";
+          render();
+          try {
+            const res = await apiJson("/api/artifacts/mystery-prompt", {
+              method: "POST",
+              body: JSON.stringify({
+                item_name: state.selectedItem.name,
+                condition: state.condition ? state.condition.condition : "Fair",
+              }),
+            });
+            state.mysteryPrompt = res.prompt;
+            const copied = await copyTextToClipboard(res.prompt).catch(() => false);
+            state.promptFeedback = copied
+              ? "2471 mystery description prompt copied to clipboard."
+              : "2471 mystery description prompt ready below.";
+            ctx.audio?.playSfx("artifact_ping");
+          } catch (err) {
+            state.promptFeedback = `Prompt error: ${err.message}`;
+          }
+          render();
+        },
+      },
+      "2471 Inspection Clue"
+    );
+
+    if (state.selectedItem) {
+      const revealIcon = isRevealed
+        ? buildItemIcon(state.selectedItem, categoryFallbackKind(state.selectedItem.category), "is-lg")
+        : buildItemIcon({ name: "Unidentified Ancient Relic", image_url: MYSTERY_ICON_URL }, "relic", "is-lg");
+
+      const revealedStats = [];
+      if (isRevealed) {
+        if (state.selectedItem.weapon_class !== null && state.selectedItem.weapon_class !== undefined) {
+          revealedStats.push(renderStatusPill(`WC ${state.selectedItem.weapon_class}`, "gold"));
+        }
+        if (state.selectedItem.armor_class !== null && state.selectedItem.armor_class !== undefined) {
+          revealedStats.push(renderStatusPill(`AC ${state.selectedItem.armor_class}`, "ok"));
+        }
+        if (state.selectedItem.damage) {
+          revealedStats.push(renderStatusPill(`Dmg: ${state.selectedItem.damage}`, "warn"));
+        }
+        if (state.selectedItem.range) {
+          revealedStats.push(renderStatusPill(`Range: ${state.selectedItem.range}`, "default"));
+        }
+        if (state.selectedItem.power_source) {
+          revealedStats.push(renderStatusPill(`Power: ${state.selectedItem.power_source}`, "barrier"));
+        }
+        if (state.selectedItem.shots_or_duration) {
+          revealedStats.push(renderStatusPill(`Charges: ${state.selectedItem.shots_or_duration}`, "default"));
+        }
+      }
+
+      const relicPanelClass =
+        state.terminal && state.lastOutcome === "figured_out"
+          ? "debrief-card"
+          : "panel";
+
+      stack.append(
+        el(
+          "section",
+          { className: relicPanelClass },
+          el(
+            "div",
+            { className: "char-sheet-header", style: "align-items: flex-start;" },
             el(
               "div",
-              { className: "item-with-icon" },
-              buildItemIcon(el, activeIconSrc, activeIconAlt, "item-icon-lg"),
+              { className: "item-with-icon", style: "align-items: flex-start; gap: 14px;" },
+              revealIcon,
               el(
                 "div",
                 {},
-                el("p", { className: "eyebrow" }, isRevealed ? "Identified Artifact" : "Cloaked Ancient Relic"),
+                el(
+                  "p",
+                  { className: "eyebrow", style: "margin: 0 0 3px;" },
+                  isRevealed ? `Identified Pre-Collapse Artifact · ${locationLabel}` : `Cloaked Ancient Relic · ${locationLabel}`
+                ),
                 el(
                   "h2",
-                  { style: "margin-bottom: 6px;" },
-                  isRevealed ? state.selectedItem.name : "Unidentified Pre-Collapse Gadget"
+                  { style: "margin: 0 0 6px;" },
+                  isRevealed
+                    ? state.selectedItem.name
+                    : state.pendingRelicName || "Unidentified Pre-Collapse Gadget"
                 ),
                 el(
                   "p",
-                  { className: "muted", style: "margin: 0;" },
+                  { className: "muted", style: "margin: 0; line-height: 1.48;" },
                   isRevealed
-                    ? state.selectedItem.description
-                    : "Modern identity concealed. Step through the Examination Chart to figure out how this relic works, or generate a 2471 Mystery Prompt."
-                )
+                    ? state.selectedItem.description || "Ancient technology ready for field deployment."
+                    : "Modern identity concealed. Step through the 1978 Examination Flowchart below to determine how this Pre-Collapse artifact operates."
+                ),
+                revealedStats.length > 0
+                  ? el("div", { className: "card-meta", style: "margin-top: 8px;" }, ...revealedStats)
+                  : null
               )
             ),
             el(
               "div",
-              { className: "card-meta" },
-              el("span", { className: chartBadgeClass(state.chartId) }, `Chart ${state.chartId}`),
-              state.condition
-                ? el("span", { className: "badge badge-gold" }, `${state.condition.condition} (${state.condition.chance_of_functioning}%)`)
-                : null
+              { className: "card-meta", style: "flex-direction: column; align-items: flex-end; gap: 6px;" },
+              el(
+                "div",
+                { className: "card-meta" },
+                el("span", { className: chartBadgeClass(state.chartId) }, `Chart ${state.chartId}`),
+                state.condition
+                  ? el(
+                      "span",
+                      { className: "badge badge-gold" },
+                      `${state.condition.condition} (${state.condition.chance_of_functioning}%)`
+                    )
+                  : null
+              ),
+              mysteryBtn
             )
-          )
-        )
-      : null;
-
-    // 3. Interactive Flowchart Stepper Panel
-    const trailList = el("ul", { className: "encounter-list", style: "margin-bottom: 16px;" });
-    state.trail.forEach((step, idx) => {
-      const isCurrent = idx === state.trail.length - 1;
-      trailList.append(
-        el(
-          "li",
-          {
-            className: "encounter-pill",
-            style: isCurrent ? "border-color: var(--gold);" : "",
-          },
-          el("span", { className: "muted" }, `${idx + 1}. `),
-          el("strong", {}, step.label)
+          ),
+          !state.showPracticeControls && !isRefereeMode ? modPills : null,
+          state.promptFeedback
+            ? el("p", { className: "muted", style: "margin: 8px 0 0; font-size: 0.82rem;" }, state.promptFeedback)
+            : null,
+          state.mysteryPrompt
+            ? el(
+                "div",
+                { className: "crt-terminal", style: "margin-top: 10px; padding: 12px 14px; border-radius: 8px;" },
+                el(
+                  "div",
+                  { className: "char-sheet-header", style: "margin-bottom: 6px;" },
+                  el("span", { className: "eyebrow", style: "margin: 0; color: var(--ok);" }, "2471 Tribal-Perspective Diagnostic Prompt"),
+                  el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-secondary btn-sm",
+                      onClick: (ev) => copyTextToClipboard(state.mysteryPrompt, ev.currentTarget),
+                    },
+                    "Copy Prompt"
+                  )
+                ),
+                el(
+                  "pre",
+                  {
+                    style:
+                      "margin: 0; white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.78rem; color: #c7ecd4; line-height: 1.45;",
+                  },
+                  state.mysteryPrompt
+                )
+              )
+            : null
         )
       );
-    });
+    }
 
+    // 4. Outcome Banner & Celebratory Claim Controls
     let outcomeBanner = null;
     let claimActionBox = null;
+
     if (state.terminal && state.lastOutcome === "figured_out") {
       const explorerPrefix = activeChar ? `${activeChar.name} has` : "You have";
+      const catalogItem = state.selectedItem
+        ? findCatalogArtifact(catalog, state.selectedItem.id || state.selectedItem.name)
+        : null;
+      const condLabel = (state.condition && state.condition.condition) || "Fair";
+      const condChance =
+        state.condition && state.condition.chance_of_functioning !== undefined
+          ? state.condition.chance_of_functioning
+          : CONDITION_INFO[condLabel]?.chance ?? 40;
+      const identificationXp = Number(
+        catalogItem?.identification_xp ?? state.selectedItem?.identification_xp ?? 0
+      );
+
       outcomeBanner = el(
         "div",
-        { className: "char-banner char-banner-ok", role: "status", style: "margin-bottom: 14px;" },
+        { className: "char-banner char-banner-ok", role: "status", style: "margin-bottom: 12px;" },
         el("strong", {}, "Figured Out (F)! "),
         state.selectedItem
-          ? `${explorerPrefix} mastered the ${state.selectedItem.name}. Roll ${state.condition.chance_of_functioning}% condition check when activating it. XP is awarded even if it is inoperative.`
+          ? `${explorerPrefix} mastered the ${state.selectedItem.name}. Roll ${condChance}% condition check when activating it. Official 1978 p.42 Identification XP is awarded even if inoperative.`
           : `${explorerPrefix} determined how to operate this artifact!`
       );
 
-      const catalogItem = state.selectedItem
-        ? findCatalogArtifact(cachedCatalog, state.selectedItem.id || state.selectedItem.name)
-        : null;
-
-      if (activeChar && activeChar.id && catalogItem) {
-        const condLabel = (state.condition && state.condition.condition) || "Fair";
-        const condChance =
-          state.condition && state.condition.chance_of_functioning !== undefined
-            ? state.condition.chance_of_functioning
-            : (CONDITION_INFO[condLabel]?.chance ?? 40);
-        const estSell = estimateSellDomars(catalogItem, condLabel, cachedMarket);
+      if (!isRefereeMode && activeChar && activeChar.id && catalogItem) {
+        const estSell = estimateSellDomars(catalogItem, condLabel, market);
         const canEquip = isEquippableArtifact(catalogItem);
-        const identificationXp = Number(
-          catalogItem.identification_xp ?? state.selectedItem?.identification_xp ?? 0
-        );
 
         async function handleClaim(action) {
           if (state.claimBusy || state.claimedThisSession) return;
           if (state.examinerCharId && activeChar.id !== state.examinerCharId) {
             state.pendingInventoryIndex = null;
             state.pendingRelicName = null;
-            state.sourceInventoryIndex = null;
-            state.sourceRelicName = null;
             state.examinerCharId = activeChar.id;
           }
           state.claimBusy = true;
           state.labError = "";
-          renderView(true);
+          render();
           try {
             const payload = {
               char_id: activeChar.id,
@@ -1219,20 +1326,45 @@ export async function mountArtifactLab(container, ctx) {
             state.claimedThisSession = true;
             state.pendingInventoryIndex = null;
             state.pendingRelicName = null;
-            state.sourceInventoryIndex = null;
-            state.sourceRelicName = null;
             state.explorerSwitchWarning = "";
-            if (ctx.setActiveCharacter) {
-              await ctx.setActiveCharacter(activeChar.id);
+
+            if (res.character) {
+              currentChar = res.character;
             }
-            if (ctx.refreshRoster) {
-              await ctx.refreshRoster();
+
+            const hasMilestone = Number(res.experience_status?.pending_count || 0) > 0;
+            if (action === "sell") {
+              ctx.audio?.playSfx("coin_clink");
+            } else if (hasMilestone) {
+              ctx.audio?.playSfx("fanfare_milestone");
+            } else {
+              ctx.audio?.playSfx("artifact_ping");
+            }
+
+            showToast(
+              `${catalogItem.name} ${action === "sell" ? `sold (+${res.domars_earned || estSell} Domars)` : action === "equip" ? "equipped" : "stashed"}${state.claimXpAwarded > 0 ? ` · +${formatXpNum(state.claimXpAwarded)} XP` : ""}!`,
+              hasMilestone ? "gold" : "ok"
+            );
+
+            await syncServerCharacter(ctx, res.character, activeChar.id);
+
+            if (typeof options.onComplete === "function") {
+              options.onComplete({
+                action: res.resolved_action || action,
+                character: res.character || getActiveChar(),
+                experience_status: res.experience_status || null,
+                artifact_name: res.item?.name || catalogItem.name,
+                xp_awarded: state.claimXpAwarded,
+                domars_earned: Number(res.domars_earned || 0),
+                response: res,
+              });
             }
           } catch (err) {
             state.labError = err.message;
+            showToast(err.message, "danger");
           } finally {
             state.claimBusy = false;
-            renderView(true);
+            render();
           }
         }
 
@@ -1240,8 +1372,9 @@ export async function mountArtifactLab(container, ctx) {
           if (state.claimBonusBusy || !activeChar?.id) return;
           state.claimBonusBusy = true;
           state.labError = "";
-          renderView(true);
+          render();
           try {
+            ctx.audio?.playSfx("dice_clack");
             const res = await apiJson(
               `/api/characters/${encodeURIComponent(activeChar.id)}/experience/roll-bonus`,
               {
@@ -1255,34 +1388,48 @@ export async function mountArtifactLab(container, ctx) {
             if (res.bonus) {
               state.claimRolledBonuses.push(res.bonus);
             }
-            if (ctx.setActiveCharacter) {
-              await ctx.setActiveCharacter(activeChar.id);
+            if (res.character) {
+              currentChar = res.character;
             }
-            if (ctx.refreshRoster) {
-              await ctx.refreshRoster();
-            }
+            ctx.audio?.playSfx("fanfare_milestone");
+            showToast(res.bonus?.summary || "1978 Experience Milestone bonus applied!", "gold");
+            await syncServerCharacter(ctx, res.character, activeChar.id);
           } catch (err) {
             state.labError = err.message;
           } finally {
             state.claimBonusBusy = false;
-            renderView(true);
+            render();
           }
         }
 
-        const claimButtons = [
+        const claimButtons = [];
+        if (canEquip) {
+          claimButtons.push(
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-primary",
+                disabled: state.claimBusy || state.claimedThisSession,
+                onClick: () => handleClaim("equip"),
+              },
+              "Equip Now"
+            )
+          );
+        }
+        claimButtons.push(
           el(
             "button",
             {
               type: "button",
-              className: "btn btn-primary",
+              className: canEquip ? "btn btn-secondary" : "btn btn-primary",
               disabled: state.claimBusy || state.claimedThisSession,
               onClick: () => handleClaim("stash"),
             },
             "Stash in Pack"
-          ),
-        ];
-
-        if (canEquip) {
+          )
+        );
+        if (allowSell) {
           claimButtons.push(
             el(
               "button",
@@ -1290,44 +1437,27 @@ export async function mountArtifactLab(container, ctx) {
                 type: "button",
                 className: "btn btn-secondary",
                 disabled: state.claimBusy || state.claimedThisSession,
-                onClick: () => handleClaim("equip"),
+                onClick: () => handleClaim("sell"),
               },
-              "Equip to Loadout"
+              `Sell at Haven (~${estSell} Domars)`
             )
           );
         }
-
-        claimButtons.push(
-          el(
-            "button",
-            {
-              type: "button",
-              className: "btn btn-secondary",
-              disabled: state.claimBusy || state.claimedThisSession,
-              onClick: () => handleClaim("sell"),
-            },
-            `Sell for ~${estSell} Domars`
-          )
-        );
 
         let claimConfirmBanner = null;
         if (state.claimFeedback) {
           const xpBadgeText =
             state.claimXpAwarded > 0
               ? state.claimNewXp !== null
-                ? `+${formatXpNum(state.claimXpAwarded)} XP awarded · Total: ${formatXpNum(state.claimNewXp)} XP`
-                : `+${formatXpNum(state.claimXpAwarded)} XP awarded`
+                ? `+${formatXpNum(state.claimXpAwarded)} XP · Total: ${formatXpNum(state.claimNewXp)} XP`
+                : `+${formatXpNum(state.claimXpAwarded)} XP`
               : "";
           claimConfirmBanner = el(
             "div",
             { className: "char-banner char-banner-ok", style: "margin-bottom: 10px;" },
             el("span", {}, state.claimFeedback),
             xpBadgeText
-              ? el(
-                  "span",
-                  { className: "badge badge-gold", style: "margin-left: 8px;" },
-                  xpBadgeText
-                )
+              ? el("span", { className: "badge badge-gold", style: "margin-left: 8px;" }, xpBadgeText)
               : null
           );
         }
@@ -1337,7 +1467,7 @@ export async function mountArtifactLab(container, ctx) {
           state.claimedThisSession && pendingBonusCount > 0
             ? el(
                 "div",
-                { className: "xp-milestone-alert", role: "status" },
+                { className: "xp-milestone-alert", role: "status", style: "margin-bottom: 10px;" },
                 el(
                   "div",
                   { className: "xp-milestone-copy" },
@@ -1352,11 +1482,11 @@ export async function mountArtifactLab(container, ctx) {
                   "button",
                   {
                     type: "button",
-                    className: "btn btn-primary",
+                    className: "btn btn-primary btn-sm",
                     disabled: state.claimBonusBusy,
                     onClick: handleClaimRollBonus,
                   },
-                  `Roll 1978 Experience Bonus (1d10) · ${pendingBonusCount} Pending`
+                  `Roll 1d10 Milestone Bonus (${pendingBonusCount} Pending)`
                 )
               )
             : null;
@@ -1364,18 +1494,66 @@ export async function mountArtifactLab(container, ctx) {
         const claimRolledBonusNodes = state.claimRolledBonuses.map((b) =>
           el(
             "div",
-            { className: "xp-bonus-result", role: "status" },
+            { className: "xp-bonus-result", role: "status", style: "margin-bottom: 8px;" },
             el("span", { className: "badge badge-gold" }, `1d10 = ${b.roll}`),
             el("span", { className: "badge" }, `${formatXpNum(b.milestone)} XP Milestone`),
             el("strong", {}, b.summary || b.effect || "Experience bonus applied.")
           )
         );
 
+        const remainingRelics = getUnidentifiedRelics(getActiveChar());
+        const postClaimActions = [];
+        if (state.claimedThisSession && remainingRelics.length > 0) {
+          postClaimActions.push(
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-primary btn-sm",
+                onClick: async () => {
+                  const nextR = remainingRelics[0];
+                  const nextChart =
+                    parseChartFromText(nextR.entry.name) ||
+                    parseChartFromText(nextR.entry.notes) ||
+                    "A";
+                  const nextCond =
+                    parseConditionFromNotes(nextR.entry.notes) ||
+                    parseConditionFromNotes(nextR.entry.name);
+                  ctx.audio?.playSfx("panel_shift");
+                  await loadMysteryRelicFromPack({
+                    inventoryIndex: nextR.idx,
+                    relicName: nextR.entry.name,
+                    notes: nextR.entry.notes || "",
+                    conditionObj: nextCond,
+                    preferredChart: nextChart,
+                    examinerCharId: activeChar.id,
+                  });
+                  render();
+                },
+              },
+              `Examine Next Relic (${remainingRelics.length} left)`
+            )
+          );
+        }
+        if (state.claimedThisSession && typeof options.onClose === "function") {
+          postClaimActions.push(
+            el(
+              "button",
+              {
+                type: "button",
+                className: "btn btn-secondary btn-sm",
+                onClick: () => options.onClose(),
+              },
+              "Done · Return to Field"
+            )
+          );
+        }
+
         claimActionBox = el(
           "div",
           {
             className: "char-slot-card lab-claim-box",
-            style: "margin-bottom: 16px; border-color: var(--gold);",
+            style: "margin-bottom: 14px; border-color: var(--gold);",
           },
           el(
             "div",
@@ -1386,19 +1564,15 @@ export async function mountArtifactLab(container, ctx) {
               el("strong", { style: "color: var(--gold);" }, `Claim Identified Artifact · ${catalogItem.name}`),
               el(
                 "p",
-                { className: "muted", style: "margin: 2px 0 0; font-size: 0.85rem;" },
-                `Explorer: ${activeChar.name} · Current Purse: ${activeChar.domars ?? 0} Domars`
+                { className: "muted", style: "margin: 2px 0 0; font-size: 0.84rem;" },
+                `Explorer: ${activeChar.name} · Purse: ${activeChar.domars ?? 0} Domars${!allowSell ? " · Field Mode (return to Haven to sell)" : ""}`
               )
             ),
             el(
               "div",
               { className: "card-meta" },
               identificationXp > 0
-                ? el(
-                    "span",
-                    { className: "badge badge-gold" },
-                    `Identification Reward: +${formatXpNum(identificationXp)} XP`
-                  )
+                ? el("span", { className: "badge badge-gold" }, `+${formatXpNum(identificationXp)} XP Reward`)
                 : null,
               el("span", { className: "badge badge-gold" }, `${condLabel} (${condChance}%)`),
               state.pendingRelicName
@@ -1409,7 +1583,11 @@ export async function mountArtifactLab(container, ctx) {
           claimConfirmBanner,
           claimMilestoneBanner,
           ...claimRolledBonusNodes,
-          el("div", { className: "char-form-actions" }, ...claimButtons)
+          !state.claimedThisSession
+            ? el("div", { className: "char-form-actions" }, ...claimButtons)
+            : postClaimActions.length > 0
+              ? el("div", { className: "char-form-actions" }, ...postClaimActions)
+              : null
         );
       }
     } else if (state.terminal && state.lastOutcome === "mishap") {
@@ -1418,21 +1596,29 @@ export async function mountArtifactLab(container, ctx) {
         : "";
       outcomeBanner = el(
         "div",
-        { className: "char-banner char-banner-error", role: "status", style: "margin-bottom: 16px;" },
+        { className: "char-banner char-banner-error", role: "status", style: "margin-bottom: 14px;" },
         el("strong", {}, "Mishap (Skull & Crossbones)! "),
-        `Roll condition % to see if the artifact activates and harms you or companions. If inoperative, there is a 10% chance it shorts out or explodes. You must restart examination at Start (S).${victimNote}`
+        `Roll condition % to see if the artifact activates and harms you or companions. If inoperative, there is a 10% chance it shorts out or explodes. Restart examination at Start (S) to try again.${victimNote}`
       );
     }
 
+    // 5. Interactive Flowchart Stepper Panel
     async function executeOneStep() {
+      const active = getActiveChar();
+      const bodyPayload = {
+        chart_id: state.chartId,
+        current_node: state.currentNode,
+        in_score: state.inScore,
+        has_genius_capability: state.hasGenius,
+        has_molecular_understanding: state.hasMolecular,
+      };
+      if (!state.manualOverride && active?.id) {
+        bodyPayload.char_id = active.id;
+      }
+
       const res = await apiJson("/api/artifacts/examine/step", {
         method: "POST",
-        body: JSON.stringify({
-          chart_id: state.chartId,
-          current_node: state.currentNode,
-          in_score: state.inScore,
-          has_genius_capability: state.hasGenius,
-        }),
+        body: JSON.stringify(bodyPayload),
       });
       state.lastStep = res;
       state.currentNode = res.next_node;
@@ -1458,16 +1644,28 @@ export async function mountArtifactLab(container, ctx) {
           state.labError = "";
           rollStepBtn.disabled = true;
           rollUntilBtn.disabled = true;
+          ctx.audio?.playSfx("dice_clack");
           try {
-            await executeOneStep();
-            renderView(true);
+            const res = await executeOneStep();
+            if (res.outcome === "figured_out") {
+              ctx.audio?.playSfx("fanfare_milestone");
+            } else if (res.outcome === "mishap") {
+              ctx.audio?.playSfx("hazard_alarm");
+            } else {
+              ctx.audio?.playSfx("artifact_ping");
+            }
+            render();
           } catch (err) {
             state.labError = err.message;
-            renderView(true);
+            render();
           }
         },
       },
-      state.terminal ? "Examination Complete" : `Roll 1d10 Step (${formatMod(mods.totalMod)})`
+      state.terminal
+        ? "Examination Complete"
+        : mods.autoIdentify
+          ? "Auto-Identify (Molecular Understanding)"
+          : `Roll 1d10 Step (${formatMod(mods.totalMod)})`
     );
 
     const rollUntilBtn = el(
@@ -1481,20 +1679,26 @@ export async function mountArtifactLab(container, ctx) {
           rollStepBtn.disabled = true;
           rollUntilBtn.disabled = true;
           rollUntilBtn.textContent = "Rolling until result…";
+          ctx.audio?.playSfx("dice_clack");
           try {
             const maxTurns = 50;
             let steps = 0;
+            let lastRes = null;
             while (!state.terminal && steps < maxTurns) {
-              await executeOneStep();
+              lastRes = await executeOneStep();
               steps += 1;
             }
             if (!state.terminal && steps >= maxTurns) {
               state.labError = `Stopped after ${maxTurns} turns without reaching a terminal result.`;
+            } else if (lastRes?.outcome === "figured_out") {
+              ctx.audio?.playSfx("fanfare_milestone");
+            } else if (lastRes?.outcome === "mishap") {
+              ctx.audio?.playSfx("hazard_alarm");
             }
-            renderView(true);
+            render();
           } catch (err) {
             state.labError = err.message;
-            renderView(true);
+            render();
           }
         },
       },
@@ -1507,68 +1711,112 @@ export async function mountArtifactLab(container, ctx) {
         type: "button",
         className: "btn btn-secondary",
         onClick: () => {
+          ctx.audio?.playSfx("panel_shift");
           resetExamination(state.chartId);
-          renderView(true);
+          render();
         },
       },
       "Restart at Start (S)"
     );
 
+    const trailList = el(
+      "ul",
+      { className: "encounter-list", style: "margin-bottom: 14px;" },
+      ...state.trail.map((step, idx) => {
+        const isCurrent = idx === state.trail.length - 1;
+        return el(
+          "li",
+          {
+            className: "encounter-pill",
+            style: isCurrent ? "border-color: var(--gold);" : "",
+          },
+          el("span", { className: "muted" }, `${idx + 1}. `),
+          el("strong", {}, step.label)
+        );
+      })
+    );
+
     let outcomesTable = null;
     if (nodeDef && Array.isArray(nodeDef.outcomes) && nodeDef.outcomes.length > 0) {
-      const tbody = el(
-        "tbody",
-        {},
-        ...nodeDef.outcomes.map((o) =>
-          el(
-            "tr",
-            {},
-            el("td", {}, o.min === o.max ? String(o.min) : `${o.min}–${o.max}`),
-            el("td", {}, o.effect),
-            el(
-              "td",
-              {},
-              chartDef.nodes[o.next_node] ? chartDef.nodes[o.next_node].label : o.next_node
-            )
-          )
-        )
-      );
       outcomesTable = el(
         "table",
-        { className: "data-table", style: "margin-top: 14px;" },
+        { className: "data-table", style: "margin-top: 12px;" },
         el(
           "thead",
           {},
           el("tr", {}, el("th", {}, "Adj. 1d10"), el("th", {}, "Outcome"), el("th", {}, "Next Node"))
         ),
-        tbody
+        el(
+          "tbody",
+          {},
+          ...nodeDef.outcomes.map((o) =>
+            el(
+              "tr",
+              {},
+              el("td", {}, o.min === o.max ? String(o.min) : `${o.min}–${o.max}`),
+              el("td", {}, o.effect),
+              el(
+                "td",
+                {},
+                chartDef.nodes[o.next_node] ? chartDef.nodes[o.next_node].label : o.next_node
+              )
+            )
+          )
+        )
       );
     }
 
     const logDrawer = el(
       "details",
-      { className: "char-log-drawer", open: state.logs.length > 0 },
+      { className: "char-log-drawer", open: state.logs.length > 0 && !compact },
       el("summary", {}, `Examination Roll Log (${state.logs.length} rolls · 5 rolls/hour)`),
       state.logs.length > 0
-        ? el(
-            "ol",
-            { className: "char-log-list" },
-            ...state.logs.map((entry) => el("li", {}, entry))
-          )
+        ? el("ol", { className: "char-log-list" }, ...state.logs.map((entry) => el("li", {}, entry)))
         : el("p", { className: "muted", style: "margin: 8px 0 0;" }, "No rolls taken yet. Click Roll 1d10 Step to begin.")
     );
+
+    const stepperActions = [rollStepBtn, rollUntilBtn, restartBtn];
+    if (!isRefereeMode && !allowManualSelect) {
+      stepperActions.push(
+        el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-secondary btn-sm",
+            onClick: () => {
+              state.showPracticeControls = !state.showPracticeControls;
+              render();
+            },
+          },
+          state.showPracticeControls ? "Hide Salvage Controls" : "Salvage / Chart Options"
+        )
+      );
+    }
+    if (typeof options.onClose === "function") {
+      stepperActions.push(
+        el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-secondary btn-sm",
+            onClick: () => options.onClose(),
+          },
+          "Close Bench"
+        )
+      );
+    }
 
     const stepperPanel = el(
       "section",
       { className: "panel" },
       el(
         "div",
-        { className: "char-sheet-header", style: "margin-bottom: 12px;" },
+        { className: "char-sheet-header", style: "margin-bottom: 10px;" },
         el(
           "div",
           {},
-          el("h2", { style: "margin-bottom: 4px;" }, `2. ${chartDef.title}`),
-          el("p", { className: "muted", style: "margin: 0;" }, chartDef.description)
+          el("h2", { style: "margin: 0 0 4px; font-size: 1.15rem;" }, chartDef.title),
+          el("p", { className: "muted", style: "margin: 0; font-size: 0.85rem;" }, chartDef.description)
         ),
         el(
           "span",
@@ -1577,222 +1825,225 @@ export async function mountArtifactLab(container, ctx) {
         )
       ),
       state.explorerSwitchWarning
-        ? el("div", { className: "char-banner", role: "status", style: "margin-bottom: 12px;" }, state.explorerSwitchWarning)
+        ? el("div", { className: "char-banner", role: "status", style: "margin-bottom: 10px;" }, state.explorerSwitchWarning)
         : null,
       state.labError
-        ? el("div", { className: "char-banner char-banner-error", style: "margin-bottom: 12px;" }, state.labError)
+        ? el("div", { className: "char-banner char-banner-error", style: "margin-bottom: 10px;" }, state.labError)
         : null,
       outcomeBanner,
       claimActionBox,
-      el("p", { style: "margin: 0 0 12px;" }, el("strong", {}, "Current Step: "), nodeDef.prompt),
+      el("p", { style: "margin: 0 0 10px;" }, el("strong", {}, "Current Step: "), nodeDef.prompt),
       state.lastStep
         ? el(
             "div",
-            { className: "char-mod-grid" },
+            { className: "char-mod-grid", style: "margin-bottom: 12px;" },
             el("span", { className: "char-mod-pill" }, el("span", { className: "char-mod-label" }, "Last 1d10"), el("strong", { className: "char-mod-val" }, String(state.lastStep.raw_roll))),
             el("span", { className: "char-mod-pill" }, el("span", { className: "char-mod-label" }, "Modifier"), el("strong", { className: "char-mod-val" }, formatMod(state.lastStep.modifier))),
             el("span", { className: "char-mod-pill" }, el("span", { className: "char-mod-label" }, "Adjusted"), el("strong", { className: "char-mod-val" }, String(state.lastStep.adjusted_roll))),
             el("span", { className: "char-mod-pill" }, el("span", { className: "char-mod-label" }, "Result"), el("strong", { className: "char-mod-val" }, state.lastStep.effect))
           )
         : null,
-      el("div", { className: "char-form-actions", style: "margin-bottom: 16px;" }, rollStepBtn, rollUntilBtn, restartBtn),
-      el("h3", { style: "margin-bottom: 8px; font-size: 1rem; color: var(--gold);" }, "Visited Node Trail"),
+      el("div", { className: "char-form-actions", style: "margin-bottom: 14px;" }, ...stepperActions),
+      el("h3", { style: "margin: 0 0 8px; font-size: 0.96rem; color: var(--gold);" }, "Visited Flowchart Trail"),
       trailList,
       outcomesTable,
       logDrawer
     );
 
-    const labNodes = [packRelicsPanel, setupPanel, relicHeader, stepperPanel].filter(Boolean);
-    bodyHost.append(...labNodes);
+    stack.append(stepperPanel);
+    container.append(stack);
   }
 
-  function renderCatalogView() {
-    const searchInput = el("input", {
-      id: "artifact-catalog-search",
-      type: "search",
-      placeholder: "Search name, power source, damage, or notes…",
-      autocomplete: "off",
+  let unsubChar = null;
+  if (typeof ctx.onActiveCharacterChange === "function" && !options.character) {
+    unsubChar = ctx.onActiveCharacterChange((sheet) => {
+      if (destroyed || !container.isConnected) {
+        if (typeof unsubChar === "function") unsubChar();
+        return;
+      }
+      const nextId = sheet?.id ? String(sheet.id) : null;
+      if (
+        state.examinerCharId &&
+        nextId !== state.examinerCharId &&
+        (state.pendingInventoryIndex !== null || state.pendingRelicName)
+      ) {
+        state.pendingInventoryIndex = null;
+        state.pendingRelicName = null;
+        state.explorerSwitchWarning =
+          "Active Explorer changed — cleared the previous explorer's pack slot link so claims stay safe.";
+      }
+      currentChar = sheet || null;
+      state.examinerCharId = nextId;
+      if (sheet) {
+        syncTraitsFromChar(sheet);
+      }
+      render();
     });
+  }
 
-    const catSelect = el(
-      "select",
-      { id: "artifact-catalog-category" },
-      el("option", { value: "" }, `All categories (${cachedCatalog.items.length})`),
-      ...cachedCatalog.categories.map((cat) =>
-        el("option", { value: cat.id }, `${cat.label} (${cat.count})`)
-      )
-    );
+  render();
 
-    const countEl = el("p", {
-      className: "count",
-      role: "status",
-      "aria-live": "polite",
+  return {
+    destroy() {
+      destroyed = true;
+      if (typeof unsubChar === "function") {
+        unsubChar();
+        unsubChar = null;
+      }
+    },
+    selectItem(item, conditionObj = null, cloaked = false) {
+      selectArtifactForBench(item, conditionObj, cloaked);
+      render();
+    },
+    async loadRelic(opts) {
+      await loadMysteryRelicFromPack(opts);
+      render();
+    },
+    refreshCharacter(sheet) {
+      currentChar = sheet || null;
+      if (sheet) syncTraitsFromChar(sheet);
+      render();
+    },
+  };
+}
+
+/**
+ * Opens an in-place Relic Examination modal during Wasteland Expedition, Combat loot flow,
+ * or Explorer Sheet inspection. Defaults to field mode (allowSell: false) unless options.allowSell is true.
+ */
+export function openFieldArtifactExaminerModal(ctx, options = {}) {
+  const host = el("div", { className: "field-examiner-modal-host" });
+  const allowSell = Boolean(options.allowSell);
+  const locationLabel =
+    options.locationLabel || (allowSell ? "Haven Artifact Bench" : "Field Relic Inspection");
+  const activeChar = options.character || (ctx.getActiveCharacter ? ctx.getActiveCharacter() : null);
+
+  let controller = null;
+  const closeFn = () => {
+    if (controller && typeof controller.destroy === "function") {
+      controller.destroy();
+    }
+    if (typeof ctx.closeDialog === "function") {
+      ctx.closeDialog();
+    }
+    if (typeof options.onClose === "function") {
+      options.onClose();
+    }
+  };
+
+  if (typeof ctx.openDialog === "function") {
+    ctx.openDialog({
+      title: locationLabel,
+      subtitle: activeChar
+        ? allowSell
+          ? `${activeChar.name} · 1978 Charts A/B/C Bench (Equip, Stash, or Sell at Haven)`
+          : `${activeChar.name} · 1978 Charts A/B/C Field Inspection (return to Haven to sell)`
+        : "1978 Artifact Examination Flowchart",
+      content: host,
+      trigger: options.trigger || null,
     });
+  }
 
-    const toolbar = el(
-      "div",
-      { className: "toolbar", style: "margin-bottom: 16px;" },
+  renderInlineArtifactExaminer(host, ctx, {
+    ...options,
+    allowSell,
+    allowManualSelect: false,
+    compact: true,
+    locationLabel,
+    onClose: closeFn,
+    onComplete: (payload) => {
+      if (typeof options.onComplete === "function") {
+        options.onComplete(payload);
+      }
+      if (options.closeOnComplete) {
+        closeFn();
+      }
+    },
+  }).then((ctrl) => {
+    controller = ctrl;
+  });
+
+  return {
+    close: closeFn,
+  };
+}
+
+/**
+ * Renders the Wasteland Trading Post (Explorer Purse, Pack Sell & Repair,
+ * Common Items Market, and Ancient Artifacts Exchange) inside Haven Outpost
+ * or standalone views.
+ */
+export async function renderHavenTradingPostPanel(container, ctx, options = {}) {
+  const { apiJson } = ctx;
+  const isRefereeMode = Boolean(options.refereeMode ?? ctx.refereeMode);
+
+  clearEl(container);
+  container.append(el("p", { className: "muted" }, "Opening Haven Trading Post ledgers…"));
+
+  let assets;
+  try {
+    assets = await ensureArtifactAssets(apiJson);
+  } catch (err) {
+    clearEl(container);
+    container.append(
       el(
         "div",
-        { className: "toolbar-inner" },
-        el(
-          "div",
-          { className: "toolbar-controls" },
-          el(
-            "div",
-            { className: "field-inline field-search" },
-            el("label", { for: "artifact-catalog-search" }, "Find"),
-            searchInput
-          ),
-          el(
-            "div",
-            { className: "field-inline field-species" },
-            el("label", { for: "artifact-catalog-category" }, "Category"),
-            catSelect
-          )
-        ),
-        countEl
+        { className: "char-banner char-banner-error", role: "alert" },
+        `Failed to load Haven market data: ${err.message}`
       )
     );
-
-    const tableBody = el("tbody", {});
-    const table = el(
-      "table",
-      { className: "data-table catalog-table" },
-      el(
-        "thead",
-        {},
-        el(
-          "tr",
-          {},
-          el("th", {}, "Artifact"),
-          el("th", {}, "Chart"),
-          el("th", {}, "WC / AC"),
-          el("th", {}, "Power"),
-          el("th", {}, "Range"),
-          el("th", {}, "Damage / Effect"),
-          el("th", {}, "Actions")
-        )
-      ),
-      tableBody
-    );
-
-    const emptyEl = el(
-      "p",
-      { className: "empty", hidden: true },
-      "No artifacts match your search or category filter."
-    );
-
-    const tablePanel = el("section", { className: "panel", style: "overflow-x: auto;" }, table, emptyEl);
-
-    function renderRows() {
-      const q = searchInput.value.trim();
-      const cat = catSelect.value;
-      const filtered = cachedCatalog.items.filter((item) => artifactMatches(item, q, cat));
-      clearEl(tableBody);
-
-      for (const item of filtered) {
-        const wcAc = [];
-        if (item.weapon_class !== null && item.weapon_class !== undefined) {
-          wcAc.push(`WC ${item.weapon_class}`);
-        }
-        if (item.armor_class !== null && item.armor_class !== undefined) {
-          wcAc.push(`AC ${item.armor_class}`);
-        }
-
-        const inspectBtn = el(
-          "button",
-          {
-            type: "button",
-            className: "btn btn-chip",
-            onClick: (event) =>
-              openArtifactModal(item, event.currentTarget, ctx, (chosen) => {
-                selectArtifactForLab(chosen, null, false);
-                state.activeTab = "lab";
-                renderView();
-              }),
-          },
-          "Inspect"
-        );
-
-        const examBtn = el(
-          "button",
-          {
-            type: "button",
-            className: "btn btn-chip",
-            onClick: () => {
-              selectArtifactForLab(item, null, false);
-              state.activeTab = "lab";
-              renderView();
-            },
-          },
-          "Examine"
-        );
-
-        tableBody.append(
-          el(
-            "tr",
-            {},
-            el(
-              "td",
-              {},
-              el(
-                "div",
-                { className: "item-with-icon" },
-                buildItemIcon(el, resolveArtifactIconUrl(item), item.name, "item-icon"),
-                el(
-                  "div",
-                  {},
-                  el("strong", {}, item.name),
-                  el("div", { className: "muted", style: "font-size: 0.78rem;" }, item.category.replace(/_/g, " "))
-                )
-              )
-            ),
-            el("td", { style: "white-space: nowrap;" }, el("span", { className: chartBadgeClass(item.chart) }, `Chart ${item.chart}`)),
-            el("td", {}, wcAc.length > 0 ? wcAc.join(" · ") : "—"),
-            el("td", {}, item.power_source || "—"),
-            el("td", {}, item.range || "—"),
-            el("td", {}, item.damage || item.weight_or_notes || "—"),
-            el("td", {}, el("div", { style: "display: flex; gap: 6px; flex-wrap: wrap;" }, inspectBtn, examBtn))
-          )
-        );
-      }
-
-      const total = cachedCatalog.items.length;
-      countEl.textContent =
-        filtered.length === total ? `${total} artifacts` : `${filtered.length} of ${total} artifacts`;
-      emptyEl.hidden = filtered.length > 0;
-    }
-
-    searchInput.addEventListener("input", renderRows);
-    catSelect.addEventListener("change", renderRows);
-    renderRows();
-
-    bodyHost.append(toolbar, tablePanel);
+    return { destroy() {} };
   }
 
-  function renderExchangeView() {
-    const activeChar = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
-    const marketData = cachedMarket || {
-      common_items: cachedCatalog.common_items || [],
-      artifacts: (cachedCatalog.items || []).map((item) => {
-        const base = computeBaseDomars(item, null);
-        return {
-          ...item,
-          condition: "Good",
-          condition_chance: 60,
-          base_domars: base,
-          sell_domars: Math.max(5, Math.round(base * 0.65)),
-          buy_domars: Math.max(10, Math.round(base * 1.15)),
-          repair_domars: Math.max(10, Math.round(base * 0.25)),
-        };
-      }),
-      currency_exchange: cachedCatalog.currency_exchange || {
-        domars_per_gold: 5,
-        note: "One 1-ounce gold piece equals 5 domars in trade value.",
-      },
-    };
+  const catalog = assets.catalog;
+  const marketData = assets.market || {
+    common_items: catalog.common_items || [],
+    artifacts: (catalog.items || []).map((item) => {
+      const base = computeBaseDomars(item, null);
+      return {
+        ...item,
+        condition: "Good",
+        condition_chance: 60,
+        base_domars: base,
+        sell_domars: Math.max(5, Math.round(base * 0.65)),
+        buy_domars: Math.max(10, Math.round(base * 1.15)),
+        repair_domars: Math.max(10, Math.round(base * 0.25)),
+      };
+    }),
+    currency_exchange: catalog.currency_exchange || {
+      domars_per_gold: 5,
+      note: "One 1-ounce gold piece equals 5 domars in trade value.",
+    },
+  };
 
+  let destroyed = false;
+  let currentChar = options.character || (ctx.getActiveCharacter ? ctx.getActiveCharacter() : null);
+
+  const state = {
+    tradeFeedback: "",
+    tradeError: "",
+    tradeBusy: false,
+    marketSearch: "",
+    marketCategory: "",
+  };
+
+  function getActiveChar() {
+    if (ctx.getActiveCharacter) {
+      const live = ctx.getActiveCharacter();
+      if (live && (!options.character || live.id === options.character.id || live.id === currentChar?.id)) {
+        currentChar = live;
+      } else if (live && !options.character) {
+        currentChar = live;
+      }
+    }
+    return currentChar;
+  }
+
+  function render() {
+    if (destroyed || !container.isConnected) return;
+    clearEl(container);
+
+    const activeChar = isRefereeMode ? null : getActiveChar();
     const rate = (marketData.currency_exchange && marketData.currency_exchange.domars_per_gold) || 5;
     const note =
       (marketData.currency_exchange && marketData.currency_exchange.note) ||
@@ -1803,24 +2054,28 @@ export async function mountArtifactLab(container, ctx) {
       state.tradeBusy = true;
       state.tradeError = "";
       state.tradeFeedback = "";
-      renderView(true);
+      render();
       try {
         const res = await apiJson("/api/artifacts/trade", {
           method: "POST",
           body: JSON.stringify({ char_id: activeChar.id, ...payload }),
         });
         state.tradeFeedback = res.message || "Transaction complete.";
-        if (ctx.setActiveCharacter) {
-          await ctx.setActiveCharacter(activeChar.id);
+        if (res.character) {
+          currentChar = res.character;
         }
-        if (ctx.refreshRoster) {
-          await ctx.refreshRoster();
+        ctx.audio?.playSfx("coin_clink");
+        showToast(state.tradeFeedback, "gold");
+        await syncServerCharacter(ctx, res.character, activeChar.id);
+        if (typeof options.onTradeComplete === "function") {
+          options.onTradeComplete(res);
         }
       } catch (err) {
         state.tradeError = err.message;
+        showToast(err.message, "danger");
       } finally {
         state.tradeBusy = false;
-        renderView(true);
+        render();
       }
     }
 
@@ -1837,7 +2092,7 @@ export async function mountArtifactLab(container, ctx) {
       );
     }
 
-    // 1. Active Explorer Purse & Currency Exchange
+    // 1. Purse & Currency Exchange
     const domarsInput = el("input", {
       id: "exchange-domars",
       type: "number",
@@ -1868,62 +2123,55 @@ export async function mountArtifactLab(container, ctx) {
       }
     });
 
-    const explorerBalanceBar = activeChar
-      ? el(
-          "div",
-          { className: "active-char-bar trading-post-header" },
-          el(
+    const explorerBalanceBar = isRefereeMode
+      ? null
+      : activeChar
+        ? el(
             "div",
-            { className: "active-char-bar-stats" },
-            el("strong", {}, activeChar.name),
-            el("span", { className: "badge badge-gold" }, `${activeChar.domars ?? 0} Domars`),
-            el("span", { className: "badge" }, `${activeChar.gold ?? 0} Gold`)
-          ),
-          Number(activeChar.gold) > 0
-            ? el(
-                "button",
-                {
-                  type: "button",
-                  className: "btn btn-primary btn-chip",
-                  disabled: state.tradeBusy,
-                  onClick: () => runTrade({ action: "convert_gold", quantity: 1 }),
-                },
-                `Convert 1 Gold → ${rate} Domars`
-              )
-            : el("span", { className: "muted", style: "font-size: 0.85rem;" }, "No gold pieces to convert.")
-        )
-      : el(
-          "div",
-          { className: "char-banner", style: "margin-bottom: 14px;" },
-          "Select an Active Explorer in the header bar to buy gear, sell loot, repair damaged artifacts, or convert gold."
-        );
+            { className: "active-char-bar trading-post-header" },
+            el(
+              "div",
+              { className: "active-char-bar-stats" },
+              el("strong", {}, activeChar.name),
+              el("span", { className: "badge badge-gold" }, `${activeChar.domars ?? 0} Domars`),
+              el("span", { className: "badge" }, `${activeChar.gold ?? 0} Gold`)
+            ),
+            Number(activeChar.gold) > 0
+              ? el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-primary btn-chip",
+                    disabled: state.tradeBusy,
+                    onClick: () => runTrade({ action: "convert_gold", quantity: 1 }),
+                  },
+                  `Convert 1 Gold → ${rate} Domars`
+                )
+              : el("span", { className: "muted", style: "font-size: 0.85rem;" }, "No gold pieces to convert.")
+          )
+        : el(
+            "div",
+            { className: "char-banner", style: "margin-bottom: 14px;" },
+            "Select an Active Explorer to buy gear, sell salvaged loot, repair damaged artifacts, or convert gold."
+          );
 
-    const converterPanel = el(
-      "section",
-      { className: "panel" },
-      el("h2", {}, "Wasteland Trading Post · Purse & Exchange"),
-      explorerBalanceBar,
-      el("p", { className: "muted" }, note),
+    tradeNodes.push(
       el(
-        "div",
-        { className: "char-form-grid" },
+        "section",
+        { className: "panel" },
+        el("h2", {}, isRefereeMode ? "1978 Domars & Gold Exchange Reference" : "Haven Trading Post · Purse & Exchange"),
+        explorerBalanceBar,
+        el("p", { className: "muted" }, note),
         el(
           "div",
-          { className: "char-field" },
-          el("label", { for: "exchange-domars" }, "Domars"),
-          domarsInput
-        ),
-        el(
-          "div",
-          { className: "char-field" },
-          el("label", { for: "exchange-gold" }, "Gold Pieces (1 oz)"),
-          goldInput
+          { className: "char-form-grid" },
+          el("div", { className: "char-field" }, el("label", { for: "exchange-domars" }, "Domars"), domarsInput),
+          el("div", { className: "char-field" }, el("label", { for: "exchange-gold" }, "Gold Pieces (1 oz)"), goldInput)
         )
       )
     );
-    tradeNodes.push(converterPanel);
 
-    // 2. Explorer's Pack (Sell & Repair)
+    // 2. Explorer's Pack (Sell, Repair & Quick Examine)
     if (activeChar) {
       const invEntries = Array.isArray(activeChar.inventory) ? activeChar.inventory : [];
       const packList = el("ul", { className: "char-inv-list", style: "margin: 0;" });
@@ -1932,7 +2180,7 @@ export async function mountArtifactLab(container, ctx) {
       } else {
         invEntries.forEach((entry, idx) => {
           const parsedCond = parseConditionFromNotes(entry.notes);
-          const catalogArt = findCatalogArtifact(cachedCatalog, entry.name);
+          const catalogArt = findCatalogArtifact(catalog, entry.name);
           const isUnid = isUnidentifiedRelicName(entry.name);
           const canRepair =
             Boolean(catalogArt) &&
@@ -1965,19 +2213,21 @@ export async function mountArtifactLab(container, ctx) {
                   type: "button",
                   className: "btn btn-primary btn-chip",
                   disabled: state.tradeBusy,
-                  onClick: async () => {
-                    await loadMysteryRelicFromPack({
-                      inventoryIndex: idx,
-                      relicName: entry.name,
-                      notes: entry.notes || "",
-                      conditionObj: parsedCond,
-                      examinerCharId: activeChar.id,
-                    });
-                    state.activeTab = "lab";
-                    renderView();
+                  onClick: () => {
+                    ctx.audio?.playSfx("panel_shift");
+                    if (typeof options.onExamineRelic === "function") {
+                      options.onExamineRelic({
+                        inventoryIndex: idx,
+                        relicName: entry.name,
+                        notes: entry.notes || "",
+                        conditionObj: parsedCond,
+                      });
+                    } else if (typeof ctx.navigate === "function") {
+                      ctx.navigate("#haven/bench");
+                    }
                   },
                 },
-                "Examine"
+                "Examine at Bench"
               )
             );
           }
@@ -2014,33 +2264,45 @@ export async function mountArtifactLab(container, ctx) {
             )
           );
 
+          const iconTarget = catalogArt || entry;
+          const iconKind = isUnid
+            ? "relic"
+            : catalogArt
+              ? categoryFallbackKind(catalogArt.category)
+              : "gear";
+
           packList.append(
             el(
               "li",
               { className: "char-inv-item", style: "flex-wrap: wrap;" },
               el(
                 "div",
-                { style: "flex: 1 1 260px;" },
+                { className: "item-with-icon", style: "flex: 1 1 260px;" },
+                buildItemIcon(iconTarget, iconKind, "is-sm"),
                 el(
                   "div",
-                  { className: "card-meta", style: "align-items: center;" },
-                  el("strong", {}, entry.name),
-                  el("span", { className: "badge" }, `×${entry.quantity ?? 1}`),
-                  parsedCond
-                    ? el(
-                        "span",
-                        {
-                          className: REPAIRABLE_CONDITIONS.has(parsedCond.condition)
-                            ? "badge badge-gold"
-                            : "badge badge-ok",
-                        },
-                        `${parsedCond.condition} (${parsedCond.chance_of_functioning}%)`
-                      )
+                  {},
+                  el(
+                    "div",
+                    { className: "card-meta", style: "align-items: center;" },
+                    el("strong", {}, entry.name),
+                    el("span", { className: "badge" }, `×${entry.quantity ?? 1}`),
+                    parsedCond
+                      ? el(
+                          "span",
+                          {
+                            className: REPAIRABLE_CONDITIONS.has(parsedCond.condition)
+                              ? "badge badge-gold"
+                              : "badge badge-ok",
+                          },
+                          `${parsedCond.condition} (${parsedCond.chance_of_functioning}%)`
+                        )
+                      : null
+                  ),
+                  entry.notes
+                    ? el("div", { className: "muted", style: "font-size: 0.8rem; margin-top: 2px;" }, entry.notes)
                     : null
-                ),
-                entry.notes
-                  ? el("div", { className: "muted", style: "font-size: 0.8rem; margin-top: 2px;" }, entry.notes)
-                  : null
+                )
               ),
               el("div", { className: "card-meta" }, ...actionButtons)
             )
@@ -2070,53 +2332,64 @@ export async function mountArtifactLab(container, ctx) {
       return el(
         "tr",
         {},
-        el("td", {}, entry.item),
-        el("td", {}, el("strong", {}, `${entry.domars} domars`)),
-        el("td", {}, `${entry.gold} gold`),
         el(
           "td",
           {},
-          activeChar
-            ? el(
-                "button",
-                {
-                  type: "button",
-                  className: "btn btn-primary btn-chip",
-                  disabled: state.tradeBusy || !canAfford,
-                  title: canAfford ? `Buy ${entry.item}` : `Needs ${entry.domars} domars`,
-                  onClick: () =>
-                    runTrade({ action: "buy_common", item_name: entry.item, quantity: 1 }),
-                },
-                "Buy"
-              )
-            : el("span", { className: "muted", style: "font-size: 0.82rem;" }, "Select Explorer")
-        )
+          el(
+            "div",
+            { className: "item-with-icon" },
+            buildItemIcon(entry.item, "supply", "is-sm"),
+            el("span", {}, entry.item)
+          )
+        ),
+        el("td", {}, el("strong", {}, `${entry.domars} domars`)),
+        el("td", {}, `${entry.gold} gold`),
+        !isRefereeMode
+          ? el(
+              "td",
+              {},
+              activeChar
+                ? el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-primary btn-chip",
+                      disabled: state.tradeBusy || !canAfford,
+                      title: canAfford ? `Buy ${entry.item}` : `Needs ${entry.domars} domars`,
+                      onClick: () => runTrade({ action: "buy_common", item_name: entry.item, quantity: 1 }),
+                    },
+                    "Buy"
+                  )
+                : el("span", { className: "muted", style: "font-size: 0.82rem;" }, "Select Explorer")
+            )
+          : null
       );
     });
 
-    const commonPanel = el(
-      "section",
-      { className: "panel", style: "overflow-x: auto;" },
-      el("h2", {}, "Common Items Market"),
+    tradeNodes.push(
       el(
-        "table",
-        { className: "data-table" },
+        "section",
+        { className: "panel", style: "overflow-x: auto;" },
+        el("h2", {}, "Common Items Market"),
         el(
-          "thead",
-          {},
+          "table",
+          { className: "data-table" },
           el(
-            "tr",
+            "thead",
             {},
-            el("th", {}, "Item"),
-            el("th", {}, "Domars"),
-            el("th", {}, "Gold Pieces"),
-            el("th", {}, "Action")
-          )
-        ),
-        el("tbody", {}, ...commonRows)
+            el(
+              "tr",
+              {},
+              el("th", {}, "Item"),
+              el("th", {}, "Domars"),
+              el("th", {}, "Gold Pieces"),
+              !isRefereeMode ? el("th", {}, "Action") : null
+            )
+          ),
+          el("tbody", {}, ...commonRows)
+        )
       )
     );
-    tradeNodes.push(commonPanel);
 
     // 4. Ancient Artifacts Exchange
     const marketSearchInput = el("input", {
@@ -2131,7 +2404,7 @@ export async function mountArtifactLab(container, ctx) {
       "select",
       { id: "market-artifact-category" },
       el("option", { value: "", selected: state.marketCategory === "" }, `All categories (${marketData.artifacts.length})`),
-      ...(cachedCatalog.categories || []).map((cat) =>
+      ...(catalog.categories || []).map((cat) =>
         el(
           "option",
           { value: cat.id, selected: state.marketCategory === cat.id },
@@ -2169,7 +2442,7 @@ export async function mountArtifactLab(container, ctx) {
               el(
                 "div",
                 { className: "item-with-icon" },
-                buildItemIcon(el, resolveArtifactIconUrl(art), art.name, "item-icon-sm"),
+                buildItemIcon(art, categoryFallbackKind(art.category), "is-sm"),
                 el(
                   "div",
                   {},
@@ -2194,24 +2467,25 @@ export async function mountArtifactLab(container, ctx) {
             ),
             el("td", { style: "white-space: nowrap;" }, el("strong", {}, `${art.buy_domars} domars`)),
             el("td", { style: "white-space: nowrap;" }, `${art.sell_domars} domars`),
-            el(
-              "td",
-              {},
-              activeChar
-                ? el(
-                    "button",
-                    {
-                      type: "button",
-                      className: "btn btn-primary btn-chip",
-                      disabled: state.tradeBusy || !canAfford,
-                      title: canAfford ? `Buy ${art.name} for ${buyCost} domars` : `Needs ${buyCost} domars`,
-                      onClick: () =>
-                        runTrade({ action: "buy_artifact", item_name: art.name, quantity: 1 }),
-                    },
-                    "Buy"
-                  )
-                : el("span", { className: "muted", style: "font-size: 0.82rem;" }, "Select Explorer")
-            )
+            !isRefereeMode
+              ? el(
+                  "td",
+                  {},
+                  activeChar
+                    ? el(
+                        "button",
+                        {
+                          type: "button",
+                          className: "btn btn-primary btn-chip",
+                          disabled: state.tradeBusy || !canAfford,
+                          title: canAfford ? `Buy ${art.name} for ${buyCost} domars` : `Needs ${buyCost} domars`,
+                          onClick: () => runTrade({ action: "buy_artifact", item_name: art.name, quantity: 1 }),
+                        },
+                        "Buy"
+                      )
+                    : el("span", { className: "muted", style: "font-size: 0.82rem;" }, "Select Explorer")
+                )
+              : null
           )
         );
       }
@@ -2232,92 +2506,412 @@ export async function mountArtifactLab(container, ctx) {
     });
     renderMarketRows();
 
-    const marketPanel = el(
-      "section",
-      { className: "panel", style: "overflow-x: auto;" },
-      el("h2", {}, "Ancient Artifacts Exchange"),
+    tradeNodes.push(
       el(
-        "p",
-        { className: "muted", style: "margin-top: 0;" },
-        "Identified relics traded in Good (60% works) condition. Prices scale by Artifact Class and Examination Chart."
-      ),
-      el(
-        "div",
-        { className: "toolbar", style: "margin-bottom: 12px;" },
+        "section",
+        { className: "panel", style: "overflow-x: auto;" },
+        el("h2", {}, "Ancient Artifacts Exchange"),
+        el(
+          "p",
+          { className: "muted", style: "margin-top: 0;" },
+          "Identified relics traded in Good (60% works) condition. Prices scale by Artifact Class and Examination Chart."
+        ),
         el(
           "div",
-          { className: "toolbar-inner" },
+          { className: "toolbar", style: "margin-bottom: 12px;" },
           el(
             "div",
-            { className: "toolbar-controls" },
+            { className: "toolbar-inner" },
             el(
               "div",
-              { className: "field-inline field-search" },
-              el("label", { for: "market-artifact-search" }, "Find"),
-              marketSearchInput
+              { className: "toolbar-controls" },
+              el("div", { className: "field-inline field-search" }, el("label", { for: "market-artifact-search" }, "Find"), marketSearchInput),
+              el("div", { className: "field-inline field-species" }, el("label", { for: "market-artifact-category" }, "Category"), marketCatSelect)
             ),
-            el(
-              "div",
-              { className: "field-inline field-species" },
-              el("label", { for: "market-artifact-category" }, "Category"),
-              marketCatSelect
-            )
-          ),
-          marketCountEl
-        )
-      ),
-      el(
-        "table",
-        { className: "data-table catalog-table" },
-        el(
-          "thead",
-          {},
-          el(
-            "tr",
-            {},
-            el("th", {}, "Artifact"),
-            el("th", {}, "Chart"),
-            el("th", {}, "Stock Condition"),
-            el("th", {}, "Buy Domars"),
-            el("th", {}, "Sell Domars"),
-            el("th", {}, "Action")
+            marketCountEl
           )
         ),
-        marketTbody
-      ),
-      marketEmptyEl
+        el(
+          "table",
+          { className: "data-table catalog-table" },
+          el(
+            "thead",
+            {},
+            el(
+              "tr",
+              {},
+              el("th", {}, "Artifact"),
+              el("th", {}, "Chart"),
+              el("th", {}, "Stock Condition"),
+              el("th", {}, "Buy Domars"),
+              el("th", {}, "Sell Domars"),
+              !isRefereeMode ? el("th", {}, "Action") : null
+            )
+          ),
+          marketTbody
+        ),
+        marketEmptyEl
+      )
     );
-    tradeNodes.push(marketPanel);
 
-    bodyHost.append(...tradeNodes);
+    container.append(el("div", { className: "world-tab-stack" }, ...tradeNodes));
   }
 
-  function renderView(preserveScroll = false) {
-    const savedScrollY = preserveScroll ? window.scrollY : null;
-    renderTabs();
-    clearEl(bodyHost);
-    if (state.activeTab === "lab") {
-      renderLabView();
-    } else if (state.activeTab === "catalog") {
-      renderCatalogView();
-    } else {
-      renderExchangeView();
-    }
-    if (savedScrollY !== null) {
-      window.scrollTo({ top: savedScrollY, behavior: "instant" });
-    }
-  }
-
-  if (ctx.onActiveCharacterChange) {
-    artifactLabModule._cleanup = ctx.onActiveCharacterChange((sheet) => {
-      handleActiveExplorerSwitch(sheet);
-      if (state.activeTab === "lab" || state.activeTab === "exchange") {
-        renderView(true);
+  let unsubChar = null;
+  if (typeof ctx.onActiveCharacterChange === "function" && !options.character && !isRefereeMode) {
+    unsubChar = ctx.onActiveCharacterChange((sheet) => {
+      if (destroyed || !container.isConnected) {
+        if (typeof unsubChar === "function") unsubChar();
+        return;
       }
+      currentChar = sheet || null;
+      render();
     });
   }
 
-  renderView();
+  render();
+
+  return {
+    destroy() {
+      destroyed = true;
+      if (typeof unsubChar === "function") {
+        unsubChar();
+        unsubChar = null;
+      }
+    },
+    refreshCharacter(sheet) {
+      currentChar = sheet || null;
+      render();
+    },
+  };
+}
+
+function renderArtifactCatalogPanel(host, catalog, ctx, onExamineItem) {
+  clearEl(host);
+
+  const searchInput = el("input", {
+    id: "artifact-catalog-search",
+    type: "search",
+    placeholder: "Search name, power source, damage, or notes…",
+    autocomplete: "off",
+  });
+
+  const catSelect = el(
+    "select",
+    { id: "artifact-catalog-category" },
+    el("option", { value: "" }, `All categories (${catalog.items.length})`),
+    ...catalog.categories.map((cat) =>
+      el("option", { value: cat.id }, `${cat.label} (${cat.count})`)
+    )
+  );
+
+  const countEl = el("p", {
+    className: "count",
+    role: "status",
+    "aria-live": "polite",
+  });
+
+  const toolbar = el(
+    "div",
+    { className: "toolbar", style: "margin-bottom: 16px;" },
+    el(
+      "div",
+      { className: "toolbar-inner" },
+      el(
+        "div",
+        { className: "toolbar-controls" },
+        el("div", { className: "field-inline field-search" }, el("label", { for: "artifact-catalog-search" }, "Find"), searchInput),
+        el("div", { className: "field-inline field-species" }, el("label", { for: "artifact-catalog-category" }, "Category"), catSelect)
+      ),
+      countEl
+    )
+  );
+
+  const tableBody = el("tbody", {});
+  const table = el(
+    "table",
+    { className: "data-table catalog-table" },
+    el(
+      "thead",
+      {},
+      el(
+        "tr",
+        {},
+        el("th", {}, "Artifact"),
+        el("th", {}, "Chart"),
+        el("th", {}, "WC / AC"),
+        el("th", {}, "Power"),
+        el("th", {}, "Range"),
+        el("th", {}, "Damage / Effect"),
+        el("th", {}, "Actions")
+      )
+    ),
+    tableBody
+  );
+
+  const emptyEl = el(
+    "p",
+    { className: "empty", hidden: true },
+    "No artifacts match your search or category filter."
+  );
+
+  const tablePanel = el("section", { className: "panel", style: "overflow-x: auto;" }, table, emptyEl);
+
+  function renderRows() {
+    const q = searchInput.value.trim();
+    const cat = catSelect.value;
+    const filtered = catalog.items.filter((item) => artifactMatches(item, q, cat));
+    clearEl(tableBody);
+
+    for (const item of filtered) {
+      const wcAc = [];
+      if (item.weapon_class !== null && item.weapon_class !== undefined) {
+        wcAc.push(`WC ${item.weapon_class}`);
+      }
+      if (item.armor_class !== null && item.armor_class !== undefined) {
+        wcAc.push(`AC ${item.armor_class}`);
+      }
+
+      const inspectBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-chip",
+          onClick: (event) => openArtifactModal(item, event.currentTarget, ctx, onExamineItem),
+        },
+        "Inspect"
+      );
+
+      const examBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-chip",
+          onClick: () => onExamineItem(item),
+        },
+        "Examine"
+      );
+
+      tableBody.append(
+        el(
+          "tr",
+          {},
+          el(
+            "td",
+            {},
+            el(
+              "div",
+              { className: "item-with-icon" },
+              buildItemIcon(item, categoryFallbackKind(item.category), "is-sm"),
+              el(
+                "div",
+                {},
+                el("strong", {}, item.name),
+                el("div", { className: "muted", style: "font-size: 0.78rem;" }, item.category.replace(/_/g, " "))
+              )
+            )
+          ),
+          el("td", { style: "white-space: nowrap;" }, el("span", { className: chartBadgeClass(item.chart) }, `Chart ${item.chart}`)),
+          el("td", {}, wcAc.length > 0 ? wcAc.join(" · ") : "—"),
+          el("td", {}, item.power_source || "—"),
+          el("td", {}, item.range || "—"),
+          el("td", {}, item.damage || item.weight_or_notes || "—"),
+          el("td", {}, el("div", { style: "display: flex; gap: 6px; flex-wrap: wrap;" }, inspectBtn, examBtn))
+        )
+      );
+    }
+
+    const total = catalog.items.length;
+    countEl.textContent =
+      filtered.length === total ? `${total} artifacts` : `${filtered.length} of ${total} artifacts`;
+    emptyEl.hidden = filtered.length > 0;
+  }
+
+  searchInput.addEventListener("input", renderRows);
+  catSelect.addEventListener("change", renderRows);
+  renderRows();
+
+  host.append(toolbar, tablePanel);
+}
+
+export async function mountArtifactLab(container, ctx) {
+  const { apiJson } = ctx;
+  const isRefereeMode = Boolean(ctx.refereeMode || ctx.mode === "referee");
+  const isEmbedded = Boolean(ctx.embedded);
+
+  let activeChildController = null;
+  function cleanupChild() {
+    if (activeChildController && typeof activeChildController.destroy === "function") {
+      activeChildController.destroy();
+      activeChildController = null;
+    }
+  }
+
+  artifactLabModule._cleanup = cleanupChild;
+
+  const returnCtx = !isEmbedded && typeof ctx.getReturnContext === "function" ? ctx.getReturnContext() : null;
+  const breadcrumb =
+    returnCtx && returnCtx.route
+      ? renderReturnBreadcrumb(returnCtx.label || "Back", returnCtx.route, () => {
+          if (typeof ctx.returnFromSubflow === "function") {
+            ctx.returnFromSubflow("#haven");
+          } else {
+            ctx.navigate?.(returnCtx.route);
+          }
+        })
+      : null;
+
+  const headerNode = isEmbedded
+    ? null
+    : renderSceneBanner({
+        imageUrl: "/assets/images/ui/web/artifacts-hero.webp",
+        eyebrow: isRefereeMode
+          ? "Referee Reference · 1978 Artifacts"
+          : "Gamma World · First Edition Artifacts",
+        title: isRefereeMode ? "1978 Artifact Catalog & Examination Charts" : "Artifact Examination Bench",
+        subtitle: isRefereeMode
+          ? "Browse all 80 First Edition artifacts, test Charts A/B/C, generate 2471 mystery prompts, and consult Domars pricing."
+          : "Walk the 1978 Examination Charts (A, B, and C), uncover Pre-Collapse relics in cloaked mystery mode, and trade at Haven.",
+        compact: true,
+        tone: isRefereeMode ? "referee" : "haven",
+        actions: isRefereeMode
+          ? []
+          : [
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-secondary btn-sm",
+                  onClick: () => ctx.navigate?.("#haven/bench"),
+                },
+                "Open Haven Outpost"
+              ),
+            ],
+      });
+
+  const subtabBar = el("div", { className: "subtab-bar", role: "tablist" });
+  const bodyHost = el("div", { className: "characters-body" });
+
+  const topNodes = [breadcrumb, headerNode, subtabBar, bodyHost].filter(Boolean);
+  container.append(...topNodes);
+
+  let assets;
+  try {
+    bodyHost.append(el("p", { className: "muted" }, "Loading artifact archives…"));
+    assets = await ensureArtifactAssets(apiJson);
+  } catch (err) {
+    clearEl(bodyHost);
+    bodyHost.append(
+      el("div", { className: "char-banner char-banner-error" }, `Failed to load artifacts: ${err.message}`)
+    );
+    return;
+  }
+
+  const pendingLab = !isRefereeMode && ctx.consumePendingArtifactLab ? ctx.consumePendingArtifactLab() : null;
+  if (pendingLab && pendingLab.examinerCharId && ctx.setActiveCharacter) {
+    const currentActive = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
+    if (!currentActive || currentActive.id !== pendingLab.examinerCharId) {
+      await ctx.setActiveCharacter(pendingLab.examinerCharId);
+    }
+  }
+
+  let activeTab = pendingLab ? "lab" : isRefereeMode ? "catalog" : "lab";
+  let examinerOptions = pendingLab
+    ? {
+        item: pendingLab.item || pendingLab.salvage?.matched_item || null,
+        salvage: pendingLab.salvage || null,
+        condition: pendingLab.condition || pendingLab.salvage?.condition || null,
+        cloaked: pendingLab.cloaked !== false,
+        inventoryIndex: pendingLab.inventoryIndex ?? null,
+        expectedRelicName: pendingLab.relicName || null,
+        allowManualSelect: true,
+      }
+    : {
+        allowManualSelect: true,
+      };
+
+  const tabs = isRefereeMode
+    ? [
+        { id: "catalog", label: `Artifact Catalog (${assets.catalog.items.length})` },
+        { id: "lab", label: "Charts A/B/C & Mystery Prompts" },
+        { id: "exchange", label: "Domars Price Guide" },
+      ]
+    : [
+        { id: "lab", label: "Interactive Examination Bench" },
+        { id: "catalog", label: `Artifact Catalog (${assets.catalog.items.length})` },
+        { id: "exchange", label: "Wasteland Trading Post" },
+      ];
+
+  function renderTabs() {
+    clearEl(subtabBar);
+    for (const tab of tabs) {
+      const isActive = activeTab === tab.id;
+      subtabBar.append(
+        el(
+          "button",
+          {
+            type: "button",
+            role: "tab",
+            "aria-selected": String(isActive),
+            className: isActive ? "btn btn-primary" : "btn btn-secondary",
+            onClick: () => {
+              activeTab = tab.id;
+              ctx.audio?.playSfx("panel_shift");
+              renderView();
+            },
+          },
+          tab.label
+        )
+      );
+    }
+  }
+
+  async function renderView() {
+    cleanupChild();
+    renderTabs();
+    clearEl(bodyHost);
+
+    if (activeTab === "lab") {
+      activeChildController = await renderInlineArtifactExaminer(bodyHost, ctx, {
+        ...examinerOptions,
+        refereeMode: isRefereeMode,
+        allowSell: !isRefereeMode,
+        allowManualSelect: true,
+        locationLabel: isRefereeMode ? "Referee Flowchart Simulator" : "Artifact Examination Bench",
+        onNavigateToMarket: () => {
+          activeTab = "exchange";
+          renderView();
+        },
+      });
+    } else if (activeTab === "catalog") {
+      renderArtifactCatalogPanel(bodyHost, assets.catalog, ctx, (chosenItem) => {
+        examinerOptions = {
+          item: chosenItem,
+          cloaked: false,
+          allowManualSelect: true,
+        };
+        activeTab = "lab";
+        renderView();
+      });
+    } else {
+      activeChildController = await renderHavenTradingPostPanel(bodyHost, ctx, {
+        refereeMode: isRefereeMode,
+        onExamineRelic: ({ inventoryIndex, relicName, conditionObj }) => {
+          examinerOptions = {
+            inventoryIndex,
+            expectedRelicName: relicName,
+            condition: conditionObj,
+            cloaked: true,
+            allowManualSelect: true,
+          };
+          activeTab = "lab";
+          renderView();
+        },
+      });
+    }
+  }
+
+  await renderView();
 }
 
 export const artifactLabModule = {

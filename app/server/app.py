@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import __version__
+from app.engine.campaign_store import CampaignStore
 from app.engine.character_store import CharacterStore
 from app.engine.creatures import get_creature, list_creatures, roll_creature_encounter
 from app.engine.data_store import GameData, load_game_data
@@ -137,6 +138,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             images_dir=resolved_settings.images_dir,
         )
         app.state.workshop_store = WorkshopStore(resolved_settings.workshop_dir)
+        campaigns_dir = getattr(
+            resolved_settings,
+            "campaigns_dir",
+            resolved_settings.repo_root / "campaigns",
+        )
+        app.state.campaign_store = CampaignStore(campaigns_dir)
         yield
 
     app = FastAPI(
