@@ -1842,7 +1842,7 @@ export const combatModule = {
       explorerPanelEl,
       monstersPanelEl
     );
-    const actionBarEl = el("section", { className: "panel combat-action-bar" });
+    const actionBarEl = el("section", { className: "panel combat-action-bar is-sticky" });
     const logPanelEl = el("section", { className: "panel combat-log-panel" });
 
     const arenaRegionEl = el(
@@ -4171,7 +4171,7 @@ export const combatModule = {
           el("h3", { className: "combat-subhead" }, "Combat Log"),
           el("span", { className: "muted" }, `Newest first · ${state.log.length} entries`)
         ),
-        list
+        el("div", { className: "combat-log-scroll" }, list)
       );
     }
 

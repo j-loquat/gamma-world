@@ -46,6 +46,12 @@ from app.engine.survival import (
     is_explorer_in_stasis,
     tick_survival_day,
 )
+from app.engine.vault_delve import (
+    is_vault_delve_active,
+    preview_vault_installation,
+    resolve_delve_guardian_combat_return,
+    start_vault_delve,
+)
 from app.engine.workshop import (
     build_combat_creature_from_robot,
     evaluate_robot_clearance,
@@ -164,6 +170,7 @@ _VALID_CHOICE_IDS: frozenset[str] = frozenset(
         "use_rejuv_bay",
         "scavenge_bunker",
         "breach_vault",
+        "enter_vault_delve",
         "use_antidote",
         "use_cur_in",
         "dismiss",
@@ -1237,6 +1244,10 @@ def travel_to_hex(
 
     generator = _resolve_rng(rng)
     expedition = ensure_expedition_living_fields(copy.deepcopy(character.expedition_state))
+    if is_vault_delve_active(expedition):
+        raise ValueError(
+            "You are inside an Ancient Vault delve. Complete the room, extract safely, or resolve the active encounter first."
+        )
     blocking = has_blocking_encounter(expedition)
     if blocking is not None:
         title = str(blocking.get("title") or "the active encounter")
@@ -1392,6 +1403,14 @@ def travel_to_hex(
     event: dict[str, Any]
 
     if poi == "vault_objective" and not target_hex.get("cleared"):
+        preview = preview_vault_installation(
+            sector_id=str(expedition.get("sector_id") or ""),
+            sector_name=str(expedition.get("sector_name") or ""),
+            seed=int(expedition.get("seed") or 1978),
+            q=target_q,
+            r=target_r,
+            data=data,
+        )
         flavor_line = narrate_hex_travel(
             explorer_name,
             terrain,
@@ -1403,25 +1422,35 @@ def travel_to_hex(
             weather_id=weather_id,
             rng=generator,
         )
+        faction_note = f" · Held by {preview['faction_name']}" if preview.get("faction_name") else ""
         event = {
             "id": _event_id(generator),
             "event_type": "vault_objective",
-            "title": poi_label or "Ancient Vault Objective",
+            "title": f"{preview['title']} ({preview['operational_state_label']})",
             "terrain": terrain,
             "terrain_label": terrain_lbl,
             "hex_coord": hex_coord,
             "day": day,
             "watch": watch,
             "watch_label": watch_label,
-            "flavor_line": flavor_line,
+            "installation_title": preview["title"],
+            "operational_state": preview["operational_state"],
+            "operational_state_label": preview["operational_state_label"],
+            "operational_state_summary": preview["operational_state_summary"],
+            "security_stage": preview["security_stage"],
+            "faction_name": preview.get("faction_name"),
+            "flavor_line": f"{flavor_line} {preview['operational_state_summary']}",
             "mechanics_line": (
-                "Sector objective located! Breach the Ancient Vault for +500 XP and a guaranteed relic."
+                f"Tomb of the Ancients located ({poi_label or 'Ancient Vault Objective'}): "
+                f"{preview['title']} · {preview['operational_state_label']} "
+                f"(Stage {preview['security_stage']} I.D.){faction_note}. "
+                "Enter the 4-room delve for Pre-Cataclysm loot and a guaranteed Chart B/C Core Relic!"
             ),
             "resolved": False,
             "choices": [
                 {
-                    "id": "breach_vault",
-                    "label": "Breach Ancient Vault (+500 XP & Relic)",
+                    "id": "enter_vault_delve",
+                    "label": "⚡ Enter Tomb of the Ancients (4-Room Delve)",
                     "style": "primary",
                 },
                 {"id": "dismiss", "label": "Hold Back", "style": "secondary"},
@@ -2158,6 +2187,10 @@ def scavenge_current_hex(
 
     generator = _resolve_rng(rng)
     expedition = ensure_expedition_living_fields(copy.deepcopy(character.expedition_state))
+    if is_vault_delve_active(expedition):
+        raise ValueError(
+            "You are inside an Ancient Vault delve. Complete the room, extract safely, or resolve the active encounter first."
+        )
     blocking = has_blocking_encounter(expedition)
     if blocking is not None:
         title = str(blocking.get("title") or "the active encounter")
@@ -2657,6 +2690,10 @@ def camp_and_rest(
 
     generator = _resolve_rng(rng)
     expedition = ensure_expedition_living_fields(copy.deepcopy(character.expedition_state))
+    if is_vault_delve_active(expedition):
+        raise ValueError(
+            "You are inside an Ancient Vault delve. Complete the room, extract safely, or resolve the active encounter first."
+        )
     blocking = has_blocking_encounter(expedition)
     if blocking is not None:
         title = str(blocking.get("title") or "the active encounter")
@@ -2978,6 +3015,19 @@ def resolve_expedition_choice(
     domars_delta = 0
     outcome = cleaned_choice
     resolved_event: dict[str, Any]
+
+    if cleaned_choice == "enter_vault_delve":
+        delve_res, updated_delve_char = start_vault_delve(data, working_char, rng=generator)
+        return (
+            {
+                **delve_res,
+                "outcome": "vault_delve_started",
+                "xp_awarded": 0,
+                "domars_delta": 0,
+                "experience_status": get_experience_status(updated_delve_char),
+            },
+            updated_delve_char,
+        )
 
     if cleaned_choice == "breach_vault":
         if current_hex.get("cleared") or expedition.get("objective_completed"):
@@ -4522,6 +4572,26 @@ def record_expedition_combat_return(
             updated_character,
         )
 
+    if req_combat_id:
+        resolved_combat_ids.append(req_combat_id)
+    encounter_token = pending_id or req_enc_id
+    if encounter_token and encounter_token not in resolved_encounter_ids:
+        resolved_encounter_ids.append(encounter_token)
+    expedition["resolved_combat_ids"] = resolved_combat_ids[-50:]
+    expedition["resolved_encounter_ids"] = resolved_encounter_ids[-50:]
+
+    active_delve = expedition.get("active_delve")
+    if isinstance(active_delve, dict) and isinstance(active_delve.get("pending_guardian_combat"), dict):
+        return resolve_delve_guardian_combat_return(
+            data,
+            character,
+            expedition,
+            outcome=normalized,
+            creature_name=foe,
+            xp_awarded=int(xp_awarded or 0),
+            rng=generator,
+        )
+
     if normalized == "victory":
         xp_part = f" (+{int(xp_awarded)} XP)" if int(xp_awarded or 0) > 0 else ""
         title = f"Combat Victory: {foe}"
@@ -4537,14 +4607,6 @@ def record_expedition_combat_return(
             f"Disengaged from {foe} and retreated back onto the {sector_name} chart "
             f"(HP {character.current_hp}/{character.max_hp} saved)."
         )
-
-    if req_combat_id:
-        resolved_combat_ids.append(req_combat_id)
-    encounter_token = pending_id or req_enc_id
-    if encounter_token and encounter_token not in resolved_encounter_ids:
-        resolved_encounter_ids.append(encounter_token)
-    expedition["resolved_combat_ids"] = resolved_combat_ids[-50:]
-    expedition["resolved_encounter_ids"] = resolved_encounter_ids[-50:]
 
     resolved_event = {
         "id": _event_id(generator),
@@ -5245,6 +5307,10 @@ def trigger_campfire_moment(
         )
     generator = _resolve_rng(rng)
     expedition = ensure_expedition_living_fields(copy.deepcopy(character.expedition_state))
+    if is_vault_delve_active(expedition):
+        raise ValueError(
+            "You are inside an Ancient Vault delve. Complete the room, extract safely, or resolve the active encounter first."
+        )
     cur_q = int(expedition.get("current_q", 0))
     cur_r = int(expedition.get("current_r", 0))
     cur_hex = _find_hex(expedition, cur_q, cur_r) or {}

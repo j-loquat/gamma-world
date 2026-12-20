@@ -560,6 +560,219 @@ export function renderSceneBanner({
   );
 }
 
+export function buildActiveGoalTracker({
+  character = null,
+  haven = null,
+  expedition = null,
+  activeCombat = null,
+  context = "haven",
+  onNavigate = null,
+  onAction = null,
+} = {}) {
+  if (!character) return null;
+
+  const isDefeatPendingSync = Boolean(
+    activeCombat &&
+      activeCombat.outcome === "defeat" &&
+      activeCombat.fromExpedition &&
+      !activeCombat.expeditionReturnSynced
+  );
+  const isVictoryOrRetreatPendingSync = Boolean(
+    activeCombat &&
+      (activeCombat.outcome === "victory" || activeCombat.outcome === "retreated") &&
+      activeCombat.fromExpedition &&
+      !activeCombat.expeditionReturnSynced
+  );
+  const isCombatInProgress = Boolean(
+    activeCombat &&
+      !activeCombat.outcome &&
+      !activeCombat.aftermath &&
+      !activeCombat.aftermathClaimed &&
+      !activeCombat.expeditionReturnSynced
+  );
+
+  const navigateOrAct = (hashTarget, actionKey = null) => {
+    if (actionKey && typeof onAction === "function") {
+      onAction(actionKey);
+      return;
+    }
+    if (hashTarget) {
+      if (typeof onNavigate === "function") {
+        onNavigate(hashTarget);
+      } else {
+        window.location.hash = hashTarget;
+      }
+    }
+  };
+
+  let tone = "ok";
+  let label = "";
+  let hint = "";
+  let ctaLabel = "";
+  let ctaHandler = null;
+
+  const activeDelve =
+    expedition?.active_delve && expedition.active_delve.status === "in_progress"
+      ? expedition.active_delve
+      : null;
+
+  if (isDefeatPendingSync) {
+    tone = "danger";
+    label = "Resolve Combat Defeat";
+    hint = "Return to defeated combat to stabilize or evacuate to Haven.";
+    ctaLabel = "Return to Combat →";
+    ctaHandler = () => navigateOrAct("#combat");
+  } else if (isCombatInProgress) {
+    tone = "gold";
+    label = `Combat In Progress · Round ${activeCombat.meleeRound || 1}`;
+    hint = `Facing ${activeCombat.creature?.name || "wasteland foe"}.`;
+    ctaLabel = "Resume Combat →";
+    ctaHandler = () => navigateOrAct("#combat");
+  } else if (isVictoryOrRetreatPendingSync) {
+    tone = "gold";
+    label = "Sync Combat Return";
+    hint = "Open combat aftermath to record results back on your sector map.";
+    ctaLabel = "Return to Combat →";
+    ctaHandler = () => navigateOrAct("#combat");
+  } else if (isExplorerFallen(character)) {
+    tone = "danger";
+    label = "Explorer Fallen";
+    hint = "Stabilize at Doc Vex's Med-Bay or evacuate to Haven.";
+    ctaLabel = "Open Med-Bay →";
+    ctaHandler = () => navigateOrAct("#haven/bays", context === "haven" ? "bays" : null);
+  } else if (activeDelve) {
+    tone = "gold";
+    const roomNum = Number(activeDelve.current_room_index || 0) + 1;
+    const totalRooms = Number(activeDelve.total_rooms || 4);
+    label = `Tomb Delve · Room ${roomNum}/${totalRooms}`;
+    hint = `Inside ${activeDelve.title || "Ancient Vault"} (${activeDelve.operational_state_label || "Vault"}).`;
+    if (context === "haven") {
+      ctaLabel = "Return to Tomb →";
+      ctaHandler = () => navigateOrAct("#wasteland");
+    } else if (context === "expedition") {
+      ctaLabel = "Focus Tomb ↓";
+      ctaHandler = () => {
+        const stage = document.getElementById("vault-delve-stage");
+        if (stage && typeof stage.scrollIntoView === "function") {
+          stage.scrollIntoView({ behavior: "smooth", block: "start" });
+          if (typeof stage.focus === "function") {
+            stage.focus({ preventScroll: true });
+          }
+        }
+      };
+    }
+  } else if (expedition && !expedition.objective_completed) {
+    tone = "ok";
+    label = `Sector Objective · ${expedition.sector_name || "Frontier Sector"}`;
+    const contractsList = Array.isArray(expedition.contracts)
+      ? expedition.contracts
+      : Array.isArray(haven?.contracts)
+        ? haven.contracts
+        : [];
+    const activeContract = contractsList.find(
+      (ct) => ct && ct.accepted && !ct.completed && !ct.claimed
+    );
+    if (activeContract) {
+      const target = Math.max(1, Number(activeContract.target || 1));
+      const progress = Math.min(target, Math.max(0, Number(activeContract.progress || 0)));
+      hint = `Contract: ${activeContract.title || "Active Job"} (${progress}/${target}).`;
+    } else {
+      hint = "Locate and delve the sector's Ancient Vault.";
+    }
+    if (context === "haven") {
+      ctaLabel = "Open Sector Map →";
+      ctaHandler = () => navigateOrAct("#wasteland");
+    } else {
+      ctaLabel = "View Contracts";
+      ctaHandler = () =>
+        navigateOrAct("#haven/cantina", typeof onAction === "function" ? "contracts" : null);
+    }
+  } else if (expedition && expedition.objective_completed) {
+    tone = "gold";
+    label = "Vault Objective Secured!";
+    hint = "Return to Haven (0, 0) or End Expedition to collect contract payouts.";
+    if (context === "expedition") {
+      ctaLabel = "Return to Haven →";
+      ctaHandler = () => navigateOrAct("#haven");
+    } else {
+      ctaLabel = "Step Into Sector →";
+      ctaHandler = () => navigateOrAct("#wasteland");
+    }
+  } else {
+    const pendingXp = Math.max(
+      Number(haven?.readiness?.pending_milestones || 0),
+      computePendingMilestoneCount(character)
+    );
+    const unclaimedContracts = (Array.isArray(haven?.contracts) ? haven.contracts : []).filter(
+      (ct) => ct && ct.completed && !ct.claimed
+    );
+    const relicCount = Math.max(
+      Number(haven?.readiness?.unidentified_relics || 0),
+      (Array.isArray(haven?.unidentified_relics) ? haven.unidentified_relics : []).reduce(
+        (sum, r) => sum + Number(r?.quantity || 1),
+        0
+      ),
+      countUnidentifiedRelics(character.inventory)
+    );
+
+    if (pendingXp > 0) {
+      tone = "gold";
+      label = "★ 1978 XP Milestone Ready";
+      hint = `${pendingXp} bonus roll${pendingXp === 1 ? "" : "s"} waiting on your Explorer Sheet.`;
+      ctaLabel = "Roll XP Bonus →";
+      ctaHandler = () => navigateOrAct("#explorer/sheet");
+    } else if (unclaimedContracts.length > 0) {
+      tone = "gold";
+      label = `⚑ ${unclaimedContracts.length} Completed Contract${unclaimedContracts.length === 1 ? "" : "s"} Ready`;
+      hint = "Collect your contract Domars and XP payout in the Cantina.";
+      ctaLabel = "Claim Payout →";
+      ctaHandler = () => navigateOrAct("#haven/cantina", context === "haven" ? "cantina" : null);
+    } else if (relicCount > 0) {
+      tone = "gold";
+      label = "❖ Unidentified Relics Ready";
+      hint = `${relicCount} relic${relicCount === 1 ? "" : "s"} ready for Shaman Orla's Examination Bench.`;
+      ctaLabel = "Open Bench →";
+      ctaHandler = () => navigateOrAct("#haven/bench", context === "haven" ? "bench" : null);
+    } else {
+      tone = "ok";
+      label = "Ready to Deploy";
+      hint = "Check your loadout, restock supplies, and pick a sector at the Deploy Gate.";
+      ctaLabel = "Open Deploy Gate →";
+      ctaHandler = () => navigateOrAct("#haven/gate", context === "haven" ? "gate" : null);
+    }
+  }
+
+  return el(
+    "section",
+    {
+      className: `active-goal-bar is-${tone}`,
+      "aria-label": "Active Objective",
+    },
+    el(
+      "div",
+      { className: "active-goal-bar-main" },
+      el("span", { className: "active-goal-bar-dot", "aria-hidden": "true" }),
+      el(
+        "div",
+        { className: "active-goal-bar-copy" },
+        el("strong", { className: "active-goal-bar-label" }, label),
+        hint ? el("span", { className: "active-goal-bar-hint" }, hint) : null
+      )
+    ),
+    ctaLabel && ctaHandler
+      ? el(
+          "button",
+          {
+            type: "button",
+            className: `btn btn-sm active-goal-bar-cta ${tone === "danger" ? "btn-danger" : tone === "gold" ? "btn-primary" : "btn-secondary"}`,
+            onClick: ctaHandler,
+          },
+          ctaLabel
+        )
+      : null
+  );
+}
+
 let toastIdSeq = 0;
 
 function ensureToastRegion() {

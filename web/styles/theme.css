@@ -1523,7 +1523,7 @@ body.is-combat-active main.wrap {
 .combat-arena-region {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 7px;
 }
 
 .combat-init-strip {
@@ -2308,6 +2308,16 @@ body.is-combat-active main.wrap {
   border-color: rgba(215, 180, 120, 0.35);
 }
 
+.combat-action-bar.is-sticky {
+  position: sticky;
+  bottom: 8px;
+  z-index: 25;
+  background: rgba(22, 34, 27, 0.96);
+  border-color: rgba(215, 180, 120, 0.5);
+  box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.42), 0 8px 22px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(8px);
+}
+
 .combat-action-bar .btn {
   padding: 5px 10px;
   font-size: 0.81rem;
@@ -2429,12 +2439,23 @@ body.is-combat-active main.wrap {
   background: rgba(122, 212, 226, 0.14);
 }
 
+.combat-log-panel {
+  padding: 10px 13px;
+}
+
 .combat-log-header {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 10px;
+  margin-bottom: 7px;
+}
+
+.combat-log-scroll {
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
 }
 
 .combat-log-list {
@@ -2443,9 +2464,14 @@ body.is-combat-active main.wrap {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
   max-height: 400px;
   overflow-y: auto;
+}
+
+.combat-log-scroll .combat-log-list {
+  max-height: none;
+  overflow-y: visible;
 }
 
 .combat-log-entry {
@@ -6231,8 +6257,26 @@ body.is-combat-active .hud-title-badge {
 }
 
 .scene-banner.is-compact {
-  min-height: 148px;
-  margin: 14px 0 14px;
+  min-height: 118px;
+  margin: 10px 0 10px;
+}
+
+.scene-banner.is-compact .scene-banner-content {
+  padding: 14px 20px;
+  gap: 12px;
+}
+
+.scene-banner.is-compact .scene-banner-copy {
+  gap: 4px;
+}
+
+.scene-banner.is-compact .scene-banner-title {
+  font-size: clamp(1.38rem, 2.5vw, 1.9rem);
+}
+
+.scene-banner.is-compact .scene-banner-subtitle {
+  font-size: 0.87rem;
+  line-height: 1.4;
 }
 
 .scene-banner.tone-haven {
@@ -7215,6 +7259,502 @@ body.is-combat-active .hud-title-badge {
   }
 }
 
+/* Active Goal Tracker Bar (Shared Solo Experience Focus) */
+
+.active-goal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-radius: 9px;
+  border: 1px solid rgba(215, 180, 120, 0.34);
+  border-left: 4px solid var(--ok);
+  background: linear-gradient(90deg, rgba(120, 196, 148, 0.1), rgba(20, 31, 25, 0.94));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+  min-width: 0;
+}
+
+.active-goal-bar.is-ok {
+  border-left-color: var(--ok);
+  background: linear-gradient(90deg, rgba(120, 196, 148, 0.11), rgba(20, 31, 25, 0.94));
+}
+
+.active-goal-bar.is-gold {
+  border-color: rgba(215, 180, 120, 0.5);
+  border-left-color: var(--gold);
+  background: linear-gradient(90deg, rgba(215, 180, 120, 0.14), rgba(22, 31, 24, 0.95));
+}
+
+.active-goal-bar.is-danger {
+  border-color: rgba(226, 124, 114, 0.55);
+  border-left-color: var(--danger);
+  background: linear-gradient(90deg, rgba(226, 124, 114, 0.15), rgba(32, 20, 20, 0.95));
+}
+
+.active-goal-bar-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.active-goal-bar-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ok);
+  box-shadow: 0 0 8px rgba(120, 196, 148, 0.65);
+}
+
+.active-goal-bar.is-gold .active-goal-bar-dot {
+  background: var(--gold);
+  box-shadow: 0 0 8px rgba(215, 180, 120, 0.72);
+}
+
+.active-goal-bar.is-danger .active-goal-bar-dot {
+  background: var(--danger);
+  box-shadow: 0 0 8px rgba(226, 124, 114, 0.75);
+}
+
+.active-goal-bar-copy {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.active-goal-bar-label {
+  color: #f4e8ce;
+  font-size: 0.9rem;
+  letter-spacing: 0.01em;
+}
+
+.active-goal-bar.is-danger .active-goal-bar-label {
+  color: #ffd3ce;
+}
+
+.active-goal-bar.is-gold .active-goal-bar-label {
+  color: #fae5b4;
+}
+
+.active-goal-bar-hint {
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.active-goal-bar-cta {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Haven Collapsible Bulletin Ticker & Armory Drawer */
+
+.haven-bulletin-drawer {
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--hearth);
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.haven-bulletin-summary {
+  padding: 7px 12px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #f0d7a8;
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  user-select: none;
+}
+
+.haven-bulletin-summary::-webkit-details-marker {
+  display: none;
+}
+
+.haven-bulletin-summary::after {
+  content: "Show ▾";
+  font-size: 0.73rem;
+  font-weight: 500;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.haven-bulletin-drawer[open] .haven-bulletin-summary {
+  border-bottom: 1px solid var(--line);
+}
+
+.haven-bulletin-drawer[open] .haven-bulletin-summary::after {
+  content: "Hide ▴";
+}
+
+.haven-bulletin-drawer .haven-bulletin-strip {
+  padding: 9px 10px;
+}
+
+.haven-armory-drawer {
+  margin-top: 12px;
+  padding: 10px 13px;
+  border-color: rgba(215, 180, 120, 0.28);
+  background: rgba(14, 22, 17, 0.65);
+}
+
+.haven-armory-summary {
+  font-size: 0.93rem;
+  font-weight: 600;
+  color: var(--gold);
+  cursor: pointer;
+}
+
+.haven-armory-drawer[open] .haven-armory-summary {
+  margin-bottom: 4px;
+}
+
+/* Tombs of the Ancients — 4-Room Vault Delve (1978 Vintage Sci-Fi) */
+
+.vault-delve-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 15px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(215, 180, 120, 0.45);
+  background:
+    radial-gradient(circle at top right, rgba(215, 180, 120, 0.08), transparent 46%),
+    linear-gradient(180deg, rgba(20, 30, 25, 0.98), rgba(12, 19, 15, 0.99));
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(244, 226, 182, 0.08);
+  min-width: 0;
+}
+
+.vault-delve-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.vault-delve-header h2,
+.vault-delve-header h3 {
+  margin: 2px 0 0;
+  color: #f8ecd2;
+}
+
+.vault-delve-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vault-delve-state-badge,
+.vault-delve-alert {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border: 1px solid var(--line);
+  background: rgba(14, 21, 17, 0.9);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.vault-delve-state-badge.is-depowered {
+  border-color: rgba(162, 176, 165, 0.48);
+  color: #cdd6cc;
+  background: rgba(74, 88, 79, 0.25);
+}
+
+.vault-delve-state-badge.is-active {
+  border-color: rgba(108, 206, 214, 0.62);
+  color: #9feef5;
+  background: rgba(44, 128, 138, 0.24);
+  box-shadow: 0 0 10px rgba(108, 206, 214, 0.14);
+}
+
+.vault-delve-state-badge.is-manned {
+  border-color: rgba(240, 163, 76, 0.62);
+  color: #ffd9a0;
+  background: rgba(186, 114, 34, 0.22);
+}
+
+.vault-delve-alert.is-stealth {
+  border-color: rgba(120, 196, 148, 0.56);
+  color: #a9e5bc;
+  background: rgba(45, 108, 68, 0.22);
+}
+
+.vault-delve-alert.is-cautious {
+  border-color: rgba(230, 182, 92, 0.6);
+  color: #f8d995;
+  background: rgba(168, 118, 36, 0.22);
+}
+
+.vault-delve-alert.is-lockdown {
+  border-color: rgba(226, 106, 98, 0.72);
+  color: #ffc5bf;
+  background: rgba(154, 42, 36, 0.3);
+  box-shadow: 0 0 12px rgba(226, 106, 98, 0.22);
+}
+
+/* 4-Node Architectural Schematic Progress Track */
+
+.vault-delve-schematic {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(108, 206, 214, 0.22);
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(108, 206, 214, 0.03) 0 1px,
+      transparent 1px 22px
+    ),
+    rgba(8, 14, 12, 0.85);
+}
+
+.vault-room-node {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 3px;
+  padding: 8px 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(145, 160, 148, 0.26);
+  background: rgba(18, 27, 22, 0.88);
+  color: var(--muted);
+  font-size: 0.76rem;
+  min-width: 0;
+}
+
+.vault-room-node:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -11px;
+  width: 11px;
+  height: 2px;
+  background: rgba(145, 160, 148, 0.36);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.vault-room-node.is-cleared {
+  border-color: rgba(120, 196, 148, 0.56);
+  background: rgba(34, 62, 44, 0.55);
+  color: #cbeed6;
+}
+
+.vault-room-node.is-cleared:not(:last-child)::after {
+  background: rgba(120, 196, 148, 0.7);
+}
+
+.vault-room-node.is-current {
+  border-color: var(--gold);
+  background: linear-gradient(180deg, rgba(215, 180, 120, 0.2), rgba(31, 39, 30, 0.94));
+  color: #fcf1d4;
+  box-shadow: 0 0 0 1px rgba(215, 180, 120, 0.32), 0 0 14px rgba(215, 180, 120, 0.16);
+}
+
+.vault-room-node.is-locked {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
+.vault-room-node.is-core {
+  border-color: rgba(240, 163, 76, 0.5);
+}
+
+.vault-room-node.is-core.is-current {
+  border-color: #f4be68;
+  box-shadow: 0 0 0 1px rgba(244, 190, 104, 0.45), 0 0 18px rgba(244, 190, 104, 0.24);
+}
+
+/* Accumulated Haul Tray */
+
+.vault-delve-haul {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(215, 180, 120, 0.24);
+  background: rgba(12, 19, 15, 0.76);
+  font-size: 0.8rem;
+  color: #e2d8c2;
+}
+
+/* Active Room Stage */
+
+.vault-delve-room-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  min-width: 0;
+}
+
+.vault-delve-room-card img {
+  width: 100%;
+  max-height: 170px;
+  object-fit: cover;
+  border-radius: 7px;
+  border: 1px solid rgba(215, 180, 120, 0.22);
+  display: block;
+}
+
+.vault-delve-guardian-alert {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(226, 124, 114, 0.6);
+  background: rgba(154, 42, 36, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vault-delve-extract-bar {
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(215, 180, 120, 0.35);
+  background: rgba(215, 180, 120, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+/* Dynamic Room Choice Cards */
+
+.vault-delve-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 9px;
+}
+
+.vault-choice-card {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(215, 180, 120, 0.32);
+  background: linear-gradient(180deg, rgba(28, 41, 33, 0.92), rgba(17, 26, 21, 0.96));
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.12s ease, background 0.15s ease;
+  min-width: 0;
+}
+
+.vault-choice-card:hover:not(:disabled) {
+  border-color: var(--gold);
+  background: linear-gradient(180deg, rgba(39, 55, 44, 0.96), rgba(22, 33, 27, 0.98));
+  transform: translateY(-1px);
+}
+
+.vault-choice-card:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.vault-choice-card:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.vault-choice-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border: 1px solid rgba(215, 180, 120, 0.42);
+  background: rgba(215, 180, 120, 0.14);
+  color: #f4d898;
+}
+
+.vault-choice-tag.is-mutation {
+  border-color: rgba(182, 138, 240, 0.56);
+  background: rgba(128, 78, 198, 0.24);
+  color: #e2cbff;
+}
+
+.vault-choice-tag.is-companion {
+  border-color: rgba(108, 206, 214, 0.58);
+  background: rgba(44, 136, 148, 0.24);
+  color: #a8f1f8;
+}
+
+.vault-choice-tag.is-tech {
+  border-color: rgba(215, 180, 120, 0.62);
+  background: rgba(182, 142, 62, 0.24);
+  color: #fbe1a2;
+}
+
+.vault-choice-tag.is-combat,
+.vault-choice-tag.is-risk {
+  border-color: rgba(226, 124, 114, 0.6);
+  background: rgba(168, 56, 48, 0.24);
+  color: #ffcfc9;
+}
+
+.vault-choice-tag.is-extract,
+.vault-choice-tag.is-social {
+  border-color: rgba(120, 196, 148, 0.58);
+  background: rgba(46, 116, 72, 0.24);
+  color: #bceecf;
+}
+
+/* Compact Scrollable Delve Log */
+
+.vault-delve-log {
+  list-style: none;
+  margin: 0;
+  padding: 6px 8px;
+  max-height: 210px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(8, 13, 10, 0.72);
+  font-size: 0.81rem;
+  line-height: 1.4;
+}
+
 @media (max-width: 640px) {
   html,
   body {
@@ -7254,9 +7794,24 @@ body.is-combat-active .hud-title-badge {
   .haven-district-tabs,
   .haven-readiness-bar,
   .haven-bulletin-strip,
+  .haven-bulletin-drawer,
+  .haven-armory-drawer,
   .haven-market-grid,
   .haven-bays-grid,
   .haven-supply-row,
+  .active-goal-bar,
+  .active-goal-bar-main,
+  .active-goal-bar-copy,
+  .vault-delve-panel,
+  .vault-delve-header,
+  .vault-delve-schematic,
+  .vault-room-node,
+  .vault-delve-haul,
+  .vault-delve-room-card,
+  .vault-delve-choices,
+  .vault-choice-card,
+  .vault-delve-log,
+  .combat-log-scroll,
   .combat-arena-region,
   .combat-arena-grid,
   .combat-panel,
@@ -7627,8 +8182,108 @@ body.is-combat-active .hud-title-badge {
     gap: 6px;
   }
 
+  .combat-action-bar.is-sticky {
+    bottom: 4px;
+    max-height: 44vh;
+    overflow-y: auto;
+  }
+
+  .combat-log-scroll {
+    max-height: 180px;
+  }
+
   .combat-action-bar .btn {
     min-height: 36px;
+  }
+
+  /* Active Goal Tracker 390px Polish */
+  .active-goal-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+    padding: 8px 11px;
+  }
+
+  .active-goal-bar-copy {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .active-goal-bar-label {
+    font-size: 0.86rem;
+  }
+
+  .active-goal-bar-hint {
+    font-size: 0.78rem;
+  }
+
+  .active-goal-bar-cta {
+    width: 100%;
+    white-space: normal;
+  }
+
+  .haven-bulletin-summary {
+    padding: 7px 10px;
+    font-size: 0.79rem;
+  }
+
+  /* Vault Delve 390px Polish */
+  .vault-delve-panel {
+    padding: 11px 11px;
+    gap: 9px;
+  }
+
+  .vault-delve-header {
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .vault-delve-state-badge,
+  .vault-delve-alert {
+    white-space: normal;
+    font-size: 0.69rem;
+  }
+
+  .vault-delve-schematic {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+    padding: 8px;
+  }
+
+  .vault-room-node::after {
+    display: none;
+  }
+
+  .vault-delve-room-card {
+    padding: 10px 10px;
+    gap: 8px;
+  }
+
+  .vault-delve-room-card img {
+    max-height: 132px;
+  }
+
+  .vault-delve-choices {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 7px;
+  }
+
+  .vault-choice-card {
+    padding: 9px 10px;
+  }
+
+  .vault-delve-extract-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .vault-delve-extract-bar .btn {
+    width: 100%;
+  }
+
+  .vault-delve-log {
+    max-height: 160px;
   }
 
   .combat-clearance-label,

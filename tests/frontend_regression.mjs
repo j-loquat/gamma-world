@@ -3,7 +3,7 @@
  *
  * Imports and mounts the ACTUAL unmodified production ES modules under `web/js/`
  * via Node's `node:module` `registerHooks` against a live isolated FastAPI server,
- * exercising all 14 critical browser/cross-module workflows end-to-end with zero
+ * exercising all 16 critical browser/cross-module workflows end-to-end with zero
  * external npm dependencies.
  *
  * Usage:
@@ -938,6 +938,9 @@ async function createSavedExplorer({
   equipped_weapons = [],
   equipped_armor = null,
   equipped_shield = false,
+  stage_id = null,
+  physical_mutations = [],
+  mental_mutations = [],
 } = {}) {
   const baseAc = equipped_armor ? Number(equipped_armor.base_ac ?? 10) : 10;
   const armorClass = Math.max(1, baseAc - (equipped_shield ? 1 : 0));
@@ -945,6 +948,7 @@ async function createSavedExplorer({
     character: {
       name,
       character_type: "Humanoid",
+      stage_id,
       attributes: {
         mental_strength: 12,
         intelligence,
@@ -961,8 +965,8 @@ async function createSavedExplorer({
       domars,
       gold,
       notes,
-      physical_mutations: [],
-      mental_mutations: [],
+      physical_mutations,
+      mental_mutations,
       inventory,
       equipped_weapons,
       equipped_armor,
@@ -995,7 +999,7 @@ const { refereeModule } = await import("/web/js/modules/referee.js?v=20");
 const { workshopModule } = await import("/web/js/modules/workshop.js?v=20");
 
 /* ============================================================================
- * 5. Execute All 14 Critical Browser / Cross-Module Workflows
+ * 5. Execute All 16 Critical Browser / Cross-Module Workflows
  * ========================================================================== */
 const results = [];
 
@@ -3600,4 +3604,418 @@ await runWorkflow("14. Responsive Expedition Copy Verification", async () => {
   expeditionModule.unmount();
 });
 
-console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/14)`);
+// ----------------------------------------------------------------------------
+// WORKFLOW 15: Solo Focus UX (Active Goal Tracker, Collapsible Haven Drawers
+//              & Sticky Combat Bar)
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "15. Solo Focus UX: Active Goal Tracker, Collapsible Haven Drawers & Sticky Combat Bar",
+  async () => {
+    const gearedExplorer = await createSavedExplorer({
+      name: "Dara Trenchcoat",
+      max_hp: 40,
+      current_hp: 40,
+      domars: 220,
+      equipped_weapons: [
+        {
+          id: "spear",
+          name: "Spear",
+          weapon_class: 3,
+          damage_dice: "1d6",
+          is_ranged: false,
+          is_powered: false,
+          notes: "Balanced frontier spear",
+        },
+      ],
+      equipped_armor: {
+        id: "plastic-armor",
+        name: "Plastic Armor (Unpowered)",
+        base_ac: 3,
+        is_powered: false,
+        condition_label: "Condition: Good (60% works)",
+        notes: "Condition: Good (60% works)",
+      },
+      inventory: [
+        { name: "Dagger", quantity: 1, notes: "Backup frontier blade" },
+        { name: "Medi-Kit", quantity: 1, notes: "Restores 3d6 HP" },
+        { name: "Martian Snovi", quantity: 1, notes: "Sealed Pre-Cataclysm tin curiosity" },
+      ],
+    });
+
+    // Mount Haven Outpost at #haven/cantina
+    const cHaven = makeFreshContainer();
+    await havenModule.mount(
+      cHaven,
+      createHarnessContext({
+        activeCharacter: gearedExplorer,
+        mode: "play",
+        subroute: "cantina",
+      })
+    );
+    await waitFor(
+      () => cHaven.querySelector(".active-goal-bar"),
+      4000,
+      "Haven .active-goal-bar render"
+    );
+    await flushAsync();
+
+    const goalBar = cHaven.querySelector(".active-goal-bar");
+    assert.ok(goalBar, "Haven must render .active-goal-bar");
+    assert.ok(goalBar.textContent.trim().length > 10, ".active-goal-bar must display objective copy");
+    const goalCta = goalBar.querySelector("button");
+    assert.ok(goalCta, ".active-goal-bar must render a clear CTA button");
+
+    const bulletinDrawer = cHaven.querySelector("details.haven-bulletin-drawer");
+    assert.ok(bulletinDrawer, "Haven must render details.haven-bulletin-drawer");
+    assert.equal(bulletinDrawer.open, false, "Frontier Bulletin drawer must be closed by default");
+
+    // Switch to #haven/market via live district tab click
+    const marketTab = findButton(cHaven, /Quartermaster & Market/i);
+    assert.ok(marketTab, "Quartermaster & Market tab must render");
+    marketTab.click();
+    await waitFor(
+      () => cHaven.querySelector("details.panel.char-log-drawer.haven-armory-drawer"),
+      4000,
+      "Haven Quartermaster armory drawer render"
+    );
+    await flushAsync();
+
+    const armoryDrawer = cHaven.querySelector(
+      "details.panel.char-log-drawer.haven-armory-drawer"
+    );
+    assert.ok(armoryDrawer, "Market tab must render collapsible .haven-armory-drawer");
+    assert.equal(
+      armoryDrawer.open,
+      false,
+      "Armory drawer must be closed by default for an already geared explorer"
+    );
+    assert.match(cHaven.textContent, /Spear/i, "Equipped weapon must remain visible outside drawer");
+    assert.match(
+      cHaven.textContent,
+      /Plastic Armor/i,
+      "Equipped armor must remain visible outside drawer"
+    );
+    assert.match(
+      cHaven.textContent,
+      /Owned Pack/i,
+      "Owned Pack section must remain visible outside drawer"
+    );
+    assert.match(
+      cHaven.textContent,
+      /Medi-Kit/i,
+      "Medical supplies must remain visible in Market"
+    );
+    assert.match(
+      cHaven.textContent,
+      /Martian Snovi/i,
+      "Curiosities must remain visible in Market"
+    );
+    havenModule.unmount();
+
+    // Mount Combat Arena on an active Play Mode battle and verify sticky bar + scroll log
+    const cCombat = makeFreshContainer();
+    const combatCtx = createHarnessContext({
+      activeCharacter: gearedExplorer,
+      mode: "play",
+      pendingCombat: {
+        creatureSlug: "hoop",
+        wild: false,
+        fromExpedition: false,
+        mode: "play",
+      },
+    });
+    await combatModule.mount(cCombat, combatCtx);
+    await waitFor(
+      () => cCombat.querySelector(".combat-action-bar.is-sticky"),
+      4000,
+      "sticky combat action bar render"
+    );
+    await flushAsync();
+
+    assert.ok(
+      cCombat.querySelector(".combat-action-bar.is-sticky"),
+      "Combat Arena must render .combat-action-bar.is-sticky"
+    );
+    assert.ok(
+      cCombat.querySelector(".combat-log-scroll"),
+      "Combat Arena must render bounded .combat-log-scroll container"
+    );
+    combatModule.unmount();
+  }
+);
+
+// ----------------------------------------------------------------------------
+// WORKFLOW 16: Tombs of the Ancients 4-Room Vault Delve End-to-End UI Flow
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "16. Tombs of the Ancients 4-Room Vault Delve End-to-End UI Flow",
+  async () => {
+    const explorerBase = await createSavedExplorer({
+      name: "Kira Delver",
+      intelligence: 16,
+      max_hp: 56,
+      current_hp: 56,
+      domars: 180,
+      stage_id: 3,
+      mental_mutations: [
+        {
+          name: "Repulsion Field",
+          category: "mental",
+          is_defect: false,
+        },
+      ],
+    });
+
+    const compRes = await apiJson("/api/workshop/roll-companion", {
+      method: "POST",
+      body: JSON.stringify({ char_id: explorerBase.id, tier: "medical_recon", seed: 77 }),
+    });
+    const companionName = compRes.companion.name;
+
+    // Seed 2 in Sector 7 deterministically creates an Active Facility with Stage III I.D.
+    const expStart = await apiJson("/api/expedition/start", {
+      method: "POST",
+      body: JSON.stringify({
+        char_id: explorerBase.id,
+        sector_name: "Sector 7: The Shattered Spire",
+        seed: 2,
+      }),
+    });
+    const expInit = expStart.expedition;
+    const vaultHex = expInit.hexes.find((h) => h.poi === "vault_objective");
+    assert.ok(vaultHex, "Sector 7 expedition must contain a vault_objective hex");
+    vaultHex.discovered = true;
+    vaultHex.visited = true;
+    expInit.current_q = vaultHex.q;
+    expInit.current_r = vaultHex.r;
+    expInit.pending_event = {
+      id: "evt-wf16-vault-arrival",
+      event_type: "vault_objective",
+      title: "Ancient Vault Located",
+      terrain: vaultHex.terrain || "ruins",
+      hex_coord: `(${vaultHex.q}, ${vaultHex.r})`,
+      resolved: false,
+      choices: [
+        {
+          id: "enter_vault_delve",
+          label: "⚡ Enter Tomb of the Ancients (4-Room Delve)",
+          style: "primary",
+        },
+        { id: "dismiss", label: "Hold Back", style: "secondary" },
+      ],
+    };
+
+    const placedExplorer = await apiJson(`/api/characters/${encodeURIComponent(explorerBase.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ expedition_state: expInit }),
+    });
+
+    const cExp = makeFreshContainer();
+    const expCtx = createHarnessContext({ activeCharacter: placedExplorer, mode: "play" });
+    await expeditionModule.mount(cExp, expCtx);
+    await waitFor(
+      () => cExp.querySelector(".active-goal-bar"),
+      4000,
+      "Expedition .active-goal-bar render"
+    );
+    await flushAsync();
+
+    // Enter Tomb of the Ancients via UI button
+    const enterBtn = findButton(cExp, /Enter Tomb of the Ancients/i);
+    assert.ok(enterBtn, "Enter Tomb of the Ancients button must render on Vault arrival event");
+    enterBtn.click();
+    await waitFor(
+      () => cExp.querySelector("#vault-delve-stage .vault-delve-panel"),
+      4000,
+      "Vault delve panel render in #vault-delve-stage"
+    );
+    await flushAsync();
+
+    assert.equal(
+      cExp.querySelectorAll(".vault-room-node").length,
+      4,
+      "Vault schematic must render exactly 4 .vault-room-node items"
+    );
+    assert.ok(cExp.querySelector(".vault-delve-haul"), "Vault panel must render .vault-delve-haul");
+    assert.ok(
+      cExp.querySelector(".vault-delve-state-badge"),
+      "Vault panel must render operational state badge"
+    );
+    assert.ok(cExp.querySelector(".vault-delve-alert"), "Vault panel must render alert level badge");
+    assert.match(
+      cExp.textContent,
+      /Repulsion Field/i,
+      "Character-aware Repulsion Field mutation choice must render"
+    );
+    assert.ok(
+      cExp.textContent.includes(companionName),
+      `Character-aware companion robot choice (${companionName}) must render`
+    );
+    assert.ok(
+      cExp.querySelector(".vault-choice-tag.is-mutation"),
+      "Mutation choice tag (.is-mutation) must render"
+    );
+    assert.ok(
+      cExp.querySelector(".vault-choice-tag.is-companion"),
+      "Companion choice tag (.is-companion) must render"
+    );
+
+    const resolveGuardianIfNeeded = async () => {
+      const sheetNow = await apiJson(`/api/characters/${encodeURIComponent(explorerBase.id)}`);
+      const guardian = sheetNow.expedition_state?.active_delve?.pending_guardian_combat;
+      if (!guardian) return;
+      await apiJson("/api/expedition/combat-return", {
+        method: "POST",
+        body: JSON.stringify({
+          char_id: explorerBase.id,
+          outcome: "victory",
+          creature_name: guardian.creature_name,
+          xp_awarded: 40,
+          expedition_id: sheetNow.expedition_state.expedition_id,
+          encounter_id: guardian.encounter_id,
+          combat_id: `cmp-wf16-${guardian.encounter_id}`,
+          seed: 912,
+        }),
+      });
+      expeditionModule.unmount();
+      const refreshed = await apiJson(`/api/characters/${encodeURIComponent(explorerBase.id)}`);
+      expCtx.setActiveCharacterLocal(refreshed);
+      await expeditionModule.mount(cExp, expCtx);
+      await flushAsync();
+    };
+
+    const advanceCurrentRoom = async (expectedClearedCount) => {
+      const techBtn = cExp.querySelector('button[data-choice-id="tech_override"]');
+      const fallbackBtn =
+        cExp.querySelector('button[data-choice-id="mut_bypass"]') ||
+        cExp.querySelector('button[data-choice-id="companion_assist"]') ||
+        cExp.querySelector(".vault-choice-card");
+      const btn = techBtn || fallbackBtn;
+      assert.ok(btn, "Active Vault room must render at least one clickable choice card");
+      btn.click();
+      await flushAsync(10);
+      await resolveGuardianIfNeeded();
+      await waitFor(() => {
+        const panelGone = !cExp.querySelector(".vault-delve-panel");
+        const clearedNow = cExp.querySelectorAll(".vault-room-node.is-cleared").length;
+        return panelGone || clearedNow >= expectedClearedCount;
+      }, 4000, `Vault room progress >= ${expectedClearedCount} cleared`);
+      await flushAsync();
+    };
+
+    // Room 1 -> Room 2
+    await advanceCurrentRoom(1);
+    assert.equal(cExp.querySelectorAll(".vault-room-node.is-cleared").length, 1);
+    assert.match(
+      cExp.querySelector(".vault-room-node.is-current")?.textContent || "",
+      /R2/,
+      "Schematic must advance to R2 after clearing R1"
+    );
+    assert.match(
+      cExp.querySelector(".vault-delve-haul")?.textContent || "",
+      /XP:\s*\+[1-9]/,
+      "Delve haul XP must increment after clearing R1"
+    );
+
+    const afterR1Char = await apiJson(`/api/characters/${encodeURIComponent(explorerBase.id)}`);
+    const xpAfterR1 = Number(afterR1Char.xp);
+    assert.ok(xpAfterR1 > 0, "XP must increase after clearing R1");
+
+    // Early withdrawal -> closes delve panel and unlocks hex map
+    const withdrawBtn = findButton(cExp, /Withdraw to Surface/i);
+    assert.ok(withdrawBtn, "Withdraw to Surface button must render during R2");
+    withdrawBtn.click();
+    await waitFor(
+      () => !cExp.querySelector(".vault-delve-panel"),
+      4000,
+      "Vault delve panel closing on Withdraw to Surface"
+    );
+    await flushAsync();
+    assert.equal(
+      /Inside Ancient Vault delve/i.test(cExp.textContent),
+      false,
+      "Surface hex map must unlock cleanly after withdrawing"
+    );
+
+    // Re-enter -> resumes at R2 with zero double XP
+    const reEnterBtn = findButton(cExp, /Re-Enter/i);
+    assert.ok(reEnterBtn, "Re-Enter Vault button must render after withdrawing");
+    reEnterBtn.click();
+    await waitFor(
+      () => cExp.querySelector("#vault-delve-stage .vault-delve-panel"),
+      4000,
+      "Vault delve panel reopening on resume"
+    );
+    await flushAsync();
+
+    assert.equal(
+      cExp.querySelectorAll(".vault-room-node.is-cleared").length,
+      1,
+      "R1 must remain cleared after resuming"
+    );
+    assert.match(
+      cExp.querySelector(".vault-room-node.is-current")?.textContent || "",
+      /R2/,
+      "Resumed delve must open directly at R2"
+    );
+    const resumedChar = await apiJson(`/api/characters/${encodeURIComponent(explorerBase.id)}`);
+    assert.equal(
+      Number(resumedChar.xp),
+      xpAfterR1,
+      "Resuming an early-withdrawn Vault delve must never double-award R1 XP"
+    );
+
+    // Room 2 -> Room 3 -> Room 4 (Safe Exit Ready banner renders after R3)
+    await advanceCurrentRoom(2);
+    await advanceCurrentRoom(3);
+    assert.match(
+      cExp.textContent,
+      /Safe Exit Ready/i,
+      "Safe Exit Ready callout must render after clearing R3"
+    );
+    assert.ok(
+      findButton(cExp, /Extract & Complete Vault/i),
+      "Extract & Complete Vault button must render after clearing R3"
+    );
+
+    // Complete Room 4 Core
+    await advanceCurrentRoom(4);
+    await waitFor(
+      () => !cExp.querySelector(".vault-delve-panel"),
+      4000,
+      "Vault delve closing after R4 Core completion"
+    );
+    await flushAsync();
+
+    const completedChar = await apiJson(`/api/characters/${encodeURIComponent(explorerBase.id)}`);
+    assert.equal(
+      completedChar.expedition_state?.objective_completed,
+      true,
+      "Expedition objective_completed must be true after completing R4 Core"
+    );
+    const completedVaultHex = completedChar.expedition_state?.hexes?.find(
+      (h) => h.poi === "vault_objective"
+    );
+    assert.equal(completedVaultHex?.cleared, true, "Vault hex must be marked cleared");
+
+    const coreRelic = (completedChar.inventory || []).find(
+      (item) =>
+        item.relic_artifact_id &&
+        (item.relic_chart === "B" || item.relic_chart === "C") &&
+        item.relic_examined === false
+    );
+    assert.ok(
+      coreRelic,
+      "Completing R4 Core must persist a guaranteed Chart B or C cloaked relic (relic_examined === false)"
+    );
+    assert.match(
+      cExp.textContent,
+      /Core Vault Conquered|Vault Objective Secured/i,
+      "Vault completion event must render after finishing R4 Core"
+    );
+
+    expeditionModule.unmount();
+  }
+);
+
+console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/16)`);

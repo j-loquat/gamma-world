@@ -9,6 +9,7 @@
  */
 
 import {
+  buildActiveGoalTracker,
   buildItemIcon,
   buildNpcAvatar,
   clearEl,
@@ -33,7 +34,10 @@ import {
   renderHavenTradingPostPanel,
   renderInlineArtifactExaminer,
 } from "/web/js/modules/artifact_lab.js?v=20";
-import { clearPlayCombatSnapshotForChar } from "/web/js/modules/combat.js?v=20";
+import {
+  clearPlayCombatSnapshotForChar,
+  getActivePlayCombatSnapshot,
+} from "/web/js/modules/combat.js?v=20";
 
 const VALID_TABS = new Set(["cantina", "market", "bench", "bays", "gate"]);
 const SELECTED_SECTOR_STORAGE_KEY = "gw_selected_sector_v1";
@@ -331,6 +335,7 @@ export async function mountHaven(container, ctx) {
     codex: null,
     outfitter: cachedOutfitter,
     outfitterTab: "primitive_weapons",
+    outfitterOpen: null,
     tradingPostOpen: false,
     practiceBenchOpen: false,
     benchRelicIndex: null,
@@ -425,6 +430,12 @@ export async function mountHaven(container, ctx) {
         if (ctx.refreshActiveExplorerHud) {
           ctx.refreshActiveExplorerHud(freshChar);
         }
+      }
+      if (state.outfitterOpen === null && state.char) {
+        const hasWeapon =
+          Array.isArray(state.char.equipped_weapons) && state.char.equipped_weapons.length > 0;
+        const hasArmor = Boolean(state.char.equipped_armor);
+        state.outfitterOpen = !hasWeapon || !hasArmor;
       }
       state.haven = havenRes;
       state.codex = codexRes;
@@ -782,32 +793,47 @@ export async function mountHaven(container, ctx) {
       subtitle: subtitleText,
       badges,
       actions,
+      compact: true,
       tone: "haven",
     });
 
     const bulletins = Array.isArray(h?.frontier_bulletin) ? h.frontier_bulletin : [];
-    const bulletinStrip =
+    const firstHeadline = bulletins[0]?.headline || "Outpost Dispatch";
+    const extraCount = Math.max(0, bulletins.length - 1);
+    const bulletinDrawer =
       bulletins.length > 0
         ? el(
-            "div",
-            { className: "haven-bulletin-strip", "aria-label": "Frontier Bulletin Headlines" },
-            ...bulletins.map((b) =>
-              el(
-                "article",
-                { className: "haven-bulletin-item" },
+            "details",
+            {
+              className: "haven-bulletin-drawer",
+              "aria-label": "Frontier Bulletin Headlines",
+            },
+            el(
+              "summary",
+              { className: "haven-bulletin-summary" },
+              `📡 Frontier Bulletin: ${firstHeadline}${extraCount > 0 ? ` (+${extraCount} more)` : ""}`
+            ),
+            el(
+              "div",
+              { className: "haven-bulletin-strip" },
+              ...bulletins.map((b) =>
                 el(
-                  "div",
-                  { className: "card-meta", style: "margin-bottom: 4px;" },
-                  el("span", { className: "badge badge-gold" }, b.tag || "FRONTIER"),
-                  el("strong", {}, b.headline || "Outpost Dispatch")
-                ),
-                b.detail ? el("div", { className: "muted" }, b.detail) : null
+                  "article",
+                  { className: "haven-bulletin-item" },
+                  el(
+                    "div",
+                    { className: "card-meta", style: "margin-bottom: 4px;" },
+                    el("span", { className: "badge badge-gold" }, b.tag || "FRONTIER"),
+                    el("strong", {}, b.headline || "Outpost Dispatch")
+                  ),
+                  b.detail ? el("div", { className: "muted" }, b.detail) : null
+                )
               )
             )
           )
         : null;
 
-    return el("div", { className: "haven-stage", style: "gap: 10px;" }, bannerNode, bulletinStrip);
+    return el("div", { className: "haven-stage", style: "gap: 8px;" }, bannerNode, bulletinDrawer);
   }
 
   /* ---------------- HOMECOMING DEBRIEF CELEBRATION CARD ---------------- */
@@ -2262,12 +2288,18 @@ export async function mountHaven(container, ctx) {
         );
       }
 
+      const defaultOutfitterOpen = equippedWeapons.length === 0 || !equippedArmor;
+      const outfitterIsOpen =
+        state.outfitterOpen !== null ? Boolean(state.outfitterOpen) : defaultOutfitterOpen;
       outfitterSection = el(
-        "div",
-        { style: "margin-top: 12px;" },
+        "details",
+        {
+          className: "panel char-log-drawer haven-armory-drawer",
+          open: outfitterIsOpen,
+        },
         el(
-          "h3",
-          { style: "margin: 0; font-size: 0.95rem; color: var(--gold);" },
+          "summary",
+          { className: "haven-armory-summary" },
           "Haven Quartermaster Armory (1978 Standard Gear)"
         ),
         tabBtns,
@@ -2277,6 +2309,9 @@ export async function mountHaven(container, ctx) {
           ...rows
         )
       );
+      outfitterSection.addEventListener("toggle", () => {
+        state.outfitterOpen = outfitterSection.open;
+      });
     }
 
     return el(
@@ -3526,10 +3561,26 @@ export async function mountHaven(container, ctx) {
     if (!isMounted || !state.haven || !state.char) return;
     clearEl(chromeSlot);
 
+    const activeCombat = getActivePlayCombatSnapshot({ charId: state.char.id });
+    const goalTrackerNode = buildActiveGoalTracker({
+      character: state.char,
+      haven: state.haven,
+      expedition: state.char?.expedition_state || null,
+      activeCombat,
+      context: "haven",
+      onNavigate: ctx.navigate,
+      onAction: (actionKey) => {
+        if (VALID_TABS.has(actionKey)) {
+          switchTab(actionKey);
+        }
+      },
+    });
+
     const nodes = [
       renderTopBanner(),
       renderDebriefCard(),
       renderReadinessBar(),
+      goalTrackerNode,
       renderDistrictTabs(),
     ].filter(Boolean);
 
@@ -3599,6 +3650,7 @@ export async function mountHaven(container, ctx) {
         state.char = nextSheet;
         state.dialogueCard = null;
         state.confirmReleaseCompanion = false;
+        state.outfitterOpen = null;
         state.errorBanner = "";
         state.busy = false;
         loadHaven(nextSheet.id);

@@ -42,6 +42,11 @@ from app.engine.survival import (
     apply_poison_exposure,
     apply_radiation_exposure,
 )
+from app.engine.vault_delve import (
+    extract_vault_delve,
+    perform_vault_delve_action,
+    start_vault_delve,
+)
 from app.engine.workshop_store import validate_workshop_slug
 from app.engine.world_lore import ensure_expedition_living_fields
 
@@ -159,6 +164,22 @@ class HavenActionRequest(BaseModel):
 class CampfireMomentRequest(BaseModel):
     char_id: str = Field(..., min_length=1, max_length=96)
     mode: Literal["reflect", "star_chart"] = "reflect"
+    seed: int | None = None
+
+
+class VaultDelveStartRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=96)
+    seed: int | None = None
+
+
+class VaultDelveActionRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=96)
+    choice_id: str = Field(..., min_length=1, max_length=64)
+    seed: int | None = None
+
+
+class VaultDelveExtractRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=96)
     seed: int | None = None
 
 
@@ -456,6 +477,88 @@ async def api_resolve_choice(
             payload.choice_id,
             rng=_make_rng(payload.seed),
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated)
+    return {
+        **result,
+        "character": saved.model_dump(mode="json"),
+    }
+
+
+@router.post("/vault-delve/start")
+async def api_vault_delve_start(
+    request: Request,
+    payload: VaultDelveStartRequest,
+) -> dict[str, Any]:
+    """Enter (or resume) the 4-room Tombs of the Ancients delve on the current Vault hex."""
+    data = _get_game_data(request)
+    store = _get_store(request)
+    sheet = _load_character_or_404(store, payload.char_id)
+    try:
+        result, updated = start_vault_delve(
+            data,
+            sheet,
+            rng=_make_rng(payload.seed),
+        )
+    except ExpeditionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated)
+    return {
+        **result,
+        "character": saved.model_dump(mode="json"),
+    }
+
+
+@router.post("/vault-delve/action")
+async def api_vault_delve_action(
+    request: Request,
+    payload: VaultDelveActionRequest,
+) -> dict[str, Any]:
+    """Resolve a room choice inside the active Tombs of the Ancients delve."""
+    data = _get_game_data(request)
+    store = _get_store(request)
+    sheet = _load_character_or_404(store, payload.char_id)
+    try:
+        result, updated = perform_vault_delve_action(
+            data,
+            sheet,
+            payload.choice_id,
+            rng=_make_rng(payload.seed),
+        )
+    except ExpeditionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated)
+    return {
+        **result,
+        "character": saved.model_dump(mode="json"),
+    }
+
+
+@router.post("/vault-delve/extract")
+async def api_vault_delve_extract(
+    request: Request,
+    payload: VaultDelveExtractRequest,
+) -> dict[str, Any]:
+    """Withdraw early (saving room progress) or extract safely after R3 to complete the Vault."""
+    data = _get_game_data(request)
+    store = _get_store(request)
+    sheet = _load_character_or_404(store, payload.char_id)
+    try:
+        result, updated = extract_vault_delve(
+            data,
+            sheet,
+            rng=_make_rng(payload.seed),
+        )
+    except ExpeditionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

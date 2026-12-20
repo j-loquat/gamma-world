@@ -7,6 +7,7 @@
  */
 
 import {
+  buildActiveGoalTracker,
   buildItemIcon,
   clearEl,
   countUnidentifiedRelics,
@@ -29,6 +30,7 @@ import {
   getActivePlayCombatSnapshot,
   isPlayCombatDefeatPendingSync,
 } from "/web/js/modules/combat.js?v=20";
+import { renderVaultDelvePanel } from "/web/js/modules/vault_delve.js?v=20";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const MAP_WIDTH = 560;
@@ -371,12 +373,47 @@ function hasFieldAntidote(character) {
   });
 }
 
+function getActiveVaultDelve(expedition) {
+  const delve = expedition?.active_delve;
+  if (!delve || typeof delve !== "object") return null;
+  return delve.status === "in_progress" ? delve : null;
+}
+
+const DELVE_LOCK_MESSAGE =
+  "Inside Ancient Vault delve — resolve the current room or withdraw to the surface before marching.";
+
+function focusVaultDelveStage() {
+  const run = () => {
+    const stage = typeof document !== "undefined" ? document.getElementById("vault-delve-stage") : null;
+    if (stage) {
+      if (typeof stage.scrollIntoView === "function") {
+        stage.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+      if (typeof stage.focus === "function") {
+        stage.focus({ preventScroll: true });
+      }
+    }
+  };
+  if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+    window.requestAnimationFrame(run);
+  } else {
+    setTimeout(run, 0);
+  }
+}
+
 function getActiveCombatForHex(character, expedition, ev = null) {
   if (!character?.id || !expedition) return null;
+  const activeDelve = getActiveVaultDelve(expedition);
+  const guardian = activeDelve?.pending_guardian_combat || null;
   const targetEv = ev || expedition.pending_event || null;
-  const creatureSlug = targetEv?.creature_slug || targetEv?.encounter?.creature_slug || "";
+  const creatureSlug =
+    guardian?.creature_slug ||
+    targetEv?.creature_slug ||
+    targetEv?.encounter?.creature_slug ||
+    "";
   const expeditionId = expedition.expedition_id || "";
-  const encounterId = targetEv?.id || "";
+  const encounterId = guardian?.encounter_id || targetEv?.id || "";
+  const encounterType = guardian ? "encounter" : targetEv?.event_type || "";
   const encounterKey = buildCombatEncounterKey({
     charId: character.id,
     expeditionId,
@@ -385,7 +422,7 @@ function getActiveCombatForHex(character, expedition, ev = null) {
     q: expedition.current_q,
     r: expedition.current_r,
     creatureSlug,
-    encounterType: targetEv?.event_type || "",
+    encounterType,
   });
   return getActivePlayCombatSnapshot({
     charId: character.id,
@@ -916,6 +953,10 @@ export const expeditionModule = {
         );
         return;
       }
+      if (getActiveVaultDelve(state.expedition)) {
+        showToast(DELVE_LOCK_MESSAGE, "warn", 3400);
+        return;
+      }
       ctx.audio?.playSfx("step");
       await runExpeditionRequest(
         "/api/expedition/travel",
@@ -968,6 +1009,10 @@ export const expeditionModule = {
         );
         return;
       }
+      if (getActiveVaultDelve(state.expedition)) {
+        showToast(DELVE_LOCK_MESSAGE, "warn", 3400);
+        return;
+      }
       await runExpeditionRequest(
         "/api/expedition/scavenge",
         { char_id: char.id },
@@ -1004,6 +1049,10 @@ export const expeditionModule = {
           isPlayCombatDefeatPendingSync(activeCombat) ? "danger" : "warn",
           3600
         );
+        return;
+      }
+      if (getActiveVaultDelve(state.expedition)) {
+        showToast(DELVE_LOCK_MESSAGE, "warn", 3400);
         return;
       }
       await runExpeditionRequest(
@@ -1243,6 +1292,10 @@ export const expeditionModule = {
         );
         return;
       }
+      if (getActiveVaultDelve(state.expedition) && !isExplorerFallen(char)) {
+        showToast(DELVE_LOCK_MESSAGE, "warn", 3400);
+        return;
+      }
       const res = await runExpeditionRequest(
         "/api/expedition/end",
         { char_id: char.id },
@@ -1349,6 +1402,30 @@ export const expeditionModule = {
         return;
       }
 
+      if (choiceId === "enter_vault_delve") {
+        await runExpeditionRequest(
+          "/api/expedition/vault-delve/start",
+          { char_id: char.id },
+          "Entering Tomb of the Ancients…",
+          (res) => {
+            const nextExp = res.expedition || res.character?.expedition_state || state.expedition;
+            state.expedition =
+              nextExp && res.delve && !nextExp.active_delve
+                ? { ...nextExp, active_delve: res.delve }
+                : nextExp;
+            state.activeEvent = res.event || state.expedition?.pending_event || null;
+            state.campfireOverlay = null;
+            const summaryText =
+              res.summary || `Entered ${res.delve?.title || "Ancient Vault"} — 4 chambers charted.`;
+            state.noticeBanner = { tone: "gold", text: summaryText };
+            ctx.audio?.playSfx("discovery");
+            showToast(summaryText, "gold", 3400);
+            focusVaultDelveStage();
+          }
+        );
+        return;
+      }
+
       if (choiceId === "examine_lab") {
         openInlineFieldExaminer({
           inventoryIndex: Number.isInteger(ev.inventory_index) ? ev.inventory_index : null,
@@ -1416,6 +1493,179 @@ export const expeditionModule = {
           state.noticeBanner = bits.length > 0 ? { tone: "gold", text: bits.join(" · ") } : null;
         }
       );
+    }
+
+    async function handleVaultDelveAction(choiceId) {
+      const char = state.character;
+      if (!char || !char.id || !choiceId) return;
+      const activeCombat = getActiveCombatForHex(char, state.expedition, state.activeEvent);
+      if (activeCombat && isPlayCombatDefeatPendingSync(activeCombat)) {
+        showToast(
+          "Combat defeat must be resolved first — return to the defeated combat to stabilize with a Medi-Kit or evacuate to Haven.",
+          "danger",
+          3800
+        );
+        return;
+      }
+
+      await runExpeditionRequest(
+        "/api/expedition/vault-delve/action",
+        { char_id: char.id, choice_id: choiceId },
+        "Resolving Vault chamber action…",
+        (res) => {
+          const nextExp = res.expedition || res.character?.expedition_state || state.expedition;
+          state.expedition =
+            nextExp && res.delve && nextExp.active_delve === undefined
+              ? { ...nextExp, active_delve: res.delve }
+              : nextExp;
+          state.activeEvent = res.event || state.expedition?.pending_event || null;
+          state.campfireOverlay = null;
+
+          const milestonePending = Boolean(res.experience_status?.pending_milestones?.length > 0);
+          if (milestonePending) {
+            ctx.audio?.playSfx("fanfare_milestone");
+          } else if (res.completed) {
+            ctx.audio?.playSfx("victory");
+          } else if (res.combat_triggered || Number(res.damage_taken || 0) > 0) {
+            ctx.audio?.playSfx("hazard_alarm");
+          } else if (res.relic_recovered) {
+            ctx.audio?.playSfx("artifact_ping");
+          } else if (Number(res.domars_delta || 0) > 0) {
+            ctx.audio?.playSfx("coin_clink");
+          } else {
+            ctx.audio?.playSfx("discovery");
+          }
+
+          const bits = [];
+          if (res.completed) bits.push("Ancient Vault Completed!");
+          else if (res.combat_triggered) bits.push("Vault Guardian engaged!");
+          if (Number(res.xp_awarded || 0) > 0) bits.push(`+${res.xp_awarded} XP`);
+          if (Number(res.domars_delta || 0) > 0) bits.push(`+${res.domars_delta} Domars`);
+          else if (Number(res.domars_delta || 0) < 0) bits.push(`${res.domars_delta} Domars`);
+          if (Number(res.damage_taken || 0) > 0) bits.push(`-${res.damage_taken} HP`);
+          if (res.relic_recovered) bits.push(`Relic: ${res.relic_recovered}`);
+          if (milestonePending) bits.push("1978 XP Milestone unlocked!");
+
+          const bannerText =
+            bits.length > 0 ? bits.join(" · ") : res.mechanics_line || res.flavor_line || "Chamber resolved.";
+          const tone = res.combat_triggered
+            ? "danger"
+            : res.completed || milestonePending || res.relic_recovered
+              ? "gold"
+              : "ok";
+          state.noticeBanner = { tone, text: bannerText };
+          showToast(bannerText, tone, 3800);
+          if (!res.completed) {
+            focusVaultDelveStage();
+          }
+        }
+      );
+    }
+
+    async function handleVaultDelveExtract() {
+      const char = state.character;
+      if (!char || !char.id) return;
+      const activeCombat = getActiveCombatForHex(char, state.expedition, state.activeEvent);
+      if (activeCombat && isPlayCombatDefeatPendingSync(activeCombat)) {
+        showToast(
+          "Combat defeat must be resolved first — return to the defeated combat to stabilize with a Medi-Kit or evacuate to Haven.",
+          "danger",
+          3800
+        );
+        return;
+      }
+
+      await runExpeditionRequest(
+        "/api/expedition/vault-delve/extract",
+        { char_id: char.id },
+        "Extracting from Ancient Vault…",
+        (res) => {
+          state.expedition = res.expedition || res.character?.expedition_state || state.expedition;
+          state.activeEvent = res.event || state.expedition?.pending_event || null;
+          state.campfireOverlay = null;
+
+          const milestonePending = Boolean(res.experience_status?.pending_milestones?.length > 0);
+          if (res.objective_completed) {
+            ctx.audio?.playSfx(milestonePending ? "fanfare_milestone" : "victory");
+            const msg =
+              res.mechanics_line ||
+              res.flavor_line ||
+              "Vault Objective Completed! Extracted safely with your haul.";
+            state.noticeBanner = { tone: "gold", text: msg };
+            showToast(msg, "gold", 4200);
+          } else {
+            ctx.audio?.playSfx("discovery");
+            const msg =
+              res.mechanics_line ||
+              "Withdrew safely to surface — haul banked and cleared chambers preserved.";
+            state.noticeBanner = { tone: "ok", text: msg };
+            showToast(msg, "ok", 3800);
+          }
+        }
+      );
+    }
+
+    function handleLaunchDelveGuardianCombat(guardian) {
+      const char = state.character;
+      const exp = state.expedition;
+      const activeDelve = getActiveVaultDelve(exp);
+      if (!char || !char.id || !guardian) return;
+      const slug = guardian.creature_slug;
+      const encId = guardian.encounter_id;
+      if (!slug || !encId) {
+        state.errorMessage = "Vault guardian encounter details are missing for Combat handoff.";
+        render();
+        return;
+      }
+
+      const curHex = findCurrentHex(exp);
+      const expeditionContext = {
+        expedition_id: exp?.expedition_id || null,
+        encounter_id: encId,
+        sector_name: exp?.sector_name || null,
+        sector_id: exp?.sector_id || null,
+        difficulty: resolveDifficulty(exp),
+        terrain: curHex?.terrain || "ruins",
+        terrain_label: formatTerrainLabel(curHex?.terrain || "ruins"),
+        landmark: activeDelve?.title || curHex?.landmark_name || "Ancient Vault",
+        scene_image: resolveSceneUrl(state.activeEvent, curHex),
+        weather: exp?.weather ? { ...exp.weather } : null,
+        watch: exp?.watch ?? 2,
+        watch_label: formatWatchLabel(exp?.watch, exp?.watch_label),
+        encounter_type: "encounter",
+        q: Number(exp?.current_q ?? 0),
+        r: Number(exp?.current_r ?? 0),
+      };
+      try {
+        window.sessionStorage.setItem(
+          COMBAT_EXPEDITION_CTX_KEY,
+          JSON.stringify(expeditionContext)
+        );
+      } catch {
+        // ignore storage errors
+      }
+      const encounterKey = buildCombatEncounterKey({
+        charId: char.id,
+        expeditionId: exp?.expedition_id || "",
+        encounterId: encId,
+        sectorName: exp?.sector_name || "",
+        q: Number(exp?.current_q ?? 0),
+        r: Number(exp?.current_r ?? 0),
+        creatureSlug: slug,
+        encounterType: "encounter",
+      });
+      ctx.audio?.playSfx("hazard_alarm");
+      ctx.launchCombat({
+        creatureSlug: slug,
+        individuals: null,
+        fromExpedition: true,
+        expeditionSector: exp?.sector_name || null,
+        encounterKey,
+        mode: "play",
+        returnRoute: "#wasteland",
+        returnLabel: "Return to Wasteland",
+        expeditionContext,
+      });
     }
 
     function openExplorerDossierDialog(char) {
@@ -1836,6 +2086,7 @@ export const expeditionModule = {
         subtitle: fallen
           ? `${char.name} is critically injured at the stockade gate. Visit Doc Vex's Med-Bay in Haven Outpost before venturing back into the Death Lands.`
           : `${char.name} stands beneath the lantern-lit timbers of Broken Spindle. Resupply at Haven Outpost, pick your target sector at the Deploy Gate, or march straight into a random frontier sector.`,
+        compact: true,
         tone: "haven",
         badges: [
           renderStatusPill(`${Number(char.domars ?? 0).toLocaleString()} Domars`, "gold"),
@@ -1933,6 +2184,25 @@ export const expeditionModule = {
 
       const entries = Array.isArray(char.campaign_journal) ? char.campaign_journal : [];
       if (entries.length > 0) {
+        const renderDispatchCard = (entry) => {
+          const watchTxt = formatWatchLabel(entry.watch, entry.watch_label);
+          return el(
+            "article",
+            { className: "expedition-journal-entry" },
+            el(
+              "div",
+              { className: "expedition-journal-meta" },
+              el("span", { className: "badge badge-gold" }, `Day ${entry.day ?? 1} · ${watchTxt}`),
+              entry.terrain ? el("span", { className: "badge" }, formatTerrainLabel(entry.terrain)) : null,
+              entry.hex_coord ? el("span", { className: "muted expedition-journal-coord" }, entry.hex_coord) : null
+            ),
+            entry.title ? el("h4", { className: "expedition-journal-title" }, entry.title) : null,
+            entry.flavor ? el("p", { className: "expedition-journal-flavor" }, entry.flavor) : null
+          );
+        };
+        const visibleDispatches = entries.slice(0, 3);
+        const olderDispatches = entries.slice(3);
+
         container.append(
           el(
             "section",
@@ -1946,23 +2216,24 @@ export const expeditionModule = {
             el(
               "div",
               { className: "expedition-journal-list" },
-              ...entries.slice(0, 6).map((entry) => {
-                const watchTxt = formatWatchLabel(entry.watch, entry.watch_label);
-                return el(
-                  "article",
-                  { className: "expedition-journal-entry" },
+              ...visibleDispatches.map(renderDispatchCard)
+            ),
+            olderDispatches.length > 0
+              ? el(
+                  "details",
+                  { className: "char-log-drawer", style: "margin-top: 8px;" },
+                  el(
+                    "summary",
+                    {},
+                    `Older Dispatches (${olderDispatches.length})`
+                  ),
                   el(
                     "div",
-                    { className: "expedition-journal-meta" },
-                    el("span", { className: "badge badge-gold" }, `Day ${entry.day ?? 1} · ${watchTxt}`),
-                    entry.terrain ? el("span", { className: "badge" }, formatTerrainLabel(entry.terrain)) : null,
-                    entry.hex_coord ? el("span", { className: "muted expedition-journal-coord" }, entry.hex_coord) : null
-                  ),
-                  entry.title ? el("h4", { className: "expedition-journal-title" }, entry.title) : null,
-                  entry.flavor ? el("p", { className: "expedition-journal-flavor" }, entry.flavor) : null
-                );
-              })
-            )
+                    { className: "expedition-journal-list", style: "margin-top: 8px;" },
+                    ...olderDispatches.map(renderDispatchCard)
+                  )
+                )
+              : null
           )
         );
       }
@@ -1984,11 +2255,13 @@ export const expeditionModule = {
       const combatDefeatLocked = liveHp.defeatLocked;
       const fallenLocked = isExplorerFallen(char) || combatDefeatLocked;
       const combatLocked = Boolean(activeCombat);
+      const delveLocked = Boolean(getActiveVaultDelve(expedition));
       const encounterLocked = isEncounterBlocking(state.activeEvent, expedition) || combatLocked;
-      const travelLocked = fallenLocked || encounterLocked;
+      const travelLocked = fallenLocked || encounterLocked || delveLocked;
       const atHaven = isStandingAtHavenHex(expedition);
       const vaultBreached = Boolean(expedition.objective_completed);
-      const endExpeditionLocked = (encounterLocked && !fallenLocked) || combatDefeatLocked;
+      const endExpeditionLocked =
+        (encounterLocked && !fallenLocked) || (delveLocked && !fallenLocked) || combatDefeatLocked;
 
       const defaultReadout = combatDefeatLocked
         ? `Combat defeat must be resolved (HP ${liveHp.hp}/${liveHp.maxHp}). Return to defeated combat to stabilize with a Medi-Kit or evacuate to Haven — marching and ending expedition are locked.`
@@ -1996,9 +2269,11 @@ export const expeditionModule = {
           ? "Explorer is fallen (0 HP / fatal affliction). Evacuate to Haven Med-Bay or End Expedition."
           : combatLocked
             ? `Combat in progress (Round ${activeCombat.meleeRound || 1})! Resume active combat in the encounter panel before marching onward.`
-            : encounterLocked
-              ? "Encounter in progress! Resolve the active encounter in the event panel before marching onward."
-              : formatHexReadout(curHex, expedition);
+            : delveLocked
+              ? DELVE_LOCK_MESSAGE
+              : encounterLocked
+                ? "Encounter in progress! Resolve the active encounter in the event panel before marching onward."
+                : formatHexReadout(curHex, expedition);
 
       const readoutEl = el(
         "p",
@@ -2481,9 +2756,11 @@ export const expeditionModule = {
                 disabled: state.loading || endExpeditionLocked,
                 title: combatDefeatLocked
                   ? "Combat defeat must be resolved first (stabilize with a Medi-Kit or evacuate to Haven from Combat Arena)."
-                  : endExpeditionLocked
-                    ? "Resolve the active encounter first before returning home."
-                    : "End this expedition, settle completed contracts, and open your Homecoming Debrief at Haven Outpost.",
+                  : delveLocked && !fallenLocked
+                    ? DELVE_LOCK_MESSAGE
+                    : endExpeditionLocked
+                      ? "Resolve the active encounter first before returning home."
+                      : "End this expedition, settle completed contracts, and open your Homecoming Debrief at Haven Outpost.",
                 onClick: () => {
                   if (vaultBreached || fallenLocked) {
                     handleEndExpedition();
@@ -2526,9 +2803,11 @@ export const expeditionModule = {
                   "warn",
                   () => ctx.navigate("#combat")
                 )
-              : encounterLocked
-                ? el("span", { className: "badge badge-danger" }, "Encounter Active · Travel Locked")
-                : null
+              : delveLocked
+                ? el("span", { className: "badge badge-gold" }, "Vault Delve Active · Travel Locked")
+                : encounterLocked
+                  ? el("span", { className: "badge badge-danger" }, "Encounter Active · Travel Locked")
+                  : null
         ),
         el("div", { className: "hex-map-stage" }, svgNode),
         readoutEl,
@@ -3022,9 +3301,10 @@ export const expeditionModule = {
       const liveHp = getLiveCombatHpInfo(char, activeCombat);
       const combatDefeatLocked = liveHp.defeatLocked;
       const fallenLocked = isExplorerFallen(char) || combatDefeatLocked;
+      const delveLocked = Boolean(getActiveVaultDelve(expedition));
       const encounterLocked = isEncounterBlocking(state.activeEvent, expedition) || Boolean(activeCombat);
       const scavengeDisabled =
-        state.loading || fallenLocked || encounterLocked || isSettlement || alreadyScavenged;
+        state.loading || fallenLocked || encounterLocked || delveLocked || isSettlement || alreadyScavenged;
 
       return el(
         "section",
@@ -3048,7 +3328,7 @@ export const expeditionModule = {
           {
             type: "button",
             className: "btn btn-secondary",
-            disabled: state.loading || fallenLocked || encounterLocked,
+            disabled: state.loading || fallenLocked || encounterLocked || delveLocked,
             onClick: handleCamp,
           },
           "Make Camp (Rest to Dawn)"
@@ -3096,13 +3376,19 @@ export const expeditionModule = {
                 { className: "muted", style: "width: 100%; font-size: 0.8rem;" },
                 "Explorer is fallen — stabilize at Haven Med-Bay or Return Home & End Expedition."
               )
-            : encounterLocked
+            : delveLocked
               ? el(
                   "span",
                   { className: "muted", style: "width: 100%; font-size: 0.8rem;" },
-                  "Resolve the active encounter in the event panel before marching, scavenging, or camping."
+                  DELVE_LOCK_MESSAGE
                 )
-              : null
+              : encounterLocked
+                ? el(
+                    "span",
+                    { className: "muted", style: "width: 100%; font-size: 0.8rem;" },
+                    "Resolve the active encounter in the event panel before marching, scavenging, or camping."
+                  )
+                : null
       );
     }
 
@@ -3540,6 +3826,48 @@ export const expeditionModule = {
     function renderActiveCockpit(char, expedition) {
       const watchSlug = WATCH_SLUGS[Number(expedition.watch || 2)] || "morning";
       const weatherId = expedition.weather?.id || "clear_sky";
+      const activeDelve = getActiveVaultDelve(expedition);
+      const activeCombat = getActiveCombatForHex(
+        char,
+        expedition,
+        state.activeEvent || expedition.pending_event
+      );
+      const goalTracker = buildActiveGoalTracker({
+        character: char,
+        haven: state.haven,
+        expedition,
+        activeCombat,
+        context: "expedition",
+        onNavigate: ctx.navigate,
+        onAction: (action) => {
+          if (action === "contracts") {
+            state.drawerTab = "contracts";
+            ctx.audio?.playSfx("panel_shift");
+            render();
+          } else if (action === "delve") {
+            focusVaultDelveStage();
+          }
+        },
+      });
+      const primaryStageNode = activeDelve
+        ? el(
+            "div",
+            { id: "vault-delve-stage", tabindex: "-1" },
+            renderVaultDelvePanel({
+              delve: activeDelve,
+              character: char,
+              expedition,
+              activeCombat,
+              loading: state.loading,
+              onAction: handleVaultDelveAction,
+              onExtract: handleVaultDelveExtract,
+              onLaunchGuardianCombat: handleLaunchDelveGuardianCombat,
+              onExamineRelic: (trigger) => openInlineFieldExaminer({ trigger }),
+              ctx,
+            })
+          )
+        : renderEventCard(char, expedition);
+
       const cockpit = el(
         "div",
         {
@@ -3547,6 +3875,7 @@ export const expeditionModule = {
           dataset: { watch: watchSlug, weather: weatherId },
         },
         renderCockpitHeader(expedition),
+        goalTracker,
         state.errorMessage
           ? el("div", { className: "expedition-banner is-danger" }, state.errorMessage)
           : null,
@@ -3567,7 +3896,7 @@ export const expeditionModule = {
             renderFallenCallout(char, expedition),
             renderXpMilestoneCallout(char),
             renderSurvivalStrip(char),
-            renderEventCard(char, expedition),
+            primaryStageNode,
             renderCampfireOverlay(),
             renderFieldActionBar(char, expedition),
             renderFieldDrawer(char, expedition)
