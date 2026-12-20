@@ -69,6 +69,22 @@ def _generate_unique_slug(name: str, fallback: str = "creation") -> str:
     return validate_workshop_slug(candidate)
 
 
+def is_robot_destroyed(entry: dict[str, Any] | None) -> bool:
+    """Return True if a robot or companion record is permanently destroyed."""
+    if not isinstance(entry, dict):
+        return False
+    if str(entry.get("status") or "").strip().lower() == "destroyed":
+        return True
+    raw_hp = entry.get("current_hp")
+    if raw_hp is not None:
+        try:
+            if int(raw_hp) <= 0:
+                return True
+        except (TypeError, ValueError):
+            pass
+    return False
+
+
 def _parse_int_prefix(value: Any, default: int) -> int:
     if isinstance(value, int):
         return value
@@ -199,6 +215,9 @@ class WorkshopStore:
         self,
         slug: str,
         companion_state: dict[str, Any],
+        *,
+        assigned_char_id: str | None = None,
+        clear_assignment: bool = False,
     ) -> dict[str, Any] | None:
         """Persist a companion robot's battle state onto its saved Workshop robot JSON record."""
         existing = self.get_creature(slug)
@@ -206,21 +225,57 @@ class WorkshopStore:
             return None
 
         comp = normalize_companion_robot(companion_state)
-        max_hp = int(comp["max_hp"])
-        current_hp = int(comp["current_hp"])
-        quarter_thresh = max(1, int(comp.get("quarter_hp_threshold") or max(1, max_hp // 4)))
-        degradation_tier = min(3, max(0, max_hp - current_hp) // quarter_thresh)
-
+        existing_destroyed = is_robot_destroyed(existing)
+        incoming_destroyed = comp["status"] == "destroyed" or int(comp["current_hp"]) <= 0
         updated = copy.deepcopy(existing)
-        updated["current_hp"] = current_hp
-        updated["max_hp"] = max_hp
-        updated["energy_screen_hp"] = int(comp["energy_screen_hp"])
-        updated["energy_screen_max_hp"] = int(comp["energy_screen_max_hp"])
-        updated["kills"] = int(comp["kills"])
-        updated["status"] = str(comp["status"])
-        updated["degradation_tier"] = degradation_tier
-        if comp.get("destroyed_at") is not None:
-            updated["destroyed_at"] = int(comp["destroyed_at"])
+        updated["kills"] = max(int(existing.get("kills") or 0), int(comp["kills"]))
+
+        if existing_destroyed or incoming_destroyed:
+            max_hp = max(
+                1,
+                int(existing.get("max_hp") or comp["max_hp"])
+                if existing_destroyed
+                else int(comp["max_hp"]),
+            )
+            quarter_thresh = max(1, int(comp.get("quarter_hp_threshold") or max(1, max_hp // 4)))
+            updated["current_hp"] = 0
+            updated["hit_points"] = 0
+            updated["max_hp"] = max_hp
+            updated["energy_screen_hp"] = 0
+            updated["energy_screen_max_hp"] = (
+                int(existing.get("energy_screen_max_hp"))
+                if existing_destroyed and existing.get("energy_screen_max_hp") is not None
+                else int(comp["energy_screen_max_hp"])
+            )
+            updated["status"] = "destroyed"
+            updated["degradation_tier"] = min(3, max_hp // quarter_thresh)
+            if existing_destroyed and existing.get("destroyed_at") is not None:
+                updated["destroyed_at"] = int(existing["destroyed_at"])
+            elif comp.get("destroyed_at") is not None:
+                updated["destroyed_at"] = int(comp["destroyed_at"])
+            elif existing.get("destroyed_at") is not None:
+                updated["destroyed_at"] = int(existing["destroyed_at"])
+            else:
+                updated["destroyed_at"] = int(time.time())
+            updated["assigned_char_id"] = None
+        else:
+            max_hp = int(comp["max_hp"])
+            current_hp = int(comp["current_hp"])
+            quarter_thresh = max(1, int(comp.get("quarter_hp_threshold") or max(1, max_hp // 4)))
+            degradation_tier = min(3, max(0, max_hp - current_hp) // quarter_thresh)
+            updated["current_hp"] = current_hp
+            updated["hit_points"] = current_hp
+            updated["max_hp"] = max_hp
+            updated["energy_screen_hp"] = int(comp["energy_screen_hp"])
+            updated["energy_screen_max_hp"] = int(comp["energy_screen_max_hp"])
+            updated["status"] = str(comp["status"])
+            updated["degradation_tier"] = degradation_tier
+            if clear_assignment:
+                updated["assigned_char_id"] = None
+            elif assigned_char_id is not None:
+                clean_owner = assigned_char_id.strip()
+                updated["assigned_char_id"] = clean_owner or None
+
         updated["updated_at"] = int(time.time())
 
         _atomic_write_json(self._safe_entry_path(slug), updated)
@@ -413,14 +468,31 @@ def assign_robot_to_character(
             }
         )
 
+    # Permanent destruction rule: reject redeployment if this slug is already destroyed
+    # on character.companions or in haven_state["released_companions"].
+    slug_norm = slug.strip().lower()
+    for entry in character.companions:
+        if not isinstance(entry, dict):
+            continue
+        entry_slug = str(entry.get("slug") or entry.get("id") or "").strip().lower()
+        if entry_slug == slug_norm and is_robot_destroyed(entry):
+            raise ValueError("This robotic unit was destroyed and cannot be redeployed.")
+
+    if isinstance(character.haven_state, dict):
+        released_map = character.haven_state.get("released_companions")
+        if isinstance(released_map, dict):
+            for rel_key, rel_entry in released_map.items():
+                if str(rel_key).strip().lower() == slug_norm and is_robot_destroyed(rel_entry):
+                    raise ValueError("This robotic unit was destroyed and cannot be redeployed.")
+
     # Enforce 1-active-companion rule:
     # - Active companion with a DIFFERENT slug -> reject with ValueError.
     # - Active companion with the SAME slug -> update in place without free repair/kill erasure.
     # - Destroyed wreck (status == "destroyed" or current_hp <= 0) -> replace cleanly!
     existing_active = get_active_companion_robot(character)
     if existing_active is not None:
-        active_slug = str(existing_active.get("slug") or existing_active.get("id") or "")
-        if active_slug != slug:
+        active_slug = str(existing_active.get("slug") or existing_active.get("id") or "").strip().lower()
+        if active_slug != slug_norm:
             raise ValueError(
                 "Explorer already has an active companion robot. "
                 "It must be destroyed in combat or released before assigning another."
@@ -517,6 +589,8 @@ def repair_companion_on_character(
 def sync_companion_combat_state(
     character: CharacterSheet,
     companion_state: dict[str, Any] | None,
+    *,
+    destroyed_slugs: set[str] | None = None,
 ) -> CharacterSheet:
     """Persist surviving HP, Energy Screen, kills, or permanent destruction onto character.companions."""
     if not companion_state or not isinstance(companion_state, dict):
@@ -524,7 +598,12 @@ def sync_companion_combat_state(
     if not character.companions:
         return character
 
-    target_slug = str(companion_state.get("slug") or companion_state.get("id") or "").strip()
+    destroyed_norm = (
+        {s.strip().lower() for s in destroyed_slugs if isinstance(s, str) and s.strip()}
+        if destroyed_slugs
+        else set()
+    )
+    target_slug = str(companion_state.get("slug") or companion_state.get("id") or "").strip().lower()
     updated_companions: list[dict[str, Any]] = []
     matched = False
 
@@ -533,8 +612,9 @@ def sync_companion_combat_state(
             updated_companions.append(entry)
             continue
         entry_slug = str(entry.get("slug") or entry.get("id") or "").strip()
+        entry_slug_norm = entry_slug.lower()
         is_match = (
-            (bool(target_slug) and entry_slug == target_slug)
+            (bool(target_slug) and entry_slug_norm == target_slug)
             or (not target_slug and len(character.companions) == 1)
         )
         if not is_match:
@@ -545,6 +625,7 @@ def sync_companion_combat_state(
         merged = normalize_companion_robot(entry)
         max_hp = int(merged["max_hp"])
         screen_max = int(merged["energy_screen_max_hp"])
+        quarter_thresh = max(1, int(merged.get("quarter_hp_threshold") or max(1, max_hp // 4)))
 
         raw_status = str(companion_state.get("status") or merged["status"]).strip().lower()
         raw_hp = (
@@ -558,14 +639,23 @@ def sync_companion_combat_state(
         )
         merged["kills"] = kills
 
-        if raw_status == "destroyed" or raw_hp <= 0:
+        already_destroyed = (
+            merged["status"] == "destroyed"
+            or int(merged["current_hp"]) <= 0
+            or (bool(entry_slug_norm) and entry_slug_norm in destroyed_norm)
+        )
+        if already_destroyed or raw_status == "destroyed" or raw_hp <= 0:
             merged["status"] = "destroyed"
             merged["current_hp"] = 0
             merged["hit_points"] = 0
             merged["energy_screen_hp"] = 0
-            merged["destroyed_at"] = int(
-                companion_state.get("destroyed_at") or merged.get("destroyed_at") or time.time()
-            )
+            merged["degradation_tier"] = min(3, max_hp // quarter_thresh)
+            if already_destroyed and merged.get("destroyed_at") is not None:
+                merged["destroyed_at"] = int(merged["destroyed_at"])
+            else:
+                merged["destroyed_at"] = int(
+                    companion_state.get("destroyed_at") or merged.get("destroyed_at") or time.time()
+                )
         else:
             clamped_hp = max(1, min(max_hp, raw_hp))
             raw_screen = (
@@ -577,6 +667,7 @@ def sync_companion_combat_state(
             merged["current_hp"] = clamped_hp
             merged["hit_points"] = clamped_hp
             merged["energy_screen_hp"] = max(0, min(screen_max, raw_screen))
+            merged["degradation_tier"] = min(3, max(0, max_hp - clamped_hp) // quarter_thresh)
 
         updated_companions.append(merged)
 

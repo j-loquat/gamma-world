@@ -190,6 +190,7 @@ def test_resolve_identified_relic_stash_replaces_unidentified_and_stacks(
                 name="Unidentified Ancient Relic (Chart A)",
                 quantity=2,
                 notes="Condition: Good (60% works)",
+                relic_examined=True,
             ),
         ]
     )
@@ -232,9 +233,24 @@ def test_resolve_identified_relic_equip_weapon_armor_and_grenade_fallback(
     char = _make_character(
         domars=250,
         inventory=[
-            InventoryItem(name="Unidentified Ancient Relic (Chart A)", quantity=1, notes="Fair"),
-            InventoryItem(name="Strange Sealed Shell", quantity=1, notes="Good"),
-            InventoryItem(name="Ribbed Palm Canister", quantity=1, notes="Fair"),
+            InventoryItem(
+                name="Unidentified Ancient Relic (Chart A)",
+                quantity=1,
+                notes="Fair",
+                relic_examined=True,
+            ),
+            InventoryItem(
+                name="Strange Sealed Shell",
+                quantity=1,
+                notes="Good",
+                relic_examined=True,
+            ),
+            InventoryItem(
+                name="Ribbed Palm Canister",
+                quantity=1,
+                notes="Fair",
+                relic_examined=True,
+            ),
         ],
     )
 
@@ -289,7 +305,13 @@ def test_resolve_identified_relic_equip_weapon_armor_and_grenade_fallback(
 def test_resolve_identified_relic_sell_and_unknown_error(game_data: GameData) -> None:
     char = _make_character(
         domars=100,
-        inventory=[InventoryItem(name="Unidentified Ancient Relic (Chart B)", quantity=1)],
+        inventory=[
+            InventoryItem(
+                name="Unidentified Ancient Relic (Chart B)",
+                quantity=1,
+                relic_examined=True,
+            )
+        ],
     )
     rifle = get_artifact_by_name_or_id(game_data, "fusion-rifle")
     assert rifle is not None
@@ -453,6 +475,7 @@ def test_api_market_claim_and_trade_lifecycle(
                     name="Unidentified Ancient Relic (Chart A)",
                     quantity=1,
                     notes="Condition: Poor (20% works)",
+                    relic_examined=True,
                 ),
             ],
         )

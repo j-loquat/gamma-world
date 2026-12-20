@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.engine.character_store import CharacterStore, validate_char_id
+from app.engine.characters import CharacterSheet
 from app.engine.data_store import GameData
 from app.engine.workshop import (
     build_combat_creature_from_robot,
@@ -25,6 +26,7 @@ from app.engine.workshop import (
 from app.engine.workshop_store import (
     WorkshopStore,
     assign_robot_to_character,
+    is_robot_destroyed,
     repair_companion_on_character,
     validate_workshop_slug,
 )
@@ -96,6 +98,21 @@ def _get_character_store(request: Request) -> CharacterStore:
     if store is None:
         raise HTTPException(status_code=503, detail="Character store is not initialized.")
     return store
+
+
+def _is_robot_destroyed(entry: dict[str, Any] | None) -> bool:
+    return is_robot_destroyed(entry)
+
+
+def _character_has_active_robot(sheet: CharacterSheet | None, slug: str) -> bool:
+    if sheet is None:
+        return False
+    slug_norm = slug.strip().lower()
+    active = get_active_companion_robot(sheet)
+    if active is None:
+        return False
+    active_slug = str(active.get("slug") or active.get("id") or "").strip().lower()
+    return active_slug == slug_norm
 
 
 @router.post("/mutant-creature")
@@ -266,6 +283,7 @@ async def api_assign_robot_companion(
     )
 
     robot_entry: dict[str, Any] | None = None
+    stored_ws: dict[str, Any] | None = None
     from_workshop_store = False
     candidate_slug = ""
     if payload.robot_slug:
@@ -275,13 +293,14 @@ async def api_assign_robot_companion(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         candidate_slug = safe_robot_slug
-        robot_entry = workshop_store.get_creature(safe_robot_slug)
-        if robot_entry is not None:
-            if robot_entry.get("workshop_kind") != "robot":
+        stored_ws = workshop_store.get_creature(safe_robot_slug)
+        if stored_ws is not None:
+            if stored_ws.get("workshop_kind") != "robot":
                 raise HTTPException(
                     status_code=400,
                     detail=f"Workshop entry '{safe_robot_slug}' is not a robotic unit.",
                 )
+            robot_entry = copy.deepcopy(stored_ws)
             from_workshop_store = True
         if robot_entry is None and isinstance(data.robots, dict):
             archetype = next(
@@ -309,16 +328,60 @@ async def api_assign_robot_companion(
             except ValueError:
                 candidate_slug = ""
         if candidate_slug:
-            stored_ws = workshop_store.get_creature(candidate_slug)
-            if stored_ws is not None and stored_ws.get("workshop_kind") == "robot":
+            ws_lookup = workshop_store.get_creature(candidate_slug)
+            if ws_lookup is not None and ws_lookup.get("workshop_kind") == "robot":
+                stored_ws = ws_lookup
                 from_workshop_store = True
-                if robot_entry.get("current_hp") is None and stored_ws.get("current_hp") is not None:
-                    robot_entry = merge_companion_runtime_state(robot_entry, stored_ws)
     else:
         raise HTTPException(
             status_code=400,
             detail="Either robot_slug or robot_data must be provided.",
         )
+
+    destroyed_msg = "This robotic unit was destroyed and cannot be redeployed."
+    if from_workshop_store and stored_ws is not None and candidate_slug:
+        if _is_robot_destroyed(stored_ws):
+            raise HTTPException(status_code=400, detail=destroyed_msg)
+        if stored_ws.get("current_hp") is not None or stored_ws.get("status") is not None:
+            robot_entry = merge_companion_runtime_state(robot_entry, stored_ws)
+
+        conflict_msg = (
+            "This custom Workshop robot is currently assigned to another explorer. "
+            "Release it first before reassigning."
+        )
+        owner_id = str(stored_ws.get("assigned_char_id") or "").strip()
+        if owner_id and owner_id != safe_char_id:
+            try:
+                safe_owner_id = validate_char_id(owner_id)
+                owner_sheet = char_store.get_character(safe_owner_id)
+            except ValueError:
+                owner_sheet = None
+            if _character_has_active_robot(owner_sheet, candidate_slug):
+                raise HTTPException(status_code=400, detail=conflict_msg)
+        for summary in char_store.list_characters():
+            if not summary.id or summary.id == safe_char_id:
+                continue
+            if owner_id and summary.id == owner_id:
+                continue
+            if not summary.companion_name and not summary.companion_tier:
+                continue
+            other_sheet = char_store.get_character(summary.id)
+            if _character_has_active_robot(other_sheet, candidate_slug):
+                raise HTTPException(status_code=400, detail=conflict_msg)
+
+    if candidate_slug:
+        cand_norm = candidate_slug.lower()
+        for existing_comp in character.companions:
+            if not isinstance(existing_comp, dict):
+                continue
+            existing_slug = str(
+                existing_comp.get("slug") or existing_comp.get("id") or ""
+            ).strip().lower()
+            if existing_slug == cand_norm and _is_robot_destroyed(existing_comp):
+                raise HTTPException(status_code=400, detail=destroyed_msg)
+        for rel_key, rel_entry in released_map.items():
+            if str(rel_key).strip().lower() == cand_norm and _is_robot_destroyed(rel_entry):
+                raise HTTPException(status_code=400, detail=destroyed_msg)
 
     existing_active = get_active_companion_robot(character)
     active_slug = (
@@ -326,7 +389,7 @@ async def api_assign_robot_companion(
         if existing_active is not None
         else ""
     )
-    if existing_active is not None and candidate_slug and active_slug == candidate_slug:
+    if existing_active is not None and candidate_slug and active_slug == candidate_slug.lower():
         # Preserve live HP, Energy Screen, kills, and repairs when re-assigning the active unit.
         robot_entry = merge_companion_runtime_state(robot_entry, existing_active)
     elif not from_workshop_store and candidate_slug and candidate_slug in released_map:
@@ -342,7 +405,11 @@ async def api_assign_robot_companion(
             updated_char = updated_char.model_copy(update={"haven_state": haven_state})
         saved = char_store.save_character(updated_char)
         if from_workshop_store and assigned_slug:
-            workshop_store.update_robot_companion_state(assigned_slug, companion_rec)
+            workshop_store.update_robot_companion_state(
+                assigned_slug,
+                companion_rec,
+                assigned_char_id=safe_char_id,
+            )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -388,7 +455,27 @@ async def api_remove_robot_companion(
     released_snapshot = normalize_companion_robot(removed[-1])
     workshop_store = getattr(request.app.state, "workshop_store", None)
     if workshop_store is not None:
-        workshop_store.update_robot_companion_state(safe_robot_slug, released_snapshot)
+        ws_updated = workshop_store.update_robot_companion_state(
+            safe_robot_slug,
+            released_snapshot,
+            clear_assignment=True,
+        )
+        if ws_updated is not None and _is_robot_destroyed(ws_updated):
+            released_snapshot = normalize_companion_robot(
+                {
+                    **released_snapshot,
+                    "status": "destroyed",
+                    "current_hp": 0,
+                    "hit_points": 0,
+                    "energy_screen_hp": 0,
+                    "kills": max(
+                        int(released_snapshot.get("kills") or 0),
+                        int(ws_updated.get("kills") or 0),
+                    ),
+                    "destroyed_at": ws_updated.get("destroyed_at")
+                    or released_snapshot.get("destroyed_at"),
+                }
+            )
 
     haven_state = (
         copy.deepcopy(character.haven_state)

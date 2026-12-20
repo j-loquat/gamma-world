@@ -427,7 +427,12 @@ def test_claim_identified_relic_awards_xp_and_unlocks_milestone_but_buying_gives
         xp=0,
         domars=1000,
         inventory=[
-            InventoryItem(name="Unidentified Ancient Relic (Chart A)", quantity=1, notes="Good"),
+            InventoryItem(
+                name="Unidentified Ancient Relic (Chart A)",
+                quantity=1,
+                notes="Good",
+                relic_examined=True,
+            ),
         ],
     )
 
@@ -485,7 +490,12 @@ def test_experience_rest_api_endpoints_and_aftermath(
             xp=2500,
             dx=15,
             inventory=[
-                InventoryItem(name="Unidentified Ancient Relic (Chart A)", quantity=1, notes="Good"),
+                InventoryItem(
+                    name="Unidentified Ancient Relic (Chart A)",
+                    quantity=1,
+                    notes="Good",
+                    relic_examined=True,
+                ),
             ],
         )
     )

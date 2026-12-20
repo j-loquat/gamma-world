@@ -45,9 +45,13 @@ from app.engine.creatures import get_creature, roll_creature_encounter
 from app.engine.data_store import GameData
 from app.engine.dice import parse_and_roll, roll_dice, roll_individual
 from app.engine.equipment import (
-    equip_item_on_character,
+    equip_inventory_item_on_character,
     get_outfitter_catalog,
     heal_character,
+)
+from app.engine.inventory_state import (
+    parse_shots_from_notes,
+    resolve_inventory_target,
 )
 from app.engine.matrices import (
     resolve_mental_attack,
@@ -1138,6 +1142,7 @@ def get_usable_combat_inventory(
             usable.append(
                 {
                     "inventory_index": idx,
+                    "item_uid": inv_item.item_uid,
                     "inventory_name": raw_name,
                     "quantity": inv_item.quantity,
                     "notes": inv_item.notes,
@@ -1162,6 +1167,7 @@ def get_usable_combat_inventory(
             usable.append(
                 {
                     "inventory_index": idx,
+                    "item_uid": inv_item.item_uid,
                     "inventory_name": raw_name,
                     "quantity": inv_item.quantity,
                     "notes": inv_item.notes,
@@ -1197,6 +1203,7 @@ def get_usable_combat_inventory(
                 usable.append(
                     {
                         "inventory_index": idx,
+                        "item_uid": inv_item.item_uid,
                         "inventory_name": raw_name,
                         "quantity": inv_item.quantity,
                         "notes": inv_item.notes,
@@ -1216,6 +1223,7 @@ def get_usable_combat_inventory(
                 usable.append(
                     {
                         "inventory_index": idx,
+                        "item_uid": inv_item.item_uid,
                         "inventory_name": raw_name,
                         "quantity": inv_item.quantity,
                         "notes": inv_item.notes,
@@ -1235,6 +1243,7 @@ def get_usable_combat_inventory(
                 usable.append(
                     {
                         "inventory_index": idx,
+                        "item_uid": inv_item.item_uid,
                         "inventory_name": raw_name,
                         "quantity": inv_item.quantity,
                         "notes": inv_item.notes,
@@ -1254,6 +1263,7 @@ def get_usable_combat_inventory(
                 usable.append(
                     {
                         "inventory_index": idx,
+                        "item_uid": inv_item.item_uid,
                         "inventory_name": raw_name,
                         "quantity": inv_item.quantity,
                         "notes": inv_item.notes,
@@ -1285,6 +1295,7 @@ def get_usable_combat_inventory(
                 usable.append(
                     {
                         "inventory_index": idx,
+                        "item_uid": inv_item.item_uid,
                         "inventory_name": raw_name,
                         "quantity": inv_item.quantity,
                         "notes": inv_item.notes,
@@ -1349,35 +1360,80 @@ def get_usable_combat_inventory(
             weapon_dict = _catalog_weapon_to_dict(cat_weapon, single_use=is_throwable)
             if is_throwable:
                 summary = f"WC {cat_weapon['weapon_class']} · {cat_weapon['damage_dice']} (Single-use)"
+                usable.append(
+                    {
+                        "inventory_index": idx,
+                        "item_uid": inv_item.item_uid,
+                        "inventory_name": raw_name,
+                        "quantity": inv_item.quantity,
+                        "notes": inv_item.notes,
+                        "usable_type": usable_type,
+                        "action_type": action_type,
+                        "combat_role": (
+                            str(art_rule["combat_role"])
+                            if art_rule is not None
+                            else "throwable_aoe"
+                        ),
+                        "catalog_id": matched_id,
+                        "display_name": str(cat_weapon["name"]),
+                        "image_url": cat_weapon.get("image_url"),
+                        "summary": summary,
+                        "weapon": weapon_dict,
+                    }
+                )
             else:
-                shots_txt = f" · {cat_weapon['max_shots']} shots" if cat_weapon.get("max_shots") else ""
+                parsed_shots, parsed_max = parse_shots_from_notes(inv_item.notes)
+                eff_max = (
+                    inv_item.max_shots
+                    if inv_item.max_shots is not None
+                    else (parsed_max if parsed_max is not None else cat_weapon.get("max_shots"))
+                )
+                eff_shots = (
+                    inv_item.shots_remaining
+                    if inv_item.shots_remaining is not None
+                    else (parsed_shots if parsed_shots is not None else eff_max)
+                )
+                if eff_shots is not None and eff_max is not None:
+                    eff_shots = max(0, min(int(eff_max), int(eff_shots)))
+                weapon_dict["shots_remaining"] = eff_shots
+                weapon_dict["max_shots"] = eff_max
+                if eff_shots is not None and eff_max is not None:
+                    shots_txt = f" · {eff_shots}/{eff_max} shots"
+                elif eff_shots is not None:
+                    shots_txt = f" · {eff_shots} shots"
+                else:
+                    shots_txt = ""
                 summary = f"WC {cat_weapon['weapon_class']} · {cat_weapon['damage_dice']}{shots_txt}"
-            usable.append(
-                {
-                    "inventory_index": idx,
-                    "inventory_name": raw_name,
-                    "quantity": inv_item.quantity,
-                    "notes": inv_item.notes,
-                    "usable_type": usable_type,
-                    "action_type": action_type,
-                    "combat_role": (
-                        str(art_rule["combat_role"])
-                        if art_rule is not None
-                        else ("throwable_aoe" if is_throwable else "weapon")
-                    ),
-                    "catalog_id": matched_id,
-                    "display_name": str(cat_weapon["name"]),
-                    "image_url": cat_weapon.get("image_url"),
-                    "summary": summary,
-                    "weapon": weapon_dict,
-                }
-            )
+                usable.append(
+                    {
+                        "inventory_index": idx,
+                        "item_uid": inv_item.item_uid,
+                        "inventory_name": raw_name,
+                        "quantity": inv_item.quantity,
+                        "notes": inv_item.notes,
+                        "usable_type": usable_type,
+                        "action_type": action_type,
+                        "combat_role": (
+                            str(art_rule["combat_role"])
+                            if art_rule is not None
+                            else "weapon"
+                        ),
+                        "catalog_id": matched_id,
+                        "display_name": str(cat_weapon["name"]),
+                        "image_url": cat_weapon.get("image_url"),
+                        "summary": summary,
+                        "shots_remaining": eff_shots,
+                        "max_shots": eff_max,
+                        "weapon": weapon_dict,
+                    }
+                )
         elif matched_kind == "armor" and matched_id is not None:
             cat_armor = armors_by_id[matched_id]
             powered_txt = " (Powered)" if cat_armor.get("is_powered") else ""
             usable.append(
                 {
                     "inventory_index": idx,
+                    "item_uid": inv_item.item_uid,
                     "inventory_name": raw_name,
                     "quantity": inv_item.quantity,
                     "notes": inv_item.notes,
@@ -1393,24 +1449,36 @@ def get_usable_combat_inventory(
             )
 
     stacked: list[dict[str, Any]] = []
-    stack_map: dict[tuple[str, str, str, str | None], dict[str, Any]] = {}
+    stack_map: dict[
+        tuple[str, str, str, str | None, int | None, int | None],
+        dict[str, Any],
+    ] = {}
     for entry in usable:
         condition_label, condition_chance = parse_condition_from_notes(str(entry.get("notes") or ""))
         entry["condition_label"] = condition_label
         entry["condition_chance"] = condition_chance
+        shots_pair = (entry.get("shots_remaining"), entry.get("max_shots"))
+        is_distinct_weapon = entry.get("usable_type") == "equip_weapon" and (
+            shots_pair != (None, None) or condition_label is not None
+        )
         stack_key = (
             str(entry["catalog_id"]),
             str(entry["inventory_name"]).strip().lower(),
             str(entry["action_type"]),
             condition_label,
+            shots_pair[0],
+            shots_pair[1],
         )
-        existing = stack_map.get(stack_key)
+        existing = None if is_distinct_weapon else stack_map.get(stack_key)
         if existing is not None:
             existing["quantity"] = int(existing["quantity"]) + int(entry["quantity"])
             existing["stacked_indices"].append(int(entry["inventory_index"]))
+            existing["stacked_uids"].append(str(entry.get("item_uid") or ""))
         else:
             entry["stacked_indices"] = [int(entry["inventory_index"])]
-            stack_map[stack_key] = entry
+            entry["stacked_uids"] = [str(entry.get("item_uid") or "")]
+            if not is_distinct_weapon:
+                stack_map[stack_key] = entry
             stacked.append(entry)
 
     return stacked
@@ -5186,14 +5254,21 @@ def _decrement_inventory_index(character: CharacterSheet, inventory_index: int) 
                 new_inv.append(item.model_copy(update={"quantity": remaining}))
         else:
             new_inv.append(item)
-    return character.model_copy(update={"inventory": new_inv})
+    return character.model_copy(
+        update={
+            "inventory": new_inv,
+            "inventory_revision": character.inventory_revision + 1,
+        }
+    )
 
 
 def resolve_inventory_item_use(
     data: GameData,
     character: CharacterSheet,
-    inventory_index: int,
+    inventory_index: int | None = None,
     *,
+    item_uid: str | None = None,
+    expected_revision: int | None = None,
     target_ac: int = 10,
     target_hp: int = 10,
     target_cn: int = 10,
@@ -5210,26 +5285,30 @@ def resolve_inventory_item_use(
     rng: random.Random | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
     """Use a combat-usable item from a character's inventory (throwables, medical items, devices, equip)."""
-    if inventory_index < 0 or inventory_index >= len(character.inventory):
-        raise ValueError(f"Invalid inventory_index {inventory_index}.")
+    resolved_idx = resolve_inventory_target(
+        character,
+        inventory_index=inventory_index,
+        item_uid=item_uid,
+        expected_revision=expected_revision,
+    )
 
     usable_list = get_usable_combat_inventory(character, data)
     matched = next(
         (
             u
             for u in usable_list
-            if u["inventory_index"] == inventory_index
-            or inventory_index in (u.get("stacked_indices") or [])
+            if u["inventory_index"] == resolved_idx
+            or resolved_idx in (u.get("stacked_indices") or [])
         ),
         None,
     )
     if matched is None:
-        raw_name = character.inventory[inventory_index].name
-        raise ValueError(f"Inventory item '{raw_name}' at index {inventory_index} is not usable in combat.")
+        raw_name = character.inventory[resolved_idx].name
+        raise ValueError(f"Inventory item '{raw_name}' at index {resolved_idx} is not usable in combat.")
 
     generator = rng if rng is not None else random.Random()
     actor_name = character.name or "Character"
-    inv_item = character.inventory[inventory_index]
+    inv_item = character.inventory[resolved_idx]
     usable_type = str(matched["usable_type"])
     action_type = str(matched.get("action_type", usable_type))
     display_name = str(matched["display_name"])
@@ -5249,7 +5328,7 @@ def resolve_inventory_item_use(
         if mal_roll > condition_chance:
             consumable_actions = {"throw", "throw_aoe", "heal", "cure", "buff"}
             if action_type in consumable_actions:
-                updated_char = _decrement_inventory_index(character, inventory_index)
+                updated_char = _decrement_inventory_index(character, resolved_idx)
                 summary_detail = "Consumable dud expended."
             else:
                 updated_char = character
@@ -5306,7 +5385,21 @@ def resolve_inventory_item_use(
             }
             return mal_payload, updated_char
 
-    updated_char = _decrement_inventory_index(character, inventory_index)
+    is_equip_path = usable_type in ("equip_weapon", "equip_armor") or (
+        usable_type == "defensive_device" and catalog_id == "shield"
+    )
+    if is_equip_path:
+        equip_subject = character
+        if not inv_item.catalog_id and catalog_id:
+            patched_inv = list(character.inventory)
+            patched_inv[resolved_idx] = inv_item.model_copy(
+                update={"catalog_id": catalog_id}
+            )
+            equip_subject = character.model_copy(update={"inventory": patched_inv})
+        updated_char = character
+    else:
+        equip_subject = character
+        updated_char = _decrement_inventory_index(character, resolved_idx)
     action_result: dict[str, Any] = {}
     affected_monsters: list[dict[str, Any]] = []
     screen_absorbed = 0
@@ -5702,18 +5795,17 @@ def resolve_inventory_item_use(
             mechanics_line = f"{display_name} activated: halves incoming energy/laser/radiation damage."
             log_line = f"{actor_name} activates {display_name} -> {mechanics_line}"
         elif catalog_id == "shield":
-            if not updated_char.equipped_shield:
-                updated_char = equip_item_on_character(
-                    updated_char,
-                    data,
-                    item_id=None,
-                    action="toggle_shield",
-                    spend_domars=False,
-                )
+            equip_res, updated_char = equip_inventory_item_on_character(
+                equip_subject,
+                data,
+                inventory_index=resolved_idx,
+            )
+            stowed_prev = equip_res.get("stowed_previous")
             action_result = {
                 "action": "equip_shield",
                 "equipped_shield": updated_char.equipped_shield,
                 "armor_class": updated_char.armor_class,
+                "stowed_previous": stowed_prev,
             }
             flavor_line = narrate_inventory_use(
                 actor=actor_name,
@@ -5721,8 +5813,9 @@ def resolve_inventory_item_use(
                 usable_type="equip_armor",
                 rng=generator,
             )
-            mechanics_line = f"Equipped Shield -> Effective AC {updated_char.armor_class}."
-            log_line = f"{actor_name} readies {display_name} from pack (AC {updated_char.armor_class})."
+            stowed_suffix = f" (stowed {stowed_prev})" if stowed_prev else ""
+            mechanics_line = f"Equipped Shield -> Effective AC {updated_char.armor_class}{stowed_suffix}."
+            log_line = f"{actor_name} readies {display_name} from pack (AC {updated_char.armor_class}){stowed_suffix}."
         else:
             action_result = {"catalog_id": catalog_id}
             flavor_line = narrate_inventory_use(
@@ -5735,13 +5828,12 @@ def resolve_inventory_item_use(
             log_line = f"{actor_name} activates {display_name}."
 
     elif usable_type == "equip_weapon":
-        updated_char = equip_item_on_character(
-            updated_char,
+        equip_res, updated_char = equip_inventory_item_on_character(
+            equip_subject,
             data,
-            item_id=catalog_id,
-            action="equip_weapon",
-            spend_domars=False,
+            inventory_index=resolved_idx,
         )
+        stowed_prev = equip_res.get("stowed_previous")
         equipped_w = next(
             (w for w in updated_char.equipped_weapons if w.id == catalog_id),
             None,
@@ -5750,6 +5842,7 @@ def resolve_inventory_item_use(
             "action": "equip_weapon",
             "catalog_id": catalog_id,
             "equipped_weapon": equipped_w.model_dump(mode="json") if equipped_w else None,
+            "stowed_previous": stowed_prev,
         }
         flavor_line = narrate_inventory_use(
             actor=actor_name,
@@ -5757,17 +5850,17 @@ def resolve_inventory_item_use(
             usable_type="equip_weapon",
             rng=generator,
         )
-        mechanics_line = f"Equipped {display_name} ({matched['summary']})."
-        log_line = f"{actor_name} quick-equips {display_name} from pack ({matched['summary']})."
+        stowed_suffix = f" (stowed {stowed_prev})" if stowed_prev else ""
+        mechanics_line = f"Equipped {display_name} ({matched['summary']}){stowed_suffix}."
+        log_line = f"{actor_name} quick-equips {display_name} from pack ({matched['summary']}){stowed_suffix}."
 
     elif usable_type == "equip_armor":
-        updated_char = equip_item_on_character(
-            updated_char,
+        equip_res, updated_char = equip_inventory_item_on_character(
+            equip_subject,
             data,
-            item_id=catalog_id,
-            action="equip_armor",
-            spend_domars=False,
+            inventory_index=resolved_idx,
         )
+        stowed_prev = equip_res.get("stowed_previous")
         action_result = {
             "action": "equip_armor",
             "catalog_id": catalog_id,
@@ -5777,6 +5870,7 @@ def resolve_inventory_item_use(
                 else None
             ),
             "armor_class": updated_char.armor_class,
+            "stowed_previous": stowed_prev,
         }
         flavor_line = narrate_inventory_use(
             actor=actor_name,
@@ -5784,8 +5878,9 @@ def resolve_inventory_item_use(
             usable_type="equip_armor",
             rng=generator,
         )
-        mechanics_line = f"Equipped {display_name} -> Effective AC {updated_char.armor_class}."
-        log_line = f"{actor_name} quick-equips {display_name} from pack (AC {updated_char.armor_class})."
+        stowed_suffix = f" (stowed {stowed_prev})" if stowed_prev else ""
+        mechanics_line = f"Equipped {display_name} -> Effective AC {updated_char.armor_class}{stowed_suffix}."
+        log_line = f"{actor_name} quick-equips {display_name} from pack (AC {updated_char.armor_class}){stowed_suffix}."
 
     else:
         raise ValueError(f"Unsupported usable_type '{usable_type}'.")

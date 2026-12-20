@@ -19,6 +19,15 @@ from app.engine.characters import (
 )
 from app.engine.data_store import GameData
 from app.engine.dice import roll_individual
+from app.engine.inventory_state import (
+    InventoryConflictError,
+    format_stowed_notes,
+    generate_item_uid,
+    is_explorer_at_haven,
+    parse_shots_from_notes,
+    resolve_inventory_target,
+    strip_shots_from_notes,
+)
 
 _RANGE_TO_DICE: dict[str, str] = {
     "1-3": "1d3",
@@ -102,24 +111,130 @@ def _stack_supply_item(
     name: str,
     notes: str = "",
     quantity: int = 1,
+    *,
+    catalog_id: str = "",
+    shots_remaining: int | None = None,
+    max_shots: int | None = None,
+    item_condition: str = "",
+    item_uid: str = "",
+    allow_stack: bool = True,
 ) -> list[InventoryItem]:
     copied = [entry.model_copy() for entry in inventory]
     norm_name = name.strip().lower()
     canonical_note = canonical_supply_notes(name, notes.strip())
     is_canonical_supply = norm_name in CANONICAL_SUPPLY_NOTES
-    for idx, entry in enumerate(copied):
-        if entry.name.strip().lower() == norm_name and (
-            is_canonical_supply or entry.notes.strip() == canonical_note
-        ):
-            copied[idx] = entry.model_copy(
-                update={
-                    "quantity": entry.quantity + quantity,
-                    "notes": canonical_note or entry.notes,
-                }
-            )
-            return copied
-    copied.append(InventoryItem(name=name[:160], quantity=quantity, notes=canonical_note[:500]))
+    clean_catalog_id = (catalog_id or "").strip()
+    clean_condition = (item_condition or "").strip()
+
+    if allow_stack:
+        for idx, entry in enumerate(copied):
+            if (
+                entry.relic_artifact_id
+                or entry.name.strip().lower().startswith("unidentified ancient relic")
+            ):
+                continue
+            if entry.name.strip().lower() != norm_name:
+                continue
+            if entry.shots_remaining != shots_remaining or entry.max_shots != max_shots:
+                continue
+            if (entry.item_condition or "") != clean_condition:
+                continue
+            if (entry.catalog_id or "") != clean_catalog_id:
+                continue
+            if (
+                is_canonical_supply
+                and shots_remaining is None
+                and not clean_condition
+            ) or entry.notes.strip() == canonical_note:
+                copied[idx] = entry.model_copy(
+                    update={
+                        "quantity": entry.quantity + quantity,
+                        "notes": canonical_note or entry.notes,
+                    }
+                )
+                return copied
+
+    existing_uids = {entry.item_uid for entry in copied if entry.item_uid}
+    clean_uid = (item_uid or "").strip()
+    if not clean_uid or clean_uid in existing_uids:
+        clean_uid = generate_item_uid("inv")
+        while clean_uid in existing_uids:
+            clean_uid = generate_item_uid("inv")
+
+    copied.append(
+        InventoryItem(
+            name=name[:160],
+            quantity=quantity,
+            notes=canonical_note[:500],
+            catalog_id=clean_catalog_id[:120],
+            shots_remaining=shots_remaining,
+            max_shots=max_shots,
+            item_condition=clean_condition[:80],
+            item_uid=clean_uid[:64],
+        )
+    )
     return copied
+
+
+def _stow_equipped_weapon(
+    inventory: list[InventoryItem],
+    weapon: EquippedWeapon,
+) -> list[InventoryItem]:
+    cond_tag = weapon.condition_label or _extract_condition_tag(weapon.notes) or ""
+    notes = format_stowed_notes(
+        condition_tag=cond_tag or None,
+        shots_remaining=weapon.shots_remaining,
+        max_shots=weapon.max_shots,
+        fallback="Stowed equipped weapon",
+    )
+    allow_stack = (
+        weapon.shots_remaining is None
+        and weapon.max_shots is None
+        and not cond_tag
+    )
+    return _stack_supply_item(
+        inventory,
+        weapon.name,
+        notes=notes,
+        quantity=1,
+        catalog_id=weapon.id,
+        shots_remaining=weapon.shots_remaining,
+        max_shots=weapon.max_shots,
+        item_condition=cond_tag,
+        item_uid=weapon.item_uid,
+        allow_stack=allow_stack,
+    )
+
+
+def _stow_equipped_armor(
+    inventory: list[InventoryItem],
+    armor: EquippedArmor,
+) -> list[InventoryItem]:
+    cond_tag = armor.condition_label or _extract_condition_tag(armor.notes) or ""
+    notes = format_stowed_notes(
+        condition_tag=cond_tag or None,
+        fallback="Stowed equipped armor",
+    )
+    return _stack_supply_item(
+        inventory,
+        armor.name,
+        notes=notes,
+        quantity=1,
+        catalog_id=armor.id,
+        item_condition=cond_tag,
+        item_uid=armor.item_uid,
+        allow_stack=(not cond_tag),
+    )
+
+
+def _stow_equipped_shield(inventory: list[InventoryItem]) -> list[InventoryItem]:
+    return _stack_supply_item(
+        inventory,
+        "Shield",
+        notes="Stowed equipped shield",
+        quantity=1,
+        catalog_id="shield",
+    )
 
 
 def _extract_condition_tag(notes: str) -> str | None:
@@ -496,8 +611,25 @@ def equip_item_on_character(
     item_id: str | None,
     action: str,
     spend_domars: bool = False,
+    *,
+    item_uid: str | None = None,
+    expected_revision: int | None = None,
+    referee_override: bool = False,
+    condition_tag: str | None = None,
+    shots_remaining: int | None = None,
+    max_shots: int | None = None,
 ) -> CharacterSheet:
     """Equip, unequip, or purchase weapons, armor, or shield on a CharacterSheet."""
+    if expected_revision is not None and int(sheet.inventory_revision) != int(expected_revision):
+        raise InventoryConflictError(
+            "Inventory changed since this view loaded (stale inventory revision). "
+            "Refresh and try again."
+        )
+    if spend_domars and not referee_override and not is_explorer_at_haven(sheet):
+        raise ValueError(
+            "Explorer is deployed away from Haven Outpost. Return to Haven (0, 0) to purchase gear."
+        )
+
     catalog = get_outfitter_catalog(data)
     normalized_action = action.strip().lower()
 
@@ -522,8 +654,24 @@ def equip_item_on_character(
                 )
             domars -= cost
 
+        equipped_id = str(found["id"])
+        existing_same = next((w for w in weapons if w.id == equipped_id), None)
+        if existing_same is not None:
+            inventory = _stow_equipped_weapon(inventory, existing_same)
+            weapons = [w for w in weapons if w is not existing_same]
+
+        resolved_max = max_shots if max_shots is not None else found.get("max_shots")
+        resolved_shots = (
+            shots_remaining
+            if shots_remaining is not None
+            else (max_shots if max_shots is not None else found.get("max_shots"))
+        )
+        if resolved_shots is not None and resolved_max is not None:
+            resolved_shots = max(0, min(int(resolved_max), int(resolved_shots)))
+
+        clean_cond = (condition_tag or "").strip()
         equipped = EquippedWeapon(
-            id=str(found["id"]),
+            id=equipped_id,
             name=str(found["name"]),
             weapon_class=int(found["weapon_class"]),
             damage_dice=str(found["damage_dice"]),
@@ -531,23 +679,33 @@ def equip_item_on_character(
             range_m=found.get("range_m"),
             is_ranged=bool(found.get("is_ranged", False)),
             is_powered=bool(found.get("is_powered", False)),
-            shots_remaining=found.get("max_shots"),
-            max_shots=found.get("max_shots"),
+            shots_remaining=resolved_shots,
+            max_shots=resolved_max,
             fatigue_key=found.get("fatigue_key"),
-            notes=str(found.get("notes", ""))[:500],
+            notes=_merge_condition_into_notes(str(found.get("notes", "")), clean_cond or None),
             image_url=found.get("image_url"),
+            item_uid=(item_uid or "").strip() or generate_item_uid("wpn"),
+            condition_label=clean_cond[:80],
         )
-        weapons = [w for w in weapons if w.id != equipped.id]
         weapons.append(equipped)
 
     elif normalized_action == "unequip_weapon":
-        if not item_id:
-            raise ValueError("item_id is required for unequip_weapon")
-        target = item_id.strip().lower()
-        remaining = [w for w in weapons if w.id.lower() != target]
-        if len(remaining) == len(weapons):
-            raise ValueError(f"Weapon {item_id!r} is not equipped on character")
-        weapons = remaining
+        clean_uid = (item_uid or "").strip()
+        if clean_uid:
+            removed_weapon = next((w for w in weapons if w.item_uid == clean_uid), None)
+            if removed_weapon is None:
+                raise InventoryConflictError(
+                    f"Equipped weapon '{clean_uid}' is no longer equipped. Refresh and try again."
+                )
+        else:
+            if not item_id:
+                raise ValueError("item_id is required for unequip_weapon")
+            target = item_id.strip().lower()
+            removed_weapon = next((w for w in weapons if w.id.lower() == target), None)
+            if removed_weapon is None:
+                raise ValueError(f"Weapon {item_id!r} is not equipped on character")
+        weapons = [w for w in weapons if w is not removed_weapon]
+        inventory = _stow_equipped_weapon(inventory, removed_weapon)
 
     elif normalized_action == "equip_armor":
         if not item_id:
@@ -565,19 +723,23 @@ def equip_item_on_character(
             domars -= cost
 
         if armor is not None:
-            prev_tag = _extract_condition_tag(armor.notes) or "Stowed equipped armor"
-            inventory = _stack_supply_item(inventory, armor.name, notes=prev_tag, quantity=1)
+            inventory = _stow_equipped_armor(inventory, armor)
 
+        clean_cond = (condition_tag or "").strip()
         armor = EquippedArmor(
             id=str(found["id"]),
             name=str(found["name"]),
             base_ac=int(found["base_ac"]),
             is_powered=bool(found.get("is_powered", False)),
-            notes=str(found.get("notes", ""))[:500],
+            notes=_merge_condition_into_notes(str(found.get("notes", "")), clean_cond or None),
             image_url=found.get("image_url"),
+            item_uid=(item_uid or "").strip() or generate_item_uid("arm"),
+            condition_label=clean_cond[:80],
         )
 
     elif normalized_action == "unequip_armor":
+        if armor is not None:
+            inventory = _stow_equipped_armor(inventory, armor)
         armor = None
 
     elif normalized_action == "equip_shield":
@@ -590,33 +752,46 @@ def equip_item_on_character(
                 )
             domars -= shield_cost
         if shield_equipped:
-            inventory = _stack_supply_item(
-                inventory, "Shield", notes="Stowed equipped shield", quantity=1
-            )
+            inventory = _stow_equipped_shield(inventory)
         shield_equipped = True
 
+    elif normalized_action == "unequip_shield":
+        if shield_equipped:
+            inventory = _stow_equipped_shield(inventory)
+            shield_equipped = False
+
     elif normalized_action == "toggle_shield":
-        new_shield = not shield_equipped
-        if new_shield and spend_domars:
-            shield_cost = int(catalog["shield"]["domars_cost"])
-            if domars < shield_cost:
-                raise ValueError(
-                    f"Insufficient Domars: Shield costs {shield_cost} domars, "
-                    f"character only has {domars}."
-                )
-            domars -= shield_cost
-        shield_equipped = new_shield
+        if shield_equipped:
+            inventory = _stow_equipped_shield(inventory)
+            shield_equipped = False
+        else:
+            if spend_domars:
+                shield_cost = int(catalog["shield"]["domars_cost"])
+                if domars < shield_cost:
+                    raise ValueError(
+                        f"Insufficient Domars: Shield costs {shield_cost} domars, "
+                        f"character only has {domars}."
+                    )
+                domars -= shield_cost
+            shield_equipped = True
 
     else:
         raise ValueError(
             f"Unsupported equip action {action!r}. Expected one of: "
-            "equip_weapon, unequip_weapon, equip_armor, unequip_armor, equip_shield, toggle_shield."
+            "equip_weapon, unequip_weapon, equip_armor, unequip_armor, "
+            "equip_shield, unequip_shield, toggle_shield."
         )
 
     new_ac = compute_armor_class(armor, shield_equipped, sheet.physical_mutations)
+    new_revision = (
+        sheet.inventory_revision + 1
+        if inventory != sheet.inventory
+        else sheet.inventory_revision
+    )
     return sheet.model_copy(
         update={
             "inventory": inventory,
+            "inventory_revision": new_revision,
             "equipped_weapons": weapons,
             "equipped_armor": armor,
             "equipped_shield": shield_equipped,
@@ -823,29 +998,51 @@ def _match_catalog_entry_by_name(
 def equip_inventory_item_on_character(
     sheet: CharacterSheet,
     data: GameData,
-    inventory_index: int,
+    inventory_index: int | None = None,
+    *,
+    item_uid: str | None = None,
+    expected_revision: int | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
     """Equip an owned weapon, armor, or shield directly from inventory onto a character sheet."""
-    if inventory_index < 0 or inventory_index >= len(sheet.inventory):
-        raise ValueError(f"Invalid inventory_index: {inventory_index!r}.")
-    slot = sheet.inventory[inventory_index]
+    target_idx = resolve_inventory_target(
+        sheet,
+        inventory_index=inventory_index,
+        item_uid=item_uid,
+        expected_revision=expected_revision,
+    )
+    slot = sheet.inventory[target_idx]
     if slot.quantity <= 0:
         raise ValueError(f"Inventory slot '{slot.name}' is empty.")
 
     catalog = get_outfitter_catalog(data)
-    matched = _match_catalog_entry_by_name(catalog, slot.name)
+    matched: tuple[str, dict[str, Any]] | None = None
+    clean_catalog_id = (slot.catalog_id or "").strip().lower()
+    if clean_catalog_id:
+        if clean_catalog_id == "shield" and isinstance(catalog.get("shield"), dict):
+            matched = ("shield", catalog["shield"])
+        else:
+            found_weapon = _find_catalog_weapon(catalog, clean_catalog_id)
+            if found_weapon is not None:
+                matched = ("weapon", found_weapon)
+            else:
+                found_armor = _find_catalog_armor(catalog, clean_catalog_id)
+                if found_armor is not None:
+                    matched = ("armor", found_armor)
+    if matched is None:
+        matched = _match_catalog_entry_by_name(catalog, slot.name)
     if matched is None:
         raise ValueError(f"'{slot.name}' cannot be equipped as a weapon, armor, or shield.")
 
     kind, found = matched
-    cond_tag = _extract_condition_tag(slot.notes)
+    cond_tag = slot.item_condition or _extract_condition_tag(slot.notes)
+    parsed_shots, parsed_max = parse_shots_from_notes(slot.notes)
     inventory = [entry.model_copy() for entry in sheet.inventory]
 
     # Remove 1 unit from inventory
     if slot.quantity > 1:
-        inventory[inventory_index] = slot.model_copy(update={"quantity": slot.quantity - 1})
+        inventory[target_idx] = slot.model_copy(update={"quantity": slot.quantity - 1})
     else:
-        inventory.pop(inventory_index)
+        inventory.pop(target_idx)
 
     weapons = list(sheet.equipped_weapons)
     armor = sheet.equipped_armor
@@ -853,6 +1050,24 @@ def equip_inventory_item_on_character(
     stowed_previous: str | None = None
 
     if kind == "weapon":
+        resolved_max = (
+            slot.max_shots
+            if slot.max_shots is not None
+            else (parsed_max if parsed_max is not None else found.get("max_shots"))
+        )
+        resolved_shots = (
+            slot.shots_remaining
+            if slot.shots_remaining is not None
+            else (parsed_shots if parsed_shots is not None else resolved_max)
+        )
+        if resolved_shots is not None and resolved_max is not None:
+            resolved_shots = max(0, min(int(resolved_max), int(resolved_shots)))
+        equipped_uid = (
+            slot.item_uid
+            if (slot.quantity == 1 and slot.item_uid)
+            else generate_item_uid("wpn")
+        )
+        base_notes = strip_shots_from_notes(str(found.get("notes", "")))
         equipped_weapon = EquippedWeapon(
             id=str(found["id"]),
             name=str(found["name"]),
@@ -862,25 +1077,30 @@ def equip_inventory_item_on_character(
             range_m=found.get("range_m"),
             is_ranged=bool(found.get("is_ranged", False)),
             is_powered=bool(found.get("is_powered", False)),
-            shots_remaining=found.get("max_shots"),
-            max_shots=found.get("max_shots"),
+            shots_remaining=resolved_shots,
+            max_shots=resolved_max,
             fatigue_key=found.get("fatigue_key"),
-            notes=_merge_condition_into_notes(str(found.get("notes", "")), cond_tag),
+            notes=_merge_condition_into_notes(base_notes, cond_tag),
             image_url=found.get("image_url"),
+            item_uid=equipped_uid,
+            condition_label=(cond_tag or "")[:80],
         )
         existing_same = next((w for w in weapons if w.id == equipped_weapon.id), None)
         if existing_same is not None:
             stowed_previous = existing_same.name
-            prev_tag = _extract_condition_tag(existing_same.notes) or "Stowed equipped weapon"
-            inventory = _stack_supply_item(inventory, existing_same.name, notes=prev_tag, quantity=1)
-            weapons = [w for w in weapons if w.id != equipped_weapon.id]
+            inventory = _stow_equipped_weapon(inventory, existing_same)
+            weapons = [w for w in weapons if w is not existing_same]
         weapons.append(equipped_weapon)
         message = f"Equipped {equipped_weapon.name} from pack."
     elif kind == "armor":
         if armor is not None:
             stowed_previous = armor.name
-            prev_tag = _extract_condition_tag(armor.notes) or "Stowed equipped armor"
-            inventory = _stack_supply_item(inventory, armor.name, notes=prev_tag, quantity=1)
+            inventory = _stow_equipped_armor(inventory, armor)
+        armor_uid = (
+            slot.item_uid
+            if (slot.quantity == 1 and slot.item_uid)
+            else generate_item_uid("arm")
+        )
         armor = EquippedArmor(
             id=str(found["id"]),
             name=str(found["name"]),
@@ -888,14 +1108,14 @@ def equip_inventory_item_on_character(
             is_powered=bool(found.get("is_powered", False)),
             notes=_merge_condition_into_notes(str(found.get("notes", "")), cond_tag),
             image_url=found.get("image_url"),
+            item_uid=armor_uid,
+            condition_label=(cond_tag or "")[:80],
         )
         message = f"Equipped {armor.name} (base AC {armor.base_ac}) from pack."
     else:
         if shield_equipped:
             stowed_previous = "Shield"
-            inventory = _stack_supply_item(
-                inventory, "Shield", notes="Stowed equipped shield", quantity=1
-            )
+            inventory = _stow_equipped_shield(inventory)
         shield_equipped = True
         message = "Equipped Shield (-1 AC) from pack."
 
@@ -904,6 +1124,7 @@ def equip_inventory_item_on_character(
         deep=True,
         update={
             "inventory": inventory,
+            "inventory_revision": sheet.inventory_revision + 1,
             "equipped_weapons": weapons,
             "equipped_armor": armor,
             "equipped_shield": shield_equipped,

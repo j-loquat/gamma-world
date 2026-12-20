@@ -8,6 +8,7 @@ and never mutate caller-owned ``CharacterSheet`` objects.
 from __future__ import annotations
 
 import copy
+import hashlib
 import random
 import re
 from typing import Any
@@ -3189,10 +3190,27 @@ def enrich_expedition_map(expedition: dict[str, Any], seed: int) -> dict[str, An
     return enriched
 
 
+def _fallback_expedition_id(expedition: dict[str, Any]) -> str:
+    """Derive a deterministic fallback expedition_id for legacy saved expeditions."""
+    raw = (
+        f"{expedition.get('sector_id') or ''}|"
+        f"{expedition.get('sector_name') or ''}|"
+        f"{expedition.get('seed') or ''}"
+    )
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:10]
+    return f"exp-legacy-{digest}"
+
+
 def ensure_expedition_living_fields(expedition: dict[str, Any]) -> dict[str, Any]:
     """Backfill living-world fields onto older saved expedition states seamlessly."""
     if not isinstance(expedition, dict):
         return expedition
+    resolved_exp_id = (
+        str(expedition.get("expedition_id") or "").strip()
+        or _fallback_expedition_id(expedition)
+    )
+    resolved_combat_ids = list(expedition.get("resolved_combat_ids") or [])
+    resolved_encounter_ids = list(expedition.get("resolved_encounter_ids") or [])
     if expedition.get("weather") and all(h.get("landmark_name") for h in expedition.get("hexes", [])):
         expedition.setdefault("visited_path", [[int(expedition.get("current_q", 0)), int(expedition.get("current_r", 0))]])
         expedition.setdefault("contracts", build_initial_sector_contracts(expedition, int(expedition.get("seed", 1))))
@@ -3200,6 +3218,9 @@ def ensure_expedition_living_fields(expedition: dict[str, Any]) -> dict[str, Any
         expedition.setdefault("alliances_met", 0)
         expedition.setdefault("rumors_heard", [])
         expedition.setdefault("duralloy_highway", _build_duralloy_highway(expedition.get("hexes", [])))
+        expedition["expedition_id"] = resolved_exp_id
+        expedition["resolved_combat_ids"] = resolved_combat_ids
+        expedition["resolved_encounter_ids"] = resolved_encounter_ids
         return expedition
 
     seed = int(expedition.get("seed") or 1978)
@@ -3214,6 +3235,9 @@ def ensure_expedition_living_fields(expedition: dict[str, Any]) -> dict[str, Any
     backfilled["seen_vignettes"] = list(expedition.get("seen_vignettes") or [])
     backfilled["alliances_met"] = int(expedition.get("alliances_met") or 0)
     backfilled["rumors_heard"] = list(expedition.get("rumors_heard") or [])
+    backfilled["expedition_id"] = resolved_exp_id
+    backfilled["resolved_combat_ids"] = resolved_combat_ids
+    backfilled["resolved_encounter_ids"] = resolved_encounter_ids
     return backfilled
 
 

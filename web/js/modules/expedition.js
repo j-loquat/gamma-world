@@ -27,6 +27,7 @@ import { openFieldArtifactExaminerModal } from "/web/js/modules/artifact_lab.js?
 import {
   buildCombatEncounterKey,
   getActivePlayCombatSnapshot,
+  isPlayCombatDefeatPendingSync,
 } from "/web/js/modules/combat.js?v=20";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -374,8 +375,12 @@ function getActiveCombatForHex(character, expedition, ev = null) {
   if (!character?.id || !expedition) return null;
   const targetEv = ev || expedition.pending_event || null;
   const creatureSlug = targetEv?.creature_slug || targetEv?.encounter?.creature_slug || "";
+  const expeditionId = expedition.expedition_id || "";
+  const encounterId = targetEv?.id || "";
   const encounterKey = buildCombatEncounterKey({
     charId: character.id,
+    expeditionId,
+    encounterId,
     sectorName: expedition.sector_name || "",
     q: expedition.current_q,
     r: expedition.current_r,
@@ -384,12 +389,30 @@ function getActiveCombatForHex(character, expedition, ev = null) {
   });
   return getActivePlayCombatSnapshot({
     charId: character.id,
+    expeditionId,
+    encounterId,
     encounterKey,
     sectorName: expedition.sector_name || "",
     q: expedition.current_q,
     r: expedition.current_r,
     creatureSlug,
   });
+}
+
+function getLiveCombatHpInfo(character, activeCombat) {
+  const maxHp = Math.max(1, Number(character?.max_hp ?? 1));
+  const hasLiveCombatHp = Boolean(
+    activeCombat &&
+      activeCombat.explorer &&
+      activeCombat.explorer.current_hp !== undefined &&
+      activeCombat.explorer.current_hp !== null
+  );
+  const hp = hasLiveCombatHp
+    ? Math.max(0, Number(activeCombat.explorer.current_hp))
+    : Math.max(0, Number(character?.current_hp ?? 0));
+  const defeatLocked = Boolean(activeCombat && isPlayCombatDefeatPendingSync(activeCombat));
+  const round = activeCombat ? Math.max(1, Number(activeCombat.meleeRound || 1)) : 0;
+  return { hp, maxHp, hasLiveCombatHp, defeatLocked, round };
 }
 
 function hasInventoryRelic(character, relicName) {
@@ -839,6 +862,13 @@ export const expeditionModule = {
         if (!state.mounted || (activeAfter && activeAfter !== actionCharId)) {
           return null;
         }
+        if (err?.status === 409) {
+          const msg = "Pack changed in another view — refreshed latest expedition state.";
+          state.errorMessage = msg;
+          showToast(msg, "warn", 3600);
+          await reloadExpeditionStateQuietly();
+          return null;
+        }
         state.errorMessage = err.message || "Expedition action failed.";
         ctx.audio?.playSfx("hazard_alarm");
       } finally {
@@ -878,9 +908,11 @@ export const expeditionModule = {
       const activeCombat = getActiveCombatForHex(char, state.expedition, state.activeEvent);
       if (activeCombat) {
         showToast(
-          `Combat in progress (Round ${activeCombat.meleeRound || 1}) — resume combat to finish or flee first!`,
-          "warn",
-          3200
+          isPlayCombatDefeatPendingSync(activeCombat)
+            ? "Combat defeat must be resolved first — return to the defeated combat to stabilize with a Medi-Kit or evacuate to Haven."
+            : `Combat in progress (Round ${activeCombat.meleeRound || 1}) — resume combat to finish or flee first!`,
+          isPlayCombatDefeatPendingSync(activeCombat) ? "danger" : "warn",
+          3600
         );
         return;
       }
@@ -928,9 +960,11 @@ export const expeditionModule = {
       const activeCombat = getActiveCombatForHex(char, state.expedition, state.activeEvent);
       if (activeCombat) {
         showToast(
-          `Combat in progress (Round ${activeCombat.meleeRound || 1}) — resume combat first!`,
-          "warn",
-          3200
+          isPlayCombatDefeatPendingSync(activeCombat)
+            ? "Combat defeat must be resolved first — return to the defeated combat to stabilize with a Medi-Kit or evacuate to Haven."
+            : `Combat in progress (Round ${activeCombat.meleeRound || 1}) — resume combat first!`,
+          isPlayCombatDefeatPendingSync(activeCombat) ? "danger" : "warn",
+          3600
         );
         return;
       }
@@ -964,9 +998,11 @@ export const expeditionModule = {
       const activeCombat = getActiveCombatForHex(char, state.expedition, state.activeEvent);
       if (activeCombat) {
         showToast(
-          `Combat in progress (Round ${activeCombat.meleeRound || 1}) — resume combat first!`,
-          "warn",
-          3200
+          isPlayCombatDefeatPendingSync(activeCombat)
+            ? "Combat defeat must be resolved first — return to the defeated combat to stabilize with a Medi-Kit or evacuate to Haven."
+            : `Combat in progress (Round ${activeCombat.meleeRound || 1}) — resume combat first!`,
+          isPlayCombatDefeatPendingSync(activeCombat) ? "danger" : "warn",
+          3600
         );
         return;
       }
@@ -1109,12 +1145,18 @@ export const expeditionModule = {
       );
     }
 
-    async function handlePackEquip(inventoryIndex) {
+    async function handlePackEquip(inventoryIndex, itemUid = null) {
       const char = state.character;
       if (!char || !char.id || state.loading) return;
+      const slot = Array.isArray(char.inventory) ? char.inventory[inventoryIndex] : null;
       await runExpeditionRequest(
         "/api/combat/equip-inventory",
-        { char_id: char.id, inventory_index: inventoryIndex },
+        {
+          char_id: char.id,
+          inventory_index: inventoryIndex,
+          item_uid: itemUid || slot?.item_uid || null,
+          expected_revision: char.inventory_revision ?? null,
+        },
         "Equipping gear from pack…",
         (res) => {
           ctx.audio?.playSfx("panel_shift");
@@ -1185,6 +1227,14 @@ export const expeditionModule = {
       const char = state.character;
       if (!char || !char.id) return;
       const activeCombat = getActiveCombatForHex(char, state.expedition, state.activeEvent);
+      if (activeCombat && isPlayCombatDefeatPendingSync(activeCombat)) {
+        showToast(
+          "Combat defeat must be resolved first — return to the defeated combat to stabilize with a Medi-Kit or evacuate to Haven.",
+          "danger",
+          3800
+        );
+        return;
+      }
       if (activeCombat && !isExplorerFallen(char)) {
         showToast(
           `Combat in progress (Round ${activeCombat.meleeRound || 1}) — finish or flee combat before ending the expedition.`,
@@ -1226,6 +1276,19 @@ export const expeditionModule = {
       const char = state.character;
       if (!char || !char.id || !choice) return;
       const choiceId = String(choice.id || "");
+      const activeCombatAtChoice = getActiveCombatForHex(char, state.expedition, ev);
+      if (
+        activeCombatAtChoice &&
+        isPlayCombatDefeatPendingSync(activeCombatAtChoice) &&
+        choiceId !== "fight_arena"
+      ) {
+        showToast(
+          "Combat defeat must be resolved first — return to the defeated combat to stabilize with a Medi-Kit or evacuate to Haven.",
+          "danger",
+          3800
+        );
+        return;
+      }
 
       if (choiceId === "fight_arena") {
         const slug = ev.creature_slug || ev.encounter?.creature_slug;
@@ -1237,6 +1300,8 @@ export const expeditionModule = {
         const exp = state.expedition;
         const curHex = findCurrentHex(exp);
         const expeditionContext = {
+          expedition_id: exp?.expedition_id || null,
+          encounter_id: ev?.id || null,
           sector_name: exp?.sector_name || null,
           sector_id: exp?.sector_id || null,
           difficulty: resolveDifficulty(exp),
@@ -1261,6 +1326,8 @@ export const expeditionModule = {
         }
         const encounterKey = buildCombatEncounterKey({
           charId: char.id,
+          expeditionId: exp?.expedition_id || "",
+          encounterId: ev?.id || "",
           sectorName: exp?.sector_name || "",
           q: Number(exp?.current_q ?? 0),
           r: Number(exp?.current_r ?? 0),
@@ -1389,7 +1456,18 @@ export const expeditionModule = {
             el(
               "p",
               { className: "muted" },
-              `HP ${char.current_hp}/${char.max_hp} · AC ${char.armor_class} · ${char.xp ?? 0} XP · ${char.domars ?? 0} Domars · ${loreCount + 3} Lore Slates`
+              (() => {
+                const dossierCombat = state.expedition
+                  ? getActiveCombatForHex(char, state.expedition, state.activeEvent || state.expedition.pending_event)
+                  : null;
+                const dossierHp = getLiveCombatHpInfo(char, dossierCombat);
+                const combatTag = dossierCombat
+                  ? dossierHp.defeatLocked
+                    ? " (Fallen in Combat)"
+                    : ` (In Combat · Rd ${dossierHp.round})`
+                  : "";
+                return `HP ${dossierHp.hp}/${dossierHp.maxHp}${combatTag} · AC ${char.armor_class} · ${char.xp ?? 0} XP · ${char.domars ?? 0} Domars · ${loreCount + 3} Lore Slates`;
+              })()
             )
           )
         ),
@@ -1897,26 +1975,30 @@ export const expeditionModule = {
       const curHex = findCurrentHex(expedition);
       const activeComp = getActiveCompanion(char);
       const hasSensorRing = companionHasFeature(activeComp, "sensor_targeting");
-      const fallenLocked = isExplorerFallen(char);
       const activeCombat = getActiveCombatForHex(
         char,
         expedition,
         state.activeEvent || expedition.pending_event
       );
+      const liveHp = getLiveCombatHpInfo(char, activeCombat);
+      const combatDefeatLocked = liveHp.defeatLocked;
+      const fallenLocked = isExplorerFallen(char) || combatDefeatLocked;
       const combatLocked = Boolean(activeCombat);
       const encounterLocked = isEncounterBlocking(state.activeEvent, expedition) || combatLocked;
       const travelLocked = fallenLocked || encounterLocked;
       const atHaven = isStandingAtHavenHex(expedition);
       const vaultBreached = Boolean(expedition.objective_completed);
-      const endExpeditionLocked = encounterLocked && !fallenLocked;
+      const endExpeditionLocked = (encounterLocked && !fallenLocked) || combatDefeatLocked;
 
-      const defaultReadout = fallenLocked
-        ? "Explorer is fallen (0 HP / fatal affliction). Evacuate to Haven Med-Bay or End Expedition."
-        : combatLocked
-          ? `Combat in progress (Round ${activeCombat.meleeRound || 1})! Resume active combat on the right before marching onward.`
-          : encounterLocked
-            ? "Encounter in progress! Resolve the active encounter on the right before marching onward."
-            : formatHexReadout(curHex, expedition);
+      const defaultReadout = combatDefeatLocked
+        ? `Combat defeat must be resolved (HP ${liveHp.hp}/${liveHp.maxHp}). Return to defeated combat to stabilize with a Medi-Kit or evacuate to Haven — marching and ending expedition are locked.`
+        : fallenLocked
+          ? "Explorer is fallen (0 HP / fatal affliction). Evacuate to Haven Med-Bay or End Expedition."
+          : combatLocked
+            ? `Combat in progress (Round ${activeCombat.meleeRound || 1})! Resume active combat on the right before marching onward.`
+            : encounterLocked
+              ? "Encounter in progress! Resolve the active encounter on the right before marching onward."
+              : formatHexReadout(curHex, expedition);
 
       const readoutEl = el(
         "p",
@@ -2397,9 +2479,11 @@ export const expeditionModule = {
                 className: vaultBreached ? "btn btn-primary" : "btn btn-secondary",
                 style: "width: 100%;",
                 disabled: state.loading || endExpeditionLocked,
-                title: endExpeditionLocked
-                  ? "Resolve the active encounter first before returning home."
-                  : "End this expedition, settle completed contracts, and open your Homecoming Debrief at Haven Outpost.",
+                title: combatDefeatLocked
+                  ? "Combat defeat must be resolved first (stabilize with a Medi-Kit or evacuate to Haven from Combat Arena)."
+                  : endExpeditionLocked
+                    ? "Resolve the active encounter first before returning home."
+                    : "End this expedition, settle completed contracts, and open your Homecoming Debrief at Haven Outpost.",
                 onClick: () => {
                   if (vaultBreached || fallenLocked) {
                     handleEndExpedition();
@@ -2458,7 +2542,9 @@ export const expeditionModule = {
       const curHex = findCurrentHex(expedition);
       const ev = state.activeEvent || expedition.pending_event || null;
       const activeCombat = getActiveCombatForHex(char, expedition, ev);
-      const activeCombatRound = activeCombat ? Math.max(1, Number(activeCombat.meleeRound || 1)) : 0;
+      const liveHp = getLiveCombatHpInfo(char, activeCombat);
+      const combatDefeatLocked = liveHp.defeatLocked;
+      const activeCombatRound = liveHp.round;
       const watchTxt = formatWatchLabel(expedition.watch, expedition.watch_label);
       const sceneUrl = resolveSceneUrl(ev, curHex);
       const landmarkName = ev?.landmark_name || curHex?.landmark_name || formatTerrainLabel(curHex?.terrain);
@@ -2505,17 +2591,23 @@ export const expeditionModule = {
             ? el(
                 "div",
                 { className: "card-meta", style: "margin-bottom: 8px;" },
-                renderStatusPill(`Combat In Progress — Round ${activeCombatRound}`, "warn", () =>
-                  ctx.navigate("#combat")
+                renderStatusPill(
+                  combatDefeatLocked
+                    ? `Combat Defeat — HP ${liveHp.hp}/${liveHp.maxHp}`
+                    : `Combat In Progress — Round ${activeCombatRound}`,
+                  combatDefeatLocked ? "danger" : "warn",
+                  () => ctx.navigate("#combat")
                 )
               )
             : null,
           el(
             "p",
             { className: "expedition-event-flavor" },
-            activeCombat
-              ? `Live combat against ${activeCombat.creature?.name || "hostile forces"} is underway on this hex (Round ${activeCombatRound}). Resume the fight to resolve or flee.`
-              : "The wasteland stretches quiet under the broken sky of 2471 AD. Select an adjacent hex on the sector chart to press onward, scavenge this sector, or pitch camp."
+            combatDefeatLocked
+              ? `${char.name || "Explorer"} fell in combat against ${activeCombat.creature?.name || "hostile forces"} (HP ${liveHp.hp}/${liveHp.maxHp}). Combat defeat must be resolved before continuing — return to stabilize with a Medi-Kit or evacuate to Haven.`
+              : activeCombat
+                ? `Live combat against ${activeCombat.creature?.name || "hostile forces"} is underway on this hex (Round ${activeCombatRound}). Resume the fight to resolve or flee.`
+                : "The wasteland stretches quiet under the broken sky of 2471 AD. Select an adjacent hex on the sector chart to press onward, scavenge this sector, or pitch camp."
           ),
           activeCombat
             ? el(
@@ -2525,10 +2617,12 @@ export const expeditionModule = {
                   "button",
                   {
                     type: "button",
-                    className: "btn btn-primary",
+                    className: combatDefeatLocked ? "btn btn-danger" : "btn btn-primary",
                     onClick: () => ctx.navigate("#combat"),
                   },
-                  `⚔ Resume Active Combat (Round ${activeCombatRound})`
+                  combatDefeatLocked
+                    ? "☠ Return to Defeated Combat / Evacuate to Haven"
+                    : `⚔ Resume Active Combat (Round ${activeCombatRound})`
                 )
               )
             : packRelics > 0
@@ -2676,7 +2770,8 @@ export const expeditionModule = {
         const isFightChoice = choice.id === "fight_arena";
         if (isFightChoice) hasFightChoice = true;
         let btnClass = "btn btn-secondary";
-        if (isFightChoice && activeCombat) btnClass = "btn btn-primary";
+        if (isFightChoice && combatDefeatLocked) btnClass = "btn btn-danger";
+        else if (isFightChoice && activeCombat) btnClass = "btn btn-primary";
         else if (style === "primary") btnClass = "btn btn-primary";
         else if (style === "danger") btnClass = "btn btn-danger";
         else if (style === "signature") btnClass = "btn btn-signature";
@@ -2699,9 +2794,14 @@ export const expeditionModule = {
 
         let buttonLabel = choice.label || choice.id;
         let buttonTitle;
-        if (isFightChoice && activeCombat) {
+        if (isFightChoice && combatDefeatLocked) {
+          buttonLabel = "☠ Return to Defeated Combat / Evacuate to Haven";
+          buttonTitle = `Resume your defeated Round ${activeCombatRound} snapshot (${liveHp.hp}/${liveHp.maxHp} HP) to stabilize with a Medi-Kit or evacuate to Haven.`;
+        } else if (isFightChoice && activeCombat) {
           buttonLabel = `⚔ Resume Active Combat (Round ${activeCombatRound})`;
           buttonTitle = `Resume your live Round ${activeCombatRound} combat with current HP, ammo, status effects, and companion state intact.`;
+        } else if (blockedByActiveCombat && combatDefeatLocked) {
+          buttonTitle = "Combat defeat must be resolved first — stabilize with a Medi-Kit or evacuate to Haven.";
         } else if (blockedByActiveCombat) {
           buttonTitle = `Combat In Progress — Round ${activeCombatRound}. Resume active combat to finish or flee.`;
         } else if (isExamineLab && !relicAlreadyClaimed) {
@@ -2741,11 +2841,13 @@ export const expeditionModule = {
             "button",
             {
               type: "button",
-              className: "btn btn-primary",
+              className: combatDefeatLocked ? "btn btn-danger" : "btn btn-primary",
               disabled: state.loading,
               onClick: () => ctx.navigate("#combat"),
             },
-            `⚔ Resume Active Combat (Round ${activeCombatRound})`
+            combatDefeatLocked
+              ? "☠ Return to Defeated Combat / Evacuate to Haven"
+              : `⚔ Resume Active Combat (Round ${activeCombatRound})`
           )
         );
       }
@@ -2785,8 +2887,12 @@ export const expeditionModule = {
             "div",
             { className: "card-meta" },
             activeCombat
-              ? renderStatusPill(`Combat In Progress — Round ${activeCombatRound}`, "warn", () =>
-                  ctx.navigate("#combat")
+              ? renderStatusPill(
+                  combatDefeatLocked
+                    ? `Combat Defeat — HP ${liveHp.hp}/${liveHp.maxHp}`
+                    : `Combat In Progress — Round ${activeCombatRound}`,
+                  combatDefeatLocked ? "danger" : "warn",
+                  () => ctx.navigate("#combat")
                 )
               : null,
             eventTerrain ? el("span", { className: "badge" }, formatTerrainLabel(eventTerrain)) : null
@@ -2838,7 +2944,43 @@ export const expeditionModule = {
       );
     }
 
-    function renderFallenCallout(char) {
+    function renderFallenCallout(char, expedition = null) {
+      const activeCombat = expedition
+        ? getActiveCombatForHex(
+            char,
+            expedition,
+            state.activeEvent || expedition.pending_event
+          )
+        : null;
+      const liveHp = getLiveCombatHpInfo(char, activeCombat);
+      if (liveHp.defeatLocked) {
+        return el(
+          "div",
+          {
+            className: "expedition-banner is-danger expedition-fallen-callout",
+            role: "alert",
+          },
+          el(
+            "div",
+            { className: "expedition-fallen-copy" },
+            el("strong", {}, "Combat Defeat Pending — Travel, Scavenging, Camp & End Expedition Locked"),
+            el(
+              "span",
+              {},
+              `${char.name || "Explorer"} fell in combat (HP ${liveHp.hp}/${liveHp.maxHp}). Return to the defeated combat to stabilize with a Medi-Kit or evacuate to Haven Med-Bay.`
+            )
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-danger btn-sm",
+              onClick: () => ctx.navigate("#combat"),
+            },
+            "Return to Defeated Combat / Evacuate →"
+          )
+        );
+      }
       if (!isExplorerFallen(char)) return null;
       return el(
         "div",
@@ -2872,12 +3014,14 @@ export const expeditionModule = {
       const curHex = findCurrentHex(expedition);
       const isSettlement = curHex?.poi === "settlement";
       const alreadyScavenged = Boolean(curHex?.scavenged);
-      const fallenLocked = isExplorerFallen(char);
       const activeCombat = getActiveCombatForHex(
         char,
         expedition,
         state.activeEvent || expedition.pending_event
       );
+      const liveHp = getLiveCombatHpInfo(char, activeCombat);
+      const combatDefeatLocked = liveHp.defeatLocked;
+      const fallenLocked = isExplorerFallen(char) || combatDefeatLocked;
       const encounterLocked = isEncounterBlocking(state.activeEvent, expedition) || Boolean(activeCombat);
       const scavengeDisabled =
         state.loading || fallenLocked || encounterLocked || isSettlement || alreadyScavenged;
@@ -2940,19 +3084,25 @@ export const expeditionModule = {
           },
           "Field Dossier"
         ),
-        fallenLocked
+        combatDefeatLocked
           ? el(
               "span",
               { className: "muted", style: "width: 100%; font-size: 0.8rem;" },
-              "Explorer is fallen — stabilize at Haven Med-Bay or Return Home & End Expedition."
+              "Combat defeat must be resolved — return to defeated combat to stabilize with a Medi-Kit or evacuate to Haven."
             )
-          : encounterLocked
+          : fallenLocked
             ? el(
                 "span",
                 { className: "muted", style: "width: 100%; font-size: 0.8rem;" },
-                "Resolve the active encounter above before marching, scavenging, or camping."
+                "Explorer is fallen — stabilize at Haven Med-Bay or Return Home & End Expedition."
               )
-            : null
+            : encounterLocked
+              ? el(
+                  "span",
+                  { className: "muted", style: "width: 100%; font-size: 0.8rem;" },
+                  "Resolve the active encounter above before marching, scavenging, or camping."
+                )
+              : null
       );
     }
 
@@ -3056,7 +3206,7 @@ export const expeditionModule = {
                     className: "btn btn-secondary btn-chip",
                     disabled: state.loading || shieldAlreadyOn,
                     title: shieldAlreadyOn ? "Shield already equipped" : `Equip ${item.name}`,
-                    onClick: () => handlePackEquip(index),
+                    onClick: () => handlePackEquip(index, item.item_uid || null),
                   },
                   shieldAlreadyOn ? "Equipped" : "Equip"
                 )
@@ -3315,6 +3465,7 @@ export const expeditionModule = {
         expedition,
         state.activeEvent || expedition.pending_event
       );
+      const liveHp = getLiveCombatHpInfo(state.character, activeCombat);
 
       return el(
         "header",
@@ -3333,7 +3484,16 @@ export const expeditionModule = {
             { className: "expedition-cockpit-badges" },
             activeCombat
               ? renderStatusPill(
-                  `Combat In Progress — Round ${activeCombat.meleeRound || 1}`,
+                  liveHp.defeatLocked
+                    ? `HP ${liveHp.hp}/${liveHp.maxHp} (Fallen in Combat — Evacuate)`
+                    : `HP ${liveHp.hp}/${liveHp.maxHp} (In Combat · Rd ${liveHp.round})`,
+                  liveHp.defeatLocked ? "danger" : "warn",
+                  () => ctx.navigate("#combat")
+                )
+              : null,
+            activeCombat && !liveHp.defeatLocked
+              ? renderStatusPill(
+                  `Combat In Progress — Round ${liveHp.round}`,
                   "warn",
                   () => ctx.navigate("#combat")
                 )
@@ -3404,7 +3564,7 @@ export const expeditionModule = {
           el(
             "div",
             { className: "expedition-side-col" },
-            renderFallenCallout(char),
+            renderFallenCallout(char, expedition),
             renderXpMilestoneCallout(char),
             renderSurvivalStrip(char),
             renderEventCard(char, expedition),

@@ -19,9 +19,12 @@ import { bestiaryModule } from "/web/js/modules/bestiary.js?v=20";
 import { charactersModule } from "/web/js/modules/characters.js?v=20";
 import {
   buildCombatEncounterKey,
+  clearFinishedPlayCombatSnapshotForChar,
   combatModule,
   getActivePlayCombatSnapshot,
+  isPlayCombatDefeatPendingSync,
 } from "/web/js/modules/combat.js?v=20";
+import { clearRefereeCombatSnapshot } from "/web/js/combat_storage.js?v=20";
 import { expeditionModule } from "/web/js/modules/expedition.js?v=20";
 import { refereeModule } from "/web/js/modules/referee.js?v=20";
 import { workshopModule } from "/web/js/modules/workshop.js?v=20";
@@ -31,9 +34,6 @@ export { buildCombatEncounterKey, clearEl, el, getActivePlayCombatSnapshot, show
 
 const ACTIVE_EXPLORER_STORAGE_KEY = "gw_active_explorer_v1";
 const APP_MODE_STORAGE_KEY = "gw_app_mode_v1";
-const ACTIVE_COMBAT_PLAY_STORAGE_KEY = "gw_active_combat_play_v1";
-const ACTIVE_COMBAT_REFEREE_STORAGE_KEY = "gw_active_combat_referee_v1";
-const ACTIVE_COMBAT_LEGACY_STORAGE_KEY = "gw_active_combat_v1";
 const RETURN_CTX_STORAGE_KEY = "gw_return_ctx_v1";
 
 export async function apiJson(url, options = {}) {
@@ -628,10 +628,28 @@ export function refreshActiveExplorerHud(updatedSheet = null) {
     return;
   }
 
+  const activeCombatSnap =
+    appMode === "play" && char?.id
+      ? getActivePlayCombatSnapshot({ charId: char.id })
+      : null;
+  const hasLiveCombatHp = Boolean(
+    activeCombatSnap &&
+      activeCombatSnap.explorer &&
+      activeCombatSnap.explorer.current_hp !== undefined &&
+      activeCombatSnap.explorer.current_hp !== null
+  );
+  const useUpdatedSheetHp = Boolean(updatedSheet && activeRoute === "combat");
   const maxHp = Math.max(1, Number(char.max_hp ?? 1));
-  const curHp = Math.max(0, Number(char.current_hp ?? 0));
+  const curHp =
+    hasLiveCombatHp && !useUpdatedSheetHp
+      ? Math.max(0, Number(activeCombatSnap.explorer.current_hp))
+      : Math.max(0, Number(char.current_hp ?? 0));
   const hpPct = Math.max(0, Math.min(100, Math.round((curHp / maxHp) * 100)));
-  const fallen = isExplorerFallen(char);
+  const combatDefeated = Boolean(
+    activeCombatSnap && isPlayCombatDefeatPendingSync(activeCombatSnap)
+  );
+  const fallen =
+    (hasLiveCombatHp && curHp <= 0) || combatDefeated || isExplorerFallen(char);
   const hpTone = fallen || hpPct <= 25 ? "hp-danger" : hpPct <= 50 ? "hp-warn" : "hp-ok";
 
   const titles = Array.isArray(char.explorer_titles) ? char.explorer_titles : [];
@@ -731,6 +749,14 @@ export function refreshActiveExplorerHud(updatedSheet = null) {
     : null;
 
   const alertPills = [];
+  if (activeCombatSnap) {
+    const combatRound = Math.max(1, Number(activeCombatSnap.meleeRound || 1));
+    alertPills.push(
+      combatDefeated
+        ? renderStatusPill("☠ Defeated · Evacuate", "danger", () => navigate("#combat"))
+        : renderStatusPill(`⚔ In Combat · Rd ${combatRound}`, "warn", () => navigate("#combat"))
+    );
+  }
   if (pendingMilestones > 0) {
     alertPills.push(
       renderStatusPill(
@@ -933,6 +959,14 @@ export function launchCombat({
     encounterKey ||
     buildCombatEncounterKey({
       charId: activeCharacterSheet?.id || "",
+      expeditionId:
+        expeditionContext?.expedition_id ||
+        activeCharacterSheet?.expedition_state?.expedition_id ||
+        "",
+      encounterId:
+        expeditionContext?.encounter_id ||
+        activeCharacterSheet?.expedition_state?.pending_event?.id ||
+        "",
       sectorName:
         expeditionContext?.sector_name ||
         expeditionSector ||
@@ -1005,18 +1039,15 @@ export function launchArtifactLab({
   const currentHash = window.location.hash || "#haven";
   const resolvedMode = mode || appMode;
 
-  // Prevent stale finished combat snapshots from persisting in localStorage when leaving combat for Artifact Bench,
-  // while never wiping an unresolved active Play Mode fight.
+  // Prevent stale finished combat snapshots from persisting when leaving combat for Artifact Bench,
+  // while never wiping any unresolved active Play Mode fight (or another explorer's snapshot).
   if (clearCombat) {
-    try {
-      if (resolvedMode === "referee") {
-        localStorage.removeItem(ACTIVE_COMBAT_REFEREE_STORAGE_KEY);
-      } else if (!getActivePlayCombatSnapshot()) {
-        localStorage.removeItem(ACTIVE_COMBAT_PLAY_STORAGE_KEY);
-      }
-      localStorage.removeItem(ACTIVE_COMBAT_LEGACY_STORAGE_KEY);
-    } catch {
-      // ignore storage errors
+    if (resolvedMode === "referee") {
+      clearRefereeCombatSnapshot();
+    } else {
+      clearFinishedPlayCombatSnapshotForChar(
+        activeCharacterSheet?.id || examinerCharId || null
+      );
     }
   }
   const inferredReturnRoute =

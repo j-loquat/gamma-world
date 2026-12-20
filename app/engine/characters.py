@@ -108,6 +108,12 @@ class InventoryItem(BaseModel):
     relic_artifact_id: str = Field(default="", max_length=120)
     relic_condition: str = Field(default="", max_length=80)
     relic_chart: str = Field(default="", max_length=8)
+    item_uid: str = Field(default="", max_length=64)
+    catalog_id: str = Field(default="", max_length=120)
+    shots_remaining: int | None = Field(default=None, ge=0, le=99999)
+    max_shots: int | None = Field(default=None, ge=0, le=99999)
+    item_condition: str = Field(default="", max_length=80)
+    relic_examined: bool = False
 
 
 class EquippedWeapon(BaseModel):
@@ -124,6 +130,8 @@ class EquippedWeapon(BaseModel):
     fatigue_key: str | None = Field(default=None, max_length=80)
     notes: str = Field(default="", max_length=500)
     image_url: str | None = None
+    item_uid: str = Field(default="", max_length=64)
+    condition_label: str = Field(default="", max_length=80)
 
 
 class EquippedArmor(BaseModel):
@@ -133,6 +141,8 @@ class EquippedArmor(BaseModel):
     is_powered: bool = False
     notes: str = Field(default="", max_length=500)
     image_url: str | None = None
+    item_uid: str = Field(default="", max_length=64)
+    condition_label: str = Field(default="", max_length=80)
 
 
 def default_campaign_stats() -> dict[str, int]:
@@ -169,6 +179,7 @@ class CharacterSheet(BaseModel):
     physical_mutations: list[MutationEntry] = Field(default_factory=list)
     mental_mutations: list[MutationEntry] = Field(default_factory=list)
     inventory: list[InventoryItem] = Field(default_factory=list)
+    inventory_revision: int = Field(default=0, ge=0)
     equipped_weapons: list[EquippedWeapon] = Field(default_factory=list)
     equipped_armor: EquippedArmor | None = None
     equipped_shield: bool = False

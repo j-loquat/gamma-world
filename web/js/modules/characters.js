@@ -17,10 +17,12 @@ import {
   copyTextToClipboard,
   countUnidentifiedRelics,
   el,
+  formatItemShotsLabel,
   getActiveCompanion,
   getCompanionCurrentHp,
   getCompanionMaxHp,
   getInitials,
+  isExplorerAtHaven,
   isExplorerFallen,
   isUnidentifiedRelicName,
   parseConditionFromNotes,
@@ -2794,6 +2796,9 @@ export const charactersModule = {
       /* ---------- SHEET TAB 2: GEAR & PACK ---------- */
       if (state.sheetTab === "gear") {
         const starterUnclaimed = !Boolean(sheet.haven_state?.starter_kit_claimed);
+        const atHaven = isExplorerAtHaven(sheet);
+        const tradeLocked = !refMode && !atHaven;
+        const tradeLockTitle = "Return to Haven (0, 0) to buy, sell, or repair.";
 
         if (starterUnclaimed) {
           target.append(
@@ -2863,10 +2868,19 @@ export const charactersModule = {
           state.busy = true;
           renderBody();
           try {
-            await flushDraftIfDirty();
+            const flushed = await flushDraftIfDirty();
+            const expectedRev =
+              flushed?.inventory_revision ??
+              state.selectedSheet?.inventory_revision ??
+              sheet.inventory_revision ??
+              null;
             const res = await apiJson(endpoint, {
               method: "POST",
-              body: JSON.stringify({ char_id: actionCharId, ...payload }),
+              body: JSON.stringify({
+                char_id: actionCharId,
+                expected_revision: expectedRev,
+                ...payload,
+              }),
             });
             const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
             if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
@@ -2882,8 +2896,24 @@ export const charactersModule = {
             showToast(msg, "ok", 3000);
             await syncAfterSheetMutation(updated, { clearedKeys: [] });
           } catch (err) {
-            state.errorBanner = err.message;
-            showToast(state.errorBanner, "danger", 3400);
+            if (err?.status === 409) {
+              const msg = "Pack changed in another view — refreshed latest inventory.";
+              try {
+                const fresh = await apiJson(
+                  `/api/characters/${encodeURIComponent(actionCharId)}`
+                );
+                if (fresh && fresh.id) {
+                  await syncAfterSheetMutation(fresh, { clearedKeys: [] });
+                }
+              } catch {
+                // Keep best-effort state if refresh fails
+              }
+              state.errorBanner = msg;
+              showToast(msg, "warn", 3600);
+            } else {
+              state.errorBanner = err.message;
+              showToast(state.errorBanner, "danger", 3400);
+            }
           } finally {
             state.busy = false;
             renderBody();
@@ -2973,11 +3003,16 @@ export const charactersModule = {
                   {
                     type: "button",
                     className: "btn btn-chip btn-sm",
-                    disabled: state.busy || Number(sheet.domars || 0) < 50,
+                    disabled: state.busy || tradeLocked || Number(sheet.domars || 0) < 50,
+                    title: tradeLocked ? tradeLockTitle : undefined,
                     onClick: () =>
                       runEquipAction(
                         "/api/combat/equip",
-                        { action: "toggle_shield", spend_domars: true },
+                        {
+                          action: "toggle_shield",
+                          spend_domars: true,
+                          referee_override: Boolean(refMode),
+                        },
                         "coin_clink"
                       ),
                   },
@@ -3021,6 +3056,7 @@ export const charactersModule = {
                         runEquipAction("/api/combat/equip", {
                           action: "unequip_weapon",
                           item_id: w.id,
+                          item_uid: w.item_uid || null,
                         }),
                     },
                     "Unequip"
@@ -3067,6 +3103,7 @@ export const charactersModule = {
           invItems.forEach((item, idx) => {
             const isUnid = isUnidentifiedRelicName(item.name);
             const parsedCond = parseConditionFromNotes(item.notes);
+            const shotsLabel = formatItemShotsLabel(item);
             const equipMatch = matchEquippableCatalogEntry(cachedOutfitter, item.name);
             const isKnownArt =
               !cachedArtifactNames || cachedArtifactNames.has(normalizeName(item.name));
@@ -3095,7 +3132,11 @@ export const charactersModule = {
                     className: "btn btn-primary btn-sm",
                     disabled: state.busy,
                     onClick: () =>
-                      runEquipAction("/api/combat/equip-inventory", { inventory_index: idx }, "panel_shift"),
+                      runEquipAction(
+                        "/api/combat/equip-inventory",
+                        { inventory_index: idx, item_uid: item.item_uid || null },
+                        "panel_shift"
+                      ),
                   },
                   "Equip"
                 )
@@ -3145,11 +3186,17 @@ export const charactersModule = {
                   {
                     type: "button",
                     className: "btn btn-secondary btn-sm",
-                    disabled: state.busy,
+                    disabled: state.busy || tradeLocked,
+                    title: tradeLocked ? tradeLockTitle : undefined,
                     onClick: () =>
                       runEquipAction(
                         "/api/artifacts/trade",
-                        { action: "repair_inventory", inventory_index: idx },
+                        {
+                          action: "repair_inventory",
+                          inventory_index: idx,
+                          item_uid: item.item_uid || null,
+                          referee_override: Boolean(refMode),
+                        },
                         "coin_clink"
                       ),
                   },
@@ -3164,11 +3211,18 @@ export const charactersModule = {
                 {
                   type: "button",
                   className: "btn btn-secondary btn-sm",
-                  disabled: state.busy,
+                  disabled: state.busy || tradeLocked,
+                  title: tradeLocked ? tradeLockTitle : undefined,
                   onClick: () =>
                     runEquipAction(
                       "/api/artifacts/trade",
-                      { action: "sell_inventory", inventory_index: idx, quantity: 1 },
+                      {
+                        action: "sell_inventory",
+                        inventory_index: idx,
+                        item_uid: item.item_uid || null,
+                        quantity: 1,
+                        referee_override: Boolean(refMode),
+                      },
                       "coin_clink"
                     ),
                 },
@@ -3210,6 +3264,7 @@ export const charactersModule = {
                       { className: "card-meta" },
                       el("strong", {}, item.name),
                       el("span", { className: "badge" }, `×${item.quantity ?? 1}`),
+                      shotsLabel ? el("span", { className: "badge" }, shotsLabel) : null,
                       parsedCond
                         ? el(
                             "span",
@@ -3340,11 +3395,17 @@ export const charactersModule = {
                           {
                             type: "button",
                             className: "btn btn-primary btn-sm",
-                            disabled: state.busy || Number(sheet.domars || 0) < it.domars_cost,
+                            disabled: state.busy || tradeLocked || Number(sheet.domars || 0) < it.domars_cost,
+                            title: tradeLocked ? tradeLockTitle : undefined,
                             onClick: () =>
                               runEquipAction(
                                 "/api/combat/equip",
-                                { action: actName, item_id: it.id, spend_domars: true },
+                                {
+                                  action: actName,
+                                  item_id: it.id,
+                                  spend_domars: true,
+                                  referee_override: Boolean(refMode),
+                                },
                                 "coin_clink"
                               ),
                           },
@@ -3365,6 +3426,7 @@ export const charactersModule = {
                                 action: actName,
                                 item_id: it.id,
                                 spend_domars: false,
+                                referee_override: true,
                               }),
                           },
                           "Equip (Found)"

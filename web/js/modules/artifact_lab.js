@@ -16,6 +16,8 @@ import {
   clearEl,
   copyTextToClipboard,
   el,
+  formatItemShotsLabel,
+  isExplorerAtHaven,
   isUnidentifiedRelicName,
   parseConditionFromNotes,
   renderReturnBreadcrumb,
@@ -485,6 +487,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
     explorerSwitchWarning: "",
     examinerCharId: currentChar?.id ? String(currentChar.id) : null,
     pendingInventoryIndex: null,
+    pendingItemUid: null,
     pendingRelicName: null,
     claimFeedback: "",
     claimXpAwarded: 0,
@@ -565,6 +568,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
     state.promptFeedback = "";
     state.explorerSwitchWarning = "";
     state.pendingInventoryIndex = null;
+    state.pendingItemUid = null;
     state.pendingRelicName = null;
     resetExamination(item?.chart || "A");
   }
@@ -572,6 +576,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
   async function loadOwnedRelicFromServer({
     charId = null,
     inventoryIndex = null,
+    itemUid = null,
     relicName = null,
     notes = "",
     conditionObj = null,
@@ -588,6 +593,8 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
       body: JSON.stringify({
         char_id: resolvedCharId,
         inventory_index: inventoryIndex,
+        item_uid: itemUid || undefined,
+        expected_revision: active?.inventory_revision ?? undefined,
       }),
     });
 
@@ -623,7 +630,15 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
       locked: Boolean(res?.locked ?? true),
     };
     state.pendingInventoryIndex = resolvedIdx;
+    state.pendingItemUid = res?.item_uid || itemUid || null;
     state.pendingRelicName = resolvedLabel;
+    if (
+      res?.inventory_revision !== undefined &&
+      res?.inventory_revision !== null &&
+      currentChar
+    ) {
+      currentChar.inventory_revision = res.inventory_revision;
+    }
     state.examinerCharId = String(resolvedCharId);
     state.condition = resolvedCond;
     state.cloakedMystery = true;
@@ -690,6 +705,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
           await loadOwnedRelicFromServer({
             charId: active.id,
             inventoryIndex: chosenEntry.idx,
+            itemUid: chosenEntry.entry.item_uid || null,
             relicName: chosenEntry.entry.name,
             notes: chosenEntry.entry.notes || "",
             conditionObj: explicitCond,
@@ -772,6 +788,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
                 await loadOwnedRelicFromServer({
                   charId: activeChar.id,
                   inventoryIndex: idx,
+                  itemUid: entry.item_uid || null,
                   relicName: entry.name,
                   notes: entry.notes || "",
                   conditionObj: parsedCond,
@@ -1445,6 +1462,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
                     await loadOwnedRelicFromServer({
                       charId: activeChar.id,
                       inventoryIndex: firstPackRelic.idx,
+                      itemUid: firstPackRelic.entry.item_uid || null,
                       relicName: firstPackRelic.entry.name,
                       notes: firstPackRelic.entry.notes || "",
                     });
@@ -1513,6 +1531,8 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
               condition: condLabel,
               action,
               inventory_index: state.pendingInventoryIndex,
+              item_uid: state.pendingItemUid || null,
+              expected_revision: activeChar.inventory_revision ?? null,
               expected_relic_name: state.pendingRelicName || null,
             };
             if (state.pendingRelicName) {
@@ -1533,6 +1553,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
             state.claimedThisSession = true;
             state.ownedRelicMeta = null;
             state.pendingInventoryIndex = null;
+            state.pendingItemUid = null;
             state.pendingRelicName = null;
             state.explorerSwitchWarning = "";
 
@@ -1568,8 +1589,29 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
               });
             }
           } catch (err) {
-            state.labError = err.message;
-            showToast(err.message, "danger");
+            if (err?.status === 409) {
+              const msg = "Pack changed in another view — refreshed latest inventory.";
+              try {
+                const fresh = await apiJson(
+                  `/api/characters/${encodeURIComponent(activeChar.id)}`
+                );
+                if (fresh && fresh.id) {
+                  currentChar = fresh;
+                  await syncServerCharacter(ctx, fresh, activeChar.id);
+                }
+              } catch {
+                // Keep best-effort state if refresh fails
+              }
+              state.ownedRelicMeta = null;
+              state.pendingInventoryIndex = null;
+              state.pendingItemUid = null;
+              state.pendingRelicName = null;
+              state.labError = msg;
+              showToast(msg, "warn");
+            } else {
+              state.labError = err.message;
+              showToast(err.message, "danger");
+            }
           } finally {
             state.claimBusy = false;
             render();
@@ -1732,6 +1774,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
                     await loadOwnedRelicFromServer({
                       charId: activeChar.id,
                       inventoryIndex: nextR.idx,
+                      itemUid: nextR.entry.item_uid || null,
                       relicName: nextR.entry.name,
                       notes: nextR.entry.notes || "",
                       conditionObj: nextCond,
@@ -1828,6 +1871,8 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
       if (ownedSessionNow && active?.id) {
         bodyPayload.char_id = active.id;
         bodyPayload.inventory_index = state.pendingInventoryIndex;
+        bodyPayload.item_uid = state.pendingItemUid || null;
+        bodyPayload.expected_revision = active.inventory_revision ?? null;
       } else if (!state.manualOverride && active?.id) {
         bodyPayload.char_id = active.id;
       }
@@ -1836,6 +1881,16 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
         method: "POST",
         body: JSON.stringify(bodyPayload),
       });
+      if (
+        res?.inventory_revision !== undefined &&
+        res?.inventory_revision !== null &&
+        currentChar
+      ) {
+        currentChar.inventory_revision = res.inventory_revision;
+      }
+      if (res?.item_uid) {
+        state.pendingItemUid = res.item_uid;
+      }
       if (res.chart_id) {
         state.chartId = String(res.chart_id).toUpperCase();
       }
@@ -2137,6 +2192,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
       await loadOwnedRelicFromServer({
         charId: opts?.examinerCharId || active?.id || null,
         inventoryIndex: opts?.inventoryIndex ?? null,
+        itemUid: opts?.itemUid || null,
         relicName: opts?.relicName || null,
         notes: opts?.notes || "",
         conditionObj: opts?.conditionObj || null,
@@ -2289,6 +2345,13 @@ export async function renderHavenTradingPostPanel(container, ctx, options = {}) 
     clearEl(container);
 
     const activeChar = isRefereeMode ? null : getActiveChar();
+    const awayFromHaven =
+      !isRefereeMode &&
+      Boolean(activeChar) &&
+      (Boolean(options.locked) || !isExplorerAtHaven(activeChar));
+    const lockReason =
+      options.lockMessage ||
+      "Explorer is deployed away from Haven Outpost. Return to Haven (0, 0) to trade, repair, or exchange gold.";
     const rate = (marketData.currency_exchange && marketData.currency_exchange.domars_per_gold) || 5;
     const note =
       (marketData.currency_exchange && marketData.currency_exchange.note) ||
@@ -2296,6 +2359,12 @@ export async function renderHavenTradingPostPanel(container, ctx, options = {}) 
 
     async function runTrade(payload) {
       if (!activeChar || !activeChar.id || state.tradeBusy) return;
+      if (awayFromHaven) {
+        state.tradeError = lockReason;
+        showToast(lockReason, "warn");
+        render();
+        return;
+      }
       state.tradeBusy = true;
       state.tradeError = "";
       state.tradeFeedback = "";
@@ -2303,7 +2372,11 @@ export async function renderHavenTradingPostPanel(container, ctx, options = {}) 
       try {
         const res = await apiJson("/api/artifacts/trade", {
           method: "POST",
-          body: JSON.stringify({ char_id: activeChar.id, ...payload }),
+          body: JSON.stringify({
+            char_id: activeChar.id,
+            expected_revision: activeChar.inventory_revision ?? null,
+            ...payload,
+          }),
         });
         state.tradeFeedback = res.message || "Transaction complete.";
         if (res.character) {
@@ -2316,8 +2389,25 @@ export async function renderHavenTradingPostPanel(container, ctx, options = {}) 
           options.onTradeComplete(res);
         }
       } catch (err) {
-        state.tradeError = err.message;
-        showToast(err.message, "danger");
+        if (err?.status === 409) {
+          const msg = "Pack changed in another view — refreshed latest inventory.";
+          try {
+            const fresh = await apiJson(
+              `/api/characters/${encodeURIComponent(activeChar.id)}`
+            );
+            if (fresh && fresh.id) {
+              currentChar = fresh;
+              await syncServerCharacter(ctx, fresh, activeChar.id);
+            }
+          } catch {
+            // Keep best-effort state if refresh fails
+          }
+          state.tradeError = msg;
+          showToast(msg, "warn");
+        } else {
+          state.tradeError = err.message;
+          showToast(err.message, "danger");
+        }
       } finally {
         state.tradeBusy = false;
         render();
@@ -2325,6 +2415,12 @@ export async function renderHavenTradingPostPanel(container, ctx, options = {}) 
     }
 
     const tradeNodes = [];
+
+    if (awayFromHaven) {
+      tradeNodes.push(
+        el("div", { className: "char-banner char-banner-warn", role: "alert" }, lockReason)
+      );
+    }
 
     if (state.tradeError) {
       tradeNodes.push(
@@ -2387,7 +2483,8 @@ export async function renderHavenTradingPostPanel(container, ctx, options = {}) 
                   {
                     type: "button",
                     className: "btn btn-primary btn-chip",
-                    disabled: state.tradeBusy,
+                    disabled: state.tradeBusy || awayFromHaven,
+                    title: awayFromHaven ? lockReason : `Convert 1 gold piece to ${rate} domars`,
                     onClick: () => runTrade({ action: "convert_gold", quantity: 1 }),
                   },
                   `Convert 1 Gold → ${rate} Domars`
@@ -2425,6 +2522,7 @@ export async function renderHavenTradingPostPanel(container, ctx, options = {}) 
       } else {
         invEntries.forEach((entry, idx) => {
           const parsedCond = parseConditionFromNotes(entry.notes);
+          const shotsLabel = formatItemShotsLabel(entry);
           const catalogArt = findCatalogArtifact(catalog, entry.name);
           const isUnid = isUnidentifiedRelicName(entry.name);
           const canRepair =
@@ -2463,6 +2561,7 @@ export async function renderHavenTradingPostPanel(container, ctx, options = {}) 
                     if (typeof options.onExamineRelic === "function") {
                       options.onExamineRelic({
                         inventoryIndex: idx,
+                        itemUid: entry.item_uid || null,
                         relicName: entry.name,
                         notes: entry.notes || "",
                         conditionObj: parsedCond,
@@ -2485,11 +2584,18 @@ export async function renderHavenTradingPostPanel(container, ctx, options = {}) 
                 {
                   type: "button",
                   className: "btn btn-primary btn-chip",
-                  disabled: state.tradeBusy || !canAffordRepair,
-                  title: canAffordRepair
-                    ? `Upgrade condition for ${repairCost} Domars`
-                    : `Needs ${repairCost} Domars`,
-                  onClick: () => runTrade({ action: "repair_inventory", inventory_index: idx }),
+                  disabled: state.tradeBusy || awayFromHaven || !canAffordRepair,
+                  title: awayFromHaven
+                    ? lockReason
+                    : canAffordRepair
+                      ? `Upgrade condition for ${repairCost} Domars`
+                      : `Needs ${repairCost} Domars`,
+                  onClick: () =>
+                    runTrade({
+                      action: "repair_inventory",
+                      inventory_index: idx,
+                      item_uid: entry.item_uid || null,
+                    }),
                 },
                 `Repair (${repairCost} Domars)`
               )
@@ -2502,8 +2608,15 @@ export async function renderHavenTradingPostPanel(container, ctx, options = {}) 
               {
                 type: "button",
                 className: "btn btn-secondary btn-chip",
-                disabled: state.tradeBusy,
-                onClick: () => runTrade({ action: "sell_inventory", inventory_index: idx, quantity: 1 }),
+                disabled: state.tradeBusy || awayFromHaven,
+                title: awayFromHaven ? lockReason : `Sell ${entry.name} for ${estSellText}`,
+                onClick: () =>
+                  runTrade({
+                    action: "sell_inventory",
+                    inventory_index: idx,
+                    item_uid: entry.item_uid || null,
+                    quantity: 1,
+                  }),
               },
               `Sell (${estSellText})`
             )
@@ -2532,6 +2645,7 @@ export async function renderHavenTradingPostPanel(container, ctx, options = {}) 
                     { className: "card-meta", style: "align-items: center;" },
                     el("strong", {}, entry.name),
                     el("span", { className: "badge" }, `×${entry.quantity ?? 1}`),
+                    shotsLabel ? el("span", { className: "badge" }, shotsLabel) : null,
                     parsedCond
                       ? el(
                           "span",
@@ -2599,8 +2713,12 @@ export async function renderHavenTradingPostPanel(container, ctx, options = {}) 
                     {
                       type: "button",
                       className: "btn btn-primary btn-chip",
-                      disabled: state.tradeBusy || !canAfford,
-                      title: canAfford ? `Buy ${entry.item}` : `Needs ${entry.domars} domars`,
+                      disabled: state.tradeBusy || awayFromHaven || !canAfford,
+                      title: awayFromHaven
+                        ? lockReason
+                        : canAfford
+                          ? `Buy ${entry.item}`
+                          : `Needs ${entry.domars} domars`,
                       onClick: () => runTrade({ action: "buy_common", item_name: entry.item, quantity: 1 }),
                     },
                     "Buy"
@@ -2722,8 +2840,12 @@ export async function renderHavenTradingPostPanel(container, ctx, options = {}) 
                         {
                           type: "button",
                           className: "btn btn-primary btn-chip",
-                          disabled: state.tradeBusy || !canAfford,
-                          title: canAfford ? `Buy ${art.name} for ${buyCost} domars` : `Needs ${buyCost} domars`,
+                          disabled: state.tradeBusy || awayFromHaven || !canAfford,
+                          title: awayFromHaven
+                            ? lockReason
+                            : canAfford
+                              ? `Buy ${art.name} for ${buyCost} domars`
+                              : `Needs ${buyCost} domars`,
                           onClick: () => runTrade({ action: "buy_artifact", item_name: art.name, quantity: 1 }),
                         },
                         "Buy"

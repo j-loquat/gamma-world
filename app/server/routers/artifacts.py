@@ -17,6 +17,7 @@ from app.engine.artifacts import (
     list_artifact_categories,
     list_artifacts,
     list_common_items,
+    mark_relic_examined,
     resolve_identified_relic_on_character,
     resolve_or_lock_relic_identity,
     roll_random_artifact,
@@ -26,6 +27,7 @@ from app.engine.artifacts import (
 )
 from app.engine.character_store import CharacterStore, validate_char_id
 from app.engine.data_store import GameData
+from app.engine.inventory_state import InventoryConflictError
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 
@@ -102,6 +104,8 @@ class ExamineStepRequest(BaseModel):
     has_molecular_understanding: bool = False
     char_id: str | None = Field(default=None, max_length=96)
     inventory_index: int | None = Field(default=None, ge=0)
+    item_uid: str | None = Field(default=None, max_length=64)
+    expected_revision: int | None = Field(default=None, ge=0)
     seed: int | None = None
 
 
@@ -128,15 +132,22 @@ class ExamineStepResponse(BaseModel):
     mishap_short_out_chance_percent: int | None = None
     log_entry: str
     revealed_artifact: dict[str, Any] | None = None
+    item_uid: str | None = None
+    inventory_revision: int | None = None
 
 
 class InspectRelicRequest(BaseModel):
     char_id: str = Field(..., min_length=1, max_length=96)
-    inventory_index: int = Field(..., ge=0)
+    inventory_index: int | None = Field(default=None, ge=0)
+    item_uid: str | None = Field(default=None, max_length=64)
+    expected_revision: int | None = Field(default=None, ge=0)
 
 
 class InspectRelicResponse(BaseModel):
     inventory_index: int
+    item_uid: str = ""
+    inventory_revision: int = 0
+    relic_examined: bool = False
     relic_label: str
     chart: str
     condition: str
@@ -172,6 +183,8 @@ class ClaimIdentifiedRequest(BaseModel):
     condition: str = Field(default="Fair", max_length=80)
     action: Literal["stash", "equip", "sell"] = "stash"
     inventory_index: int | None = Field(default=None, ge=0)
+    item_uid: str | None = Field(default=None, max_length=64)
+    expected_revision: int | None = Field(default=None, ge=0)
     relic_name: str | None = Field(default=None, max_length=160)
     expected_relic_name: str | None = Field(default=None, max_length=160)
     referee_override: bool = False
@@ -205,7 +218,10 @@ class TradeRequest(BaseModel):
     ]
     item_name: str | None = Field(default=None, max_length=160)
     inventory_index: int | None = Field(default=None, ge=0)
+    item_uid: str | None = Field(default=None, max_length=64)
+    expected_revision: int | None = Field(default=None, ge=0)
     quantity: int = Field(default=1, ge=1, le=999)
+    referee_override: bool = False
 
 
 class TradeResponse(BaseModel):
@@ -297,13 +313,24 @@ async def api_inspect_owned_relic(
         public_info, _revealed, updated_character, changed = resolve_or_lock_relic_identity(
             character,
             data,
-            payload.inventory_index,
+            inventory_index=payload.inventory_index,
+            item_uid=payload.item_uid,
+            expected_revision=payload.expected_revision,
         )
+    except InventoryConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     if changed:
-        store.save_character(updated_character)
+        try:
+            saved = store.save_character(updated_character)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        public_info["inventory_revision"] = int(saved.inventory_revision)
+        resolved_idx = int(public_info["inventory_index"])
+        if 0 <= resolved_idx < len(saved.inventory):
+            public_info["item_uid"] = saved.inventory[resolved_idx].item_uid
 
     return public_info
 
@@ -319,18 +346,21 @@ async def api_examine_step(
     has_molecular = payload.has_molecular_understanding
     effective_chart = payload.chart_id
     revealed_payload: dict[str, Any] | None = None
+    targeting_relic = payload.inventory_index is not None or bool((payload.item_uid or "").strip())
+    locked_idx: int | None = None
+    locked_uid = ""
+    sheet = None
 
     if payload.char_id:
         store = _get_character_store(request)
-        sheet = None
         try:
             safe_id = validate_char_id(payload.char_id)
             sheet = store.get_character(safe_id)
         except ValueError as exc:
-            if payload.inventory_index is not None:
+            if targeting_relic:
                 raise HTTPException(status_code=404, detail="Character not found") from exc
 
-        if payload.inventory_index is not None and sheet is None:
+        if targeting_relic and sheet is None:
             raise HTTPException(
                 status_code=404, detail=f"Character '{payload.char_id}' not found"
             )
@@ -346,19 +376,31 @@ async def api_examine_step(
             if any("molecular understanding" in n for n in mut_names):
                 has_molecular = True
 
-            if payload.inventory_index is not None:
+            if targeting_relic:
                 try:
                     public_info, locked_revealed, updated_char, changed = (
                         resolve_or_lock_relic_identity(
                             sheet,
                             data,
-                            payload.inventory_index,
+                            inventory_index=payload.inventory_index,
+                            item_uid=payload.item_uid,
+                            expected_revision=payload.expected_revision,
                         )
                     )
+                except InventoryConflictError as exc:
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
                 except ValueError as exc:
                     raise HTTPException(status_code=400, detail=str(exc)) from exc
                 if changed:
-                    store.save_character(updated_char)
+                    try:
+                        sheet = store.save_character(updated_char)
+                    except ValueError as exc:
+                        raise HTTPException(status_code=400, detail=str(exc)) from exc
+                locked_idx = int(public_info["inventory_index"])
+                if 0 <= locked_idx < len(sheet.inventory):
+                    locked_uid = str(sheet.inventory[locked_idx].item_uid or "")
+                else:
+                    locked_uid = str(public_info.get("item_uid") or "")
                 effective_chart = str(public_info["chart"])
                 revealed_payload = locked_revealed
 
@@ -377,15 +419,35 @@ async def api_examine_step(
 
     if (
         revealed_payload is not None
+        and sheet is not None
+        and locked_idx is not None
         and step_result.get("terminal")
         and (
             step_result.get("outcome") == "figured_out"
             or step_result.get("next_node") == "F"
         )
     ):
+        store = _get_character_store(request)
+        try:
+            examined_char, _, _ = mark_relic_examined(
+                sheet,
+                data,
+                inventory_index=locked_idx,
+                item_uid=locked_uid or None,
+            )
+            saved_sheet = store.save_character(examined_char)
+        except InventoryConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         step_result["revealed_artifact"] = revealed_payload
+        step_result["item_uid"] = locked_uid or None
+        step_result["inventory_revision"] = saved_sheet.inventory_revision
     else:
         step_result["revealed_artifact"] = None
+        if locked_uid and sheet is not None:
+            step_result["item_uid"] = locked_uid
+            step_result["inventory_revision"] = int(sheet.inventory_revision)
 
     return step_result
 
@@ -469,15 +531,20 @@ async def api_claim_identified_artifact(
             condition=payload.condition,
             action=payload.action,
             inventory_index=payload.inventory_index,
+            item_uid=payload.item_uid,
+            expected_revision=payload.expected_revision,
             relic_name=payload.relic_name,
             expected_relic_name=payload.expected_relic_name,
             referee_override=payload.referee_override,
             require_inventory_index=not payload.referee_override,
+            require_examined=not payload.referee_override,
         )
+        saved = store.save_character(updated_character)
+    except InventoryConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    saved = store.save_character(updated_character)
     return {**result, "character": saved.model_dump(mode="json")}
 
 
@@ -505,9 +572,14 @@ async def api_trade_artifact_economy(
             item_name=payload.item_name,
             inventory_index=payload.inventory_index,
             quantity=payload.quantity,
+            item_uid=payload.item_uid,
+            expected_revision=payload.expected_revision,
+            referee_override=payload.referee_override,
         )
+        saved = store.save_character(updated_character)
+    except InventoryConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    saved = store.save_character(updated_character)
     return {**result, "character": saved.model_dump(mode="json")}

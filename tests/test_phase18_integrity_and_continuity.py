@@ -429,6 +429,7 @@ def test_equip_artifact_armor_and_outfitter_equip_stow_existing_armor_and_shield
                     relic_artifact_id="powered-plate-armor",
                     relic_condition="Good",
                     relic_chart="B",
+                    relic_examined=True,
                 ),
                 InventoryItem(name="Shield", quantity=1, notes="Backup buckler"),
             ],
@@ -715,6 +716,17 @@ def test_combat_defeat_finalization_settles_contracts_and_records_history_and_de
     exp["contracts"][0]["accepted"] = True
     exp["contracts"][0]["completed"] = True
     exp["contracts"][0]["claimed"] = False
+    exp["pending_event"] = {
+        "id": "enc-hoop-defeat",
+        "event_type": "encounter",
+        "title": "Encounter: Hoop",
+        "creature_slug": "hoop",
+        "creature_name": "Hoop",
+        "resolved": False,
+        "choices": [
+            {"id": "fight_arena", "label": "Fight in Combat Arena", "style": "danger"},
+        ],
+    }
 
     assert (
         isolated_client.put(
@@ -726,7 +738,14 @@ def test_combat_defeat_finalization_settles_contracts_and_records_history_and_de
 
     defeat = isolated_client.post(
         "/api/expedition/combat-return",
-        json={"char_id": char_id, "outcome": "defeat", "creature_name": "Hoop", "seed": 9},
+        json={
+            "char_id": char_id,
+            "outcome": "defeat",
+            "creature_name": "Hoop",
+            "expedition_id": exp["expedition_id"],
+            "encounter_id": "enc-hoop-defeat",
+            "seed": 9,
+        },
     )
     assert defeat.status_code == 200, defeat.text
     dbody = defeat.json()

@@ -3,7 +3,7 @@
  *
  * Imports and mounts the ACTUAL unmodified production ES modules under `web/js/`
  * via Node's `node:module` `registerHooks` against a live isolated FastAPI server,
- * exercising all 7 critical browser/cross-module workflows end-to-end with zero
+ * exercising all 11 critical browser/cross-module workflows end-to-end with zero
  * external npm dependencies.
  *
  * Usage:
@@ -892,6 +892,7 @@ function createHarnessContext({
     },
     launchCombat(opts) {
       pendingCombatLaunch = opts;
+      ctx.navigate("#combat");
     },
     navigate(hash) {
       navigations.push(hash);
@@ -931,10 +932,15 @@ async function createSavedExplorer({
   current_hp = 36,
   xp = 0,
   domars = 150,
+  gold = 0,
   notes = "",
   inventory = [],
   equipped_weapons = [],
+  equipped_armor = null,
+  equipped_shield = false,
 } = {}) {
+  const baseAc = equipped_armor ? Number(equipped_armor.base_ac ?? 10) : 10;
+  const armorClass = Math.max(1, baseAc - (equipped_shield ? 1 : 0));
   const payload = {
     character: {
       name,
@@ -950,17 +956,17 @@ async function createSavedExplorer({
       modifiers: {},
       max_hp,
       current_hp,
-      armor_class: 8,
+      armor_class: armorClass,
       xp,
       domars,
-      gold: 0,
+      gold,
       notes,
       physical_mutations: [],
       mental_mutations: [],
       inventory,
       equipped_weapons,
-      equipped_armor: null,
-      equipped_shield: false,
+      equipped_armor,
+      equipped_shield,
     },
   };
   return apiJson("/api/characters", {
@@ -981,12 +987,15 @@ const {
 const { expeditionModule } = await import("/web/js/modules/expedition.js?v=20");
 const { havenModule } = await import("/web/js/modules/haven.js?v=20");
 const { charactersModule } = await import("/web/js/modules/characters.js?v=20");
-const { renderInlineArtifactExaminer } = await import("/web/js/modules/artifact_lab.js?v=20");
+const {
+  renderInlineArtifactExaminer,
+  renderHavenTradingPostPanel,
+} = await import("/web/js/modules/artifact_lab.js?v=20");
 const { refereeModule } = await import("/web/js/modules/referee.js?v=20");
 const { workshopModule } = await import("/web/js/modules/workshop.js?v=20");
 
 /* ============================================================================
- * 5. Execute All 7 Critical Browser / Cross-Module Workflows
+ * 5. Execute All 11 Critical Browser / Cross-Module Workflows
  * ========================================================================== */
 const results = [];
 
@@ -1079,15 +1088,17 @@ await runWorkflow("1. Combat Leave & Resume Continuity + Play/Referee Snapshot I
   await combatModule.mount(container, ctx1);
   await flushAsync();
 
-  const rawPlay1 = localStorage.getItem("gw_active_combat_play_v1");
-  assert.ok(rawPlay1, "gw_active_combat_play_v1 must be populated after Play Mode combat start");
+  const rawPlayMap1 = localStorage.getItem("gw_active_combat_play_v2");
+  assert.ok(rawPlayMap1, "gw_active_combat_play_v2 must be populated after Play Mode combat start");
   assert.equal(
     localStorage.getItem("gw_active_combat_referee_v1"),
     null,
     "gw_active_combat_referee_v1 must remain empty during Play Mode combat"
   );
 
-  const snap1 = JSON.parse(rawPlay1);
+  const playMap1 = JSON.parse(rawPlayMap1);
+  const snap1 = playMap1[activeExplorer.id];
+  assert.ok(snap1, "gw_active_combat_play_v2 must store snapshot under activeExplorer.id");
   assert.ok(snap1.combatId && snap1.combatId.length >= 8, "Snapshot must store server combatId");
   assert.equal(snap1.encounterKey, encKey, "Snapshot must store matching encounterKey");
   assert.ok(Array.isArray(snap1.monsters) && snap1.monsters.length > 0, "Encounter must have monsters");
@@ -1101,7 +1112,8 @@ await runWorkflow("1. Combat Leave & Resume Continuity + Play/Referee Snapshot I
   snap1.monsters[0].stunned_turns = 2;
   snap1.monsters[0].alive = true;
   snap1.explorer.equipped_weapons[0].shots_remaining = 7;
-  localStorage.setItem("gw_active_combat_play_v1", JSON.stringify(snap1));
+  playMap1[activeExplorer.id] = snap1;
+  localStorage.setItem("gw_active_combat_play_v2", JSON.stringify(playMap1));
 
   // Navigate away (unmount)
   combatModule.unmount();
@@ -1185,7 +1197,7 @@ await runWorkflow("1. Combat Leave & Resume Continuity + Play/Referee Snapshot I
   assert.equal(refSnap.creature.slug, "badder", "Referee snapshot must track badder encounter");
 
   // Confirm Play Mode snapshot was completely untouched by Referee combat
-  const playSnapAfterRef = JSON.parse(localStorage.getItem("gw_active_combat_play_v1"));
+  const playSnapAfterRef = JSON.parse(localStorage.getItem("gw_active_combat_play_v2"))[activeExplorer.id];
   assert.equal(playSnapAfterRef.meleeRound, 3, "Play snapshot must remain on Round 3");
   assert.equal(playSnapAfterRef.combatId, originalCombatId, "Play snapshot combatId untouched");
   assert.equal(playSnapAfterRef.creature.slug, "hoop", "Play snapshot creature untouched");
@@ -1226,14 +1238,16 @@ await runWorkflow("2. Combat Medi-Kit Healing From Live Combat HP", async () => 
   await flushAsync();
 
   // Simulate live combat damage: drop live combat HP to 5/36 while saved disk HP stays 36/36
-  const snap = JSON.parse(localStorage.getItem("gw_active_combat_play_v1"));
+  const snapMap = JSON.parse(localStorage.getItem("gw_active_combat_play_v2"));
+  const snap = snapMap[explorer.id];
   assert.ok(snap && Array.isArray(snap.usableInventory), "Snapshot must include usableInventory");
   assert.ok(
     snap.usableInventory.some((u) => String(u.inventory_name || u.display_name || "").toLowerCase().includes("medi-kit")),
     "Combat Pack must include Medi-Kit"
   );
   snap.explorer.current_hp = 5;
-  localStorage.setItem("gw_active_combat_play_v1", JSON.stringify(snap));
+  snapMap[explorer.id] = snap;
+  localStorage.setItem("gw_active_combat_play_v2", JSON.stringify(snapMap));
   combatModule.unmount();
 
   // Confirm saved disk character is STILL at 36/36 right before combat pack heal
@@ -1294,7 +1308,7 @@ await runWorkflow("2. Combat Medi-Kit Healing From Live Combat HP", async () => 
     new RegExp(`${expectedHp} / 36`),
     `Combat DOM must show healed HP ${expectedHp} / 36`
   );
-  const snapAfter = JSON.parse(localStorage.getItem("gw_active_combat_play_v1"));
+  const snapAfter = JSON.parse(localStorage.getItem("gw_active_combat_play_v2"))[explorer.id];
   assert.equal(snapAfter.explorer.current_hp, expectedHp, "Persisted live combat HP must match");
 
   // Verify disk character was updated to exact expectedHp and Medi-Kit consumed
@@ -2147,4 +2161,803 @@ await runWorkflow("7. Play Mode Boundary & Workshop Referee Tracker Handoff", as
   workshopModule.unmount();
 });
 
-console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/7)`);
+// ----------------------------------------------------------------------------
+// WORKFLOW 8: Equipment Unequip Stowing & Depleted Weapon Shot Preservation
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "8. Equipment Unequip Stowing & Depleted Weapon Shot Preservation in Haven Quartermaster",
+  async () => {
+    const explorer = await createSavedExplorer({
+      name: "Vex Quartermaster",
+      domars: 250,
+      equipped_armor: {
+        id: "plastic-armor",
+        name: "Plastic Armor (Unpowered)",
+        base_ac: 3,
+        is_powered: false,
+        condition_label: "Condition: Good (60% works)",
+        notes: "Condition: Good (60% works)",
+      },
+      equipped_shield: true,
+      equipped_weapons: [
+        {
+          id: "slug-thrower",
+          name: "Slug Thrower",
+          weapon_class: 10,
+          damage_dice: "2d6",
+          range_m: 30,
+          is_ranged: true,
+          is_powered: true,
+          shots_remaining: 0,
+          max_shots: 75,
+          condition_label: "Condition: Fair (40% works)",
+          notes: "Condition: Fair (40% works)",
+        },
+      ],
+      inventory: [
+        {
+          name: "Slug Thrower",
+          quantity: 1,
+          catalog_id: "slug-thrower",
+          shots_remaining: 75,
+          max_shots: 75,
+          item_condition: "Condition: Good (60% works)",
+          notes: "Shots: 75/75 · Condition: Good (60% works)",
+        },
+      ],
+    });
+    const emptyUid = explorer.equipped_weapons[0].item_uid;
+    const spareUid = explorer.inventory[0].item_uid;
+
+    const cHaven = makeFreshContainer();
+    const ctxHaven = createHarnessContext({
+      activeCharacter: explorer,
+      mode: "play",
+      subroute: "market",
+    });
+    await havenModule.mount(cHaven, ctxHaven);
+    await waitFor(
+      () => findButton(cHaven, "Unequip Armor"),
+      4000,
+      "Haven Quartermaster Unequip Armor button"
+    );
+    await flushAsync();
+
+    // Unequip Armor -> Plastic Armor stows safely into Owned Pack
+    findButton(cHaven, "Unequip Armor").click();
+    await waitFor(
+      () =>
+        cHaven.textContent.includes("Unarmored (Base AC 10)") &&
+        cHaven.querySelectorAll("li.char-inv-item").some((li) =>
+          li.textContent.includes("Plastic Armor (Unpowered)")
+        ),
+      4000,
+      "Plastic Armor stowed into Owned Pack"
+    );
+    await flushAsync();
+
+    // Unequip Shield -> Shield stows safely into Owned Pack
+    const unequipShieldBtn = findButton(cHaven, "Unequip Shield");
+    assert.ok(unequipShieldBtn, "Unequip Shield button must exist");
+    unequipShieldBtn.click();
+    await waitFor(
+      () =>
+        !findButton(cHaven, "Unequip Shield") &&
+        cHaven.querySelectorAll("li.char-inv-item").some((li) =>
+          li.textContent.includes("Shield (-1 AC)")
+        ),
+      4000,
+      "Shield stowed into Owned Pack"
+    );
+    await flushAsync();
+
+    // Unequip empty 0/75 Slug Thrower -> BOTH Slug Throwers sit separately in Owned Pack
+    const unequipWpnBtn = findButton(cHaven, /^Unequip$/);
+    assert.ok(unequipWpnBtn, "Unequip weapon button must exist");
+    unequipWpnBtn.click();
+    await waitFor(
+      () =>
+        cHaven.textContent.includes("No weapon equipped") &&
+        cHaven.textContent.includes("0/75 shots") &&
+        cHaven.textContent.includes("75/75 shots"),
+      4000,
+      "Empty and full Slug Throwers both displayed in Owned Pack"
+    );
+    await flushAsync();
+
+    // Confirm server persistence after unequipping all three items
+    const afterUnequip = await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`);
+    assert.equal(afterUnequip.equipped_weapons.length, 0, "No weapons should remain equipped");
+    assert.equal(afterUnequip.equipped_armor, null, "No armor should remain equipped");
+    assert.equal(afterUnequip.equipped_shield, false, "Shield should be unequipped");
+    assert.equal(afterUnequip.armor_class, 10, "AC must recalculate to 10 when unarmored");
+
+    const stowedEmpty = afterUnequip.inventory.find((i) => i.item_uid === emptyUid);
+    const stowedSpare = afterUnequip.inventory.find((i) => i.item_uid === spareUid);
+    assert.ok(stowedEmpty, "Empty Slug Thrower must be stowed in inventory");
+    assert.ok(stowedSpare, "Full Slug Thrower spare must remain in inventory");
+    assert.equal(stowedEmpty.shots_remaining, 0, "Empty Slug Thrower must stay at 0 shots");
+    assert.equal(stowedSpare.shots_remaining, 75, "Spare Slug Thrower must stay at 75 shots");
+    assert.ok(
+      afterUnequip.inventory.some((i) => i.name === "Plastic Armor (Unpowered)"),
+      "Plastic Armor must be stowed in inventory"
+    );
+    assert.ok(
+      afterUnequip.inventory.some((i) => i.name === "Shield"),
+      "Shield must be stowed in inventory"
+    );
+
+    // Equip the 75/75 spare from Owned Pack
+    const findPackRow = (shotsText) =>
+      cHaven.querySelectorAll("li.char-inv-item").find(
+        (li) => li.textContent.includes("Slug Thrower") && li.textContent.includes(shotsText)
+      );
+    const fullRow = findPackRow("75/75 shots");
+    assert.ok(fullRow, "Owned Pack must show 75/75 Slug Thrower row");
+    const equipFullBtn = findButton(fullRow, /^Equip$/);
+    assert.ok(equipFullBtn, "75/75 Slug Thrower row must have Equip button");
+    equipFullBtn.click();
+    await waitFor(
+      () =>
+        cHaven.textContent.includes("75 shots") &&
+        Boolean(findPackRow("0/75 shots")),
+      4000,
+      "75/75 Slug Thrower equipped while 0/75 remains in pack"
+    );
+    await flushAsync();
+
+    // Swap back to the 0/75 empty Slug Thrower -> zero ammo restoration!
+    const emptyRow = findPackRow("0/75 shots");
+    assert.ok(emptyRow, "Owned Pack must still show 0/75 Slug Thrower row");
+    const equipEmptyBtn = findButton(emptyRow, /^Equip$/);
+    assert.ok(equipEmptyBtn, "0/75 Slug Thrower row must have Equip button");
+    equipEmptyBtn.click();
+    await waitFor(
+      () =>
+        cHaven.textContent.includes("0 shots") &&
+        Boolean(findPackRow("75/75 shots")),
+      4000,
+      "Swapped back to 0/75 Slug Thrower with zero ammo restoration"
+    );
+    await flushAsync();
+
+    const afterSwapBack = await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`);
+    assert.equal(afterSwapBack.equipped_weapons.length, 1, "One Slug Thrower should be equipped");
+    assert.equal(
+      afterSwapBack.equipped_weapons[0].item_uid,
+      emptyUid,
+      "Equipped weapon should be the original empty Slug Thrower"
+    );
+    assert.equal(
+      afterSwapBack.equipped_weapons[0].shots_remaining,
+      0,
+      "Empty Slug Thrower must NEVER regain ammo on swap-back"
+    );
+    const spareAfterBack = afterSwapBack.inventory.find((i) => i.item_uid === spareUid);
+    assert.ok(spareAfterBack, "Spare Slug Thrower must be stowed back in pack");
+    assert.equal(spareAfterBack.shots_remaining, 75, "Spare must retain full 75 shots");
+
+    havenModule.unmount();
+  }
+);
+
+// ----------------------------------------------------------------------------
+// WORKFLOW 9: Away-From-Haven Trading Post Lock & Stale Double-Sell 409
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "9. Away-From-Haven Trading Post Lock & Stale Double-Sell 409 Protection",
+  async () => {
+    // Part A: Explorer deployed away from Haven (0, 0) sees lock banner & disabled trade controls
+    const awayExplorer = await createSavedExplorer({
+      name: "Dara Field-Locked",
+      domars: 300,
+      gold: 5,
+      inventory: [
+        {
+          name: "Laser Pistol",
+          quantity: 1,
+          catalog_id: "laser-pistol",
+          item_condition: "Condition: Fair (40% works)",
+          notes: "Chart A · Condition: Fair (40% works)",
+        },
+      ],
+    });
+    const expStart = await apiJson("/api/expedition/start", {
+      method: "POST",
+      body: JSON.stringify({ char_id: awayExplorer.id, seed: 303 }),
+    });
+    const targetHex = expStart.expedition.hexes.find(
+      (h) =>
+        (h.q !== 0 || h.r !== 0) &&
+        String(h.poi || "").toLowerCase() !== "settlement" &&
+        Math.abs(h.q) <= 1 &&
+        Math.abs(h.r) <= 1 &&
+        Math.abs(h.q + h.r) <= 1
+    );
+    assert.ok(targetHex, "Must find adjacent non-settlement hex");
+    const moved = await apiJson("/api/expedition/travel", {
+      method: "POST",
+      body: JSON.stringify({
+        char_id: awayExplorer.id,
+        target_q: targetHex.q,
+        target_r: targetHex.r,
+        seed: 304,
+      }),
+    });
+    const awayChar = moved.character;
+
+    const cTradeLock = makeFreshContainer();
+    const lockCtx = createHarnessContext({ activeCharacter: awayChar, mode: "play" });
+    const lockHandle = await renderHavenTradingPostPanel(cTradeLock, lockCtx, {
+      character: awayChar,
+    });
+    await flushAsync();
+
+    assert.match(
+      cTradeLock.textContent,
+      /deployed away from haven outpost/i,
+      "Trading Post must show away-from-Haven lock banner"
+    );
+    const convertBtn = findButton(cTradeLock, /Convert 1 Gold/i);
+    assert.ok(convertBtn && convertBtn.disabled, "Convert Gold button must be disabled away from Haven");
+    const repairBtns = findAllButtons(cTradeLock, /^Repair \(/);
+    assert.ok(repairBtns.length > 0 && repairBtns.every((b) => b.disabled), "Repair buttons must be disabled");
+    const sellBtns = findAllButtons(cTradeLock, /^Sell \(/);
+    assert.ok(sellBtns.length > 0 && sellBtns.every((b) => b.disabled), "Sell buttons must be disabled");
+    const buyBtns = findAllButtons(cTradeLock, /^Buy$/);
+    assert.ok(buyBtns.length > 0 && buyBtns.every((b) => b.disabled), "Buy buttons must be disabled");
+
+    // Verify backend also refuses a direct trade attempt away from Haven with HTTP 400
+    let directTradeStatus = 0;
+    try {
+      await apiJson("/api/artifacts/trade", {
+        method: "POST",
+        body: JSON.stringify({
+          char_id: awayExplorer.id,
+          action: "convert_gold",
+          quantity: 1,
+        }),
+      });
+    } catch (err) {
+      directTradeStatus = err.status || 0;
+    }
+    assert.equal(directTradeStatus, 400, "Direct trade API call away from Haven must fail with HTTP 400");
+    lockHandle.destroy();
+
+    // Check Haven Market tab also disables paid buy buttons while away
+    const cHavenAway = makeFreshContainer();
+    const ctxHavenAway = createHarnessContext({
+      activeCharacter: awayChar,
+      mode: "play",
+      subroute: "market",
+    });
+    await havenModule.mount(cHavenAway, ctxHavenAway);
+    await waitFor(
+      () => findAllButtons(cHavenAway, /^Buy \(\d+d\)/).length > 0,
+      4000,
+      "Haven Market supply Buy buttons"
+    );
+    await flushAsync();
+    const supplyBuyBtns = findAllButtons(cHavenAway, /^Buy \(\d+d\)/);
+    assert.ok(
+      supplyBuyBtns.every((b) => b.disabled),
+      "Haven Market supply Buy buttons must be disabled away from Haven"
+    );
+    havenModule.unmount();
+
+    // Part B: Stale double-sell HTTP 409 protection (Rope + Fusion Rifle)
+    const seller = await createSavedExplorer({
+      name: "Bram Two-Tabs",
+      domars: 100,
+      gold: 0,
+      inventory: [
+        { name: "Rope", quantity: 1, notes: "Coil of hemp rope" },
+        {
+          name: "Fusion Rifle",
+          quantity: 1,
+          catalog_id: "fusion-rifle",
+          item_condition: "Condition: Good (60% works)",
+          notes: "Chart C · Condition: Good (60% works)",
+        },
+      ],
+    });
+    const initRev = seller.inventory_revision;
+    const ropeUid = seller.inventory[0].item_uid;
+    const fusionUid = seller.inventory[1].item_uid;
+
+    const cSeller = makeFreshContainer();
+    const sellerCtx = createHarnessContext({ activeCharacter: seller, mode: "play" });
+    const sellerHandle = await renderHavenTradingPostPanel(cSeller, sellerCtx, {
+      character: seller,
+    });
+    await waitFor(
+      () => cSeller.textContent.includes("Rope") && cSeller.textContent.includes("Fusion Rifle"),
+      4000,
+      "Seller pack rendered in Trading Post"
+    );
+    await flushAsync();
+
+    const ropeRow = cSeller.querySelectorAll("li.char-inv-item").find((li) =>
+      li.textContent.includes("Rope")
+    );
+    assert.ok(ropeRow, "Rope row must exist in Trading Post pack list");
+    const staleSellBtn = findButton(ropeRow, /^Sell \(/);
+    assert.ok(staleSellBtn, "Rope Sell button must exist");
+
+    // Simulate Tab 2 selling Rope first via direct API call
+    const firstSell = await apiJson("/api/artifacts/trade", {
+      method: "POST",
+      body: JSON.stringify({
+        char_id: seller.id,
+        action: "sell_inventory",
+        item_uid: ropeUid,
+        inventory_index: 0,
+        expected_revision: initRev,
+        quantity: 1,
+      }),
+    });
+    assert.equal(firstSell.domars_delta, 5, "Rope should sell for 5 Domars");
+    assert.equal(firstSell.new_domars, 105, "Seller Domars should be 105 after selling Rope");
+
+    // Now click the STALE Sell button in Tab 1 carrying the old ropeUid & initRev
+    fetchLog.length = 0;
+    staleSellBtn.click();
+    await waitFor(
+      () =>
+        /pack changed in another view/i.test(cSeller.textContent) &&
+        cSeller.textContent.includes("105 Domars"),
+      4000,
+      "Trading Post HTTP 409 recovery banner and refreshed purse"
+    );
+    await flushAsync();
+
+    const staleTradeCall = fetchLog.find(
+      (entry) => entry.method === "POST" && entry.url === "/api/artifacts/trade"
+    );
+    assert.ok(staleTradeCall, "Stale Sell click must send POST /api/artifacts/trade");
+    assert.equal(staleTradeCall.body.item_uid, ropeUid, "Stale sell must target Rope item_uid");
+    assert.equal(
+      staleTradeCall.body.expected_revision,
+      initRev,
+      "Stale sell must carry initial inventory_revision"
+    );
+
+    // Verify Fusion Rifle stays safely in pack both in DOM and on server
+    assert.ok(
+      cSeller.textContent.includes("Fusion Rifle"),
+      "Fusion Rifle must remain visible after 409 recovery"
+    );
+    const reloadedSeller = await apiJson(`/api/characters/${encodeURIComponent(seller.id)}`);
+    assert.equal(reloadedSeller.domars, 105, "Domars must remain 105 after rejected stale sell");
+    assert.equal(reloadedSeller.inventory.length, 1, "Only Fusion Rifle should remain in pack");
+    assert.equal(reloadedSeller.inventory[0].item_uid, fusionUid, "Fusion Rifle UID must match");
+    assert.equal(reloadedSeller.inventory[0].name, "Fusion Rifle", "Fusion Rifle must stay untouched");
+
+    sellerHandle.destroy();
+  }
+);
+
+// ----------------------------------------------------------------------------
+// WORKFLOW 10: Per-Explorer Play Combat Snapshot Isolation & Live Combat HP
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "10. Per-Explorer Play Combat Snapshot Isolation & Live Combat HP Display",
+  async () => {
+    const rangerBase = await createSavedExplorer({ name: "Ranger", max_hp: 40, current_hp: 40 });
+    const scoutBase = await createSavedExplorer({ name: "Scout", max_hp: 36, current_hp: 36 });
+
+    const rangerStart = await apiJson("/api/expedition/start", {
+      method: "POST",
+      body: JSON.stringify({ char_id: rangerBase.id, sector_name: "Rustbelt Deadlands", seed: 1010 }),
+    });
+    const scoutStart = await apiJson("/api/expedition/start", {
+      method: "POST",
+      body: JSON.stringify({ char_id: scoutBase.id, sector_name: "Bramble Verge", seed: 2020 }),
+    });
+
+    const rangerExp = {
+      ...rangerStart.expedition,
+      pending_event: {
+        id: "enc-ranger-badder",
+        event_type: "encounter",
+        title: "Encounter: Badder",
+        creature_slug: "badder",
+        creature_name: "Badder",
+        resolved: false,
+        choices: [{ id: "fight_arena", label: "Fight in Combat Arena", style: "danger" }],
+      },
+    };
+    const scoutExp = {
+      ...scoutStart.expedition,
+      pending_event: {
+        id: "enc-scout-hopper",
+        event_type: "encounter",
+        title: "Encounter: Hopper",
+        creature_slug: "hopper",
+        creature_name: "Hopper",
+        resolved: false,
+        choices: [{ id: "fight_arena", label: "Fight in Combat Arena", style: "danger" }],
+      },
+    };
+
+    const ranger = await apiJson(`/api/characters/${encodeURIComponent(rangerBase.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ expedition_state: rangerExp }),
+    });
+    const scout = await apiJson(`/api/characters/${encodeURIComponent(scoutBase.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ expedition_state: scoutExp }),
+    });
+
+    const rangerLaunch = {
+      creatureSlug: "badder",
+      wild: false,
+      fromExpedition: true,
+      expeditionSector: rangerExp.sector_name,
+      expeditionContext: {
+        expedition_id: rangerExp.expedition_id,
+        encounter_id: "enc-ranger-badder",
+        sector_name: rangerExp.sector_name,
+        q: rangerExp.current_q,
+        r: rangerExp.current_r,
+        terrain: "ruins",
+        terrain_label: "Ancient Ruins",
+        encounter_type: "encounter",
+      },
+      encounterKey: buildCombatEncounterKey({
+        charId: ranger.id,
+        expeditionId: rangerExp.expedition_id,
+        encounterId: "enc-ranger-badder",
+        sectorName: rangerExp.sector_name,
+        q: rangerExp.current_q,
+        r: rangerExp.current_r,
+        creatureSlug: "badder",
+        encounterType: "encounter",
+      }),
+      returnRoute: "#wasteland",
+      returnLabel: "Return to Wasteland",
+      mode: "play",
+    };
+
+    // Launch Ranger combat and persist Round 2 at 35/40 HP
+    const cRanger1 = makeFreshContainer();
+    await combatModule.mount(
+      cRanger1,
+      createHarnessContext({ activeCharacter: ranger, mode: "play", pendingCombat: { ...rangerLaunch } })
+    );
+    await flushAsync();
+
+    const playMapAfterRanger = JSON.parse(localStorage.getItem("gw_active_combat_play_v2"));
+    assert.ok(playMapAfterRanger[ranger.id], "Ranger snapshot must exist under gw_active_combat_play_v2[ranger.id]");
+    const rangerOriginalCombatId = playMapAfterRanger[ranger.id].combatId;
+    playMapAfterRanger[ranger.id].meleeRound = 2;
+    playMapAfterRanger[ranger.id].explorer.current_hp = 35;
+    localStorage.setItem("gw_active_combat_play_v2", JSON.stringify(playMapAfterRanger));
+    combatModule.unmount();
+
+    // Mount Expedition screen for Ranger and verify live wounded combat HP & Resume Round 2 CTA
+    const cRangerExp1 = makeFreshContainer();
+    await expeditionModule.mount(
+      cRangerExp1,
+      createHarnessContext({ activeCharacter: ranger, mode: "play" })
+    );
+    await flushAsync();
+    assert.match(cRangerExp1.textContent, /35\/40/, "Expedition screen must show Ranger live HP 35/40");
+    assert.match(cRangerExp1.textContent, /In Combat/i, "Expedition screen must show In Combat status");
+    assert.match(
+      cRangerExp1.textContent,
+      /Resume Active Combat \(Round 2\)/,
+      "Expedition screen must offer Resume Active Combat (Round 2)"
+    );
+    expeditionModule.unmount();
+
+    // Switch to Scout and launch Scout's combat (Round 1 Hopper)
+    const cScout = makeFreshContainer();
+    await combatModule.mount(
+      cScout,
+      createHarnessContext({
+        activeCharacter: scout,
+        mode: "play",
+        pendingCombat: {
+          creatureSlug: "hopper",
+          wild: false,
+          fromExpedition: true,
+          expeditionSector: scoutExp.sector_name,
+          expeditionContext: {
+            expedition_id: scoutExp.expedition_id,
+            encounter_id: "enc-scout-hopper",
+            sector_name: scoutExp.sector_name,
+            q: scoutExp.current_q,
+            r: scoutExp.current_r,
+            terrain: "clear",
+            terrain_label: "Clear Plains",
+            encounter_type: "encounter",
+          },
+          mode: "play",
+        },
+      })
+    );
+    await flushAsync();
+    combatModule.unmount();
+
+    // Switch BACK to Ranger: both snapshots must remain isolated and intact
+    const bothMaps = JSON.parse(localStorage.getItem("gw_active_combat_play_v2"));
+    assert.ok(bothMaps[ranger.id], "Ranger snapshot must survive Scout combat start");
+    assert.ok(bothMaps[scout.id], "Scout snapshot must also be stored under Scout's ID");
+    assert.equal(bothMaps[ranger.id].meleeRound, 2, "Ranger must stay on Round 2");
+    assert.equal(bothMaps[ranger.id].explorer.current_hp, 35, "Ranger must stay at 35/40 HP");
+    assert.equal(bothMaps[ranger.id].combatId, rangerOriginalCombatId, "Ranger combatId must stay unchanged");
+    assert.equal(bothMaps[scout.id].creature.slug, "hopper", "Scout snapshot must keep Hopper encounter");
+
+    const cRangerExp2 = makeFreshContainer();
+    await expeditionModule.mount(
+      cRangerExp2,
+      createHarnessContext({ activeCharacter: ranger, mode: "play" })
+    );
+    await flushAsync();
+    assert.match(
+      cRangerExp2.textContent,
+      /Resume Active Combat \(Round 2\)/,
+      "Expedition screen for Ranger must still offer Resume Active Combat (Round 2)"
+    );
+    expeditionModule.unmount();
+
+    // Re-mounting combat for Ranger must resume Round 2 / 35 HP with zero new /api/combat/start calls
+    const startsBefore = fetchLog.filter((f) => f.url === "/api/combat/start").length;
+    const cRanger2 = makeFreshContainer();
+    await combatModule.mount(
+      cRanger2,
+      createHarnessContext({ activeCharacter: ranger, mode: "play", pendingCombat: { ...rangerLaunch } })
+    );
+    await flushAsync();
+    assert.equal(
+      fetchLog.filter((f) => f.url === "/api/combat/start").length,
+      startsBefore,
+      "Resuming Ranger combat must NOT start a fresh Round 1 combat"
+    );
+    assert.match(cRanger2.textContent, /Round 2/i, "Resumed Ranger combat must render Round 2");
+    assert.match(cRanger2.textContent, /35 \/ 40/, "Resumed Ranger combat must render 35 / 40 HP");
+    combatModule.unmount();
+  }
+);
+
+// ----------------------------------------------------------------------------
+// WORKFLOW 11: Non-Reversible Combat Defeat Lock & Linked Evacuation
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "11. Non-Reversible Combat Defeat Lock & Linked Evacuation",
+  async () => {
+    const explorerBase = await createSavedExplorer({
+      name: "Vex Fallen",
+      max_hp: 40,
+      current_hp: 1,
+      equipped_weapons: [],
+      equipped_armor: null,
+      equipped_shield: false,
+    });
+
+    const expStart = await apiJson("/api/expedition/start", {
+      method: "POST",
+      body: JSON.stringify({
+        char_id: explorerBase.id,
+        sector_name: "Starport Omega Deadzone",
+        seed: 1111,
+      }),
+    });
+    const expId = expStart.expedition.expedition_id;
+    const encId = "enc-vex-centisteed";
+    const fieldHex = (expStart.expedition.hexes || []).find(
+      (h) => Number(h.q) === 1 && Number(h.r) === 0
+    );
+    const expState = {
+      ...expStart.expedition,
+      current_q: fieldHex ? Number(fieldHex.q) : 1,
+      current_r: fieldHex ? Number(fieldHex.r) : 0,
+      steps_taken: 1,
+      hexes: (expStart.expedition.hexes || []).map((h) =>
+        Number(h.q) === 1 && Number(h.r) === 0 ? { ...h, visited: true, scouted: true } : h
+      ),
+      pending_event: {
+        id: encId,
+        event_type: "encounter",
+        title: "Encounter: Centisteed",
+        creature_slug: "centisteed",
+        creature_name: "Centisteed",
+        resolved: false,
+        choices: [
+          { id: "fight_arena", label: "Fight in Combat Arena", style: "danger" },
+          { id: "evade", label: "Evade (DX Roll)", style: "secondary" },
+        ],
+      },
+    };
+    const explorer = await apiJson(`/api/characters/${encodeURIComponent(explorerBase.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ expedition_state: expState }),
+    });
+
+    const launchCtx = {
+      creatureSlug: "centisteed",
+      wild: false,
+      fromExpedition: true,
+      expeditionSector: expState.sector_name,
+      expeditionContext: {
+        expedition_id: expId,
+        encounter_id: encId,
+        sector_name: expState.sector_name,
+        q: expState.current_q,
+        r: expState.current_r,
+        terrain: "clear",
+        terrain_label: "Clear Plains",
+        encounter_type: "encounter",
+      },
+      encounterKey: buildCombatEncounterKey({
+        charId: explorer.id,
+        expeditionId: expId,
+        encounterId: encId,
+        sectorName: expState.sector_name,
+        q: expState.current_q,
+        r: expState.current_r,
+        creatureSlug: "centisteed",
+        encounterType: "encounter",
+      }),
+      returnRoute: "#wasteland",
+      returnLabel: "Return to Wasteland",
+      mode: "play",
+    };
+
+    // Mount combat from expedition handoff and hold turns until Vex falls to 0/40 HP
+    const cCombat1 = makeFreshContainer();
+    await combatModule.mount(
+      cCombat1,
+      createHarnessContext({
+        activeCharacter: explorer,
+        mode: "play",
+        pendingCombat: { ...launchCtx },
+      })
+    );
+    await flushAsync();
+
+    let fellInCombat = false;
+    for (let turn = 0; turn < 25; turn += 1) {
+      const evacBtnNow = findButton(cCombat1, /Evacuate to Haven Med-Bay/i);
+      if (evacBtnNow) {
+        fellInCombat = true;
+        break;
+      }
+      const restBtn =
+        cCombat1.querySelector("#combat-rest-turn-btn") ||
+        cCombat1.querySelector("#combat-rest-primary-btn") ||
+        findButton(cCombat1, /Rest \/ Hold|Catch Breath/i);
+      assert.ok(restBtn, "Combat must render Rest / Hold button to pass turn to Centisteed");
+      if (!restBtn.disabled) {
+        restBtn.click();
+      }
+      await waitFor(
+        () => {
+          const evBtn = findButton(cCombat1, /Evacuate to Haven Med-Bay/i);
+          const nextRest =
+            cCombat1.querySelector("#combat-rest-turn-btn") ||
+            cCombat1.querySelector("#combat-rest-primary-btn") ||
+            findButton(cCombat1, /Rest \/ Hold|Catch Breath/i);
+          return Boolean(evBtn || (nextRest && !nextRest.disabled));
+        },
+        4000,
+        "combat turn resolution"
+      );
+      await flushAsync(2);
+    }
+    assert.ok(fellInCombat, "1 HP unarmed explorer must fall to Centisteed within 25 turns");
+
+    const defeatedSnap = JSON.parse(localStorage.getItem("gw_active_combat_play_v2"))[explorer.id];
+    assert.ok(defeatedSnap, "Defeated combat snapshot must remain persisted in gw_active_combat_play_v2");
+    assert.equal(defeatedSnap.outcome, "defeat", "Snapshot outcome must be 'defeat'");
+    assert.equal(defeatedSnap.expeditionReturnSynced, false, "Defeat must remain unsynced until evacuated");
+    const defeatedCombatId = defeatedSnap.combatId;
+
+    // Simulate pressing browser Back by unmounting combat and mounting Expedition WITHOUT evacuating
+    combatModule.unmount();
+    const cExp = makeFreshContainer();
+    const expCtx = createHarnessContext({ activeCharacter: explorer, mode: "play" });
+    await expeditionModule.mount(cExp, expCtx);
+    await flushAsync();
+
+    assert.match(cExp.textContent, /0\/40/, "Expedition must display live 0/40 fallen combat HP (not 1/40)");
+    assert.equal(
+      /Fight in Combat Arena/.test(cExp.textContent),
+      false,
+      "Expedition must NOT offer 'Fight in Combat Arena' while defeat is locked"
+    );
+    const returnBtn = findButton(cExp, /Return to Defeated Combat \/ Evacuate to Haven/i);
+    assert.ok(
+      returnBtn,
+      "Expedition must display 'Return to Defeated Combat / Evacuate to Haven' CTA"
+    );
+    const evadeBtn = findButton(cExp, /Evade/i);
+    assert.ok(evadeBtn && evadeBtn.disabled, "Non-combat encounter choices must be disabled while defeat-locked");
+    const scavengeBtn = findButton(cExp, /Scavenge Hex/i);
+    assert.ok(scavengeBtn && scavengeBtn.disabled, "Scavenge button must be disabled while defeat-locked");
+    const endExpBtn = findButton(cExp, /End Expedition|Return to Haven/i);
+    if (endExpBtn) {
+      assert.equal(endExpBtn.disabled, true, "End Expedition button must be disabled while defeat-locked");
+    }
+
+    // Click Return/Evacuate CTA -> launches combat with linked expedition/encounter IDs and resumes defeated state with ZERO new /api/combat/start calls
+    const startsBeforeReturn = fetchLog.filter((f) => f.url === "/api/combat/start").length;
+    returnBtn.click();
+    assert.ok(expCtx._navigations.includes("#combat"), "Return/Evacuate CTA must navigate to #combat");
+    const resumedPending = expCtx.consumePendingCombat();
+    assert.ok(resumedPending, "Return/Evacuate CTA must pass linked combat handoff payload");
+    assert.equal(
+      resumedPending.expeditionContext?.expedition_id,
+      expId,
+      "Handoff payload must preserve expedition_id"
+    );
+    assert.equal(
+      resumedPending.expeditionContext?.encounter_id,
+      encId,
+      "Handoff payload must preserve encounter_id"
+    );
+    expeditionModule.unmount();
+
+    const cCombat2 = makeFreshContainer();
+    await combatModule.mount(
+      cCombat2,
+      createHarnessContext({
+        activeCharacter: explorer,
+        mode: "play",
+        pendingCombat: resumedPending,
+      })
+    );
+    await flushAsync();
+    assert.equal(
+      fetchLog.filter((f) => f.url === "/api/combat/start").length,
+      startsBeforeReturn,
+      "Returning to defeated combat must NOT call /api/combat/start again"
+    );
+    assert.match(
+      cCombat2.textContent,
+      /(?:-\d+|0)\s*\/\s*40/,
+      "Resumed defeated combat must show <= 0 / 40 HP"
+    );
+
+    // Click Evacuate to Haven Med-Bay -> sends linked combat-return and finalizes expedition
+    const evacBtn = findButton(cCombat2, /Evacuate to Haven Med-Bay/i);
+    assert.ok(evacBtn, "Defeated combat must render 'Evacuate to Haven Med-Bay' button");
+    evacBtn.click();
+
+    await waitFor(
+      () => fetchLog.some((f) => f.method === "POST" && f.url === "/api/expedition/combat-return"),
+      4000,
+      "POST /api/expedition/combat-return"
+    );
+    await flushAsync(8);
+
+    const combatReturnReq = fetchLog.find(
+      (f) => f.method === "POST" && f.url === "/api/expedition/combat-return"
+    );
+    assert.equal(combatReturnReq.body.outcome, "defeat", "combat-return must send outcome: 'defeat'");
+    assert.equal(combatReturnReq.body.expedition_id, expId, "combat-return must send matching expedition_id");
+    assert.equal(combatReturnReq.body.encounter_id, encId, "combat-return must send matching encounter_id");
+    assert.equal(combatReturnReq.body.combat_id, defeatedCombatId, "combat-return must send matching combat_id");
+
+    // Confirm expedition ended, snapshot cleared, and fallen_evac debrief saved on disk
+    const mapAfterEvac = localStorage.getItem("gw_active_combat_play_v2");
+    const parsedAfterEvac = mapAfterEvac ? JSON.parse(mapAfterEvac) : {};
+    assert.equal(
+      parsedAfterEvac[explorer.id],
+      undefined,
+      "gw_active_combat_play_v2[charId] must be cleared after evacuation"
+    );
+    const finalChar = await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`);
+    assert.equal(finalChar.expedition_state, null, "expedition_state must be null after evacuation");
+    assert.equal(
+      finalChar.haven_state?.last_debrief?.outcome,
+      "fallen_evac",
+      "haven_state.last_debrief.outcome must be 'fallen_evac'"
+    );
+
+    combatModule.unmount();
+  }
+);
+
+console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/11)`);

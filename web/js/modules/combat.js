@@ -14,212 +14,32 @@ import {
   showToast,
 } from "/web/js/ui_shared.js?v=20";
 import { openFieldArtifactExaminerModal } from "/web/js/modules/artifact_lab.js?v=20";
+import {
+  COMBAT_EXPEDITION_CTX_KEY,
+  buildCombatEncounterKey,
+  clearFinishedPlayCombatSnapshotForChar,
+  clearPlayCombatSnapshotForChar,
+  clearRefereeCombatSnapshot,
+  doesPlayCombatSnapshotMatch,
+  getActivePlayCombatSnapshot,
+  isPlayCombatDefeatPendingSync,
+  isPlayCombatSnapshotUnresolved,
+  readRawCombatSnapshot,
+  writePlayCombatSnapshot,
+  writeRefereeCombatSnapshot,
+} from "/web/js/combat_storage.js?v=20";
+
+export {
+  buildCombatEncounterKey,
+  clearFinishedPlayCombatSnapshotForChar,
+  clearPlayCombatSnapshotForChar,
+  doesPlayCombatSnapshotMatch,
+  getActivePlayCombatSnapshot,
+  isPlayCombatDefeatPendingSync,
+  isPlayCombatSnapshotUnresolved,
+};
 
 let cachedCreatures = null;
-
-const ACTIVE_COMBAT_PLAY_STORAGE_KEY = "gw_active_combat_play_v1";
-const ACTIVE_COMBAT_REFEREE_STORAGE_KEY = "gw_active_combat_referee_v1";
-const ACTIVE_COMBAT_LEGACY_STORAGE_KEY = "gw_active_combat_v1";
-const COMBAT_EXPEDITION_CTX_KEY = "gw_combat_expedition_ctx_v1";
-
-export function buildCombatEncounterKey({
-  charId = "",
-  sectorName = "",
-  q = null,
-  r = null,
-  creatureSlug = "",
-  encounterType = "",
-} = {}) {
-  const cid = String(charId || "").trim();
-  const sec = String(sectorName || "").trim().toLowerCase();
-  const hasCoords =
-    q !== null &&
-    q !== undefined &&
-    r !== null &&
-    r !== undefined &&
-    Number.isFinite(Number(q)) &&
-    Number.isFinite(Number(r));
-  const coords = hasCoords ? `${Number(q)},${Number(r)}` : "";
-  const target = String(creatureSlug || encounterType || "").trim().toLowerCase();
-  if (!cid || (!sec && !coords && !target)) {
-    return "";
-  }
-  return `${cid}::${sec}::${coords}::${target}`;
-}
-
-function getCombatStorageKeyForMode(mode) {
-  return mode === "referee"
-    ? ACTIVE_COMBAT_REFEREE_STORAGE_KEY
-    : ACTIVE_COMBAT_PLAY_STORAGE_KEY;
-}
-
-function readRawCombatSnapshot(mode) {
-  const primaryKey = getCombatStorageKeyForMode(mode);
-  const candidates = [primaryKey, ACTIVE_COMBAT_LEGACY_STORAGE_KEY];
-  for (const key of candidates) {
-    let raw = null;
-    try {
-      raw = window.localStorage.getItem(key);
-    } catch {
-      raw = null;
-    }
-    if (!raw) {
-      try {
-        raw = window.sessionStorage.getItem(key);
-      } catch {
-        raw = null;
-      }
-    }
-    if (!raw) continue;
-    let snap = null;
-    try {
-      snap = JSON.parse(raw);
-    } catch {
-      continue;
-    }
-    if (
-      !snap ||
-      typeof snap !== "object" ||
-      snap.active !== true ||
-      !snap.creature ||
-      !snap.profile ||
-      !Array.isArray(snap.monsters)
-    ) {
-      continue;
-    }
-    if (key === ACTIVE_COMBAT_LEGACY_STORAGE_KEY) {
-      const legacyMode =
-        snap.combatMode === "referee" && !snap.fromExpedition ? "referee" : "play";
-      if (legacyMode !== mode) {
-        continue;
-      }
-    }
-    return snap;
-  }
-  return null;
-}
-
-export function isPlayCombatSnapshotUnresolved(snap) {
-  if (
-    !snap ||
-    typeof snap !== "object" ||
-    snap.active !== true ||
-    !snap.creature ||
-    !snap.profile ||
-    !Array.isArray(snap.monsters)
-  ) {
-    return false;
-  }
-  if (snap.outcome || snap.aftermath || snap.aftermathClaimed || snap.expeditionReturnSynced) {
-    return false;
-  }
-  return snap.monsters.some((m) => m && m.alive && Number(m.current_hp || 0) > 0);
-}
-
-export function doesPlayCombatSnapshotMatch(
-  snap,
-  {
-    charId = null,
-    encounterKey = "",
-    sectorName = "",
-    q = null,
-    r = null,
-    creatureSlug = "",
-  } = {}
-) {
-  if (!isPlayCombatSnapshotUnresolved(snap)) return false;
-  const snapCharId = snap.initialCharId || snap.explorer?.id || null;
-  if (!charId || !snapCharId || String(snapCharId) !== String(charId)) {
-    return false;
-  }
-  if (encounterKey && snap.encounterKey && String(snap.encounterKey) === String(encounterKey)) {
-    return true;
-  }
-  const snapSector = String(
-    snap.expeditionContext?.sector_name || snap.expeditionSector || ""
-  )
-    .trim()
-    .toLowerCase();
-  const targetSector = String(sectorName || "").trim().toLowerCase();
-  const snapQ = snap.expeditionContext?.q;
-  const snapR = snap.expeditionContext?.r;
-  const hasSnapCoords =
-    snapQ !== null &&
-    snapQ !== undefined &&
-    snapR !== null &&
-    snapR !== undefined &&
-    Number.isFinite(Number(snapQ)) &&
-    Number.isFinite(Number(snapR));
-  const hasTargetCoords =
-    q !== null &&
-    q !== undefined &&
-    r !== null &&
-    r !== undefined &&
-    Number.isFinite(Number(q)) &&
-    Number.isFinite(Number(r));
-
-  if (
-    snapSector &&
-    targetSector &&
-    snapSector === targetSector &&
-    hasSnapCoords &&
-    hasTargetCoords &&
-    Number(snapQ) === Number(q) &&
-    Number(snapR) === Number(r)
-  ) {
-    const snapSlug = String(snap.selectedCreatureSlug || snap.creature?.slug || "")
-      .trim()
-      .toLowerCase();
-    const targetSlug = String(creatureSlug || "").trim().toLowerCase();
-    if (!targetSlug || !snapSlug || snapSlug === targetSlug) {
-      return true;
-    }
-    // Same active explorer standing on the exact same expedition hex with unresolved combat
-    return Boolean(snap.fromExpedition);
-  }
-  return false;
-}
-
-export function getActivePlayCombatSnapshot(filter = null) {
-  const snap = readRawCombatSnapshot("play");
-  if (!snap) return null;
-  const includeFinished = Boolean(filter && filter.includeFinished);
-  if (!includeFinished && !isPlayCombatSnapshotUnresolved(snap)) {
-    return null;
-  }
-  if (filter && (filter.charId || filter.encounterKey || filter.sectorName)) {
-    if (includeFinished) {
-      const snapCharId = snap.initialCharId || snap.explorer?.id || null;
-      if (filter.charId && String(snapCharId || "") !== String(filter.charId)) {
-        return null;
-      }
-      return snap;
-    }
-    return doesPlayCombatSnapshotMatch(snap, filter) ? snap : null;
-  }
-  return snap;
-}
-
-export function clearPlayCombatSnapshotForChar(charId = null) {
-  const snap = readRawCombatSnapshot("play");
-  const snapCharId = snap?.initialCharId || snap?.explorer?.id || null;
-  if (charId && snapCharId && String(snapCharId) !== String(charId)) {
-    return;
-  }
-  try {
-    window.localStorage.removeItem(ACTIVE_COMBAT_PLAY_STORAGE_KEY);
-    window.localStorage.removeItem(ACTIVE_COMBAT_LEGACY_STORAGE_KEY);
-  } catch {
-    // ignore storage errors
-  }
-  try {
-    window.sessionStorage.removeItem(ACTIVE_COMBAT_PLAY_STORAGE_KEY);
-    window.sessionStorage.removeItem(ACTIVE_COMBAT_LEGACY_STORAGE_KEY);
-    window.sessionStorage.removeItem(COMBAT_EXPEDITION_CTX_KEY);
-  } catch {
-    // ignore storage errors
-  }
-}
 
 const STAGE_ROMAN = { 1: "I", 2: "II", 3: "III", 4: "IV", 5: "V" };
 
@@ -302,6 +122,8 @@ function buildExpeditionContextFromSheet(sheet, fallbackSector = null) {
     TERRAIN_SCENE_FALLBACK[terrain] ||
     "/assets/images/scenes/terrain-clear.webp";
   return {
+    expedition_id: exp.expedition_id || null,
+    encounter_id: ev?.id || null,
     sector_name: exp.sector_name || fallbackSector || "Wasteland Sector",
     sector_id: exp.sector_id || null,
     difficulty: exp.difficulty || null,
@@ -679,9 +501,21 @@ function syncUsableInventoryWithPack(usableList, packInventory) {
       .map((n) => String(n || "").trim().toLowerCase())
       .filter(Boolean);
     let matchedIdx = -1;
+    // Prefer exact item_uid match when present
+    if (entry.item_uid) {
+      for (let i = 0; i < packInventory.length; i += 1) {
+        if (usedIndices.has(i)) continue;
+        const slot = packInventory[i];
+        if (slot && Number(slot.quantity ?? 0) > 0 && slot.item_uid === entry.item_uid) {
+          matchedIdx = i;
+          break;
+        }
+      }
+    }
     // Prefer exact same index if name still matches
     const curIdx = Number(entry.inventory_index);
     if (
+      matchedIdx === -1 &&
       Number.isInteger(curIdx) &&
       curIdx >= 0 &&
       curIdx < packInventory.length &&
@@ -707,11 +541,21 @@ function syncUsableInventoryWithPack(usableList, packInventory) {
     if (matchedIdx >= 0) {
       usedIndices.add(matchedIdx);
       const matchedSlot = packInventory[matchedIdx];
-      nextUsable.push({
+      const nextEntry = {
         ...entry,
         inventory_index: matchedIdx,
         quantity: Number(matchedSlot.quantity ?? 1),
-      });
+      };
+      if (matchedSlot.item_uid) {
+        nextEntry.item_uid = matchedSlot.item_uid;
+      }
+      if ("shots_remaining" in matchedSlot) {
+        nextEntry.shots_remaining = matchedSlot.shots_remaining;
+      }
+      if ("max_shots" in matchedSlot) {
+        nextEntry.max_shots = matchedSlot.max_shots;
+      }
+      nextUsable.push(nextEntry);
     }
   }
   return nextUsable;
@@ -1640,24 +1484,17 @@ export const combatModule = {
       pushLogEntry({ roundLabel, tone, text, exchangeId });
     }
 
-    function clearPersistedCombatState(modeOverride = null) {
+    function clearPersistedCombatState(modeOverride = null, charIdOverride = null) {
       const targetMode = modeOverride || (isPlayMode() ? "play" : "referee");
-      const targetKey = getCombatStorageKeyForMode(targetMode);
-      try {
-        window.localStorage.removeItem(targetKey);
-        window.localStorage.removeItem(ACTIVE_COMBAT_LEGACY_STORAGE_KEY);
-      } catch {
-        // Ignore storage restrictions
+      if (targetMode === "referee") {
+        clearRefereeCombatSnapshot();
+        return;
       }
-      try {
-        window.sessionStorage.removeItem(targetKey);
-        window.sessionStorage.removeItem(ACTIVE_COMBAT_LEGACY_STORAGE_KEY);
-        if (targetMode === "play") {
-          window.sessionStorage.removeItem(COMBAT_EXPEDITION_CTX_KEY);
-        }
-      } catch {
-        // Ignore storage restrictions
-      }
+      const targetCharId =
+        charIdOverride !== null && charIdOverride !== undefined
+          ? charIdOverride
+          : state.initialCharId || state.explorer?.id || null;
+      clearPlayCombatSnapshotForChar(targetCharId || "__adhoc__");
     }
 
     function persistCombatState() {
@@ -1666,11 +1503,12 @@ export const combatModule = {
       }
       try {
         const targetMode = isPlayMode() ? "play" : "referee";
-        const targetKey = getCombatStorageKeyForMode(targetMode);
         const computedEncounterKey =
           state.encounterKey ||
           buildCombatEncounterKey({
             charId: state.initialCharId || state.explorer?.id || "",
+            expeditionId: state.expeditionContext?.expedition_id || "",
+            encounterId: state.expeditionContext?.encounter_id || "",
             sectorName: state.expeditionContext?.sector_name || state.expeditionSector || "",
             q: state.expeditionContext?.q,
             r: state.expeditionContext?.r,
@@ -1762,21 +1600,30 @@ export const combatModule = {
           expeditionReturnSynced: Boolean(state.expeditionReturnSynced),
           log: Array.isArray(state.log) ? state.log : [],
         };
-        const serialized = JSON.stringify(snapshot);
-        try {
-          window.localStorage.setItem(targetKey, serialized);
-          window.localStorage.removeItem(ACTIVE_COMBAT_LEGACY_STORAGE_KEY);
-        } catch {
-          window.sessionStorage.setItem(targetKey, serialized);
+        if (targetMode === "referee") {
+          writeRefereeCombatSnapshot(snapshot);
+        } else {
+          writePlayCombatSnapshot(state.initialCharId || state.explorer?.id || null, snapshot);
         }
       } catch {
         // Ignore storage quota or serialization issues
       }
     }
 
-    function restorePersistedCombatState(modeOverride = null) {
+    function restorePersistedCombatState(modeOverride = null, charIdOverride = null) {
       const targetMode = modeOverride || (isPlayMode() ? "play" : "referee");
-      const snap = readRawCombatSnapshot(targetMode);
+      const resolvedCharId =
+        targetMode === "play"
+          ? charIdOverride !== null && charIdOverride !== undefined
+            ? charIdOverride
+            : ctx.getActiveCharacter
+              ? ctx.getActiveCharacter()?.id || null
+              : null
+          : null;
+      const snap =
+        targetMode === "play"
+          ? readRawCombatSnapshot("play", resolvedCharId || "__adhoc__")
+          : readRawCombatSnapshot("referee");
       if (!snap) return false;
 
       resetCombatState();
@@ -1884,6 +1731,8 @@ export const combatModule = {
       if (!state.encounterKey) {
         state.encounterKey = buildCombatEncounterKey({
           charId: state.initialCharId || state.explorer?.id || "",
+          expeditionId: state.expeditionContext?.expedition_id || "",
+          encounterId: state.expeditionContext?.encounter_id || "",
           sectorName: state.expeditionContext?.sector_name || state.expeditionSector || "",
           q: state.expeditionContext?.q,
           r: state.expeditionContext?.r,
@@ -4627,6 +4476,8 @@ export const combatModule = {
       if (res.character_defeated || res.hazard_death) {
         state.explorerDefeated = true;
         state.outcome = "defeat";
+        persistCombatState();
+        syncExplorerHudQuietly();
       }
 
       if (isOpeningAmbush) {
@@ -4775,13 +4626,13 @@ export const combatModule = {
       const targetMode =
         combatMode ||
         (fromExpedition ? "play" : ctx.mode || (ctx.getAppMode ? ctx.getAppMode() : "play"));
-      clearPersistedCombatState(targetMode);
+      const activeSheet = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
+      clearPersistedCombatState(targetMode, activeSheet?.id || null);
       state.busy = true;
       state.error = "";
       renderSetupState();
 
       try {
-        const activeSheet = ctx.getActiveCharacter ? ctx.getActiveCharacter() : null;
         const payload = {
           creature_slug: creatureSlug,
           wild: Boolean(wildFlag),
@@ -4819,6 +4670,8 @@ export const combatModule = {
           encounterKey ||
           buildCombatEncounterKey({
             charId: activeSheet?.id || "",
+            expeditionId: state.expeditionContext?.expedition_id || "",
+            encounterId: state.expeditionContext?.encounter_id || "",
             sectorName: state.expeditionContext?.sector_name || state.expeditionSector || "",
             q: state.expeditionContext?.q,
             r: state.expeditionContext?.r,
@@ -4888,6 +4741,8 @@ export const combatModule = {
         if (Number(state.explorer.current_hp) <= 0) {
           state.explorerDefeated = true;
           state.outcome = "defeat";
+          persistCombatState();
+          syncExplorerHudQuietly();
         }
         state.selectedWeaponId = null;
         ensureSelectedWeapon();
@@ -5589,6 +5444,8 @@ export const combatModule = {
           if (defeatedByBackfire) {
             state.explorerDefeated = true;
             state.outcome = "defeat";
+            persistCombatState();
+            syncExplorerHudQuietly();
           }
 
           pushLogEntry({
@@ -5712,6 +5569,8 @@ export const combatModule = {
         if (Number(state.explorer.current_hp) <= 0) {
           state.explorerDefeated = true;
           state.outcome = "defeat";
+          persistCombatState();
+          syncExplorerHudQuietly();
         }
 
         let mentalTone = res.hit ? "hit" : "miss";
@@ -5858,6 +5717,8 @@ export const combatModule = {
 
         const payload = {
           inventory_index: item.inventory_index,
+          item_uid: item.item_uid || null,
+          expected_revision: state.explorer?.inventory_revision ?? null,
           current_combat_hp: currentCombatPlayerHp,
           target_ac: target ? target.ac : state.profile?.armor_class ?? 10,
           target_hp: target ? target.current_hp : 10,
@@ -5922,6 +5783,12 @@ export const combatModule = {
           }
           if (res.character.max_hp !== undefined && res.character.max_hp !== null) {
             state.explorer.max_hp = res.character.max_hp;
+          }
+          if (
+            res.character.inventory_revision !== undefined &&
+            res.character.inventory_revision !== null
+          ) {
+            state.explorer.inventory_revision = res.character.inventory_revision;
           }
           // Never let stale res.character.current_hp overwrite live combat HP
           state.explorer.current_hp = preservedCombatHp;
@@ -6194,7 +6061,60 @@ export const combatModule = {
           await ctx.refreshRoster();
         }
       } catch (err) {
-        state.error = err.message || "Failed to use Combat Pack item.";
+        if (err?.status === 409 && state.explorer?.id) {
+          const preservedCombatHp = Math.max(
+            0,
+            Math.round(Number(state.explorer.current_hp ?? 0))
+          );
+          try {
+            const fresh = await apiJson(
+              `/api/characters/${encodeURIComponent(state.explorer.id)}`
+            );
+            if (fresh && typeof fresh === "object") {
+              if (Array.isArray(fresh.inventory)) {
+                state.explorer.inventory = deepClone(fresh.inventory);
+              }
+              if (Array.isArray(fresh.usable_inventory)) {
+                state.usableInventory = fresh.usable_inventory;
+              } else if (Array.isArray(fresh.inventory)) {
+                state.usableInventory = syncUsableInventoryWithPack(
+                  state.usableInventory,
+                  fresh.inventory
+                );
+              }
+              if (Array.isArray(fresh.equipped_weapons)) {
+                state.explorer.equipped_weapons = fresh.equipped_weapons.map((w) => ({ ...w }));
+              }
+              if ("equipped_armor" in fresh) {
+                state.explorer.equipped_armor = fresh.equipped_armor
+                  ? { ...fresh.equipped_armor }
+                  : null;
+              }
+              if ("equipped_shield" in fresh) {
+                state.explorer.equipped_shield = Boolean(fresh.equipped_shield);
+              }
+              if (fresh.armor_class !== undefined && fresh.armor_class !== null) {
+                state.explorer.armor_class = fresh.armor_class;
+              }
+              if (
+                fresh.inventory_revision !== undefined &&
+                fresh.inventory_revision !== null
+              ) {
+                state.explorer.inventory_revision = fresh.inventory_revision;
+              }
+              state.explorer.current_hp = preservedCombatHp;
+              ensureSelectedWeapon();
+            }
+          } catch {
+            // Keep existing combat state if refresh fails
+          }
+          const msg = "Pack changed — refreshed latest inventory.";
+          state.error = msg;
+          showToast(msg, "warn");
+          persistCombatState();
+        } else {
+          state.error = err.message || "Failed to use Combat Pack item.";
+        }
       } finally {
         state.busy = false;
         renderAll();
@@ -6420,6 +6340,16 @@ export const combatModule = {
           payload.companion_robot_state = state.companionRobot;
         }
       }
+      if (state.fromExpedition && state.explorer?.id && !state.expeditionReturnSynced) {
+        payload.sync_expedition_outcome = "victory";
+        payload.creature_name = state.creature?.name || "wasteland foe";
+        if (state.expeditionContext?.expedition_id) {
+          payload.expedition_id = state.expeditionContext.expedition_id;
+        }
+        if (state.expeditionContext?.encounter_id) {
+          payload.encounter_id = state.expeditionContext.encounter_id;
+        }
+      }
 
       try {
         const res = await apiJson("/api/combat/aftermath", {
@@ -6429,6 +6359,9 @@ export const combatModule = {
 
         state.aftermath = res;
         state.aftermathClaimed = true;
+        if (res.expedition_return_synced === true) {
+          state.expeditionReturnSynced = true;
+        }
         persistCombatState();
         if (Number(res.experience_status?.pending_count || 0) > 0) {
           ctx.audio?.playSfx("fanfare_milestone");
@@ -6449,11 +6382,16 @@ export const combatModule = {
                 outcome: "victory",
                 creature_name: state.creature?.name || "wasteland foe",
                 xp_awarded: Number(res.xp_awarded || 0),
+                expedition_id: state.expeditionContext?.expedition_id || null,
+                encounter_id: state.expeditionContext?.encounter_id || null,
+                combat_id: state.combatId || null,
               }),
             });
             state.expeditionReturnSynced = true;
-          } catch {
-            // Keep victory aftermath even if expedition sync is already closed
+          } catch (syncErr) {
+            if (syncErr?.status === 409) {
+              state.expeditionReturnSynced = true;
+            }
           }
         }
         if (res.character) {
@@ -6699,11 +6637,16 @@ export const combatModule = {
                   char_id: targetId,
                   outcome: "defeat",
                   creature_name: creatureName,
+                  expedition_id: state.expeditionContext?.expedition_id || null,
+                  encounter_id: state.expeditionContext?.encounter_id || null,
+                  combat_id: state.combatId || null,
                 }),
               });
               state.expeditionReturnSynced = true;
-            } catch {
-              // Ignore if expedition was already ended
+            } catch (syncErr) {
+              if (syncErr?.status === 409) {
+                state.expeditionReturnSynced = true;
+              }
             }
           } else if (
             (victoryReturn || state.outcome === "victory" || state.outcome === "retreated") &&
@@ -6717,11 +6660,16 @@ export const combatModule = {
                   outcome: "victory",
                   creature_name: creatureName,
                   xp_awarded: xpAwardedVal,
+                  expedition_id: state.expeditionContext?.expedition_id || null,
+                  encounter_id: state.expeditionContext?.encounter_id || null,
+                  combat_id: state.combatId || null,
                 }),
               });
               state.expeditionReturnSynced = true;
-            } catch {
-              // Ignore if expedition was already ended
+            } catch (syncErr) {
+              if (syncErr?.status === 409) {
+                state.expeditionReturnSynced = true;
+              }
             }
           } else if (
             returnToExpedition &&
@@ -6736,11 +6684,16 @@ export const combatModule = {
                   char_id: targetId,
                   outcome: "fled",
                   creature_name: creatureName,
+                  expedition_id: state.expeditionContext?.expedition_id || null,
+                  encounter_id: state.expeditionContext?.encounter_id || null,
+                  combat_id: state.combatId || null,
                 }),
               });
               state.expeditionReturnSynced = true;
-            } catch {
-              // Ignore if expedition was already ended
+            } catch (syncErr) {
+              if (syncErr?.status === 409) {
+                state.expeditionReturnSynced = true;
+              }
             }
           }
         }
@@ -6760,6 +6713,7 @@ export const combatModule = {
           }
         }
 
+        const closingCharId = state.initialCharId || state.explorer?.id || null;
         resetCombatState();
         state.active = false;
         state.initialCharId = null;
@@ -6784,7 +6738,7 @@ export const combatModule = {
         state.monsters = [];
         state.log = [];
         state.error = "";
-        clearPersistedCombatState(closingMode);
+        clearPersistedCombatState(closingMode, closingCharId);
 
         if (resolvedNavTarget) {
           document.body.classList.remove("is-combat-active");
@@ -6835,6 +6789,18 @@ export const combatModule = {
         renderExplorerSelect();
         const nextId = sheet ? sheet.id : null;
         if (!state.active) {
+          if (isPlayMode() && nextId && restorePersistedCombatState("play", nextId)) {
+            state.switchedExplorerWarning = "";
+            renderCreatureSelect();
+            renderAll();
+            syncExplorerHudQuietly();
+            if (state.outcome === "defeat") {
+              showToast("Resumed defeated combat — stabilize or evacuate to Haven.", "danger", 3600);
+            } else {
+              showToast(`Resumed active combat (Round ${state.meleeRound})`, "gold", 3000);
+            }
+            return;
+          }
           state.switchedExplorerWarning = "";
           state.explorer = cloneExplorerSheet(sheet);
           state.combatModifiers = null;
@@ -6847,6 +6813,51 @@ export const combatModule = {
           if (isPlayMode()) {
             renderPlayEmptyState();
           }
+          return;
+        }
+        if (
+          isPlayMode() &&
+          ((state.initialCharId && nextId !== state.initialCharId) ||
+            (!state.initialCharId && nextId !== null))
+        ) {
+          persistCombatState();
+          if (nextId && restorePersistedCombatState("play", nextId)) {
+            state.switchedExplorerWarning = "";
+            renderCreatureSelect();
+            renderAll();
+            syncExplorerHudQuietly();
+            if (state.outcome === "defeat") {
+              showToast("Resumed defeated combat — stabilize or evacuate to Haven.", "danger", 3600);
+            } else {
+              showToast(`Resumed active combat (Round ${state.meleeRound})`, "gold", 3000);
+            }
+            return;
+          }
+          resetCombatState();
+          state.active = false;
+          state.initialCharId = null;
+          state.switchedExplorerWarning = "";
+          state.fromExpedition = false;
+          state.expeditionSector = null;
+          state.expeditionContext = null;
+          state.returnRoute = null;
+          state.returnLabel = null;
+          state.expeditionReturnSynced = false;
+          state.creature = null;
+          state.profile = null;
+          state.encounter = null;
+          state.monsters = [];
+          state.log = [];
+          state.explorer = cloneExplorerSheet(sheet);
+          state.combatModifiers = null;
+          state.selectedWeaponId = null;
+          state.selectedPhysicalPowerName = "";
+          state.selectedMutationName = "";
+          ensureSelectedWeapon();
+          ensureSelectedPhysicalPower();
+          ensureSelectedMutation();
+          document.body.classList.remove("is-combat-active");
+          renderAll();
           return;
         }
         if (state.initialCharId && nextId !== state.initialCharId) {
@@ -6952,6 +6963,8 @@ export const combatModule = {
         pending.encounterKey ||
         buildCombatEncounterKey({
           charId: activeSheetAtMount?.id || "",
+          expeditionId: resolvedPendingExpCtx?.expedition_id || "",
+          encounterId: resolvedPendingExpCtx?.encounter_id || "",
           sectorName: pendingSector,
           q: pendingQ,
           r: pendingR,
@@ -6960,11 +6973,24 @@ export const combatModule = {
         });
 
       const existingPlaySnap =
-        resolvedPendingMode !== "referee" ? getActivePlayCombatSnapshot() : null;
+        resolvedPendingMode !== "referee"
+          ? getActivePlayCombatSnapshot({
+              charId: activeSheetAtMount?.id || null,
+              expeditionId: resolvedPendingExpCtx?.expedition_id || "",
+              encounterId: resolvedPendingExpCtx?.encounter_id || "",
+              encounterKey: resolvedPendingEncounterKey,
+              sectorName: pendingSector,
+              q: pendingQ,
+              r: pendingR,
+              creatureSlug: pending.creatureSlug,
+            })
+          : null;
       const matchesExistingPlay =
         existingPlaySnap &&
         doesPlayCombatSnapshotMatch(existingPlaySnap, {
           charId: activeSheetAtMount?.id || null,
+          expeditionId: resolvedPendingExpCtx?.expedition_id || "",
+          encounterId: resolvedPendingExpCtx?.encounter_id || "",
           encounterKey: resolvedPendingEncounterKey,
           sectorName: pendingSector,
           q: pendingQ,
@@ -6972,7 +6998,7 @@ export const combatModule = {
           creatureSlug: pending.creatureSlug,
         });
 
-      if (matchesExistingPlay && restorePersistedCombatState("play")) {
+      if (matchesExistingPlay && restorePersistedCombatState("play", activeSheetAtMount?.id || null)) {
         resumedExistingCombat = true;
         if (!state.encounterKey && resolvedPendingEncounterKey) {
           state.encounterKey = resolvedPendingEncounterKey;
@@ -6983,9 +7009,14 @@ export const combatModule = {
         if (pending.returnLabel) {
           state.returnLabel = pending.returnLabel;
         }
-        showToast(`Resumed active combat (Round ${state.meleeRound})`, "gold", 3000);
+        syncExplorerHudQuietly();
+        if (state.outcome === "defeat") {
+          showToast("Resumed defeated combat — stabilize or evacuate to Haven.", "danger", 3600);
+        } else {
+          showToast(`Resumed active combat (Round ${state.meleeRound})`, "gold", 3000);
+        }
       } else {
-        clearPersistedCombatState(resolvedPendingMode);
+        clearPersistedCombatState(resolvedPendingMode, activeSheetAtMount?.id || null);
         state.selectedCreatureSlug = pending.creatureSlug;
         state.wild = Boolean(pending.wild);
         state.combatMode = resolvedPendingMode;
@@ -6993,11 +7024,16 @@ export const combatModule = {
     } else {
       const targetRestoreMode =
         state.combatMode === "referee" ? "referee" : "play";
-      if (!restorePersistedCombatState(targetRestoreMode)) {
+      if (!restorePersistedCombatState(targetRestoreMode, activeSheetAtMount?.id || null)) {
         if (state.creatures.length > 0) {
           state.selectedCreatureSlug = state.creatures[0].slug;
         } else if (state.workshopCreations.length > 0) {
           state.selectedCreatureSlug = state.workshopCreations[0].slug;
+        }
+      } else if (targetRestoreMode === "play") {
+        syncExplorerHudQuietly();
+        if (state.outcome === "defeat") {
+          showToast("Resumed defeated combat — stabilize or evacuate to Haven.", "danger", 3600);
         }
       }
     }

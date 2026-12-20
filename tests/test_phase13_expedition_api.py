@@ -969,19 +969,53 @@ def test_expedition_combat_return_victory_fled_and_defeat(client: TestClient):
         json={"char_id": char_id, "sector_name": "Rustbelt Deadlands", "seed": 777},
     )
     assert start_resp.status_code == 200
+    exp_state = start_resp.json()["expedition"]
+    exp_id = exp_state["expedition_id"]
+
+    def _attach_combat_event(enc_id: str, slug: str, name: str) -> None:
+        nonlocal exp_state
+        exp_state = {
+            **exp_state,
+            "pending_event": {
+                "id": enc_id,
+                "event_type": "encounter",
+                "title": f"Encounter: {name}",
+                "creature_slug": slug,
+                "creature_name": name,
+                "resolved": False,
+                "choices": [
+                    {"id": "fight_arena", "label": "Fight in Combat Arena", "style": "danger"},
+                ],
+            },
+        }
+        put_resp = client.put(
+            f"/api/characters/{char_id}",
+            json={"expedition_state": exp_state},
+        )
+        assert put_resp.status_code == 200, put_resp.text
 
     # Fled returns to active expedition map and logs retreat
+    _attach_combat_event("enc-badder", "badder", "Badder")
     fled_resp = client.post(
         "/api/expedition/combat-return",
-        json={"char_id": char_id, "outcome": "fled", "creature_name": "Badder", "seed": 1},
+        json={
+            "char_id": char_id,
+            "outcome": "fled",
+            "creature_name": "Badder",
+            "expedition_id": exp_id,
+            "encounter_id": "enc-badder",
+            "seed": 1,
+        },
     )
     assert fled_resp.status_code == 200
     fled_data = fled_resp.json()
     assert fled_data["expedition_ended"] is False
     assert fled_data["character"]["expedition_state"] is not None
     assert "Fled from Badder" in fled_data["character"]["campaign_journal"][0]["title"]
+    exp_state = fled_data["character"]["expedition_state"]
 
     # Victory resolves encounter and keeps expedition active
+    _attach_combat_event("enc-hopper", "hopper", "Hopper")
     win_resp = client.post(
         "/api/expedition/combat-return",
         json={
@@ -989,6 +1023,8 @@ def test_expedition_combat_return_victory_fled_and_defeat(client: TestClient):
             "outcome": "victory",
             "creature_name": "Hopper",
             "xp_awarded": 120,
+            "expedition_id": exp_id,
+            "encounter_id": "enc-hopper",
             "seed": 2,
         },
     )
@@ -997,11 +1033,20 @@ def test_expedition_combat_return_victory_fled_and_defeat(client: TestClient):
     assert win_data["expedition_ended"] is False
     assert win_data["character"]["expedition_state"] is not None
     assert "Combat Victory: Hopper" in win_data["character"]["campaign_journal"][0]["title"]
+    exp_state = win_data["character"]["expedition_state"]
 
     # Defeat cleanly ends the active expedition and logs fallen return
+    _attach_combat_event("enc-terl", "terl", "Terl")
     defeat_resp = client.post(
         "/api/expedition/combat-return",
-        json={"char_id": char_id, "outcome": "defeat", "creature_name": "Terl", "seed": 3},
+        json={
+            "char_id": char_id,
+            "outcome": "defeat",
+            "creature_name": "Terl",
+            "expedition_id": exp_id,
+            "encounter_id": "enc-terl",
+            "seed": 3,
+        },
     )
     assert defeat_resp.status_code == 200
     defeat_data = defeat_resp.json()

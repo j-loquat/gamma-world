@@ -74,6 +74,14 @@ def get_character_hazard_traits(character: CharacterSheet) -> dict[str, bool]:
     }
 
 
+def is_explorer_in_stasis(character: CharacterSheet) -> bool:
+    """Return True if the explorer is currently suspended in an Ancient Stasis Chamber."""
+    return any(
+        isinstance(h, dict) and str(h.get("kind") or "").strip().lower() == "stasis"
+        for h in character.active_hazards
+    )
+
+
 def is_at_medical_facility(character: CharacterSheet) -> bool:
     """Return True iff the explorer is home at Haven Outpost (0,0) or on an Ancient Medical Bunker POI."""
     exp = character.expedition_state
@@ -1103,8 +1111,10 @@ def apply_advanced_medical_device(
             f"Expected one of: {', '.join(VALID_MEDICAL_DEVICE_MODES)}."
         )
 
+    exiting_stasis = mode == "stasis_chamber" and is_explorer_in_stasis(character)
     if (
         mode in HAVEN_MEDICAL_BAY_MODES
+        and not exiting_stasis
         and not referee_override
         and not is_at_medical_facility(character)
     ):
@@ -1171,9 +1181,16 @@ def apply_advanced_medical_device(
                 "Stasis Chamber",
                 required=True,
             )
-        already_in_stasis = any(h.get("kind") == "stasis" for h in hazards)
+        already_in_stasis = is_explorer_in_stasis(character)
         if already_in_stasis:
-            hazards = [h for h in hazards if h.get("kind") != "stasis"]
+            hazards = [
+                h
+                for h in hazards
+                if not (
+                    isinstance(h, dict)
+                    and str(h.get("kind") or "").strip().lower() == "stasis"
+                )
+            ]
             entering_stasis = False
             default_summary = (
                 f"{explorer_name} emerges from the Ancient Stasis Chamber; biological timers resume."

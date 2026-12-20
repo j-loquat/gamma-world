@@ -43,6 +43,7 @@ from app.engine.survival import (
     apply_radiation_exposure,
     is_antidote_item_name,
     is_cur_in_item_name,
+    is_explorer_in_stasis,
     tick_survival_day,
 )
 from app.engine.workshop import (
@@ -204,6 +205,28 @@ MAX_JOURNAL_ENTRIES = 120
 
 class ExpeditionAlreadyActiveError(ValueError):
     """Raised when launching an expedition while another sector expedition is already active."""
+
+
+class ExpeditionConflictError(ValueError):
+    """Raised when a combat return or encounter transition conflicts with active expedition state."""
+
+
+def _is_combat_eligible_event(ev: dict[str, Any] | None) -> bool:
+    """Return True if ``ev`` is an unresolved expedition event eligible for Combat Arena return."""
+    if not isinstance(ev, dict) or bool(ev.get("resolved")):
+        return False
+    if any(
+        isinstance(c, dict) and str(c.get("id") or "").strip().lower() == "fight_arena"
+        for c in (ev.get("choices") or [])
+    ):
+        return True
+    if bool(str(ev.get("creature_slug") or "").strip()):
+        return True
+    encounter = ev.get("encounter")
+    if isinstance(encounter, dict) and bool(encounter.get("creature_slug")):
+        return True
+    event_type = str(ev.get("event_type") or "").strip().lower()
+    return event_type in ("encounter", "monster", "ambush", "wild_robot", "combat")
 
 
 def is_explorer_fallen(character: CharacterSheet) -> bool:
@@ -1089,6 +1112,10 @@ def start_expedition(
     rng: random.Random | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
     """Launch a new wasteland hex-crawl expedition for an explorer."""
+    if is_explorer_in_stasis(character):
+        raise ValueError(
+            "Explorer is suspended in a Stasis Chamber. Exit stasis at the medical bay before launching an expedition."
+        )
     if isinstance(character.expedition_state, dict) and not force_replace:
         raise ExpeditionAlreadyActiveError(
             "An expedition is already active. Return to Haven or pass force_replace=true to abandon it."
@@ -1109,6 +1136,9 @@ def start_expedition(
         radius=3,
         sensor_scout_bonus=has_sensor_targeting,
     )
+    expedition["expedition_id"] = f"exp-{uuid.uuid4().hex[:12]}"
+    expedition["resolved_combat_ids"] = []
+    expedition["resolved_encounter_ids"] = []
 
     explorer_name = character.name or "Explorer"
     flavor_line = narrate_expedition_start(
@@ -1195,6 +1225,10 @@ def travel_to_hex(
     """Travel to an adjacent hex, advance the watch, reveal fog, and roll an event."""
     if not isinstance(character.expedition_state, dict):
         raise ValueError("Character does not have an active expedition. Start one first.")
+    if is_explorer_in_stasis(character):
+        raise ValueError(
+            "Explorer is suspended in a Stasis Chamber. Exit stasis at the medical bay before traveling."
+        )
     if is_explorer_fallen(character):
         raise ValueError(
             "Explorer is fallen (0 HP or fatal affliction). "
@@ -1230,11 +1264,13 @@ def travel_to_hex(
     day = int(expedition.get("day", 1))
     watch = int(expedition.get("watch", 1)) + 1
     manifested_mutations: list[dict[str, Any]] = []
+    expired_poisons: list[dict[str, Any]] = []
     if watch > 6:
         watch = 1
         day += 1
         tick_res, working_char = tick_survival_day(data, working_char, days=1, rng=generator)
         manifested_mutations = list(tick_res.get("manifested_mutations") or [])
+        expired_poisons = list(tick_res.get("expired_poisons") or [])
 
     watch_label = WATCH_LABELS[watch]
     expedition["day"] = day
@@ -1259,6 +1295,89 @@ def travel_to_hex(
     poi = target_hex.get("poi")
     poi_label = str(target_hex.get("poi_label") or "").strip()
     hex_coord = format_hex_coord(target_q, target_r)
+
+    if is_explorer_fallen(working_char):
+        fallen_event_type = "poison" if expired_poisons else "survival_fallen"
+        flavor_line = (
+            f"As the watch turns over {terrain_lbl}, the fatal affliction coursing through "
+            f"{explorer_name}'s body takes hold. Further travel stops here until stabilized "
+            "or evacuated to Haven Outpost."
+        )
+        mechanics_line = (
+            f"Fatal affliction struck at watch rollover on Day {day} ({watch_label}); "
+            f"{explorer_name} collapsed to {working_char.current_hp}/{working_char.max_hp} HP. "
+            "No encounter or salvage resolved. Stabilize or evacuate to Haven."
+        )
+        if manifested_mutations:
+            mut_names = ", ".join(str(m.get("name", "")) for m in manifested_mutations)
+            mechanics_line = f"{mechanics_line} Manifested mutation(s): {mut_names}!"
+        fallen_event: dict[str, Any] = {
+            "id": _event_id(generator),
+            "event_type": fallen_event_type,
+            "title": "Fallen in the Wasteland",
+            "terrain": terrain,
+            "terrain_label": terrain_lbl,
+            "scene_image": resolve_scene_image(terrain, poi=poi),
+            "landmark_name": target_hex.get("landmark_name") or terrain_lbl,
+            "hex_coord": hex_coord,
+            "day": day,
+            "watch": watch,
+            "watch_label": watch_label,
+            "flavor_line": flavor_line,
+            "mechanics_line": mechanics_line,
+            "resolved": True,
+            "expired_poisons": expired_poisons,
+            "choices": [],
+        }
+        expedition["pending_event"] = copy.deepcopy(fallen_event)
+        updated_journal = append_journal_entry(
+            working_char,
+            day=day,
+            watch=watch,
+            hex_coord=hex_coord,
+            terrain=terrain,
+            event_type=fallen_event_type,
+            title=fallen_event["title"],
+            flavor=flavor_line,
+            mechanics=mechanics_line,
+        )
+        if manifested_mutations:
+            for mut in manifested_mutations:
+                mut_flavor = narrate_mutation_manifest(
+                    explorer_name,
+                    str(mut.get("name") or "Unknown Mutation"),
+                    str(mut.get("category") or "physical"),
+                    is_defect=bool(mut.get("is_defect", False)),
+                    rng=generator,
+                )
+                updated_journal = append_journal_entry(
+                    working_char.model_copy(update={"campaign_journal": updated_journal}),
+                    day=day,
+                    watch=watch,
+                    hex_coord=hex_coord,
+                    terrain=terrain,
+                    event_type="mutation",
+                    title=f"Mutation Manifested: {mut.get('name', 'Mutation')}",
+                    flavor=mut_flavor,
+                    mechanics=f"New {mut.get('category', 'physical')} mutation permanently manifested.",
+                )
+        updated_character = refresh_explorer_titles(
+            working_char.model_copy(
+                deep=True,
+                update={
+                    "expedition_state": expedition,
+                    "campaign_journal": updated_journal,
+                },
+            )
+        )
+        return (
+            {
+                "expedition": expedition,
+                "event": fallen_event,
+                "manifested_mutations": manifested_mutations,
+            },
+            updated_character,
+        )
 
     meta_rng = random.Random(
         hash((int(expedition.get("seed") or 1978), day, watch, target_q, target_r, expedition["steps_taken"]))
@@ -2027,6 +2146,10 @@ def scavenge_current_hex(
     """Scavenge the current hex for Ancient relics, Domars, supplies, or wasteland danger."""
     if not isinstance(character.expedition_state, dict):
         raise ValueError("Character does not have an active expedition. Start one first.")
+    if is_explorer_in_stasis(character):
+        raise ValueError(
+            "Explorer is suspended in a Stasis Chamber. Exit stasis at the medical bay before scavenging."
+        )
     if is_explorer_fallen(character):
         raise ValueError(
             "Explorer is fallen (0 HP or fatal affliction). "
@@ -2058,15 +2181,16 @@ def scavenge_current_hex(
     explorer_name = working_char.name or "Explorer"
     _robot, robot_name, _has_sensor, _has_med_patch = _get_companion_info(working_char)
 
-    current_hex["scavenged"] = True
     day = int(expedition.get("day", 1))
     watch = int(expedition.get("watch", 1)) + 1
     manifested_mutations: list[dict[str, Any]] = []
+    expired_poisons: list[dict[str, Any]] = []
     if watch > 6:
         watch = 1
         day += 1
         tick_res, working_char = tick_survival_day(data, working_char, days=1, rng=generator)
         manifested_mutations = list(tick_res.get("manifested_mutations") or [])
+        expired_poisons = list(tick_res.get("expired_poisons") or [])
 
     watch_label = WATCH_LABELS[watch]
     expedition["day"] = day
@@ -2076,6 +2200,70 @@ def scavenge_current_hex(
     terrain = str(current_hex.get("terrain") or "ruins")
     terrain_lbl = _terrain_label(terrain)
     hex_coord = format_hex_coord(cur_q, cur_r)
+
+    if is_explorer_fallen(working_char):
+        fallen_event_type = "poison" if expired_poisons else "survival_fallen"
+        flavor_line = (
+            f"Before {explorer_name} can comb {terrain_lbl}, the fatal affliction strikes at watch "
+            "rollover. Scavenging halts here until stabilized or evacuated to Haven Outpost."
+        )
+        mechanics_line = (
+            f"Fatal affliction struck at watch rollover on Day {day} ({watch_label}); "
+            f"{explorer_name} collapsed to {working_char.current_hp}/{working_char.max_hp} HP. "
+            "Hex was not marked scavenged and no loot was gained. Stabilize or evacuate to Haven."
+        )
+        if manifested_mutations:
+            mut_names = ", ".join(str(m.get("name", "")) for m in manifested_mutations)
+            mechanics_line = f"{mechanics_line} Manifested mutation(s): {mut_names}!"
+        fallen_event: dict[str, Any] = {
+            "id": _event_id(generator),
+            "event_type": fallen_event_type,
+            "title": "Fallen in the Wasteland",
+            "terrain": terrain,
+            "terrain_label": terrain_lbl,
+            "scene_image": resolve_scene_image(terrain, poi=current_hex.get("poi")),
+            "landmark_name": current_hex.get("landmark_name") or terrain_lbl,
+            "hex_coord": hex_coord,
+            "day": day,
+            "watch": watch,
+            "watch_label": watch_label,
+            "flavor_line": flavor_line,
+            "mechanics_line": mechanics_line,
+            "resolved": True,
+            "expired_poisons": expired_poisons,
+            "choices": [],
+        }
+        expedition["pending_event"] = copy.deepcopy(fallen_event)
+        updated_journal = append_journal_entry(
+            working_char,
+            day=day,
+            watch=watch,
+            hex_coord=hex_coord,
+            terrain=terrain,
+            event_type=fallen_event_type,
+            title=fallen_event["title"],
+            flavor=flavor_line,
+            mechanics=mechanics_line,
+        )
+        updated_character = refresh_explorer_titles(
+            working_char.model_copy(
+                deep=True,
+                update={
+                    "expedition_state": expedition,
+                    "campaign_journal": updated_journal,
+                },
+            )
+        )
+        return (
+            {
+                "expedition": expedition,
+                "event": fallen_event,
+                "manifested_mutations": manifested_mutations,
+            },
+            updated_character,
+        )
+
+    current_hex["scavenged"] = True
 
     outcome_roll = generator.random()
     if outcome_roll < 0.28:
@@ -2457,6 +2645,10 @@ def camp_and_rest(
     """Make camp until Dawn of the next day, advancing survival timers and recovering HP."""
     if not isinstance(character.expedition_state, dict):
         raise ValueError("Character does not have an active expedition. Start one first.")
+    if is_explorer_in_stasis(character):
+        raise ValueError(
+            "Explorer is suspended in a Stasis Chamber. Exit stasis at the medical bay before making camp."
+        )
     if is_explorer_fallen(character):
         raise ValueError(
             "Explorer is fallen (0 HP or fatal affliction). "
@@ -2726,6 +2918,14 @@ def resolve_expedition_choice(
         raise ValueError(
             f"Unsupported choice_id {choice_id!r}. "
             f"Valid choices: {', '.join(sorted(_VALID_CHOICE_IDS))}."
+        )
+    if is_explorer_in_stasis(character) and cleaned_choice != "dismiss":
+        raise ValueError(
+            "Explorer is suspended in a Stasis Chamber. Exit stasis at the medical bay before taking field actions."
+        )
+    if is_explorer_fallen(character) and cleaned_choice not in ("use_antidote", "use_cur_in", "dismiss"):
+        raise ValueError(
+            "Explorer is fallen (0 HP or fatal affliction). Stabilize or evacuate to Haven before taking field actions."
         )
 
     generator = _resolve_rng(rng)
@@ -3945,6 +4145,25 @@ def _finalize_expedition(
     cur_hex = _find_hex(expedition, cur_q, cur_r)
     terrain = str((cur_hex or {}).get("terrain") or "clear")
     hex_coord = format_hex_coord(cur_q, cur_r)
+    is_at_haven = (
+        cur_q == 0
+        and cur_r == 0
+        and (cur_hex is None or str(cur_hex.get("poi") or "").strip().lower() == "settlement")
+    )
+    if not is_at_haven and is_explorer_in_stasis(working_char):
+        working_char = working_char.model_copy(
+            deep=True,
+            update={
+                "active_hazards": [
+                    h
+                    for h in working_char.active_hazards
+                    if not (
+                        isinstance(h, dict)
+                        and str(h.get("kind") or "").strip().lower() == "stasis"
+                    )
+                ]
+            },
+        )
 
     # Auto-settle any completed, unclaimed Sector Contracts on return home or evac.
     contracts = sync_sector_contract_progress(expedition)
@@ -4051,9 +4270,21 @@ def _finalize_expedition(
         if contracts_settled
         else ""
     )
+    had_field_progress = bool(
+        objective_completed
+        or steps_taken > 0
+        or outcome == "fallen_evac"
+        or len(contracts_settled) > 0
+    )
     if custom_summary_prefix:
         summary = (
             f"{custom_summary_prefix}{contract_suffix} "
+            "All XP, inventory, mutations, companion robot, and journal entries preserved."
+        )
+    elif not had_field_progress:
+        summary = (
+            f"Returned from the Haven perimeter of {sector_name} without venturing into the sector "
+            f"(0 steps taken){reason_suffix}.{contract_suffix} "
             "All XP, inventory, mutations, companion robot, and journal entries preserved."
         )
     else:
@@ -4074,7 +4305,7 @@ def _finalize_expedition(
 
     exp_status = get_experience_status(working_char)
     completed_list = list(working_char.completed_sectors or [])
-    if objective_completed or steps_taken > 0 or outcome == "fallen_evac":
+    if had_field_progress:
         completed_list.append(
             {
                 "sector_id": sector_id,
@@ -4087,8 +4318,7 @@ def _finalize_expedition(
             }
         )
         completed_list = completed_list[-50:]
-
-    working_char = _bump_campaign_stat(working_char, "expeditions_completed", 1)
+        working_char = _bump_campaign_stat(working_char, "expeditions_completed", 1)
     if contracts_domars > 0:
         working_char = _bump_campaign_stat(working_char, "domars_earned", contracts_domars)
 
@@ -4096,6 +4326,7 @@ def _finalize_expedition(
         "sector_id": sector_id,
         "sector_name": sector_name,
         "outcome": outcome,
+        "had_field_progress": had_field_progress,
         "days_elapsed": day,
         "steps_taken": steps_taken,
         "hexes_charted": hexes_charted,
@@ -4185,6 +4416,9 @@ def record_expedition_combat_return(
     outcome: str,
     creature_name: str = "wasteland foe",
     xp_awarded: int = 0,
+    expedition_id: str | None = None,
+    encounter_id: str | None = None,
+    combat_id: str | None = None,
     rng: random.Random | None = None,
     data: GameData | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
@@ -4193,7 +4427,15 @@ def record_expedition_combat_return(
     if normalized not in ("victory", "fled", "defeat"):
         raise ValueError(f"Unsupported combat return outcome {outcome!r}; expected victory, fled, or defeat.")
 
+    req_exp_id = (expedition_id or "").strip()
+    req_enc_id = (encounter_id or "").strip()
+    req_combat_id = (combat_id or "").strip()
+
     if not isinstance(character.expedition_state, dict):
+        if req_exp_id:
+            raise ExpeditionConflictError(
+                "Stale combat return: this expedition is no longer active."
+            )
         return (
             {
                 "outcome": normalized,
@@ -4207,7 +4449,37 @@ def record_expedition_combat_return(
         )
 
     generator = _resolve_rng(rng)
-    expedition = copy.deepcopy(character.expedition_state)
+    expedition = ensure_expedition_living_fields(copy.deepcopy(character.expedition_state))
+    active_exp_id = str(expedition.get("expedition_id") or "").strip()
+    if req_exp_id and active_exp_id != req_exp_id:
+        raise ExpeditionConflictError(
+            "Stale combat return: expedition_id does not match the active expedition."
+        )
+
+    resolved_combat_ids = [str(x) for x in (expedition.get("resolved_combat_ids") or []) if x]
+    if req_combat_id and req_combat_id in resolved_combat_ids:
+        raise ExpeditionConflictError(
+            "This combat outcome has already been recorded on the active expedition."
+        )
+
+    resolved_encounter_ids = [str(x) for x in (expedition.get("resolved_encounter_ids") or []) if x]
+    if req_enc_id and req_enc_id in resolved_encounter_ids:
+        raise ExpeditionConflictError(
+            "This expedition encounter has already been resolved."
+        )
+
+    pending = expedition.get("pending_event")
+    if not _is_combat_eligible_event(pending):
+        raise ExpeditionConflictError(
+            "No active combat encounter is pending on this expedition (it may already be resolved or belongs to a non-combat event)."
+        )
+    assert isinstance(pending, dict)
+    pending_id = str(pending.get("id") or "").strip()
+    if req_enc_id and pending_id and pending_id != req_enc_id:
+        raise ExpeditionConflictError(
+            "Stale combat return: encounter_id does not match the active pending encounter."
+        )
+
     sector_name = str(expedition.get("sector_name") or "the Gamma Sector")
     day = max(1, int(expedition.get("day", 1)))
     watch = max(1, min(6, int(expedition.get("watch", 1))))
@@ -4265,6 +4537,14 @@ def record_expedition_combat_return(
             f"Disengaged from {foe} and retreated back onto the {sector_name} chart "
             f"(HP {character.current_hp}/{character.max_hp} saved)."
         )
+
+    if req_combat_id:
+        resolved_combat_ids.append(req_combat_id)
+    encounter_token = pending_id or req_enc_id
+    if encounter_token and encounter_token not in resolved_encounter_ids:
+        resolved_encounter_ids.append(encounter_token)
+    expedition["resolved_combat_ids"] = resolved_combat_ids[-50:]
+    expedition["resolved_encounter_ids"] = resolved_encounter_ids[-50:]
 
     resolved_event = {
         "id": _event_id(generator),
@@ -4955,6 +5235,14 @@ def trigger_campfire_moment(
     del data
     if not isinstance(character.expedition_state, dict):
         raise ValueError("Start an expedition to use Campfire Reflections or Star-Chart Bearings.")
+    if is_explorer_in_stasis(character):
+        raise ValueError(
+            "Explorer is suspended in a Stasis Chamber. Exit stasis at the medical bay first."
+        )
+    if is_explorer_fallen(character):
+        raise ValueError(
+            "Explorer is fallen (0 HP or fatal affliction). Stabilize or evacuate to Haven first."
+        )
     generator = _resolve_rng(rng)
     expedition = ensure_expedition_living_fields(copy.deepcopy(character.expedition_state))
     cur_q = int(expedition.get("current_q", 0))

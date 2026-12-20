@@ -12,8 +12,15 @@ from typing import Any
 from app.engine.characters import CharacterSheet, InventoryItem, default_campaign_stats
 from app.engine.data_store import GameData
 from app.engine.dice import parse_and_roll, roll_dice, roll_individual
-from app.engine.equipment import equip_item_on_character
+from app.engine.equipment import equip_item_on_character, get_outfitter_catalog
 from app.engine.experience import get_artifact_identification_xp, get_experience_status
+from app.engine.inventory_state import (
+    InventoryConflictError,
+    generate_item_uid,
+    is_explorer_at_haven,
+    resolve_inventory_target,
+    validate_domar_addition,
+)
 from app.engine.world_lore import refresh_explorer_titles
 
 _DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -942,19 +949,62 @@ def _decrement_inventory_slot(inventory: list[InventoryItem], index: int) -> str
     return removed_name
 
 
+def _lookup_artifact_max_shots(data: GameData, artifact: dict[str, Any]) -> int | None:
+    """Look up canonical max_shots for an artifact weapon in the outfitter catalog."""
+    artifact_id = str(artifact.get("id") or "").strip().lower()
+    if not artifact_id:
+        return None
+    catalog = get_outfitter_catalog(data)
+    for weapon in catalog.get("artifact_weapons", []):
+        if str(weapon.get("id") or "").strip().lower() == artifact_id:
+            raw_max = weapon.get("max_shots")
+            if raw_max is None:
+                return None
+            return max(0, int(raw_max))
+    return None
+
+
 def _stack_inventory_item(
     inventory: list[InventoryItem],
     name: str,
     notes: str = "",
     quantity: int = 1,
+    catalog_id: str = "",
+    shots_remaining: int | None = None,
+    max_shots: int | None = None,
+    item_condition: str = "",
+    allow_stack: bool = True,
 ) -> None:
     norm_name = name.strip().lower()
     norm_notes = notes.strip()
-    for idx, entry in enumerate(inventory):
-        if entry.name.strip().lower() == norm_name and entry.notes.strip() == norm_notes:
-            inventory[idx] = entry.model_copy(update={"quantity": entry.quantity + quantity})
-            return
-    inventory.append(InventoryItem(name=name, quantity=quantity, notes=notes[:500]))
+    norm_catalog_id = catalog_id.strip()
+    norm_condition = item_condition.strip()
+    if allow_stack:
+        for idx, entry in enumerate(inventory):
+            if entry.relic_artifact_id.strip():
+                continue
+            if (
+                entry.name.strip().lower() == norm_name
+                and entry.notes.strip() == norm_notes
+                and entry.catalog_id.strip() == norm_catalog_id
+                and entry.shots_remaining == shots_remaining
+                and entry.max_shots == max_shots
+                and entry.item_condition.strip() == norm_condition
+            ):
+                inventory[idx] = entry.model_copy(update={"quantity": entry.quantity + quantity})
+                return
+    inventory.append(
+        InventoryItem(
+            name=name,
+            quantity=quantity,
+            notes=notes[:500],
+            item_uid=generate_item_uid("inv"),
+            catalog_id=norm_catalog_id[:120],
+            shots_remaining=shots_remaining,
+            max_shots=max_shots,
+            item_condition=norm_condition[:80],
+        )
+    )
 
 
 def _find_common_item(
@@ -1078,20 +1128,25 @@ def _resolve_artifact_including_robots(
 def resolve_or_lock_relic_identity(
     character: CharacterSheet,
     data: GameData,
-    inventory_index: int,
+    inventory_index: int | None = None,
+    *,
+    item_uid: str | None = None,
+    expected_revision: int | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], CharacterSheet, bool]:
     """Validate an owned cloaked relic, deterministically lock its true identity if legacy, and return non-spoiler info.
 
     Returns ``(public_non_spoiler_info, revealed_artifact_payload, updated_character, persisted_change)``.
     """
-    if inventory_index < 0 or inventory_index >= len(character.inventory):
-        raise ValueError(
-            "An owned Unidentified Ancient Relic (inventory_index) is required to inspect a relic."
-        )
-    slot = character.inventory[inventory_index]
+    resolved_idx = resolve_inventory_target(
+        character,
+        inventory_index=inventory_index,
+        item_uid=item_uid,
+        expected_revision=expected_revision,
+    )
+    slot = character.inventory[resolved_idx]
     if not is_cloaked_relic_item(slot, data):
         raise ValueError(
-            f"Inventory item '{slot.name}' at index {inventory_index} is not an Unidentified Ancient Relic."
+            f"Inventory item '{slot.name}' at index {resolved_idx} is not an Unidentified Ancient Relic."
         )
 
     artifacts_data = _extract_artifacts_dict(data)
@@ -1100,7 +1155,7 @@ def resolve_or_lock_relic_identity(
         raise ValueError("Artifact catalog is empty.")
 
     seed_material = (
-        f"{character.id or character.name}|{inventory_index}|{slot.name.strip()}|{slot.notes.strip()}"
+        f"{character.id or character.name}|{resolved_idx}|{slot.name.strip()}|{slot.notes.strip()}"
     ).encode("utf-8")
     det_seed = int.from_bytes(hashlib.sha256(seed_material).digest()[:8], "big")
     det_rng = random.Random(det_seed)
@@ -1167,7 +1222,7 @@ def resolve_or_lock_relic_identity(
     updated_character = character
     if changed:
         new_inventory = [entry.model_copy() for entry in character.inventory]
-        new_inventory[inventory_index] = slot.model_copy(
+        new_inventory[resolved_idx] = slot.model_copy(
             update={
                 "relic_artifact_id": artifact_id[:120],
                 "relic_condition": norm_cond[:80],
@@ -1188,7 +1243,10 @@ def resolve_or_lock_relic_identity(
     complexity = _CHART_COMPLEXITY_LABELS.get(true_chart, f"Chart {true_chart}")
 
     public_info: dict[str, Any] = {
-        "inventory_index": inventory_index,
+        "inventory_index": resolved_idx,
+        "item_uid": slot.item_uid,
+        "inventory_revision": int(updated_character.inventory_revision),
+        "relic_examined": bool(slot.relic_examined),
         "relic_label": slot.name,
         "chart": true_chart,
         "condition": norm_cond,
@@ -1211,6 +1269,31 @@ def resolve_or_lock_relic_identity(
         ),
     }
     return public_info, revealed_payload, updated_character, changed
+
+
+def mark_relic_examined(
+    character: CharacterSheet,
+    data: GameData,
+    inventory_index: int | None = None,
+    *,
+    item_uid: str | None = None,
+    expected_revision: int | None = None,
+) -> tuple[CharacterSheet, int, str]:
+    """Validate and lock an owned relic, then mark it examined after reaching terminal F."""
+    public_info, _revealed, updated_character, _changed = resolve_or_lock_relic_identity(
+        character,
+        data,
+        inventory_index=inventory_index,
+        item_uid=item_uid,
+        expected_revision=expected_revision,
+    )
+    resolved_idx = int(public_info["inventory_index"])
+    slot = updated_character.inventory[resolved_idx]
+    if not slot.relic_examined:
+        new_inventory = [entry.model_copy() for entry in updated_character.inventory]
+        new_inventory[resolved_idx] = slot.model_copy(update={"relic_examined": True})
+        updated_character = updated_character.model_copy(update={"inventory": new_inventory})
+    return updated_character, resolved_idx, slot.item_uid
 
 
 def _with_condition_note(existing_notes: str, condition: str, pct: int) -> str:
@@ -1236,6 +1319,10 @@ def resolve_identified_relic_on_character(
     award_xp: bool = True,
     referee_override: bool = False,
     require_inventory_index: bool = False,
+    *,
+    item_uid: str | None = None,
+    expected_revision: int | None = None,
+    require_examined: bool = True,
 ) -> tuple[dict[str, Any], CharacterSheet]:
     """Resolve an identified artifact on a character sheet via stash, equip, or sell."""
     item = _resolve_artifact_including_robots(data, item_id_or_name)
@@ -1248,9 +1335,25 @@ def resolve_identified_relic_on_character(
             f"Unsupported claim action {action!r}. Expected 'stash', 'equip', or 'sell'."
         )
 
-    if require_inventory_index and not referee_override and inventory_index is None:
+    if (
+        expected_revision is not None
+        and int(character.inventory_revision) != int(expected_revision)
+    ):
+        raise InventoryConflictError(
+            "Inventory changed since this view loaded (stale inventory revision). "
+            "Refresh and try again."
+        )
+
+    cleaned_uid = (item_uid or "").strip()
+    if (
+        require_inventory_index
+        and not referee_override
+        and inventory_index is None
+        and not cleaned_uid
+    ):
         raise ValueError(
-            "An owned Unidentified Ancient Relic (inventory_index) is required to claim identified loot."
+            "An owned Unidentified Ancient Relic (item_uid or inventory_index) is required "
+            "to claim identified loot."
         )
 
     norm_cond, pct = _normalize_condition(condition)
@@ -1264,7 +1367,20 @@ def resolve_identified_relic_on_character(
     replaced_relic: str | None = None
     target_idx: int | None = None
 
-    if inventory_index is not None or effective_expected:
+    if cleaned_uid:
+        target_idx = resolve_inventory_target(
+            character,
+            item_uid=cleaned_uid,
+            expected_revision=expected_revision,
+        )
+        if (
+            effective_expected
+            and inventory[target_idx].name.strip().lower() != effective_expected.lower()
+        ):
+            raise InventoryConflictError(
+                "Inventory slot contents changed since this view loaded. Refresh and try again."
+            )
+    elif inventory_index is not None or effective_expected:
         if effective_expected:
             expected_lower = effective_expected.lower()
             if (
@@ -1300,6 +1416,11 @@ def resolve_identified_relic_on_character(
         if not referee_override:
             if not is_cloaked_relic_item(target_slot, data):
                 raise ValueError(missing_relic_msg)
+            if require_examined and not bool(target_slot.relic_examined):
+                raise ValueError(
+                    "This unidentified relic has not been successfully examined yet. "
+                    "Complete its examination chart before claiming."
+                )
             locked_id = (target_slot.relic_artifact_id or "").strip().lower()
             if locked_id and str(item["id"]).strip().lower() != locked_id:
                 raise ValueError(
@@ -1308,17 +1429,36 @@ def resolve_identified_relic_on_character(
             locked_cond = (target_slot.relic_condition or "").strip()
             if locked_cond:
                 norm_cond, pct = _normalize_condition(locked_cond)
+
+    if norm_action == "sell" and not referee_override and not is_explorer_at_haven(character):
+        raise ValueError(
+            "Explorer is deployed away from Haven Outpost. "
+            "Return to Haven (0, 0) to sell artifacts."
+        )
+
+    if target_idx is not None:
         replaced_relic = _decrement_inventory_slot(inventory, target_idx)
 
     resolved_action = norm_action
     domars_earned = 0
     fallback_stashed = False
     stowed_previous_armor: str | None = None
+    cond_tag = f"Condition: {norm_cond} ({pct}% works)"
     updated_character = character.model_copy(update={"inventory": inventory})
 
     if norm_action == "stash":
         notes = _build_identified_artifact_notes(item, norm_cond, pct, include_shots=True)
-        _stack_inventory_item(inventory, str(item["name"]), notes=notes, quantity=1)
+        art_max_shots = _lookup_artifact_max_shots(data, item)
+        _stack_inventory_item(
+            inventory,
+            str(item["name"]),
+            notes=notes,
+            quantity=1,
+            catalog_id=str(item["id"]),
+            shots_remaining=art_max_shots,
+            max_shots=art_max_shots,
+            item_condition=cond_tag,
+        )
         updated_character = character.model_copy(update={"inventory": inventory})
         message = (
             f"Identified and stashed {item['name']} ({norm_cond}, {pct}% works) "
@@ -1359,7 +1499,10 @@ def resolve_identified_relic_on_character(
                 patched_weapons = [
                     (
                         w.model_copy(
-                            update={"notes": _with_condition_note(w.notes, norm_cond, pct)}
+                            update={
+                                "notes": _with_condition_note(w.notes, norm_cond, pct),
+                                "condition_label": cond_tag,
+                            }
                         )
                         if w.id == item_id_str
                         else w
@@ -1374,7 +1517,8 @@ def resolve_identified_relic_on_character(
                     update={
                         "notes": _with_condition_note(
                             updated_character.equipped_armor.notes, norm_cond, pct
-                        )
+                        ),
+                        "condition_label": cond_tag,
                     }
                 )
                 updated_character = updated_character.model_copy(
@@ -1391,7 +1535,17 @@ def resolve_identified_relic_on_character(
             )
         else:
             notes = _build_identified_artifact_notes(item, norm_cond, pct, include_shots=True)
-            _stack_inventory_item(inventory, str(item["name"]), notes=notes, quantity=1)
+            art_max_shots = _lookup_artifact_max_shots(data, item)
+            _stack_inventory_item(
+                inventory,
+                str(item["name"]),
+                notes=notes,
+                quantity=1,
+                catalog_id=str(item["id"]),
+                shots_remaining=art_max_shots,
+                max_shots=art_max_shots,
+                item_condition=cond_tag,
+            )
             updated_character = character.model_copy(update={"inventory": inventory})
             resolved_action = "stash"
             fallback_stashed = True
@@ -1405,10 +1559,13 @@ def resolve_identified_relic_on_character(
     else:
         valuation = estimate_artifact_domar_value(item, condition=norm_cond)
         domars_earned = int(valuation["sell_domars"])
+        new_domars = validate_domar_addition(
+            character.domars, domars_earned, context="Artifact sale"
+        )
         updated_character = character.model_copy(
             update={
                 "inventory": inventory,
-                "domars": character.domars + domars_earned,
+                "domars": new_domars,
             }
         )
         message = (
@@ -1468,6 +1625,7 @@ def resolve_identified_relic_on_character(
         updated_character.model_copy(
             deep=True,
             update={
+                "inventory_revision": character.inventory_revision + 1,
                 "campaign_stats": stats,
                 "campaign_journal": updated_journal,
             },
@@ -1501,6 +1659,10 @@ def trade_item_on_character(
     item_name: str | None = None,
     inventory_index: int | None = None,
     quantity: int = 1,
+    *,
+    item_uid: str | None = None,
+    expected_revision: int | None = None,
+    referee_override: bool = False,
 ) -> tuple[dict[str, Any], CharacterSheet]:
     """Execute a Wasteland Trading Post transaction on a character sheet."""
     norm_action = action.strip().lower()
@@ -1518,6 +1680,21 @@ def trade_item_on_character(
 
     if quantity < 1:
         raise ValueError(f"Quantity must be at least 1, got {quantity}.")
+
+    if not referee_override and not is_explorer_at_haven(character):
+        raise ValueError(
+            "Explorer is deployed away from Haven Outpost. "
+            "Return to Haven (0, 0) to trade, repair, or exchange gold."
+        )
+
+    if (
+        expected_revision is not None
+        and int(character.inventory_revision) != int(expected_revision)
+    ):
+        raise InventoryConflictError(
+            "Inventory changed since this view loaded (stale inventory revision). "
+            "Refresh and try again."
+        )
 
     inventory = [entry.model_copy() for entry in character.inventory]
     domars_delta = 0
@@ -1548,7 +1725,11 @@ def trade_item_on_character(
             quantity=quantity,
         )
         updated_character = character.model_copy(
-            update={"domars": character.domars - total_cost, "inventory": inventory}
+            update={
+                "domars": character.domars - total_cost,
+                "inventory": inventory,
+                "inventory_revision": character.inventory_revision + 1,
+            }
         )
         message = f"Bought {quantity}x {resolved_item_name} for {total_cost} domars."
 
@@ -1570,19 +1751,37 @@ def trade_item_on_character(
 
         domars_delta = -total_cost
         resolved_item_name = str(artifact["name"])
+        art_max_shots = _lookup_artifact_max_shots(data, artifact)
         notes = _build_identified_artifact_notes(artifact, "Good", 60, include_shots=False)
-        _stack_inventory_item(inventory, resolved_item_name, notes=notes, quantity=quantity)
+        _stack_inventory_item(
+            inventory,
+            resolved_item_name,
+            notes=notes,
+            quantity=quantity,
+            catalog_id=str(artifact["id"]),
+            shots_remaining=art_max_shots,
+            max_shots=art_max_shots,
+            item_condition="Condition: Good (60% works)",
+        )
         updated_character = character.model_copy(
-            update={"domars": character.domars - total_cost, "inventory": inventory}
+            update={
+                "domars": character.domars - total_cost,
+                "inventory": inventory,
+                "inventory_revision": character.inventory_revision + 1,
+            }
         )
         message = (
             f"Bought {quantity}x {resolved_item_name} (Good, 60% works) for {total_cost} domars."
         )
 
     elif norm_action == "sell_inventory":
-        if inventory_index is None or inventory_index < 0 or inventory_index >= len(inventory):
-            raise ValueError(f"Invalid inventory_index: {inventory_index!r}")
-        slot = inventory[inventory_index]
+        target_idx = resolve_inventory_target(
+            character,
+            inventory_index=inventory_index,
+            item_uid=item_uid,
+            expected_revision=expected_revision,
+        )
+        slot = inventory[target_idx]
         if slot.quantity <= 0:
             raise ValueError(f"Inventory slot '{slot.name}' has no items to sell.")
 
@@ -1591,7 +1790,9 @@ def trade_item_on_character(
 
         artifact = get_artifact_by_name_or_id(data, slot.name)
         if artifact is not None:
-            parsed_cond, _ = parse_condition_from_notes(slot.notes)
+            parsed_cond, _ = parse_condition_from_notes(slot.item_condition or slot.notes)
+            if parsed_cond is None:
+                parsed_cond, _ = parse_condition_from_notes(slot.notes)
             cond = parsed_cond or "Fair"
             unit_price = int(estimate_artifact_domar_value(artifact, condition=cond)["sell_domars"])
         else:
@@ -1602,23 +1803,34 @@ def trade_item_on_character(
                 unit_price = 5
 
         earned = unit_price * sell_qty
+        new_domars = validate_domar_addition(
+            character.domars, earned, context="Selling inventory item"
+        )
         if slot.quantity > sell_qty:
-            inventory[inventory_index] = slot.model_copy(
+            inventory[target_idx] = slot.model_copy(
                 update={"quantity": slot.quantity - sell_qty}
             )
         else:
-            inventory.pop(inventory_index)
+            inventory.pop(target_idx)
 
         domars_delta = earned
         updated_character = character.model_copy(
-            update={"domars": character.domars + earned, "inventory": inventory}
+            update={
+                "domars": new_domars,
+                "inventory": inventory,
+                "inventory_revision": character.inventory_revision + 1,
+            }
         )
         message = f"Sold {sell_qty}x {resolved_item_name} for {earned} domars."
 
     elif norm_action == "repair_inventory":
-        if inventory_index is None or inventory_index < 0 or inventory_index >= len(inventory):
-            raise ValueError(f"Invalid inventory_index: {inventory_index!r}")
-        slot = inventory[inventory_index]
+        target_idx = resolve_inventory_target(
+            character,
+            inventory_index=inventory_index,
+            item_uid=item_uid,
+            expected_revision=expected_revision,
+        )
+        slot = inventory[target_idx]
         if slot.quantity <= 0:
             raise ValueError(f"Inventory slot '{slot.name}' has no items to repair.")
 
@@ -1626,7 +1838,9 @@ def trade_item_on_character(
         if artifact is None:
             raise ValueError(f"'{slot.name}' is not a repairable ancient artifact.")
 
-        parsed_cond, _ = parse_condition_from_notes(slot.notes)
+        parsed_cond, _ = parse_condition_from_notes(slot.item_condition or slot.notes)
+        if parsed_cond is None:
+            parsed_cond, _ = parse_condition_from_notes(slot.notes)
         current_cond = parsed_cond or "Fair"
         if current_cond in ("Excellent", "Perfect"):
             raise ValueError(
@@ -1648,18 +1862,34 @@ def trade_item_on_character(
             )
 
         updated_notes = _upgrade_condition_in_notes(slot.notes, artifact, next_cond, next_pct)
+        new_cond_tag = f"Condition: {next_cond} ({next_pct}% works)"
         if slot.quantity > 1:
-            inventory[inventory_index] = slot.model_copy(update={"quantity": slot.quantity - 1})
-            _stack_inventory_item(inventory, slot.name, notes=updated_notes, quantity=1)
+            inventory[target_idx] = slot.model_copy(update={"quantity": slot.quantity - 1})
+            _stack_inventory_item(
+                inventory,
+                slot.name,
+                notes=updated_notes,
+                quantity=1,
+                catalog_id=slot.catalog_id,
+                shots_remaining=slot.shots_remaining,
+                max_shots=slot.max_shots,
+                item_condition=new_cond_tag,
+            )
         else:
             merged_idx: int | None = None
             norm_name = slot.name.strip().lower()
             norm_notes = updated_notes.strip()
+            norm_catalog_id = slot.catalog_id.strip()
             for idx, entry in enumerate(inventory):
+                if idx == target_idx or entry.relic_artifact_id.strip():
+                    continue
                 if (
-                    idx != inventory_index
-                    and entry.name.strip().lower() == norm_name
+                    entry.name.strip().lower() == norm_name
                     and entry.notes.strip() == norm_notes
+                    and entry.catalog_id.strip() == norm_catalog_id
+                    and entry.shots_remaining == slot.shots_remaining
+                    and entry.max_shots == slot.max_shots
+                    and entry.item_condition.strip() == new_cond_tag
                 ):
                     merged_idx = idx
                     break
@@ -1668,15 +1898,27 @@ def trade_item_on_character(
                 inventory[merged_idx] = target_entry.model_copy(
                     update={"quantity": target_entry.quantity + 1}
                 )
-                inventory.pop(inventory_index)
+                inventory.pop(target_idx)
             else:
-                inventory[inventory_index] = slot.model_copy(update={"notes": updated_notes})
+                inventory[target_idx] = slot.model_copy(
+                    update={
+                        "notes": updated_notes,
+                        "item_condition": new_cond_tag,
+                        "catalog_id": slot.catalog_id,
+                        "shots_remaining": slot.shots_remaining,
+                        "max_shots": slot.max_shots,
+                    }
+                )
 
         domars_delta = -repair_cost
         resolved_item_name = slot.name
         new_condition = next_cond
         updated_character = character.model_copy(
-            update={"domars": character.domars - repair_cost, "inventory": inventory}
+            update={
+                "domars": character.domars - repair_cost,
+                "inventory": inventory,
+                "inventory_revision": character.inventory_revision + 1,
+            }
         )
         message = (
             f"Repaired {slot.name} from {current_cond} to {next_cond} ({next_pct}% works) "
@@ -1692,11 +1934,14 @@ def trade_item_on_character(
         exchange = get_currency_exchange(data)
         rate = int(exchange.get("domars_per_gold", 5))
         domars_gained = quantity * rate
+        new_domars = validate_domar_addition(
+            character.domars, domars_gained, context="Gold conversion"
+        )
         domars_delta = domars_gained
         resolved_item_name = "Gold"
         updated_character = character.model_copy(
             update={
-                "domars": character.domars + domars_gained,
+                "domars": new_domars,
                 "gold": character.gold - quantity,
             }
         )

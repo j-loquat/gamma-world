@@ -138,7 +138,12 @@ def test_artifact_claim_inventory_safety_prevents_deleting_unrelated_item_and_du
         name="Vex Salvager",
         inventory=[
             InventoryItem(name="Medi-Kit", quantity=1, notes="Field trauma kit"),
-            InventoryItem(name=vault_relic, quantity=1, notes="Condition: Fair (40% works)"),
+            InventoryItem(
+                name=vault_relic,
+                quantity=1,
+                notes="Condition: Fair (40% works)",
+                relic_examined=True,
+            ),
         ],
     )
     saved_a = _save_explorer(client, explorer_a)
@@ -238,11 +243,13 @@ def test_artifact_claim_equip_preserves_condition_in_weapon_and_armor_notes(
                 name="Unidentified Ancient Relic (Chart A, d100=12)",
                 quantity=1,
                 notes="Condition: Fair (40% works)",
+                relic_examined=True,
             ),
             InventoryItem(
                 name="Unidentified Ancient Relic (Chart B, d100=64)",
                 quantity=1,
                 notes="Condition: Poor (20% works)",
+                relic_examined=True,
             ),
         ]
     )

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageOps, UnidentifiedImageError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from slugify import slugify
 
 from app.engine.characters import (
@@ -30,6 +30,10 @@ from app.engine.characters import (
 )
 from app.engine.data_store import GameData
 from app.engine.experience import get_experience_status
+from app.engine.inventory_state import (
+    ensure_equipment_uids,
+    inventory_structure_signature,
+)
 
 SAFE_CHAR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,95}$")
 MAX_PORTRAIT_BYTES = 8 * 1024 * 1024  # 8 MiB raw upload limit
@@ -108,6 +112,35 @@ def _atomic_write_bytes(target: Path, data: bytes) -> None:
 def _atomic_write_json(target: Path, payload: dict[str, Any]) -> None:
     encoded = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
     _atomic_write_bytes(target, encoded)
+
+
+def _validate_character_sheet(candidate: CharacterSheet) -> CharacterSheet:
+    """Validate a candidate CharacterSheet before persisting to disk."""
+    try:
+        return CharacterSheet.model_validate(candidate.model_dump(mode="python"))
+    except ValidationError as exc:
+        details = "; ".join(
+            f"{'.'.join(str(part) for part in err.get('loc', ())) or 'field'}: "
+            f"{err.get('msg', 'invalid value')}"
+            for err in exc.errors()
+        )
+        raise ValueError(f"Character validation failed: {details}") from exc
+
+
+def _compute_next_inventory_revision(
+    existing: CharacterSheet | None,
+    normalized: CharacterSheet,
+) -> int:
+    """Compute the persisted inventory_revision, auto-bumping on structural changes."""
+    incoming_rev = max(0, int(normalized.inventory_revision))
+    if existing is None:
+        return max(1, incoming_rev)
+    existing_rev = max(0, int(existing.inventory_revision))
+    if inventory_structure_signature(existing.inventory) != inventory_structure_signature(
+        normalized.inventory
+    ):
+        return max(existing_rev + 1, incoming_rev)
+    return max(existing_rev, incoming_rev)
 
 
 def _decode_portrait_base64(raw_b64: str) -> bytes:
@@ -424,6 +457,14 @@ class CharacterStore:
         summaries.sort(key=lambda s: (s.updated_at or s.created_at or 0, s.name.lower()), reverse=True)
         return summaries
 
+    def _read_existing_sheet(self, path: Path) -> CharacterSheet | None:
+        if not path.is_file():
+            return None
+        try:
+            return CharacterSheet.model_validate_json(path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+
     def get_character(self, char_id: str) -> CharacterSheet | None:
         self.ensure_migrated()
         path = self._safe_char_path(char_id)
@@ -434,7 +475,8 @@ class CharacterStore:
         recomputed = compute_derived_modifiers(
             sheet.attributes, sheet.character_type, self.game_data.attributes
         )
-        return sheet.model_copy(update={"id": char_id, "modifiers": recomputed})
+        loaded = sheet.model_copy(update={"id": char_id, "modifiers": recomputed})
+        return ensure_equipment_uids(loaded, char_id=char_id, deterministic=True)
 
     def save_character(
         self,
@@ -443,29 +485,35 @@ class CharacterStore:
     ) -> CharacterSheet:
         self.ensure_migrated()
         char_id = validate_char_id(sheet.id) if sheet.id else _generate_char_id(sheet.name)
+        char_path = self._safe_char_path(char_id)
+        existing = self._read_existing_sheet(char_path)
         now = int(time.time())
-        portrait_url = sheet.portrait_url
+        portrait_url = f"/assets/portraits/{char_id}.png" if portrait_base64 else sheet.portrait_url
+
+        modifiers = compute_derived_modifiers(
+            sheet.attributes, sheet.character_type, self.game_data.attributes
+        )
+        normalized = ensure_equipment_uids(sheet, char_id=char_id, deterministic=False)
+        next_revision = _compute_next_inventory_revision(existing, normalized)
+        candidate = normalized.model_copy(
+            update={
+                "id": char_id,
+                "name": normalized.name.strip() or "Unnamed Mutant",
+                "modifiers": modifiers,
+                "inventory_revision": next_revision,
+                "portrait_url": portrait_url,
+                "created_at": normalized.created_at or now,
+                "updated_at": now,
+            }
+        )
+        saved = _validate_character_sheet(candidate)
 
         if portrait_base64:
             png_bytes = _decode_png_base64(portrait_base64)
             portrait_path = self._safe_portrait_path(char_id)
             _atomic_write_bytes(portrait_path, png_bytes)
-            portrait_url = f"/assets/portraits/{char_id}.png"
 
-        modifiers = compute_derived_modifiers(
-            sheet.attributes, sheet.character_type, self.game_data.attributes
-        )
-        saved = sheet.model_copy(
-            update={
-                "id": char_id,
-                "name": sheet.name.strip() or "Unnamed Mutant",
-                "modifiers": modifiers,
-                "portrait_url": portrait_url,
-                "created_at": sheet.created_at or now,
-                "updated_at": now,
-            }
-        )
-        _atomic_write_json(self._safe_char_path(char_id), saved.model_dump(mode="json"))
+        _atomic_write_json(char_path, saved.model_dump(mode="json"))
         return saved
 
     def update_character(
@@ -476,6 +524,8 @@ class CharacterStore:
         existing = self.get_character(char_id)
         if existing is None:
             return None
+        char_path = self._safe_char_path(char_id)
+        raw_existing = self._read_existing_sheet(char_path)
 
         _non_nullable_fields = {
             "name",
@@ -491,6 +541,7 @@ class CharacterStore:
             "domars",
             "gold",
             "inventory",
+            "inventory_revision",
             "equipped_weapons",
             "equipped_shield",
             "companions",
@@ -513,17 +564,29 @@ class CharacterStore:
             if field in _non_nullable_fields and value is None:
                 continue
             updates[field] = value
-        portrait_url = updates.get("portrait_url", existing.portrait_url)
+        portrait_url = (
+            f"/assets/portraits/{char_id}.png"
+            if patch.portrait_base64
+            else updates.get("portrait_url", existing.portrait_url)
+        )
+
+        updates["portrait_url"] = portrait_url
+        updates["updated_at"] = int(time.time())
+        candidate = existing.model_copy(update=updates)
+        normalized = ensure_equipment_uids(candidate, char_id=char_id, deterministic=False)
+        next_revision = _compute_next_inventory_revision(
+            raw_existing if raw_existing is not None else existing,
+            normalized,
+        )
+        normalized = normalized.model_copy(update={"inventory_revision": next_revision})
+        updated = _validate_character_sheet(normalized)
+
         if patch.portrait_base64:
             png_bytes = _decode_png_base64(patch.portrait_base64)
             portrait_path = self._safe_portrait_path(char_id)
             _atomic_write_bytes(portrait_path, png_bytes)
-            portrait_url = f"/assets/portraits/{char_id}.png"
 
-        updates["portrait_url"] = portrait_url
-        updates["updated_at"] = int(time.time())
-        updated = existing.model_copy(update=updates)
-        _atomic_write_json(self._safe_char_path(char_id), updated.model_dump(mode="json"))
+        _atomic_write_json(char_path, updated.model_dump(mode="json"))
         return updated
 
     def delete_character(self, char_id: str) -> bool:

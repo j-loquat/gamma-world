@@ -245,6 +245,34 @@ export function isExplorerFallen(sheet) {
   );
 }
 
+export function isExplorerAtHaven(sheet) {
+  if (!sheet || !sheet.expedition_state || typeof sheet.expedition_state !== "object") {
+    return true;
+  }
+  const exp = sheet.expedition_state;
+  const curQ = Number(exp.current_q ?? 0);
+  const curR = Number(exp.current_r ?? 0);
+  if (Array.isArray(exp.hexes)) {
+    const currentHex = exp.hexes.find(
+      (h) => h && Number(h.q) === curQ && Number(h.r) === curR
+    );
+    if (currentHex) {
+      return String(currentHex.poi || "").trim().toLowerCase() === "settlement";
+    }
+  }
+  return curQ === 0 && curR === 0;
+}
+
+export function formatItemShotsLabel(item) {
+  if (item && item.shots_remaining !== null && item.shots_remaining !== undefined) {
+    if (item.max_shots !== null && item.max_shots !== undefined) {
+      return `${item.shots_remaining}/${item.max_shots} shots`;
+    }
+    return `${item.shots_remaining} shots`;
+  }
+  return "";
+}
+
 export function computePendingMilestoneCount(sheet) {
   if (!sheet) return 0;
   if (typeof sheet.pending_milestones === "number") {

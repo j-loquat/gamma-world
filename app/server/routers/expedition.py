@@ -14,6 +14,7 @@ from app.engine.characters import CharacterSheet
 from app.engine.data_store import GameData
 from app.engine.expedition import (
     ExpeditionAlreadyActiveError,
+    ExpeditionConflictError,
     append_journal_entry,
     camp_and_rest,
     end_expedition,
@@ -83,6 +84,9 @@ class ExpeditionCombatReturnRequest(BaseModel):
     outcome: Literal["victory", "fled", "defeat"]
     creature_name: str = Field(default="wasteland foe", max_length=120)
     xp_awarded: int = Field(default=0, ge=0)
+    expedition_id: str | None = Field(default=None, max_length=64)
+    encounter_id: str | None = Field(default=None, max_length=64)
+    combat_id: str | None = Field(default=None, max_length=64)
     seed: int | None = None
 
 
@@ -503,9 +507,14 @@ async def api_expedition_combat_return(
             outcome=payload.outcome,
             creature_name=payload.creature_name,
             xp_awarded=payload.xp_awarded,
+            expedition_id=payload.expedition_id,
+            encounter_id=payload.encounter_id,
+            combat_id=payload.combat_id,
             rng=_make_rng(payload.seed),
             data=data,
         )
+    except ExpeditionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

@@ -48,9 +48,15 @@ from app.engine.equipment import (
     get_outfitter_catalog,
     heal_character,
 )
+from app.engine.expedition import ExpeditionConflictError, record_expedition_combat_return
 from app.engine.experience import get_experience_status
+from app.engine.inventory_state import InventoryConflictError
 from app.engine.workshop import build_combat_creature_from_robot
-from app.engine.workshop_store import sync_companion_combat_state, validate_workshop_slug
+from app.engine.workshop_store import (
+    is_robot_destroyed,
+    sync_companion_combat_state,
+    validate_workshop_slug,
+)
 from app.engine.world_lore import parse_salvage_domar_pouch, refresh_explorer_titles
 
 router = APIRouter(prefix="/api/combat", tags=["combat"])
@@ -113,6 +119,30 @@ def _resolve_creature_or_404(request: Request, slug: str) -> dict[str, Any]:
     raise HTTPException(status_code=404, detail=f"Creature '{slug}' not found")
 
 
+def _get_destroyed_workshop_slugs(
+    request: Request,
+    character: CharacterSheet,
+) -> set[str]:
+    workshop_store = getattr(request.app.state, "workshop_store", None)
+    if workshop_store is None or not character.companions:
+        return set()
+    destroyed: set[str] = set()
+    for comp in character.companions:
+        if not isinstance(comp, dict):
+            continue
+        comp_slug = str(comp.get("slug") or comp.get("id") or "").strip()
+        if not comp_slug:
+            continue
+        try:
+            safe_slug = validate_workshop_slug(comp_slug)
+            stored = workshop_store.get_creature(safe_slug)
+        except ValueError:
+            continue
+        if is_robot_destroyed(stored):
+            destroyed.add(safe_slug)
+    return destroyed
+
+
 def _sync_companions_to_workshop(request: Request, character: CharacterSheet) -> None:
     workshop_store = getattr(request.app.state, "workshop_store", None)
     if workshop_store is None or not character.companions:
@@ -125,7 +155,18 @@ def _sync_companions_to_workshop(request: Request, character: CharacterSheet) ->
             continue
         try:
             safe_slug = validate_workshop_slug(comp_slug)
-            workshop_store.update_robot_companion_state(safe_slug, comp)
+            if is_robot_destroyed(comp):
+                workshop_store.update_robot_companion_state(
+                    safe_slug,
+                    comp,
+                    clear_assignment=True,
+                )
+            else:
+                workshop_store.update_robot_companion_state(
+                    safe_slug,
+                    comp,
+                    assigned_char_id=character.id,
+                )
         except ValueError:
             pass
 
@@ -138,15 +179,21 @@ class EquipRequest(BaseModel):
         "equip_armor",
         "unequip_armor",
         "equip_shield",
+        "unequip_shield",
         "toggle_shield",
     ]
     item_id: str | None = Field(default=None, max_length=120)
+    item_uid: str | None = Field(default=None, max_length=64)
+    expected_revision: int | None = Field(default=None, ge=0)
     spend_domars: bool = False
+    referee_override: bool = False
 
 
 class EquipInventoryRequest(BaseModel):
     char_id: str = Field(..., min_length=1, max_length=120)
-    inventory_index: int = Field(..., ge=0, le=1000)
+    inventory_index: int | None = Field(default=None, ge=0, le=1000)
+    item_uid: str | None = Field(default=None, max_length=64)
+    expected_revision: int | None = Field(default=None, ge=0)
 
 
 class HealRequest(BaseModel):
@@ -279,7 +326,9 @@ class SyncCompanionRequest(BaseModel):
 class UseInventoryRequest(BaseModel):
     char_id: str | None = Field(default=None, max_length=120)
     character: CharacterSheet | None = None
-    inventory_index: int = Field(..., ge=0, le=1000)
+    inventory_index: int | None = Field(default=None, ge=0, le=1000)
+    item_uid: str | None = Field(default=None, max_length=64)
+    expected_revision: int | None = Field(default=None, ge=0)
     target_ac: int = Field(default=10, ge=1, le=10)
     target_hp: int = Field(default=10, ge=0, le=9999)
     target_cn: int = Field(default=10, ge=3, le=18)
@@ -331,6 +380,10 @@ class AftermathRequest(BaseModel):
     defeated_max_hps: list[int] = Field(default_factory=list)
     char_id: str | None = Field(default=None, max_length=120)
     combat_id: str | None = Field(default=None, max_length=64)
+    expedition_id: str | None = Field(default=None, max_length=64)
+    encounter_id: str | None = Field(default=None, max_length=64)
+    sync_expedition_outcome: Literal["victory", "fled", "defeat"] | None = None
+    creature_name: str | None = Field(default=None, max_length=120)
     remaining_hp: int | None = Field(default=None, ge=-999, le=9999)
     companion_robot_state: dict[str, Any] | None = None
     roll_salvage: bool = True
@@ -362,11 +415,19 @@ async def api_equip_item(
             item_id=payload.item_id,
             action=payload.action,
             spend_domars=payload.spend_domars,
+            item_uid=payload.item_uid,
+            expected_revision=payload.expected_revision,
+            referee_override=payload.referee_override,
         )
+    except InventoryConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    return store.save_character(updated)
+    try:
+        return store.save_character(updated)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/equip-inventory")
@@ -384,11 +445,18 @@ async def api_equip_inventory_item(
             sheet,
             data,
             inventory_index=payload.inventory_index,
+            item_uid=payload.item_uid,
+            expected_revision=payload.expected_revision,
         )
+    except InventoryConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    saved = store.save_character(updated)
+    try:
+        saved = store.save_character(updated)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {
         **result,
         "character": saved.model_dump(mode="json"),
@@ -526,12 +594,24 @@ async def api_player_attack(
         and payload.save_ammo
         and result["shots_remaining"] != weapon.shots_remaining
     ):
-        updated_weapons = [
-            w.model_copy(update={"shots_remaining": result["shots_remaining"]})
-            if w.id == weapon.id
-            else w
-            for w in stored_sheet.equipped_weapons
-        ]
+        if weapon.item_uid:
+            updated_weapons = [
+                w.model_copy(update={"shots_remaining": result["shots_remaining"]})
+                if w.item_uid == weapon.item_uid
+                else w
+                for w in stored_sheet.equipped_weapons
+            ]
+        else:
+            updated_one = False
+            updated_weapons = []
+            for w in stored_sheet.equipped_weapons:
+                if not updated_one and w.id == weapon.id:
+                    updated_weapons.append(
+                        w.model_copy(update={"shots_remaining": result["shots_remaining"]})
+                    )
+                    updated_one = True
+                else:
+                    updated_weapons.append(w)
         store.update_character(
             stored_sheet.id or payload.char_id or "",
             CharacterUpdateRequest(equipped_weapons=updated_weapons),
@@ -800,7 +880,12 @@ async def api_sync_companion_state(
     """Persist a companion robot's combat HP, kills, or destruction on Flee/Save or Defeat."""
     store = _get_store(request)
     sheet = _load_character_or_404(store, payload.char_id)
-    updated = sync_companion_combat_state(sheet, payload.companion_robot_state)
+    destroyed_slugs = _get_destroyed_workshop_slugs(request, sheet)
+    updated = sync_companion_combat_state(
+        sheet,
+        payload.companion_robot_state,
+        destroyed_slugs=destroyed_slugs,
+    )
     saved = store.save_character(updated)
     _sync_companions_to_workshop(request, saved)
     return {"character": saved.model_dump(mode="json")}
@@ -832,6 +917,8 @@ async def api_use_inventory_item(
             data,
             character=character,
             inventory_index=payload.inventory_index,
+            item_uid=payload.item_uid,
+            expected_revision=payload.expected_revision,
             target_ac=payload.target_ac,
             target_hp=payload.target_hp,
             target_cn=payload.target_cn,
@@ -847,11 +934,16 @@ async def api_use_inventory_item(
             check_malfunction=payload.check_malfunction,
             rng=_make_rng(payload.seed),
         )
+    except InventoryConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     if stored_sheet is not None and payload.save_changes:
-        saved = store.save_character(updated_char)
+        try:
+            saved = store.save_character(updated_char)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         result["character"] = saved.model_dump(mode="json")
 
     return result
@@ -1030,6 +1122,9 @@ async def api_combat_aftermath(
             )
 
     saved_sheet: CharacterSheet | None = None
+    expedition_return_synced = False
+    expedition_return: dict[str, Any] | None = None
+    expedition_return_conflict: str | None = None
     if target_sheet is not None:
         sheet = target_sheet
         inventory = list(sheet.inventory)
@@ -1124,7 +1219,29 @@ async def api_combat_aftermath(
             }
         )
         if payload.companion_robot_state is not None:
-            updated = sync_companion_combat_state(updated, payload.companion_robot_state)
+            destroyed_slugs = _get_destroyed_workshop_slugs(request, updated)
+            updated = sync_companion_combat_state(
+                updated,
+                payload.companion_robot_state,
+                destroyed_slugs=destroyed_slugs,
+            )
+        if payload.sync_expedition_outcome is not None:
+            try:
+                exp_return_res, updated = record_expedition_combat_return(
+                    updated,
+                    outcome=payload.sync_expedition_outcome,
+                    creature_name=payload.creature_name or "wasteland foe",
+                    xp_awarded=int(aftermath.get("xp_awarded") or 0),
+                    expedition_id=payload.expedition_id,
+                    encounter_id=payload.encounter_id,
+                    combat_id=clean_combat_id or None,
+                    rng=_make_rng(payload.seed),
+                    data=data,
+                )
+                expedition_return_synced = True
+                expedition_return = exp_return_res
+            except ExpeditionConflictError as exc:
+                expedition_return_conflict = str(exc)
         updated = refresh_explorer_titles(updated)
         saved_sheet = store.save_character(updated)
         if payload.companion_robot_state is not None:
@@ -1139,6 +1256,12 @@ async def api_combat_aftermath(
         "saved": saved_sheet is not None,
         "character": saved_sheet.model_dump(mode="json") if saved_sheet is not None else None,
     }
+    if payload.sync_expedition_outcome is not None and target_sheet is not None:
+        response["expedition_return_synced"] = expedition_return_synced
+        if expedition_return is not None:
+            response["expedition_return"] = expedition_return
+        if expedition_return_conflict is not None:
+            response["expedition_return_conflict"] = expedition_return_conflict
     if saved_sheet is not None:
         response["experience_status"] = get_experience_status(saved_sheet)
     return response

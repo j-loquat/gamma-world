@@ -15,6 +15,7 @@ import {
   computePendingMilestoneCount,
   countUnidentifiedRelics,
   el,
+  formatItemShotsLabel,
   getActiveCompanion,
   getCompanionCurrentHp,
   getCompanionDegradationTier,
@@ -1853,6 +1854,8 @@ export async function mountHaven(container, ctx) {
       clearEl(tradingPostMount);
       renderHavenTradingPostPanel(tradingPostMount, ctx, {
         character: state.char,
+        locked: Boolean(lockMsg),
+        lockMessage: lockMsg || "",
         onExamineRelic: (relicOpts) => {
           state.benchRelicIndex =
             Number.isInteger(relicOpts?.inventoryIndex) ? relicOpts.inventoryIndex : null;
@@ -1904,7 +1907,11 @@ export async function mountHaven(container, ctx) {
       try {
         const res = await ctx.apiJson(endpoint, {
           method: "POST",
-          body: JSON.stringify({ char_id: actionCharId, ...payload }),
+          body: JSON.stringify({
+            char_id: actionCharId,
+            expected_revision: c.inventory_revision ?? null,
+            ...payload,
+          }),
         });
         const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
         if (!isMounted || (activeAfter && activeAfter !== actionCharId)) {
@@ -1926,6 +1933,12 @@ export async function mountHaven(container, ctx) {
           return;
         }
         state.busy = false;
+        if (err?.status === 409) {
+          state.errorBanner = "Pack changed in another view — refreshed latest gear.";
+          showToast(state.errorBanner, "warn", 3600);
+          await refreshHaven();
+          return;
+        }
         state.errorBanner = err.message || "Could not equip item.";
         showToast(state.errorBanner, "danger", 3600);
         renderStage();
@@ -1969,6 +1982,7 @@ export async function mountHaven(container, ctx) {
                   doEquipApi("/api/combat/equip", {
                     action: "unequip_weapon",
                     item_id: w.id,
+                    item_uid: w.item_uid || null,
                   }),
               },
               "Unequip"
@@ -2057,6 +2071,7 @@ export async function mountHaven(container, ctx) {
               { className: "char-inv-list", style: "margin: 0;" },
               ...packEquippables.map(({ slot, idx, match }) => {
                 const cond = parseConditionFromNotes(slot.notes);
+                const shotsLabel = formatItemShotsLabel(slot);
                 const statsText =
                   match.kind === "weapon"
                     ? `WC ${match.item.weapon_class} · DMG ${match.item.damage_dice}`
@@ -2081,6 +2096,7 @@ export async function mountHaven(container, ctx) {
                           ? el("span", { className: "badge" }, `×${slot.quantity}`)
                           : null,
                         el("span", { className: "badge badge-gold" }, statsText),
+                        shotsLabel ? el("span", { className: "badge" }, shotsLabel) : null,
                         cond
                           ? el("span", { className: "badge" }, `${cond.condition} (${cond.chance_of_functioning}%)`)
                           : null
@@ -2099,7 +2115,7 @@ export async function mountHaven(container, ctx) {
                       onClick: () =>
                         doEquipApi(
                           "/api/combat/equip-inventory",
-                          { inventory_index: idx },
+                          { inventory_index: idx, item_uid: slot.item_uid || null },
                           "panel_shift"
                         ),
                     },

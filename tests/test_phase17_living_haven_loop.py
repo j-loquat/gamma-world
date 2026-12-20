@@ -420,6 +420,7 @@ def test_molecular_understanding_examination_and_claim_stats(client: TestClient)
         "/api/artifacts/examine/step",
         json={
             "char_id": char_id,
+            "inventory_index": 0,
             "chart_id": "A",
             "current_node": "A",
             "in_score": 11,
@@ -432,6 +433,7 @@ def test_molecular_understanding_examination_and_claim_stats(client: TestClient)
     assert da["next_node"] == "F"
     assert da["terminal"] is True
     assert da["outcome"] == "figured_out"
+    assert da["revealed_artifact"] is not None
 
     # Chart B and Chart C grant -2 molecular modifier
     for chart in ("B", "C"):
@@ -455,11 +457,10 @@ def test_molecular_understanding_examination_and_claim_stats(client: TestClient)
         "/api/artifacts/claim-identified",
         json={
             "char_id": char_id,
-            "item_id_or_name": "Laser Pistol",
+            "item_id_or_name": da["revealed_artifact"]["id"],
+            "condition": "Good",
             "action": "stash",
             "inventory_index": 0,
-            "condition_label": "Good",
-            "chance_of_functioning": 60,
         },
     )
     assert claim.status_code == 200, claim.text
