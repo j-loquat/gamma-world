@@ -25,6 +25,7 @@ let cachedMatrices = null;
 let cachedCreatures = null;
 
 const LIVE_TRACKER_STORAGE_KEY = "gw_referee_live_tracker_v1";
+const MAX_GROUP_HAZARD_TARGETS = 50;
 const VALID_LIVE_TABS = new Set(["screen", "encounters", "table"]);
 const VALID_PREP_TABS = new Set(["locations", "hoards", "npcs", "packets", "library"]);
 
@@ -58,6 +59,7 @@ const refState = {
     { uid: 2, char_id: null, name: "Explorer 2", constitution: 10, anti_rad_serum: false },
   ],
   hazardTargetSeq: 2,
+  hazardPickerId: "",
   lastGroupHazard: null,
 
   quickMutCategory: "physical",
@@ -93,6 +95,7 @@ const refState = {
   activePacketSlug: "",
   activePacket: null,
   packetsLoaded: false,
+  packetDrafts: {}, // slug -> { title, campaign_name, session_number, sector_notes, referee_notes, dirty }
 };
 
 const LOCATION_KINDS = [
@@ -1098,6 +1101,49 @@ export const refereeModule = {
 
     if (!mounted) return;
 
+    // Helper: Draft tracking for unsaved packet metadata across re-renders & 409 conflicts
+    function getPacketDraft(pkt) {
+      if (!pkt || !pkt.slug) return null;
+      return refState.packetDrafts[pkt.slug] || null;
+    }
+
+    function ensurePacketDraft(pkt) {
+      if (!pkt || !pkt.slug) return null;
+      if (!refState.packetDrafts[pkt.slug]) {
+        refState.packetDrafts[pkt.slug] = {
+          title: pkt.title || "",
+          campaign_name: pkt.campaign_name || "",
+          session_number: String(pkt.session_number || 1),
+          sector_notes: pkt.sector_notes || "",
+          referee_notes: pkt.referee_notes || "",
+          dirty: false,
+        };
+      }
+      return refState.packetDrafts[pkt.slug];
+    }
+
+    function clearPacketDraft(slug) {
+      if (slug && Object.prototype.hasOwnProperty.call(refState.packetDrafts, slug)) {
+        delete refState.packetDrafts[slug];
+      }
+    }
+
+    async function handlePacketConflict(slug) {
+      try {
+        const latest = await apiJson(`/api/referee/packets/${encodeURIComponent(slug)}`);
+        refState.activePacket = latest;
+        refState.activePacketSlug = latest.slug;
+        await refreshPackets(latest.slug);
+      } catch {
+        // keep current state if reload also fails
+      }
+      showToast(
+        "Packet was updated in another view — refreshed latest pinned items.",
+        "warn"
+      );
+      await renderWorkspace();
+    }
+
     // Helper: Refresh packet list + active packet
     async function refreshPackets(selectSlug = null) {
       try {
@@ -1126,6 +1172,7 @@ export const refereeModule = {
 
     // Helper: Pin/save any generated item (location, encounter, npc, hoard) to the active packet
     async function pinItemToActivePacket(sectionKey, itemObj, labelText) {
+      let targetSlug = refState.activePacket?.slug || refState.activePacketSlug || "";
       try {
         let packet = refState.activePacket;
         if (!packet && refState.activePacketSlug) {
@@ -1145,13 +1192,17 @@ export const refereeModule = {
           refState.activePacketSlug = packet.slug;
           refState.activePacket = packet;
         }
+        targetSlug = packet.slug;
         const existingArr = Array.isArray(packet[sectionKey]) ? [...packet[sectionKey]] : [];
         existingArr.push(structuredClone(itemObj));
         const updated = await apiJson(
           `/api/referee/packets/${encodeURIComponent(packet.slug)}`,
           {
             method: "PUT",
-            body: JSON.stringify({ [sectionKey]: existingArr }),
+            body: JSON.stringify({
+              [sectionKey]: existingArr,
+              expected_revision: packet.packet_revision ?? 0,
+            }),
           }
         );
         refState.activePacket = updated;
@@ -1160,6 +1211,10 @@ export const refereeModule = {
         showToast(`Pinned ${labelText} to "${updated.title}".`, "ok");
         renderWorkspace();
       } catch (err) {
+        if (err?.status === 409 && targetSlug) {
+          await handlePacketConflict(targetSlug);
+          return;
+        }
         showToast(err.message || "Could not pin to prep packet.", "danger");
       }
     }
@@ -2771,24 +2826,83 @@ export const refereeModule = {
         },
       });
 
-      const targetRows = refState.hazardTargets.map((t) =>
+      const rosterById = new Map(roster.map((c) => [c.id, c]));
+      const activeCharIds = new Set(
+        refState.hazardTargets.map((t) => t.char_id).filter(Boolean)
+      );
+
+      const savedPickerSel = el(
+        "select",
+        {
+          id: "ref-gh-saved-picker",
+          "aria-label": "Select saved explorer to add",
+          disabled: roster.length === 0,
+          style: "max-width: 240px; padding: 6px 10px; font-size: 0.84rem;",
+          onChange: (e) => {
+            refState.hazardPickerId = e.currentTarget.value;
+          },
+        },
         el(
+          "option",
+          { value: "", selected: !refState.hazardPickerId || !rosterById.has(refState.hazardPickerId) },
+          roster.length === 0 ? "No saved explorers" : "Pick saved explorer…"
+        ),
+        ...roster.map((c) => {
+          const alreadyAdded = activeCharIds.has(c.id);
+          return el(
+            "option",
+            {
+              value: c.id,
+              disabled: alreadyAdded,
+              selected: refState.hazardPickerId === c.id && !alreadyAdded,
+            },
+            alreadyAdded ? `${c.name} (Added)` : c.name
+          );
+        })
+      );
+
+      const targetRows = refState.hazardTargets.map((t) => {
+        const isLinked = Boolean(t.char_id);
+        const linkedSheet = isLinked ? rosterById.get(t.char_id) : null;
+        const displayName = isLinked ? (linkedSheet?.name || t.name || t.char_id) : (t.name || "");
+        if (isLinked && linkedSheet?.name && t.name !== linkedSheet.name) {
+          t.name = linkedSheet.name;
+        }
+        const nameInput = el("input", {
+          type: "text",
+          value: displayName,
+          placeholder: "PC Name",
+          readonly: isLinked,
+          "aria-readonly": isLinked ? "true" : "false",
+          "aria-label": isLinked
+            ? `Linked saved explorer ${displayName}`
+            : "Ad-hoc target name",
+          title: isLinked
+            ? `Linked to saved sheet: ${displayName} (${t.char_id})`
+            : "Ad-hoc explorer name",
+          style: isLinked
+            ? "flex: 1 1 140px; padding: 6px 10px; opacity: 0.9; cursor: default;"
+            : "flex: 1 1 140px; padding: 6px 10px;",
+          ...(isLinked
+            ? {}
+            : {
+                onInput: (e) => {
+                  t.name = e.currentTarget.value;
+                },
+              }),
+        });
+
+        return el(
           "div",
           { style: "display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2);" },
-          el("input", {
-            type: "text",
-            value: t.name || "",
-            placeholder: "PC Name",
-            style: "flex: 1 1 140px; padding: 6px 10px;",
-            onInput: (e) => { t.name = e.currentTarget.value; },
-          }),
+          nameInput,
           el("span", { className: "muted", style: "font-size: 0.78rem;" }, "CN"),
           el("input", {
             type: "number",
             min: "3",
             max: "30",
             value: t.constitution !== null && t.constitution !== undefined ? String(t.constitution) : "",
-            placeholder: t.char_id ? "Sheet" : "10",
+            placeholder: isLinked ? "Sheet" : "10",
             style: "width: 74px; padding: 6px 8px;",
             onInput: (e) => {
               const v = e.currentTarget.value.trim();
@@ -2805,7 +2919,44 @@ export const refereeModule = {
             }),
             "Anti-Rad"
           ),
-          t.char_id ? el("span", { className: "badge badge-ok" }, "Saved PC") : el("span", { className: "badge" }, "Ad-Hoc"),
+          isLinked
+            ? el(
+                "span",
+                {
+                  className: "badge badge-ok",
+                  title: `Linked to saved sheet: ${displayName} (${t.char_id})`,
+                },
+                "Saved PC"
+              )
+            : el("span", { className: "badge" }, "Ad-Hoc"),
+          isLinked
+            ? el(
+                "button",
+                {
+                  type: "button",
+                  className: "btn btn-chip btn-sm",
+                  title: `Unlink saved sheet ${t.char_id} and switch to ad-hoc target`,
+                  onClick: () => {
+                    const prevId = t.char_id;
+                    const sheetInfo = rosterById.get(prevId);
+                    t.char_id = null;
+                    t.name = displayName;
+                    if (t.constitution === null || t.constitution === undefined) {
+                      const sheetCn = Number(
+                        sheetInfo?.attributes?.constitution ?? sheetInfo?.constitution
+                      );
+                      t.constitution =
+                        Number.isFinite(sheetCn) && sheetCn >= 3 && sheetCn <= 30
+                          ? sheetCn
+                          : 10;
+                    }
+                    showToast(`Unlinked "${displayName}" — now editing as Ad-Hoc PC.`, "ok");
+                    renderWorkspace();
+                  },
+                },
+                "Unlink"
+              )
+            : null,
           el(
             "button",
             {
@@ -2819,12 +2970,15 @@ export const refereeModule = {
             },
             "×"
           )
-        )
-      );
+        );
+      });
 
       let groupResultEl = null;
       if (refState.lastGroupHazard) {
         const gh = refState.lastGroupHazard;
+        const skippedIds = new Set(
+          (gh.sheets_skipped || []).map((s) => s.char_id).filter(Boolean)
+        );
         groupResultEl = el(
           "div",
           { style: "margin-top: 12px;" },
@@ -2843,11 +2997,37 @@ export const refereeModule = {
               el(
                 "tbody",
                 {},
-                ...(gh.results || []).map((r) =>
-                  el(
+                ...(gh.results || []).map((r) => {
+                  const targetLabel = r.sheet_name || r.name;
+                  const wasSkipped = Boolean(r.char_id && !r.applied_to_sheet && skippedIds.has(r.char_id));
+                  return el(
                     "tr",
                     {},
-                    el("td", {}, el("strong", {}, r.name)),
+                    el(
+                      "td",
+                      {},
+                      el("strong", {}, targetLabel),
+                      r.applied_to_sheet
+                        ? el(
+                            "span",
+                            {
+                              className: "badge badge-ok",
+                              style: "margin-left: 6px;",
+                              title: `Updated saved sheet: ${targetLabel} (${r.char_id || ""})`,
+                            },
+                            "Saved Sheet Updated"
+                          )
+                        : wasSkipped
+                          ? el(
+                              "span",
+                              {
+                                className: "badge badge-warn",
+                                style: "margin-left: 6px;",
+                              },
+                              "Sheet Skipped"
+                            )
+                          : null
+                    ),
                     el("td", {}, String(r.effective_constitution ?? r.constitution)),
                     el("td", { className: classifyMatrixCell(r.result_code) }, el("strong", {}, r.result_code)),
                     el("td", {}, r.label),
@@ -2859,8 +3039,8 @@ export const refereeModule = {
                         ? `Mutation: ${r.rolled_mutation.name}`
                         : r.survival_summary || r.note || "—"
                     )
-                  )
-                )
+                  );
+                })
               )
             )
           )
@@ -2883,7 +3063,47 @@ export const refereeModule = {
         ),
         el(
           "div",
-          { className: "char-form-actions", style: "margin-bottom: 10px;" },
+          { className: "char-form-actions", style: "margin-bottom: 10px; align-items: center;" },
+          savedPickerSel,
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary btn-sm",
+              disabled: roster.length === 0 || refState.hazardTargets.length >= MAX_GROUP_HAZARD_TARGETS,
+              onClick: () => {
+                const chosenId = savedPickerSel.value || refState.hazardPickerId;
+                if (!chosenId) {
+                  showToast("Select a saved explorer first.", "warn");
+                  return;
+                }
+                const chosen = rosterById.get(chosenId);
+                if (!chosen) {
+                  showToast("Selected explorer was not found in the roster.", "warn");
+                  return;
+                }
+                if (refState.hazardTargets.some((x) => x.char_id === chosen.id)) {
+                  showToast(`${chosen.name} is already in the group hazard list.`, "warn");
+                  return;
+                }
+                if (refState.hazardTargets.length >= MAX_GROUP_HAZARD_TARGETS) {
+                  showToast(`Maximum of ${MAX_GROUP_HAZARD_TARGETS} group hazard targets reached.`, "warn");
+                  return;
+                }
+                refState.hazardTargets.push({
+                  uid: ++refState.hazardTargetSeq,
+                  char_id: chosen.id,
+                  name: chosen.name,
+                  constitution: null,
+                  anti_rad_serum: false,
+                });
+                refState.hazardPickerId = "";
+                showToast(`Added saved explorer "${chosen.name}".`, "ok");
+                renderWorkspace();
+              },
+            },
+            "+ Add Saved PC"
+          ),
           el(
             "button",
             {
@@ -2891,14 +3111,22 @@ export const refereeModule = {
               className: "btn btn-secondary btn-sm",
               disabled: roster.length === 0,
               onClick: () => {
-                refState.hazardTargets = roster.slice(0, 10).map((c) => ({
+                const loaded = roster.slice(0, MAX_GROUP_HAZARD_TARGETS);
+                refState.hazardTargets = loaded.map((c) => ({
                   uid: ++refState.hazardTargetSeq,
                   char_id: c.id,
                   name: c.name,
                   constitution: null, // server auto-resolves exact CN from character sheet
                   anti_rad_serum: false,
                 }));
-                showToast(`Loaded ${refState.hazardTargets.length} saved party explorers.`, "ok");
+                if (roster.length > MAX_GROUP_HAZARD_TARGETS) {
+                  showToast(
+                    `Loaded first ${MAX_GROUP_HAZARD_TARGETS} of ${roster.length} saved explorers (${MAX_GROUP_HAZARD_TARGETS}-target limit).`,
+                    "warn"
+                  );
+                } else {
+                  showToast(`Loaded ${refState.hazardTargets.length} saved party explorers.`, "ok");
+                }
                 renderWorkspace();
               },
             },
@@ -2909,7 +3137,7 @@ export const refereeModule = {
             {
               type: "button",
               className: "btn btn-secondary btn-sm",
-              disabled: refState.hazardTargets.length >= 10,
+              disabled: refState.hazardTargets.length >= MAX_GROUP_HAZARD_TARGETS,
               onClick: () => {
                 refState.hazardTargets.push({
                   uid: ++refState.hazardTargetSeq,
@@ -2933,7 +3161,9 @@ export const refereeModule = {
                 try {
                   const targets = refState.hazardTargets.map((t) => ({
                     char_id: t.char_id || null,
-                    name: (t.name || "").trim() || "Explorer",
+                    name: t.char_id
+                      ? (t.name || "").trim() || null
+                      : (t.name || "").trim() || "Explorer",
                     constitution: t.constitution !== null && t.constitution !== undefined ? Number(t.constitution) : null,
                     anti_rad_serum: Boolean(t.anti_rad_serum),
                   }));
@@ -2952,7 +3182,21 @@ export const refereeModule = {
                   refState.lastGroupHazard = res;
                   if (res.applied_to_sheets && ctx.refreshRoster) {
                     await ctx.refreshRoster();
-                    showToast(`Updated ${res.sheets_updated?.length || 0} saved sheet(s).`, "warn");
+                    const updatedNames = (res.sheets_updated || [])
+                      .map((u) => u.sheet_name || u.name)
+                      .filter(Boolean);
+                    const preview =
+                      updatedNames.length > 6
+                        ? `${updatedNames.slice(0, 6).join(", ")} +${updatedNames.length - 6} more`
+                        : updatedNames.join(", ");
+                    const skippedCount = res.sheets_skipped?.length || 0;
+                    const skipNote = skippedCount > 0 ? ` (${skippedCount} skipped)` : "";
+                    showToast(
+                      updatedNames.length > 0
+                        ? `Updated ${updatedNames.length} saved sheet(s): ${preview}.${skipNote}`
+                        : `Updated 0 saved sheet(s).${skipNote}`,
+                      "warn"
+                    );
                   }
                   renderWorkspace();
                 } catch (err) {
@@ -3921,7 +4165,11 @@ export const refereeModule = {
                   session_number: Math.max(1, Number(numIn.value) || 1),
                 }),
               });
+              const prevSlug = refState.activePacketSlug;
               titleIn.value = "";
+              if (prevSlug && prevSlug !== created.slug) {
+                clearPacketDraft(prevSlug);
+              }
               await refreshPackets(created.slug);
               ctx.audio?.playSfx("discovery");
               showToast(`Created prep packet "${created.title}".`, "ok");
@@ -3971,6 +4219,9 @@ export const refereeModule = {
                   type: "button",
                   className: isActive ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm",
                   onClick: async () => {
+                    if (refState.activePacketSlug && refState.activePacketSlug !== p.slug) {
+                      clearPacketDraft(refState.activePacketSlug);
+                    }
                     await refreshPackets(p.slug);
                     renderWorkspace();
                   },
@@ -4013,6 +4264,7 @@ export const refereeModule = {
                   onClick: async () => {
                     try {
                       await apiJson(`/api/referee/packets/${encodeURIComponent(p.slug)}`, { method: "DELETE" });
+                      clearPacketDraft(p.slug);
                       await refreshPackets();
                       showToast(`Deleted packet "${p.title}".`, "warn");
                       renderWorkspace();
@@ -4036,11 +4288,47 @@ export const refereeModule = {
       // Active Packet Full Editor & Pinned Sections
       const pkt = refState.activePacket;
       if (pkt) {
-        const editTitle = el("input", { type: "text", value: pkt.title || "" });
-        const editCamp = el("input", { type: "text", value: pkt.campaign_name || "" });
-        const editNum = el("input", { type: "number", min: "1", value: String(pkt.session_number || 1) });
-        const editSector = el("textarea", { rows: "3", placeholder: "Sector geography, weather, timeline notes…" }, pkt.sector_notes || "");
-        const editNotes = el("textarea", { rows: "3", placeholder: "Private Referee secrets, pacing reminders…" }, pkt.referee_notes || "");
+        const existingDraft = getPacketDraft(pkt);
+        const draftBadge = el(
+          "span",
+          {
+            className: "badge badge-warn",
+            hidden: !existingDraft?.dirty,
+            style: "margin-left: 8px; vertical-align: middle;",
+          },
+          "Unsaved Draft"
+        );
+
+        const initialTitle = existingDraft?.dirty ? existingDraft.title : (pkt.title || "");
+        const initialCamp = existingDraft?.dirty ? existingDraft.campaign_name : (pkt.campaign_name || "");
+        const initialNum = existingDraft?.dirty ? existingDraft.session_number : String(pkt.session_number || 1);
+        const initialSector = existingDraft?.dirty ? existingDraft.sector_notes : (pkt.sector_notes || "");
+        const initialNotes = existingDraft?.dirty ? existingDraft.referee_notes : (pkt.referee_notes || "");
+
+        const editTitle = el("input", { type: "text", value: initialTitle });
+        const editCamp = el("input", { type: "text", value: initialCamp });
+        const editNum = el("input", { type: "number", min: "1", value: initialNum });
+        const editSector = el("textarea", { rows: "3", placeholder: "Sector geography, weather, timeline notes…" }, initialSector);
+        const editNotes = el("textarea", { rows: "3", placeholder: "Private Referee secrets, pacing reminders…" }, initialNotes);
+
+        const recordPacketDraft = () => {
+          const d = ensurePacketDraft(pkt);
+          if (!d) return;
+          d.title = editTitle.value;
+          d.campaign_name = editCamp.value;
+          d.session_number = editNum.value;
+          d.sector_notes = editSector.value;
+          d.referee_notes = editNotes.value;
+          d.dirty = true;
+          draftBadge.hidden = false;
+        };
+
+        editTitle.addEventListener("input", recordPacketDraft);
+        editCamp.addEventListener("input", recordPacketDraft);
+        editNum.addEventListener("input", recordPacketDraft);
+        editNum.addEventListener("change", recordPacketDraft);
+        editSector.addEventListener("input", recordPacketDraft);
+        editNotes.addEventListener("input", recordPacketDraft);
 
         const removePinned = async (sectionKey, idx) => {
           const nextArr = [...(pkt[sectionKey] || [])];
@@ -4048,11 +4336,18 @@ export const refereeModule = {
           try {
             refState.activePacket = await apiJson(`/api/referee/packets/${encodeURIComponent(pkt.slug)}`, {
               method: "PUT",
-              body: JSON.stringify({ [sectionKey]: nextArr }),
+              body: JSON.stringify({
+                [sectionKey]: nextArr,
+                expected_revision: pkt.packet_revision ?? 0,
+              }),
             });
             await refreshPackets(pkt.slug);
             renderWorkspace();
           } catch (err) {
+            if (err?.status === 409) {
+              await handlePacketConflict(pkt.slug);
+              return;
+            }
             showToast(err.message || "Could not remove item.", "danger");
           }
         };
@@ -4094,7 +4389,7 @@ export const refereeModule = {
             el(
               "div",
               { className: "char-sheet-header", style: "margin-bottom: 12px;" },
-              el("h3", { style: "margin: 0;" }, `Editing Packet: ${pkt.title}`),
+              el("h3", { style: "margin: 0;" }, `Editing Packet: ${pkt.title}`, draftBadge),
               el(
                 "div",
                 { className: "char-form-actions", style: "margin: 0;" },
@@ -4113,13 +4408,19 @@ export const refereeModule = {
                             session_number: Math.max(1, Number(editNum.value) || 1),
                             sector_notes: editSector.value,
                             referee_notes: editNotes.value,
+                            expected_revision: pkt.packet_revision ?? 0,
                           }),
                         });
+                        clearPacketDraft(pkt.slug);
                         refState.activePacket = updated;
                         await refreshPackets(updated.slug);
                         showToast("Saved packet metadata.", "ok");
                         renderWorkspace();
                       } catch (err) {
+                        if (err?.status === 409) {
+                          await handlePacketConflict(pkt.slug);
+                          return;
+                        }
                         showToast(err.message || "Save failed.", "danger");
                       }
                     },
@@ -4423,7 +4724,11 @@ export const refereeModule = {
           "aria-label": "Active Session Prep Packet",
           style: "max-width: 220px; padding: 6px 10px; font-size: 0.82rem;",
           onChange: async (e) => {
-            await refreshPackets(e.currentTarget.value);
+            const nextSlug = e.currentTarget.value;
+            if (refState.activePacketSlug && refState.activePacketSlug !== nextSlug) {
+              clearPacketDraft(refState.activePacketSlug);
+            }
+            await refreshPackets(nextSlug);
             renderWorkspace();
           },
         },

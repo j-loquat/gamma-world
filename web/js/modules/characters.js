@@ -33,6 +33,8 @@ import {
 import { openFieldArtifactExaminerModal } from "/web/js/modules/artifact_lab.js?v=20";
 
 const CHARACTER_TYPES = ["Pure Strain Human", "Humanoid", "Mutated Animal"];
+const TIME_FIELD_MANIPULATION = "Time Field Manipulation";
+const HEIGHTENED_INTELLIGENCE = "Heightened Intelligence";
 const REPAIRABLE_CONDITIONS = new Set(["Obviously Broken", "Poor", "Fair", "Good"]);
 const BASE_XP_MILESTONES = [
   3000, 6000, 12000, 25000, 50000, 100000, 200000, 500000, 1000000,
@@ -641,6 +643,12 @@ export const charactersModule = {
       confirmDelete: false,
       // Generator state
       genStatus: "idle", // "idle" | "pending_choices" | "complete"
+      genName: "",
+      genCharType: "Humanoid",
+      genSpecies: "",
+      genAttrMethod: "4d6_drop_lowest",
+      genMutMethod: "method_1",
+      genChooseDefects: false,
       genIntermediate: null,
       genCharacter: null,
       genQuirk: "",
@@ -1328,13 +1336,13 @@ export const charactersModule = {
         type: "text",
         id: "gen-name",
         placeholder: "e.g. Zora the Scavenger",
-        value: state.genCharacter?.name || state.genIntermediate?.name || "",
+        value: state.genName,
+        onInput: () => {
+          state.genName = nameInput.value;
+        },
       });
 
-      const selectedType =
-        state.genCharacter?.character_type ||
-        state.genIntermediate?.character_type ||
-        "Humanoid";
+      const selectedType = state.genCharType || "Humanoid";
       const typeSelect = el(
         "select",
         { id: "gen-type" },
@@ -1342,15 +1350,16 @@ export const charactersModule = {
           el("option", { value: t, selected: t === selectedType }, t)
         )
       );
+      typeSelect.value = selectedType;
 
       const speciesInput = el("input", {
         type: "text",
         id: "gen-species",
         placeholder: "e.g. Wolf, Raccoon, Bear, Hawk",
-        value:
-          state.genCharacter?.base_animal_species ||
-          state.genIntermediate?.base_animal_species ||
-          "",
+        value: state.genSpecies,
+        onInput: () => {
+          state.genSpecies = speciesInput.value;
+        },
       });
       const speciesField = el(
         "div",
@@ -1359,24 +1368,54 @@ export const charactersModule = {
         speciesInput
       );
 
+      const selectedAttrMethod = state.genAttrMethod || "4d6_drop_lowest";
       const attrSelect = el(
         "select",
-        { id: "gen-attr-method" },
-        el("option", { value: "4d6_drop_lowest", selected: true }, "Heroic (4d6 drop lowest)"),
-        el("option", { value: "3d6" }, "Classic 1E (3d6)")
+        {
+          id: "gen-attr-method",
+          onChange: () => {
+            state.genAttrMethod = attrSelect.value;
+          },
+        },
+        el(
+          "option",
+          { value: "4d6_drop_lowest", selected: selectedAttrMethod === "4d6_drop_lowest" },
+          "Heroic (4d6 drop lowest)"
+        ),
+        el(
+          "option",
+          { value: "3d6", selected: selectedAttrMethod === "3d6" },
+          "Classic 1E (3d6)"
+        )
       );
+      attrSelect.value = selectedAttrMethod;
 
+      const selectedMutMethod = state.genMutMethod || "method_1";
       const mutSelect = el(
         "select",
         { id: "gen-mut-method" },
-        el("option", { value: "method_1", selected: true }, "Method 1: Random d100 Tables"),
-        el("option", { value: "method_2" }, "Method 2: Player Choice + Referee Defects")
+        el(
+          "option",
+          { value: "method_1", selected: selectedMutMethod === "method_1" },
+          "Method 1: Random d100 Tables"
+        ),
+        el(
+          "option",
+          { value: "method_2", selected: selectedMutMethod === "method_2" },
+          "Method 2: Player Choice + Referee Defects"
+        )
       );
+      mutSelect.value = selectedMutMethod;
 
       const chooseDefectsCheckbox = el("input", {
         type: "checkbox",
         id: "gen-choose-defects",
+        checked: Boolean(state.genChooseDefects),
+        onChange: () => {
+          state.genChooseDefects = Boolean(chooseDefectsCheckbox.checked);
+        },
       });
+      chooseDefectsCheckbox.checked = Boolean(state.genChooseDefects);
       const chooseDefectsField = el(
         "label",
         { className: "char-checkbox-row", hidden: true },
@@ -1385,6 +1424,8 @@ export const charactersModule = {
       );
 
       function syncFormVisibility() {
+        state.genCharType = typeSelect.value;
+        state.genMutMethod = mutSelect.value;
         const isAnimal = typeSelect.value === "Mutated Animal";
         const isPSH = typeSelect.value === "Pure Strain Human";
         speciesField.hidden = !isAnimal;
@@ -1410,19 +1451,25 @@ export const charactersModule = {
             event.preventDefault();
             state.errorBanner = "";
             state.statusBanner = "";
+            state.genName = nameInput.value;
+            state.genCharType = typeSelect.value;
+            state.genSpecies = speciesInput.value;
+            state.genAttrMethod = attrSelect.value;
+            state.genMutMethod = mutSelect.value;
+            state.genChooseDefects = Boolean(chooseDefectsCheckbox.checked);
             rollBtn.disabled = true;
             try {
               playSfx(ctx, "dice_clack");
               const payload = {
-                name: nameInput.value.trim(),
-                character_type: typeSelect.value,
+                name: state.genName.trim(),
+                character_type: state.genCharType,
                 base_animal_species:
-                  typeSelect.value === "Mutated Animal"
-                    ? speciesInput.value.trim() || null
+                  state.genCharType === "Mutated Animal"
+                    ? state.genSpecies.trim() || null
                     : null,
-                attribute_method: attrSelect.value,
-                mutation_method: mutSelect.value,
-                choose_defects: Boolean(chooseDefectsCheckbox.checked),
+                attribute_method: state.genAttrMethod,
+                mutation_method: state.genMutMethod,
+                choose_defects: state.genChooseDefects,
               };
               const res = await apiJson("/api/characters/generate", {
                 method: "POST",
@@ -1501,6 +1548,84 @@ export const charactersModule = {
           ),
         };
 
+        const explorerIn = Number(inter.attributes?.intelligence ?? 0);
+        const hasIn18 = explorerIn >= 18;
+        const mentalSlotControls = [];
+
+        function hasHeightenedIntelligenceForSlot(excludeSlotId) {
+          if (assignedByCat.mental.has(HEIGHTENED_INTELLIGENCE)) {
+            return true;
+          }
+          return inter.mutation_slots.some(
+            (s) =>
+              s.category === "mental" &&
+              !s.is_defect_slot &&
+              s.slot_id !== excludeSlotId &&
+              state.slotSelections[s.slot_id] === HEIGHTENED_INTELLIGENCE
+          );
+        }
+
+        function syncMentalSlotPrereqs() {
+          for (const control of mentalSlotControls) {
+            const { slot, optionMeta, warningEl } = control;
+            if (slot.is_defect_slot) continue;
+            const eligibleForTfm =
+              hasIn18 && hasHeightenedIntelligenceForSlot(slot.slot_id);
+            let hasTfmOption = false;
+
+            for (const { opt, mutation } of optionMeta) {
+              if (mutation.name !== TIME_FIELD_MANIPULATION) continue;
+              hasTfmOption = true;
+              const prefix = mutation.number ? `${mutation.number}. ` : "";
+              const alreadyAssigned = assignedByCat.mental.has(mutation.name);
+              if (alreadyAssigned) {
+                opt.disabled = true;
+                opt.setAttribute("disabled", "");
+                opt.textContent = `${prefix}${mutation.name} (already assigned)`;
+              } else if (!hasIn18) {
+                opt.disabled = true;
+                opt.setAttribute("disabled", "");
+                opt.textContent = `${prefix}${mutation.name} (requires IN 18+)`;
+              } else if (!eligibleForTfm) {
+                opt.disabled = true;
+                opt.setAttribute("disabled", "");
+                opt.textContent = `${prefix}${mutation.name} (requires Heightened Intelligence)`;
+              } else {
+                opt.disabled = false;
+                opt.removeAttribute("disabled");
+                opt.textContent = `${prefix}${mutation.name}`;
+              }
+            }
+
+            const selectedTfm =
+              state.slotSelections[slot.slot_id] === TIME_FIELD_MANIPULATION;
+            if (selectedTfm && !eligibleForTfm) {
+              warningEl.hidden = false;
+              warningEl.style.setProperty("color", "var(--danger)");
+              warningEl.textContent = !hasIn18
+                ? `Warning: Time Field Manipulation requires IN 18+ and Heightened Intelligence (current IN is ${explorerIn}).`
+                : "Warning: Time Field Manipulation requires Heightened Intelligence in another mental slot before finalizing.";
+            } else if (!hasIn18) {
+              warningEl.hidden = false;
+              warningEl.style.removeProperty("color");
+              warningEl.textContent = `1978 rule: Time Field Manipulation requires IN 18+ and Heightened Intelligence (unavailable at IN ${explorerIn}).`;
+            } else if (
+              hasTfmOption &&
+              !eligibleForTfm &&
+              state.slotSelections[slot.slot_id] !== HEIGHTENED_INTELLIGENCE
+            ) {
+              warningEl.hidden = false;
+              warningEl.style.removeProperty("color");
+              warningEl.textContent =
+                "1978 rule: Select Heightened Intelligence in another mental slot to unlock Time Field Manipulation.";
+            } else {
+              warningEl.hidden = true;
+              warningEl.style.removeProperty("color");
+              warningEl.textContent = "";
+            }
+          }
+        }
+
         for (const slot of inter.mutation_slots) {
           const slotCard = el("div", { className: "char-slot-card" });
           const headerText = `${slot.category === "physical" ? "Physical" : "Mental"} Slot ${slot.slot_index}`;
@@ -1532,16 +1657,39 @@ export const charactersModule = {
               { className: "muted char-mutation-desc" },
               "Choose a mutation to inspect its 1978 rules."
             );
+            const warningEl = el("p", {
+              className: "muted char-mutation-prereq",
+              hidden: true,
+              style: "margin: 6px 0 0; font-size: 0.82rem;",
+            });
+            const optionMeta = pool.map((m) => {
+              const alreadyAssigned = assignedByCat[slot.category].has(m.name);
+              const opt = el(
+                "option",
+                {
+                  value: m.name,
+                  disabled: alreadyAssigned,
+                  selected: state.slotSelections[slot.slot_id] === m.name,
+                },
+                `${m.number ? `${m.number}. ` : ""}${m.name}${alreadyAssigned ? " (already assigned)" : ""}`
+              );
+              return { opt, mutation: m };
+            });
+
             const selectEl = el(
               "select",
               {
                 className: "char-slot-select",
+                dataset: { slotId: slot.slot_id },
                 onChange: () => {
                   state.slotSelections[slot.slot_id] = selectEl.value;
                   const match = pool.find((m) => m.name === selectEl.value);
                   descEl.textContent = match
                     ? match.description
                     : "Choose a mutation to inspect its 1978 rules.";
+                  if (slot.category === "mental" && !slot.is_defect_slot) {
+                    syncMentalSlotPrereqs();
+                  }
                 },
               },
               el(
@@ -1549,23 +1697,16 @@ export const charactersModule = {
                 { value: "" },
                 slot.is_defect_slot ? "— Select a Defect —" : "— Select a Mutation —"
               ),
-              ...pool.map((m) => {
-                const alreadyAssigned = assignedByCat[slot.category].has(m.name);
-                return el(
-                  "option",
-                  {
-                    value: m.name,
-                    disabled: alreadyAssigned,
-                    selected: state.slotSelections[slot.slot_id] === m.name,
-                  },
-                  `${m.number ? `${m.number}. ` : ""}${m.name}${alreadyAssigned ? " (already assigned)" : ""}`
-                );
-              })
+              ...optionMeta.map((item) => item.opt)
             );
 
             if (state.slotSelections[slot.slot_id]) {
               const current = pool.find((m) => m.name === state.slotSelections[slot.slot_id]);
               if (current) descEl.textContent = current.description;
+            }
+
+            if (slot.category === "mental" && !slot.is_defect_slot) {
+              mentalSlotControls.push({ slot, optionMeta, warningEl });
             }
 
             slotCard.append(
@@ -1578,11 +1719,13 @@ export const charactersModule = {
                   : el("span", { className: "badge badge-ok" }, "Player Choice")
               ),
               selectEl,
+              warningEl,
               descEl
             );
           }
           slotList.append(slotCard);
         }
+        syncMentalSlotPrereqs();
 
         const finalizeBtn = el(
           "button",
@@ -1779,8 +1922,11 @@ export const charactersModule = {
                 });
                 state.genPortraitB64 = null;
                 state.genStatus = "idle";
+                state.genName = "";
                 state.genCharacter = null;
                 state.genIntermediate = null;
+                state.genQuirk = "";
+                state.slotSelections = {};
                 await loadRoster();
                 if (ctx.refreshRoster) {
                   await ctx.refreshRoster();
@@ -3781,9 +3927,93 @@ export const charactersModule = {
                   "BYOK Gemini"
                 )
               ),
-              el("div", { className: "char-field" }, el("label", { for: "sheet-origin-input" }, "Origin"), originInput),
-              el("div", { className: "char-field" }, el("label", { for: "sheet-backstory-textarea" }, "Backstory"), backstoryTextarea),
-              el("div", { className: "char-field" }, el("label", { for: "sheet-notes-textarea" }, "Campaign Notes"), notesTextarea),
+              el(
+                "div",
+                { className: "char-field" },
+                el(
+                  "div",
+                  {
+                    style:
+                      "display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;",
+                  },
+                  el("label", { for: "sheet-origin-input", style: "margin: 0;" }, "Origin"),
+                  el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-secondary btn-sm",
+                      disabled: state.busy,
+                      onClick: () => {
+                        draft.origin = originInput.value;
+                        saveSectionNow(["origin"], {
+                          includeStagedPortrait: false,
+                          successLabel: `Saved Origin for "${sheet.name}".`,
+                        });
+                      },
+                    },
+                    "Save Origin"
+                  )
+                ),
+                originInput
+              ),
+              el(
+                "div",
+                { className: "char-field" },
+                el(
+                  "div",
+                  {
+                    style:
+                      "display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;",
+                  },
+                  el("label", { for: "sheet-backstory-textarea", style: "margin: 0;" }, "Backstory"),
+                  el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-secondary btn-sm",
+                      disabled: state.busy,
+                      onClick: () => {
+                        draft.backstory = backstoryTextarea.value;
+                        saveSectionNow(["backstory"], {
+                          includeStagedPortrait: false,
+                          successLabel: `Saved Backstory for "${sheet.name}".`,
+                        });
+                      },
+                    },
+                    "Save Backstory"
+                  )
+                ),
+                backstoryTextarea
+              ),
+              el(
+                "div",
+                { className: "char-field" },
+                el(
+                  "div",
+                  {
+                    style:
+                      "display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;",
+                  },
+                  el("label", { for: "sheet-notes-textarea", style: "margin: 0;" }, "Campaign Notes"),
+                  el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-secondary btn-sm",
+                      disabled: state.busy,
+                      onClick: () => {
+                        draft.notes = notesTextarea.value;
+                        saveSectionNow(["notes"], {
+                          includeStagedPortrait: false,
+                          successLabel: `Saved Notes for "${sheet.name}".`,
+                        });
+                      },
+                    },
+                    "Save Notes"
+                  )
+                ),
+                notesTextarea
+              ),
               el(
                 "div",
                 { className: "char-form-actions" },
@@ -3794,12 +4024,32 @@ export const charactersModule = {
                     className: "btn btn-primary btn-sm",
                     disabled: state.busy,
                     onClick: () => {
-                      draft.origin = originInput.value;
-                      draft.backstory = backstoryTextarea.value;
-                      draft.notes = notesTextarea.value;
-                      saveSectionNow(["origin", "backstory", "notes"], {
+                      const bioFields = [
+                        { key: "origin", label: "Origin", input: originInput },
+                        { key: "backstory", label: "Backstory", input: backstoryTextarea },
+                        { key: "notes", label: "Notes", input: notesTextarea },
+                      ];
+                      const dirtyKeys = [];
+                      const savedParts = [];
+                      for (const field of bioFields) {
+                        if (state.dirtyFields.has(field.key)) {
+                          draft[field.key] = field.input.value;
+                          dirtyKeys.push(field.key);
+                          savedParts.push(field.label);
+                        }
+                      }
+                      const hasPortrait = Boolean(state.pendingPortraitB64);
+                      if (dirtyKeys.length === 0 && !hasPortrait) {
+                        const msg = "No unsaved changes in Origin, Bio, or Notes.";
+                        state.statusBanner = msg;
+                        aiFeedback.textContent = msg;
+                        showToast(msg, "gold", 2200);
+                        return;
+                      }
+                      if (hasPortrait) savedParts.push("Portrait");
+                      saveSectionNow(dirtyKeys, {
                         includeStagedPortrait: true,
-                        successLabel: `Saved Origin, Bio & Notes for "${sheet.name}".`,
+                        successLabel: `Saved ${savedParts.join(", ")} for "${sheet.name}".`,
                       });
                     },
                   },

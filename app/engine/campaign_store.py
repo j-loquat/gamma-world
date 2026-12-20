@@ -17,6 +17,10 @@ SAFE_PACKET_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 MAX_PACKET_SLUG_LEN = 64
 
 
+class PacketConflictError(ValueError):
+    """Raised when a session prep packet save fails an optimistic revision check."""
+
+
 class SessionPrepPacket(BaseModel):
     """Full saved tabletop Referee session prep packet."""
 
@@ -24,6 +28,7 @@ class SessionPrepPacket(BaseModel):
     title: str = Field(..., min_length=1, max_length=160)
     campaign_name: str = Field(default="", max_length=160)
     session_number: int = Field(default=1, ge=1, le=9999)
+    packet_revision: int = Field(default=0, ge=0)
     sector_notes: str = Field(default="", max_length=20000)
     locations: list[dict[str, Any]] = Field(default_factory=list)
     encounters: list[dict[str, Any]] = Field(default_factory=list)
@@ -42,6 +47,7 @@ class SessionPrepSummary(BaseModel):
     title: str
     campaign_name: str = ""
     session_number: int = 1
+    packet_revision: int = Field(default=0, ge=0)
     location_count: int = 0
     encounter_count: int = 0
     npc_count: int = 0
@@ -124,6 +130,7 @@ def _to_summary(packet: SessionPrepPacket) -> SessionPrepSummary:
         title=packet.title,
         campaign_name=packet.campaign_name,
         session_number=packet.session_number,
+        packet_revision=packet.packet_revision,
         location_count=len(packet.locations),
         encounter_count=len(packet.encounters),
         npc_count=len(packet.npcs),
@@ -175,7 +182,12 @@ class CampaignStore:
         packet = SessionPrepPacket.model_validate_json(path.read_text(encoding="utf-8"))
         return packet.model_copy(update={"slug": slug})
 
-    def save_packet(self, packet: SessionPrepPacket | dict[str, Any]) -> SessionPrepPacket:
+    def save_packet(
+        self,
+        packet: SessionPrepPacket | dict[str, Any],
+        *,
+        expected_revision: int | None = None,
+    ) -> SessionPrepPacket:
         """Validate and atomically persist a session prep packet to ``campaigns/``."""
         model = (
             packet
@@ -186,15 +198,30 @@ class CampaignStore:
         slug = validate_packet_slug(raw_slug) if raw_slug else _generate_packet_slug(model.title)
 
         target_path = self._safe_packet_path(slug)
-        existing_created_at: int | None = None
-        if model.created_at is None and target_path.is_file():
+        existing: SessionPrepPacket | None = None
+        if target_path.is_file():
             try:
                 existing = SessionPrepPacket.model_validate_json(
                     target_path.read_text(encoding="utf-8")
                 )
-                existing_created_at = existing.created_at
             except Exception:
-                existing_created_at = None
+                existing = None
+
+        if expected_revision is not None:
+            current_rev = existing.packet_revision if existing is not None else 0
+            if expected_revision != current_rev:
+                raise PacketConflictError(
+                    f"Session packet '{slug}' was modified in another view "
+                    f"(expected revision {expected_revision}, current revision {current_rev}). "
+                    "Reload and try again."
+                )
+
+        next_revision = (
+            existing.packet_revision + 1
+            if existing is not None
+            else max(1, model.packet_revision)
+        )
+        existing_created_at = existing.created_at if existing is not None else None
 
         now = int(time.time())
         saved = model.model_copy(
@@ -202,12 +229,14 @@ class CampaignStore:
                 "slug": slug,
                 "title": model.title.strip() or "Untitled Session Packet",
                 "campaign_name": model.campaign_name.strip(),
+                "packet_revision": next_revision,
                 "created_at": model.created_at or existing_created_at or now,
                 "updated_at": now,
             }
         )
-        _atomic_write_json(target_path, saved.model_dump(mode="json"))
-        return saved
+        validated = SessionPrepPacket.model_validate(saved.model_dump(mode="python"))
+        _atomic_write_json(target_path, validated.model_dump(mode="json"))
+        return validated
 
     def delete_packet(self, slug: str) -> bool:
         """Delete a saved session prep packet by slug. Returns True if removed."""

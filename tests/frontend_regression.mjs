@@ -3,7 +3,7 @@
  *
  * Imports and mounts the ACTUAL unmodified production ES modules under `web/js/`
  * via Node's `node:module` `registerHooks` against a live isolated FastAPI server,
- * exercising all 11 critical browser/cross-module workflows end-to-end with zero
+ * exercising all 14 critical browser/cross-module workflows end-to-end with zero
  * external npm dependencies.
  *
  * Usage:
@@ -995,7 +995,7 @@ const { refereeModule } = await import("/web/js/modules/referee.js?v=20");
 const { workshopModule } = await import("/web/js/modules/workshop.js?v=20");
 
 /* ============================================================================
- * 5. Execute All 11 Critical Browser / Cross-Module Workflows
+ * 5. Execute All 14 Critical Browser / Cross-Module Workflows
  * ========================================================================== */
 const results = [];
 
@@ -2632,6 +2632,8 @@ await runWorkflow(
     const rangerOriginalCombatId = playMapAfterRanger[ranger.id].combatId;
     playMapAfterRanger[ranger.id].meleeRound = 2;
     playMapAfterRanger[ranger.id].explorer.current_hp = 35;
+    playMapAfterRanger[ranger.id].outcome = null;
+    playMapAfterRanger[ranger.id].explorerDefeated = false;
     localStorage.setItem("gw_active_combat_play_v2", JSON.stringify(playMapAfterRanger));
     combatModule.unmount();
 
@@ -2960,4 +2962,642 @@ await runWorkflow(
   }
 );
 
-console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/11)`);
+// ----------------------------------------------------------------------------
+// WORKFLOW 12: Character Creator Sticky Reroll, Time Field Manipulation Guard
+//              & Separate Bio/Notes Saves
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "12. Character Creator Sticky Reroll, Time Field Manipulation Guard & Separate Bio/Notes Saves",
+  async () => {
+    const cCreate = makeFreshContainer();
+    const createCtx = createHarnessContext({
+      mode: "play",
+      subroute: "create",
+    });
+    await charactersModule.mount(cCreate, createCtx);
+    await flushAsync();
+
+    // Configure 3d6 + Method 2 + Choose Defects manually
+    const attrSel = cCreate.querySelector("#gen-attr-method");
+    const mutSel = cCreate.querySelector("#gen-mut-method");
+    const chooseDefChk = cCreate.querySelector("#gen-choose-defects");
+    assert.ok(attrSel && mutSel && chooseDefChk, "Creator controls must render");
+
+    attrSel.value = "3d6";
+    attrSel.dispatchEvent(new Event("change"));
+    mutSel.value = "method_2";
+    mutSel.dispatchEvent(new Event("change"));
+    chooseDefChk.checked = true;
+    chooseDefChk.dispatchEvent(new Event("change"));
+
+    // First roll using a deterministic IN < 18 seed via real /api/characters/generate response
+    const lowInReal = await apiJson("/api/characters/generate", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "Sticky Test",
+        character_type: "Humanoid",
+        attribute_method: "3d6",
+        mutation_method: "method_2",
+        choose_defects: true,
+        seed: 1,
+      }),
+    });
+    assert.equal(lowInReal.status, "pending_choices", "Seed 1 must return pending_choices");
+    assert.ok(lowInReal.intermediate.attributes.intelligence < 18, "Seed 1 must roll IN < 18");
+    assert.equal(
+      lowInReal.selectable_mental.some((m) => m.name === "Time Field Manipulation"),
+      false,
+      "Server must filter Time Field Manipulation when IN < 18"
+    );
+
+    const genCountBefore = fetchLog.filter((f) => f.url === "/api/characters/generate").length;
+    activeFetchInterceptor = async (entry, proceed) => {
+      if (entry.url === "/api/characters/generate") {
+        const bodyWithSeed = { ...(entry.body || {}), seed: 1 };
+        const init = {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(bodyWithSeed),
+        };
+        return fetch(entry.fullUrl, init);
+      }
+      return proceed();
+    };
+
+    const rollBtn1 = findButton(cCreate, "Roll 1978 Explorer");
+    assert.ok(rollBtn1, "Initial Roll 1978 Explorer submit button must exist");
+    rollBtn1.click();
+    await waitFor(
+      () => fetchLog.filter((f) => f.url === "/api/characters/generate").length > genCountBefore,
+      4000,
+      "first generate call"
+    );
+    await flushAsync();
+
+    // Assert creator selections stayed sticky after first roll
+    assert.equal(cCreate.querySelector("#gen-attr-method").value, "3d6", "attr method must stay 3d6");
+    assert.equal(cCreate.querySelector("#gen-mut-method").value, "method_2", "mut method must stay method_2");
+    assert.equal(
+      cCreate.querySelector("#gen-choose-defects").checked,
+      true,
+      "choose defects checkbox must stay checked"
+    );
+
+    // Re-Roll and confirm selections remain sticky
+    const genCountMid = fetchLog.filter((f) => f.url === "/api/characters/generate").length;
+    const rerollBtn = findButton(cCreate, "Re-Roll Explorer");
+    assert.ok(rerollBtn, "Re-Roll Explorer button must render after first roll");
+    rerollBtn.click();
+    await waitFor(
+      () => fetchLog.filter((f) => f.url === "/api/characters/generate").length > genCountMid,
+      4000,
+      "second generate call"
+    );
+    await flushAsync();
+
+    assert.equal(cCreate.querySelector("#gen-attr-method").value, "3d6", "attr method must stay 3d6 after re-roll");
+    assert.equal(cCreate.querySelector("#gen-mut-method").value, "method_2", "mut method must stay method_2 after re-roll");
+    assert.equal(
+      cCreate.querySelector("#gen-choose-defects").checked,
+      true,
+      "choose defects checkbox must stay checked after re-roll"
+    );
+
+    // Verify Time Field Manipulation is blocked/warned when rolled IN < 18
+    const lowSlotSelects = cCreate.querySelectorAll("select.char-slot-select");
+    const enabledLowTfmOpts = lowSlotSelects
+      .flatMap((s) => s.querySelectorAll("option"))
+      .filter((o) => o.value === "Time Field Manipulation" && !o.disabled);
+    assert.equal(enabledLowTfmOpts.length, 0, "Time Field Manipulation must not be selectable when IN < 18");
+    assert.match(
+      cCreate.textContent,
+      /Time Field Manipulation requires IN 18\+/i,
+      "Creator must display IN 18+ prerequisite notice for Time Field Manipulation"
+    );
+
+    // Verify IN 18 disables Time Field Manipulation until Heightened Intelligence is picked
+    const highInBefore = fetchLog.filter((f) => f.url === "/api/characters/generate").length;
+    activeFetchInterceptor = async (entry, proceed) => {
+      if (entry.url === "/api/characters/generate") {
+        const bodyWithSeed = { ...(entry.body || {}), attribute_method: "4d6_drop_lowest", choose_defects: false, seed: 5 };
+        return fetch(entry.fullUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(bodyWithSeed),
+        });
+      }
+      return proceed();
+    };
+    findButton(cCreate, "Re-Roll Explorer").click();
+    await waitFor(
+      () => fetchLog.filter((f) => f.url === "/api/characters/generate").length > highInBefore,
+      4000,
+      "IN 18 generate call"
+    );
+    await flushAsync();
+    activeFetchInterceptor = null;
+
+    const mentalSelects = cCreate
+      .querySelectorAll("select.char-slot-select")
+      .filter((s) => String(s.dataset.slotId || "").startsWith("mental-"));
+    assert.ok(mentalSelects.length >= 2, "Seed 5 must expose at least 2 mental choice slots");
+
+    const tfmOptBefore = mentalSelects[1]
+      .querySelectorAll("option")
+      .find((o) => o.value === "Time Field Manipulation");
+    assert.ok(tfmOptBefore, "IN 18 mental slot must include Time Field Manipulation option");
+    assert.equal(
+      tfmOptBefore.disabled,
+      true,
+      "Time Field Manipulation must be disabled until Heightened Intelligence is selected"
+    );
+
+    mentalSelects[0].value = "Heightened Intelligence";
+    mentalSelects[0].dispatchEvent(new Event("change"));
+    const tfmOptAfter = mentalSelects[1]
+      .querySelectorAll("option")
+      .find((o) => o.value === "Time Field Manipulation");
+    assert.equal(
+      tfmOptAfter.disabled,
+      false,
+      "Selecting Heightened Intelligence in another mental slot must unlock Time Field Manipulation"
+    );
+    charactersModule.unmount();
+
+    // Part B: Separate Bio/Notes saves & dirty-only Save Origin, Bio & Notes
+    const baseExplorer = await createSavedExplorer({
+      name: "Veda Scribe",
+      notes: "Notes A",
+    });
+    const explorer = await apiJson(`/api/characters/${encodeURIComponent(baseExplorer.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        origin: "Origin A",
+        backstory: "Backstory A",
+        notes: "Notes A",
+      }),
+    });
+
+    const cSheet = makeFreshContainer();
+    await charactersModule.mount(
+      cSheet,
+      createHarnessContext({
+        activeCharacter: explorer,
+        mode: "play",
+        subroute: "sheet",
+      })
+    );
+    await flushAsync();
+
+    findButton(cSheet, "Mutations & Bio").click();
+    await flushAsync();
+
+    // Tab B updates ONLY backstory on the server
+    await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ backstory: "Backstory from Tab B" }),
+    });
+
+    // Tab A edits ONLY Campaign Notes and clicks Save Notes
+    const notesEl = cSheet.querySelector("#sheet-notes-textarea");
+    assert.ok(notesEl, "#sheet-notes-textarea must render");
+    notesEl.value = "Notes from Tab A";
+    notesEl.dispatchEvent(new Event("input"));
+
+    const putsBeforeNotes = fetchLog.filter(
+      (f) => f.method === "PUT" && f.url === `/api/characters/${explorer.id}`
+    ).length;
+    const saveNotesOnlyBtn = findButton(cSheet, "Save Notes");
+    assert.ok(saveNotesOnlyBtn, "Save Notes single-field button must exist");
+    saveNotesOnlyBtn.click();
+    await waitFor(
+      () =>
+        fetchLog.filter((f) => f.method === "PUT" && f.url === `/api/characters/${explorer.id}`)
+          .length > putsBeforeNotes,
+      4000,
+      "single-field Save Notes PUT"
+    );
+    await flushAsync();
+
+    const notesPut = fetchLog
+      .filter((f) => f.method === "PUT" && f.url === `/api/characters/${explorer.id}`)
+      .at(-1);
+    assert.deepEqual(
+      Object.keys(notesPut.body),
+      ["notes"],
+      "Save Notes must send ONLY { notes }"
+    );
+    const afterNotesSave = await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`);
+    assert.equal(afterNotesSave.origin, "Origin A");
+    assert.equal(afterNotesSave.backstory, "Backstory from Tab B");
+    assert.equal(afterNotesSave.notes, "Notes from Tab A");
+
+    // Tab A edits ONLY Origin and clicks Save Origin, Bio & Notes (must send ONLY { origin })
+    const originEl = cSheet.querySelector("#sheet-origin-input");
+    assert.ok(originEl, "#sheet-origin-input must render");
+    originEl.value = "Origin from Tab A";
+    originEl.dispatchEvent(new Event("input"));
+
+    const putsBeforeOrigin = fetchLog.filter(
+      (f) => f.method === "PUT" && f.url === `/api/characters/${explorer.id}`
+    ).length;
+    findButton(cSheet, "Save Origin, Bio & Notes").click();
+    await waitFor(
+      () =>
+        fetchLog.filter((f) => f.method === "PUT" && f.url === `/api/characters/${explorer.id}`)
+          .length > putsBeforeOrigin,
+      4000,
+      "dirty-only Save Origin, Bio & Notes PUT"
+    );
+    await flushAsync();
+
+    const originPut = fetchLog
+      .filter((f) => f.method === "PUT" && f.url === `/api/characters/${explorer.id}`)
+      .at(-1);
+    assert.deepEqual(
+      Object.keys(originPut.body),
+      ["origin"],
+      "Save Origin, Bio & Notes must send ONLY dirty { origin }"
+    );
+    const finalSheet = await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`);
+    assert.equal(finalSheet.origin, "Origin from Tab A");
+    assert.equal(finalSheet.backstory, "Backstory from Tab B");
+    assert.equal(finalSheet.notes, "Notes from Tab A");
+
+    charactersModule.unmount();
+  }
+);
+
+// ----------------------------------------------------------------------------
+// WORKFLOW 13: Referee Group Hazards Identity Lock, >10 Roster Picker &
+//              Packet Draft/409 Safety
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "13. Referee Group Hazards Identity Lock, >10 Roster Picker & Packet Draft/409 Safety",
+  async () => {
+    const names = [
+      "Alpha",
+      "Beta",
+      "Scout 3",
+      "Scout 4",
+      "Scout 5",
+      "Scout 6",
+      "Scout 7",
+      "Scout 8",
+      "Scout 9",
+      "Scout 10",
+      "Scout 11",
+      "Scout 12",
+    ];
+    const savedExplorers = [];
+    for (const nm of names) {
+      savedExplorers.push(await createSavedExplorer({ name: nm }));
+    }
+    const scout12 = savedExplorers.find((e) => e.name === "Scout 12");
+    let currentRoster = await apiJson("/api/characters");
+
+    const { refereeModule: refLive } = await import("/web/js/modules/referee.js?v=20&reload=3");
+    const cLive = makeFreshContainer();
+    const liveCtx = {
+      ...createHarnessContext({ mode: "referee", subroute: "live" }),
+      getRoster: () => currentRoster,
+      async refreshRoster() {
+        currentRoster = await apiJson("/api/characters");
+        return currentRoster;
+      },
+    };
+    await refLive.mount(cLive, liveCtx);
+    await flushAsync();
+
+    findButton(cLive, "Hazards, Mutations & Party XP").click();
+    await flushAsync();
+
+    // Check roster includes all 12 newly created explorers (plus any from earlier workflows)
+    const expectedRosterCount = currentRoster.length;
+    assert.ok(expectedRosterCount >= 12, `Expected at least 12 saved explorers, got ${expectedRosterCount}`);
+    const loadPartyBtn = findButton(cLive, new RegExp(`Load Saved Party \\(${expectedRosterCount}\\)`));
+    assert.ok(loadPartyBtn, `Load Saved Party (${expectedRosterCount}) button must render`);
+    loadPartyBtn.click();
+    await flushAsync();
+
+    const getLinkedInputs = () =>
+      cLive
+        .querySelectorAll("input")
+        .filter((inp) => String(inp.getAttribute("aria-label") || "").startsWith("Linked saved explorer "));
+    const linkedInputs1 = getLinkedInputs();
+    assert.equal(linkedInputs1.length, expectedRosterCount, `All ${expectedRosterCount} saved PC rows must render`);
+    assert.ok(
+      linkedInputs1.every((inp) => inp.hasAttribute("readonly")),
+      "All linked Saved PC name inputs must have readonly attribute"
+    );
+
+    // Click Unlink on row 0 -> badge becomes Ad-Hoc and input is no longer readonly
+    const row0 = linkedInputs1[0].parentNode;
+    const unlinkBtn = findButton(row0, "Unlink");
+    assert.ok(unlinkBtn, "Linked saved PC row 0 must render Unlink button");
+    unlinkBtn.click();
+    await flushAsync();
+
+    assert.equal(
+      getLinkedInputs().length,
+      expectedRosterCount - 1,
+      `${expectedRosterCount - 1} linked Saved PC rows must remain after unlinking row 0`
+    );
+    const adHocRowInput = cLive
+      .querySelectorAll("input")
+      .find((inp) => inp.getAttribute("aria-label") === "Ad-hoc target name");
+    assert.ok(adHocRowInput, "Unlinked row 0 must render as editable Ad-hoc input");
+    assert.equal(
+      adHocRowInput.hasAttribute("readonly"),
+      false,
+      "Unlinked row 0 name input must no longer be readonly"
+    );
+    const adHocBadge = adHocRowInput.parentNode
+      .querySelectorAll("span")
+      .find((sp) => sp.textContent.trim() === "Ad-Hoc");
+    assert.ok(adHocBadge, "Unlinked row 0 badge must switch to Ad-Hoc");
+
+    // Remove Scout 12 and re-add Scout 12 using individual Saved Explorer Picker
+    const scout12Input = cLive
+      .querySelectorAll("input")
+      .find((inp) => inp.getAttribute("aria-label") === "Linked saved explorer Scout 12");
+    assert.ok(scout12Input, "Scout 12 linked row must exist");
+    const scout12RemoveBtn = findButton(scout12Input.parentNode, "×");
+    assert.ok(scout12RemoveBtn, "Scout 12 row must have × remove button");
+    scout12RemoveBtn.click();
+    await flushAsync();
+    assert.equal(
+      getLinkedInputs().length,
+      expectedRosterCount - 2,
+      `${expectedRosterCount - 2} linked rows should remain after removing Scout 12`
+    );
+
+    const picker = cLive.querySelector("#ref-gh-saved-picker");
+    assert.ok(picker, "#ref-gh-saved-picker dropdown must render");
+    const scout12Opt = picker.querySelectorAll("option").find((o) => o.value === scout12.id);
+    assert.ok(scout12Opt && !scout12Opt.disabled, "Removed Scout 12 must be selectable in picker");
+    picker.value = scout12.id;
+    picker.dispatchEvent(new Event("change"));
+    findButton(cLive, "+ Add Saved PC").click();
+    await flushAsync();
+
+    assert.equal(
+      getLinkedInputs().length,
+      expectedRosterCount - 1,
+      "Scout 12 must be added back cleanly via picker"
+    );
+    const scout12Readded = cLive
+      .querySelectorAll("input")
+      .find((inp) => inp.getAttribute("aria-label") === "Linked saved explorer Scout 12");
+    assert.ok(scout12Readded && scout12Readded.hasAttribute("readonly"), "Re-added Scout 12 must be locked readonly");
+    refLive.unmount();
+
+    // Part B: Campaign Prep Packet unsaved draft preservation & HTTP 409 recovery
+    const loc1 = await apiJson("/api/referee/prep/location", {
+      method: "POST",
+      body: JSON.stringify({ kind: "ancient_building", terrain: "ruins", seed: 21 }),
+    });
+    const loc2 = await apiJson("/api/referee/prep/location", {
+      method: "POST",
+      body: JSON.stringify({ kind: "spaceport", terrain: "radioactive_zones", seed: 22 }),
+    });
+    const loc3 = await apiJson("/api/referee/prep/location", {
+      method: "POST",
+      body: JSON.stringify({ kind: "village", terrain: "clear", seed: 23 }),
+    });
+
+    const { refereeModule: refPrep1 } = await import("/web/js/modules/referee.js?v=20&reload=4");
+    const cPrep1 = makeFreshContainer();
+    await refPrep1.mount(cPrep1, createHarnessContext({ mode: "referee", subroute: "prep" }));
+    await flushAsync();
+    findButton(cPrep1, /Session Prep Binder/i).click();
+    await flushAsync();
+
+    const pktTitleIn = cPrep1
+      .querySelectorAll("input")
+      .find((i) => i.placeholder.includes("Glass Crater Silo"));
+    assert.ok(pktTitleIn, "Packet title input must exist");
+    pktTitleIn.value = "Session 9: Draft Safety";
+    findButton(cPrep1, "+ New Packet").click();
+    await waitFor(
+      () => fetchLog.some((f) => f.method === "POST" && f.url === "/api/referee/packets"),
+      4000,
+      "create packet POST"
+    );
+    await flushAsync();
+
+    const createdPackets = await apiJson("/api/referee/packets");
+    const targetPkt = createdPackets.find((p) => p.title === "Session 9: Draft Safety");
+    assert.ok(targetPkt, "Created packet must exist on server");
+    await apiJson(`/api/referee/packets/${encodeURIComponent(targetPkt.slug)}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        locations: [loc1, loc2],
+        expected_revision: 1,
+      }),
+    });
+    refPrep1.unmount();
+
+    // Reload Prep Binder with packet_revision 2 and both pinned locations
+    const { refereeModule: refPrep2 } = await import("/web/js/modules/referee.js?v=20&reload=5");
+    const cPrep2 = makeFreshContainer();
+    await refPrep2.mount(cPrep2, createHarnessContext({ mode: "referee", subroute: "prep" }));
+    await flushAsync();
+    const binderBtn2 = findButton(cPrep2, /Session Prep Binder/i);
+    if (binderBtn2) binderBtn2.click();
+    await flushAsync();
+
+    const draftSector = "UNSAVED SECTOR DRAFT — KEEP ON REMOVE AND 409";
+    const draftRefNotes = "UNSAVED PRIVATE NOTES — DO NOT CLOBBER";
+    const getSectorArea = () =>
+      cPrep2.querySelectorAll("textarea").find((ta) => ta.placeholder.includes("Sector geography"));
+    const getRefNotesArea = () =>
+      cPrep2.querySelectorAll("textarea").find((ta) => ta.placeholder.includes("Private Referee secrets"));
+
+    getSectorArea().value = draftSector;
+    getSectorArea().dispatchEvent(new Event("input"));
+    getRefNotesArea().value = draftRefNotes;
+    getRefNotesArea().dispatchEvent(new Event("input"));
+
+    // Remove one pinned location -> unsaved drafts MUST remain intact
+    const putCountBeforeRemove = fetchLog.filter(
+      (f) => f.method === "PUT" && f.url === `/api/referee/packets/${targetPkt.slug}`
+    ).length;
+    const removeLocBtn = findButton(cPrep2, /^Remove$/);
+    assert.ok(removeLocBtn, "Pinned location Remove button must exist");
+    removeLocBtn.click();
+    await waitFor(
+      () =>
+        fetchLog.filter((f) => f.method === "PUT" && f.url === `/api/referee/packets/${targetPkt.slug}`)
+          .length > putCountBeforeRemove,
+      4000,
+      "remove pinned location PUT"
+    );
+    await flushAsync();
+
+    const removePut = fetchLog
+      .filter((f) => f.method === "PUT" && f.url === `/api/referee/packets/${targetPkt.slug}`)
+      .at(-1);
+    assert.equal(removePut.body.expected_revision, 2, "Remove PUT must send expected_revision: 2");
+    assert.equal(getSectorArea().value, draftSector, "Unsaved sector_notes must survive location removal");
+    assert.equal(getRefNotesArea().value, draftRefNotes, "Unsaved referee_notes must survive location removal");
+
+    // Simulate another tab updating packet externally (revision 3 -> 4)
+    await apiJson(`/api/referee/packets/${encodeURIComponent(targetPkt.slug)}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        locations: [loc2, loc3],
+        expected_revision: 3,
+      }),
+    });
+
+    // Click Save Metadata in stale UI -> triggers HTTP 409, refreshes latest packet, preserves drafts
+    const putCountBeforeSave = fetchLog.filter(
+      (f) => f.method === "PUT" && f.url === `/api/referee/packets/${targetPkt.slug}`
+    ).length;
+    let saw409 = false;
+    activeFetchInterceptor = async (entry, proceed) => {
+      const resp = await proceed();
+      if (
+        entry.method === "PUT" &&
+        entry.url === `/api/referee/packets/${targetPkt.slug}` &&
+        resp.status === 409
+      ) {
+        saw409 = true;
+      }
+      return resp;
+    };
+    findButton(cPrep2, "Save Metadata").click();
+    await waitFor(
+      () =>
+        saw409 &&
+        fetchLog.filter((f) => f.method === "PUT" && f.url === `/api/referee/packets/${targetPkt.slug}`)
+          .length > putCountBeforeSave,
+      4000,
+      "stale Save Metadata HTTP 409"
+    );
+    await flushAsync(8);
+    activeFetchInterceptor = null;
+
+    assert.equal(saw409, true, "Stale Save Metadata must receive HTTP 409 Conflict");
+    assert.equal(getSectorArea().value, draftSector, "Unsaved sector_notes must remain intact after HTTP 409");
+    assert.equal(getRefNotesArea().value, draftRefNotes, "Unsaved referee_notes must remain intact after HTTP 409");
+    assert.ok(
+      cPrep2.textContent.includes(loc3.name),
+      "HTTP 409 recovery must refresh latest externally pinned location"
+    );
+    refPrep2.unmount();
+  }
+);
+
+// ----------------------------------------------------------------------------
+// WORKFLOW 14: Responsive Expedition Copy Verification
+// ----------------------------------------------------------------------------
+await runWorkflow("14. Responsive Expedition Copy Verification", async () => {
+  const explorerBase = await createSavedExplorer({ name: "Sora Wayfarer", max_hp: 36, current_hp: 36 });
+  const expStart = await apiJson("/api/expedition/start", {
+    method: "POST",
+    body: JSON.stringify({
+      char_id: explorerBase.id,
+      sector_name: "Glass Crater Fringe",
+      seed: 1414,
+    }),
+  });
+  const expId = expStart.expedition.expedition_id;
+  const encId = "enc-sora-hoop";
+  const expWithEncounter = {
+    ...expStart.expedition,
+    pending_event: {
+      id: encId,
+      event_type: "encounter",
+      title: "Encounter: Hoop",
+      creature_slug: "hoop",
+      creature_name: "Hoop",
+      resolved: false,
+      choices: [{ id: "fight_arena", label: "Fight in Combat Arena", style: "danger" }],
+    },
+  };
+  const explorer = await apiJson(`/api/characters/${encodeURIComponent(explorerBase.id)}`, {
+    method: "PUT",
+    body: JSON.stringify({ expedition_state: expWithEncounter }),
+  });
+
+  // Active non-combat encounter view
+  const cEncounter = makeFreshContainer();
+  await expeditionModule.mount(
+    cEncounter,
+    createHarnessContext({ activeCharacter: explorer, mode: "play" })
+  );
+  await flushAsync();
+  assert.equal(
+    /on the right/i.test(cEncounter.textContent),
+    false,
+    "Active encounter copy must not contain layout-dependent 'on the right'"
+  );
+  assert.match(
+    cEncounter.textContent,
+    /event panel/i,
+    "Active encounter copy must direct players to the layout-neutral event panel"
+  );
+  expeditionModule.unmount();
+
+  // Active combat snapshot view
+  const encKey = buildCombatEncounterKey({
+    charId: explorer.id,
+    expeditionId: expId,
+    encounterId: encId,
+    sectorName: expWithEncounter.sector_name,
+    q: expWithEncounter.current_q,
+    r: expWithEncounter.current_r,
+    creatureSlug: "hoop",
+    encounterType: "encounter",
+  });
+  localStorage.setItem(
+    "gw_active_combat_play_v2",
+    JSON.stringify({
+      [explorer.id]: {
+        active: true,
+        combatId: "cmp-workflow-14",
+        combatMode: "play",
+        initialCharId: explorer.id,
+        fromExpedition: true,
+        encounterKey: encKey,
+        meleeRound: 2,
+        outcome: null,
+        expeditionReturnSynced: false,
+        expeditionContext: {
+          expedition_id: expId,
+          encounter_id: encId,
+          sector_name: expWithEncounter.sector_name,
+          q: expWithEncounter.current_q,
+          r: expWithEncounter.current_r,
+          encounter_type: "encounter",
+        },
+        creature: { slug: "hoop", name: "Hoop" },
+        profile: { armor_class: 6, hit_dice: 3 },
+        explorer: { id: explorer.id, current_hp: 30, max_hp: 36 },
+        monsters: [{ current_hp: 8, max_hp: 12, alive: true }],
+      },
+    })
+  );
+
+  const cCombatCopy = makeFreshContainer();
+  await expeditionModule.mount(
+    cCombatCopy,
+    createHarnessContext({ activeCharacter: explorer, mode: "play" })
+  );
+  await flushAsync();
+  assert.equal(
+    /on the right/i.test(cCombatCopy.textContent),
+    false,
+    "Active combat expedition copy must not contain layout-dependent 'on the right'"
+  );
+  assert.match(
+    cCombatCopy.textContent,
+    /encounter panel/i,
+    "Active combat expedition copy must direct players to the layout-neutral encounter panel"
+  );
+  expeditionModule.unmount();
+});
+
+console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/14)`);

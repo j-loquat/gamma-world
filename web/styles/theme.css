@@ -7216,21 +7216,440 @@ body.is-combat-active .hud-title-badge {
 }
 
 @media (max-width: 640px) {
+  html,
+  body {
+    overflow-x: clip;
+    max-width: 100%;
+  }
+
+  .wrap {
+    width: calc(100% - 20px);
+    max-width: 100%;
+  }
+
+  .site-header,
+  .explorer-hud,
+  main.wrap,
+  .expedition-cockpit,
+  .expedition-cockpit-header,
+  .expedition-grid,
+  .expedition-map-panel,
+  .expedition-side-col,
+  .expedition-explorer-strip,
+  .expedition-event-card,
+  .expedition-event-head,
+  .expedition-encounter-media,
+  .expedition-choice-row,
+  .expedition-actions,
+  .expedition-compass-bar,
+  .expedition-compass-chips,
+  .expedition-legend,
+  .expedition-legend-row,
+  .expedition-haven-controls,
+  .expedition-journal-panel,
+  .expedition-xp-callout,
+  .expedition-fallen-callout,
+  .haven-stage,
+  .haven-hub-panel,
+  .haven-district-tabs,
+  .haven-readiness-bar,
+  .haven-bulletin-strip,
+  .haven-market-grid,
+  .haven-bays-grid,
+  .haven-supply-row,
+  .combat-arena-region,
+  .combat-arena-grid,
+  .combat-panel,
+  .combat-action-bar,
+  .combat-action-row,
+  .combat-physical-group,
+  .combat-mental-group,
+  .combat-heal-group,
+  .combat-pack-row,
+  .combat-clearance-strip,
+  .combat-exchange-head,
+  .combat-aftermath-header,
+  .combat-aftermath-actions,
+  .combat-salvage-card,
+  .hud-identity,
+  .hud-vitals,
+  .hud-right,
+  .hud-alerts,
+  .hud-companion-pill,
+  .scene-banner,
+  .welcome-hero,
+  .welcome-grid,
+  .welcome-copy,
+  .welcome-cover-wrap,
+  .field-drawer,
+  .field-drawer-panel {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .btn,
+  .nav-tab,
+  .mode-toggle-btn,
+  .status-pill {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+  }
+
+  .btn {
+    text-align: center;
+  }
+
   .explorer-hud-inner {
-    gap: 6px;
+    gap: 5px;
+    padding: 5px 0;
   }
 
   .hud-avatar {
-    width: 34px;
-    height: 34px;
+    width: 32px;
+    height: 32px;
+  }
+
+  .hud-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 0.96rem;
   }
 
   .hud-subtitle {
-    max-width: 170px;
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  .hud-vitals {
+    flex: 1 1 100%;
+    gap: 6px;
+  }
+
+  .hud-hp-widget {
+    min-width: 0;
+    max-width: none;
+    flex: 1 1 120px;
+  }
+
+  .hud-right {
+    gap: 5px;
+    justify-content: flex-start;
+  }
+
+  .hud-companion-meta {
+    white-space: normal;
+    flex-wrap: wrap;
+  }
+
+  .hud-switch-btn {
+    white-space: normal;
+  }
+
+  .scene-banner {
+    min-height: 128px;
+    margin: 10px 0;
+    border-radius: 10px;
+  }
+
+  .scene-banner.is-compact {
+    min-height: 104px;
+    margin: 8px 0;
   }
 
   .scene-banner-content {
-    padding: 16px 18px;
+    padding: 12px 13px;
+    gap: 8px;
+  }
+
+  .scene-banner-copy {
+    flex: 1 1 100%;
+    gap: 4px;
+  }
+
+  .scene-banner-title {
+    font-size: clamp(1.28rem, 6vw, 1.65rem);
+  }
+
+  .scene-banner-subtitle {
+    font-size: 0.84rem;
+    line-height: 1.38;
+  }
+
+  .scene-banner-actions {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .scene-banner-actions .btn {
+    flex: 1 1 auto;
+    min-height: 36px;
+  }
+
+  .welcome-copy {
+    padding: 16px 15px;
+    gap: 9px;
+  }
+
+  .welcome-cover-wrap {
+    min-height: 150px;
+  }
+
+  /* Expedition 390px Density Polish */
+  .expedition-cockpit {
+    padding-top: 8px;
+    gap: 8px;
+  }
+
+  .expedition-cockpit-header {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .expedition-cockpit-row {
+    gap: 6px;
+  }
+
+  .expedition-cockpit-title {
+    gap: 6px;
+  }
+
+  .expedition-cockpit-title h1 {
+    font-size: 1.15rem;
+    overflow-wrap: anywhere;
+  }
+
+  .expedition-cockpit-badges {
+    gap: 5px;
+  }
+
+  .expedition-banner {
+    padding: 7px 10px;
+    font-size: 0.82rem;
+    overflow-wrap: anywhere;
+  }
+
+  .expedition-grid {
+    gap: 10px;
+  }
+
+  .expedition-map-panel {
+    padding: 10px;
+    gap: 7px;
+  }
+
+  .expedition-compass-bar {
+    gap: 5px;
+    padding-top: 6px;
+  }
+
+  .expedition-compass-chips {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .expedition-compass-btn {
+    width: 100%;
+    padding: 6px 8px;
+    min-height: 34px;
+    font-size: 0.74rem;
+    text-align: center;
+  }
+
+  .expedition-legend {
+    gap: 4px;
+    padding-top: 6px;
+  }
+
+  .expedition-legend-row {
+    gap: 5px 8px;
+    font-size: 0.72rem;
+  }
+
+  .expedition-side-col {
+    gap: 8px;
+  }
+
+  .expedition-explorer-strip {
+    padding: 9px 10px;
+    gap: 7px;
+  }
+
+  .expedition-explorer-row {
+    gap: 8px;
+  }
+
+  .expedition-scene-img {
+    aspect-ratio: 16 / 6.5;
+    min-height: 128px;
+    max-height: 160px;
+  }
+
+  .expedition-scene-caption {
+    padding: 16px 10px 7px;
+    gap: 2px;
+  }
+
+  .expedition-scene-landmark {
+    font-size: 0.88rem;
+  }
+
+  .expedition-scene-hook {
+    font-size: 0.74rem;
+    line-height: 1.28;
+  }
+
+  .expedition-event-card {
+    padding: 10px 11px;
+    gap: 8px;
+  }
+
+  .expedition-event-head h2 {
+    font-size: 1.08rem;
+    overflow-wrap: anywhere;
+  }
+
+  .expedition-encounter-media {
+    flex-wrap: wrap;
+    padding: 7px 9px;
+    gap: 9px;
+  }
+
+  .expedition-event-flavor {
+    font-size: 0.9rem;
+    line-height: 1.44;
+  }
+
+  .expedition-event-mechanics {
+    padding: 6px 9px;
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+  }
+
+  .expedition-choice-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    width: 100%;
+  }
+
+  .expedition-choice-row .btn,
+  .expedition-choice-row .btn-signature {
+    width: 100%;
+    min-height: 38px;
+    justify-content: center;
+    padding: 7px 10px;
+    font-size: 0.84rem;
+  }
+
+  .expedition-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    padding: 8px 9px;
+    gap: 6px;
+  }
+
+  .expedition-actions .btn {
+    width: 100%;
+    min-height: 38px;
+    padding: 6px 8px;
+    font-size: 0.8rem;
+  }
+
+  .expedition-actions .btn:last-of-type:nth-of-type(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .expedition-actions > span {
+    grid-column: 1 / -1;
+  }
+
+  .expedition-end-confirm {
+    width: 100%;
+  }
+
+  .expedition-journal-panel {
+    padding: 10px 11px;
+    gap: 7px;
+  }
+
+  /* Haven 390px Density & Overflow Polish */
+  .haven-stage {
+    gap: 10px;
+  }
+
+  .haven-hub-panel {
+    padding: 10px 11px;
+    gap: 8px;
+  }
+
+  .haven-district-tabs {
+    gap: 4px;
+    padding: 4px;
+  }
+
+  .haven-district-tab {
+    padding: 6px 9px;
+    font-size: 0.8rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .haven-readiness-bar {
+    padding: 9px 11px;
+    gap: 8px;
+  }
+
+  .haven-bulletin-strip {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .haven-market-grid,
+  .haven-bays-grid {
+    gap: 10px;
+  }
+
+  /* Combat 390px Density & Overflow Polish */
+  .combat-arena-region {
+    gap: 7px;
+  }
+
+  .combat-panel {
+    padding: 10px 11px;
+    gap: 7px;
+  }
+
+  .combat-action-bar {
+    padding: 8px 9px;
+    gap: 6px;
+  }
+
+  .combat-action-bar .btn {
+    min-height: 36px;
+  }
+
+  .combat-clearance-label,
+  .combat-pack-btn {
+    white-space: normal;
+  }
+
+  .combat-log-jump-btn,
+  .combat-exchange-more,
+  .combat-setup-toggle-btn {
+    margin-left: 0;
+  }
+
+  .combat-aftermath-banner,
+  .combat-salvage-card {
+    padding: 10px 11px;
+  }
+
+  .combat-salvage-card {
+    gap: 8px;
+    margin-top: 10px;
   }
 
   .switcher-grid,

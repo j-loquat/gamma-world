@@ -991,15 +991,22 @@ def generate_character(
         assigned_mutation_names=assigned_names,
         generation_log=log_list,
     )
+    selectable_mental = get_selectable_mutations(
+        game_data.mental_mutations, MutationCategory.MENTAL, defects_only=False
+    )
+    if attrs.intelligence < 18:
+        selectable_mental = [
+            m
+            for m in selectable_mental
+            if m.name.strip().lower() != TIME_FIELD_MANIPULATION.lower()
+        ]
     return GenerateCharacterResponse(
         status="pending_choices",
         intermediate=intermediate,
         selectable_physical=get_selectable_mutations(
             game_data.physical_mutations, MutationCategory.PHYSICAL, defects_only=False
         ),
-        selectable_mental=get_selectable_mutations(
-            game_data.mental_mutations, MutationCategory.MENTAL, defects_only=False
-        ),
+        selectable_mental=selectable_mental,
         selectable_physical_defects=get_selectable_mutations(
             game_data.physical_mutations, MutationCategory.PHYSICAL, defects_only=True
         ),
@@ -1106,6 +1113,20 @@ def finalize_character(
         log_list.append(
             f"{slot.category.value.title()} Slot {slot.slot_index}: Selected {kind} '{entry.name}'."
         )
+
+    # Enforce 1978 Gamma World 1E mutation prerequisites across all final mutations.
+    has_time_field = any(
+        m.name.strip().lower() == TIME_FIELD_MANIPULATION.lower()
+        for m in final_mental
+    )
+    if has_time_field:
+        non_defect_mental = [m for m in final_mental if not m.is_defect]
+        if not is_time_field_manipulation_eligible(
+            state.attributes.intelligence, non_defect_mental
+        ):
+            raise ValueError(
+                "Time Field Manipulation requires Intelligence 18+ and the Heightened Intelligence mutation."
+            )
 
     modifiers = compute_derived_modifiers(
         state.attributes, state.character_type, game_data.attributes

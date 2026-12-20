@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.engine.campaign_store import (
     CampaignStore,
+    PacketConflictError,
     SessionPrepPacket,
     SessionPrepSummary,
     validate_packet_slug,
@@ -338,7 +339,7 @@ class GroupHazardTarget(BaseModel):
 class GroupHazardRequest(BaseModel):
     hazard_type: Literal["poison", "radiation"]
     intensity: int = Field(..., ge=3, le=18)
-    targets: list[GroupHazardTarget] = Field(..., min_length=1, max_length=10)
+    targets: list[GroupHazardTarget] = Field(..., min_length=1, max_length=50)
     source: str = Field(default="Tabletop Hazard", max_length=160)
     paralytic: bool = False
     immediate_manifest: bool = False
@@ -393,6 +394,7 @@ class SessionPrepPacketUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=160)
     campaign_name: str | None = Field(default=None, max_length=160)
     session_number: int | None = Field(default=None, ge=1, le=9999)
+    expected_revision: int | None = Field(default=None, ge=0)
     sector_notes: str | None = Field(default=None, max_length=20000)
     locations: list[dict[str, Any]] | None = None
     encounters: list[dict[str, Any]] | None = None
@@ -436,16 +438,19 @@ async def api_resolve_group_hazard(
     request: Request,
     payload: GroupHazardRequest,
 ) -> dict[str, Any]:
-    """Resolve a 1978 Poison or Radiation Matrix exposure across 1-10 tabletop targets."""
+    """Resolve a 1978 Poison or Radiation Matrix exposure across 1-50 tabletop targets."""
     data = _get_game_data(request)
     rng = _make_rng(payload.seed)
     char_store: CharacterStore | None = getattr(request.app.state, "character_store", None)
 
     resolved_targets: list[dict[str, Any]] = []
+    target_sheet_names: list[str | None] = []
     for idx, target in enumerate(payload.targets, start=1):
         cn = target.constitution
-        name = target.name
+        raw_name = target.name.strip() if isinstance(target.name, str) else ""
+        name = raw_name or None
         char_id = target.char_id.strip() if isinstance(target.char_id, str) and target.char_id.strip() else None
+        sheet_name: str | None = None
         no_poison_resistance = False
         poison_immune = False
         radiation_immune = False
@@ -455,10 +460,20 @@ async def api_resolve_group_hazard(
                 safe_id = validate_char_id(char_id)
                 sheet = char_store.get_character(safe_id)
                 if sheet is not None:
+                    if raw_name and raw_name.lower() != sheet.name.strip().lower():
+                        raise HTTPException(
+                            status_code=400,
+                            detail=(
+                                f"Target name '{raw_name}' does not match saved character "
+                                f"'{sheet.name}' ({safe_id}). Unlink the saved character or "
+                                "select the matching explorer."
+                            ),
+                        )
                     if cn is None:
                         cn = int(sheet.attributes.constitution)
-                    if not name:
-                        name = sheet.name
+                    name = sheet.name
+                    sheet_name = sheet.name
+                    char_id = safe_id
                     traits = get_character_hazard_traits(sheet)
                     no_poison_resistance = traits["has_no_poison_resistance"]
                     poison_immune = traits["has_poison_immunity"]
@@ -472,6 +487,7 @@ async def api_resolve_group_hazard(
                 detail=f"Target #{idx} requires 'constitution' or a valid saved 'char_id'.",
             )
 
+        target_sheet_names.append(sheet_name)
         resolved_targets.append(
             {
                 "char_id": char_id,
@@ -485,16 +501,51 @@ async def api_resolve_group_hazard(
         )
 
     try:
-        result = resolve_group_hazard(
-            data,
-            hazard_type=payload.hazard_type,
-            intensity=payload.intensity,
-            targets=resolved_targets,
-            paralytic=payload.paralytic,
-            rng=rng,
-        )
+        if len(resolved_targets) <= 10:
+            result = resolve_group_hazard(
+                data,
+                hazard_type=payload.hazard_type,
+                intensity=payload.intensity,
+                targets=resolved_targets,
+                paralytic=payload.paralytic,
+                rng=rng,
+            )
+        else:
+            # resolve_group_hazard enforces a 10-target cap per call; batch deterministically.
+            combined_results: list[dict[str, Any]] = []
+            for start in range(0, len(resolved_targets), 10):
+                chunk = resolved_targets[start : start + 10]
+                chunk_res = resolve_group_hazard(
+                    data,
+                    hazard_type=payload.hazard_type,
+                    intensity=payload.intensity,
+                    targets=chunk,
+                    paralytic=payload.paralytic,
+                    rng=rng,
+                )
+                for chunk_entry in chunk_res["results"]:
+                    chunk_entry["index"] = len(combined_results) + 1
+                    combined_results.append(chunk_entry)
+            result = {
+                "hazard_type": payload.hazard_type,
+                "intensity": payload.intensity,
+                "paralytic": bool(payload.paralytic),
+                "target_count": len(combined_results),
+                "results": combined_results,
+                "summary": summarize_group_hazard_results(
+                    payload.hazard_type,
+                    payload.intensity,
+                    combined_results,
+                ),
+            }
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    for idx, entry in enumerate(result["results"]):
+        resolved_name = target_sheet_names[idx] if idx < len(target_sheet_names) else None
+        if resolved_name is not None:
+            entry["name"] = resolved_name
+            entry["sheet_name"] = resolved_name
 
     sheets_updated: list[dict[str, Any]] = []
     sheets_skipped: list[dict[str, Any]] = []
@@ -519,6 +570,9 @@ async def api_resolve_group_hazard(
                 sheets_skipped.append({"char_id": safe_id, "reason": "Character not found"})
                 continue
 
+            entry["name"] = sheet.name
+            entry["sheet_name"] = sheet.name
+
             try:
                 if payload.hazard_type == "radiation":
                     if entry.get("anti_rad_serum"):
@@ -538,6 +592,8 @@ async def api_resolve_group_hazard(
                                 rng=rng,
                             )
                             saved = store.save_character(updated)
+                            entry["name"] = saved.name
+                            entry["sheet_name"] = saved.name
                             entry["applied_to_sheet"] = True
                             entry["outcome"] = "immune"
                             entry["result_code"] = "SERUM"
@@ -554,6 +610,7 @@ async def api_resolve_group_hazard(
                                 {
                                     "char_id": saved.id,
                                     "name": saved.name,
+                                    "sheet_name": saved.name,
                                     "outcome": "immune",
                                     "new_hp": saved.current_hp,
                                     "max_hp": saved.max_hp,
@@ -565,6 +622,8 @@ async def api_resolve_group_hazard(
                                 "Neutralized by tabletop Anti-Radiation Serum "
                                 "(not in digital inventory; HP unchanged)."
                             )
+                            entry["name"] = sheet.name
+                            entry["sheet_name"] = sheet.name
                             entry["applied_to_sheet"] = True
                             entry["outcome"] = "immune"
                             entry["result_code"] = "SERUM"
@@ -581,6 +640,7 @@ async def api_resolve_group_hazard(
                                 {
                                     "char_id": sheet.id,
                                     "name": sheet.name,
+                                    "sheet_name": sheet.name,
                                     "outcome": "immune",
                                     "new_hp": sheet.current_hp,
                                     "max_hp": sheet.max_hp,
@@ -601,6 +661,8 @@ async def api_resolve_group_hazard(
                         surv_outcome = str(surv_res["outcome"])
                         is_fatal = bool(surv_res.get("is_death", False))
                         mut_triggered = surv_outcome in ("mutation", "mutational_defect")
+                        entry["name"] = saved.name
+                        entry["sheet_name"] = saved.name
                         entry["applied_to_sheet"] = True
                         entry["outcome"] = surv_outcome
                         entry["damage_total"] = int(surv_res.get("damage_taken") or 0)
@@ -621,6 +683,7 @@ async def api_resolve_group_hazard(
                             {
                                 "char_id": saved.id,
                                 "name": saved.name,
+                                "sheet_name": saved.name,
                                 "outcome": surv_outcome,
                                 "new_hp": saved.current_hp,
                                 "max_hp": saved.max_hp,
@@ -640,6 +703,8 @@ async def api_resolve_group_hazard(
                     saved = store.save_character(updated)
                     surv_outcome = str(surv_res["outcome"])
                     escalated = bool(surv_res.get("escalated_no_poison_resistance", False))
+                    entry["name"] = saved.name
+                    entry["sheet_name"] = saved.name
                     entry["applied_to_sheet"] = True
                     entry["escalated_no_poison_resistance"] = escalated
                     entry["antidote_window_rounds"] = int(
@@ -704,6 +769,7 @@ async def api_resolve_group_hazard(
                         {
                             "char_id": saved.id,
                             "name": saved.name,
+                            "sheet_name": saved.name,
                             "outcome": display_outcome,
                             "new_hp": saved.current_hp,
                             "max_hp": saved.max_hp,
@@ -940,13 +1006,17 @@ async def api_update_packet(
 
     updates: dict[str, Any] = {}
     for field in payload.model_fields_set:
+        if field == "expected_revision":
+            continue
         value = getattr(payload, field)
         if value is not None:
             updates[field] = value
 
     try:
         merged = existing.model_copy(update=updates)
-        return store.save_packet(merged)
+        return store.save_packet(merged, expected_revision=payload.expected_revision)
+    except PacketConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

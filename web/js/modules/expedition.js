@@ -1995,9 +1995,9 @@ export const expeditionModule = {
         : fallenLocked
           ? "Explorer is fallen (0 HP / fatal affliction). Evacuate to Haven Med-Bay or End Expedition."
           : combatLocked
-            ? `Combat in progress (Round ${activeCombat.meleeRound || 1})! Resume active combat on the right before marching onward.`
+            ? `Combat in progress (Round ${activeCombat.meleeRound || 1})! Resume active combat in the encounter panel before marching onward.`
             : encounterLocked
-              ? "Encounter in progress! Resolve the active encounter on the right before marching onward."
+              ? "Encounter in progress! Resolve the active encounter in the event panel before marching onward."
               : formatHexReadout(curHex, expedition);
 
       const readoutEl = el(
@@ -3100,7 +3100,7 @@ export const expeditionModule = {
               ? el(
                   "span",
                   { className: "muted", style: "width: 100%; font-size: 0.8rem;" },
-                  "Resolve the active encounter above before marching, scavenging, or camping."
+                  "Resolve the active encounter in the event panel before marching, scavenging, or camping."
                 )
               : null
       );
