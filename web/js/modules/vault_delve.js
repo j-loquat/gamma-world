@@ -270,10 +270,24 @@ export function renderVaultDelvePanel({
   onExtract = null,
   onLaunchGuardianCombat = null,
   onExamineRelic = null,
+  onOpenFinale = null,
 } = {}) {
   if (!delve || typeof delve !== "object") {
     return null;
   }
+
+  const isFinaleVault = Boolean(
+    delve.is_finale_vault || delve.archetype_id === "apocalypse_core_finale"
+  );
+  const spine = character?.solo_campaign?.spine || null;
+  const finaleReady = Boolean(
+    delve.finale_unlocked_now ||
+      (spine?.finale_vault_cleared && !spine?.finale_completed)
+  );
+  const fragRecovered =
+    delve.signal_fragment_recovered && typeof delve.signal_fragment_recovered === "object"
+      ? delve.signal_fragment_recovered
+      : null;
 
   const opKey = String(delve.operational_state || "depowered").trim().toLowerCase();
   const opMeta = OPERATIONAL_STATE_META[opKey] || OPERATIONAL_STATE_META.depowered;
@@ -297,6 +311,20 @@ export function renderVaultDelvePanel({
   const canExtractComplete = Boolean(delve.can_extract_complete);
 
   const headerBadges = [
+    isFinaleVault
+      ? el(
+          "span",
+          { className: "badge badge-gold vault-finale-badge" },
+          "★ ACT IV FINALE · THE APOCALYPSE CORE"
+        )
+      : null,
+    fragRecovered
+      ? el(
+          "span",
+          { className: "badge badge-barrier" },
+          `Signal: ${fragRecovered.code || fragRecovered.title || "Fragment Recovered"}`
+        )
+      : null,
     el(
       "span",
       { className: `vault-delve-state-badge ${opMeta.className}` },
@@ -524,10 +552,42 @@ export function renderVaultDelvePanel({
     }
   }
 
+  const finaleCtaBar = finaleReady
+    ? el(
+        "div",
+        { className: "vault-finale-cta-bar", role: "status" },
+        el(
+          "p",
+          { className: "vault-extract-copy" },
+          "★ The Apocalypse Core is yours! Return to Haven Outpost to choose the fate of the 2322 Signal and claim your permanent Victor Title."
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            id: "vault-finale-destiny-btn",
+            className: "btn btn-primary btn-sm",
+            onClick: () => {
+              if (typeof onOpenFinale === "function") {
+                onOpenFinale();
+              } else {
+                window.location.hash = "#haven";
+              }
+            },
+          },
+          "Choose Your Finale Destiny"
+        )
+      )
+    : null;
+
   return el(
     "section",
-    { className: "panel vault-delve-panel", "aria-label": `${delve.title || "Ancient Vault"} delve` },
+    {
+      className: `panel vault-delve-panel${isFinaleVault ? " is-finale-vault" : ""}`,
+      "aria-label": `${delve.title || "Ancient Vault"} delve`,
+    },
     headerEl,
+    finaleCtaBar,
     buildSchematicStrip(delve),
     buildHaulTray(delve, character, {
       hasGuardian: Boolean(guardian),

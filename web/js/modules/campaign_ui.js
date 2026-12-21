@@ -738,6 +738,653 @@ export function renderFactionClocksPanel({
   );
 }
 
+export async function runCampaignSpineAction(
+  ctx,
+  charId,
+  payload = {},
+  { expectedRevision = null, onBeforeSync = null } = {}
+) {
+  if (!charId) {
+    throw new Error("Missing explorer identifier.");
+  }
+  const action = String(payload?.action || "").trim().toLowerCase();
+  if (!action) {
+    throw new Error("Missing campaign spine action.");
+  }
+  const apiJson = ctx?.apiJson || ctx?.api;
+  if (typeof apiJson !== "function") {
+    throw new Error("API client unavailable.");
+  }
+
+  const body = { action };
+  for (const [k, v] of Object.entries(payload)) {
+    if (k === "action" || v === undefined || v === null || v === "") continue;
+    body[k] = v;
+  }
+  if (
+    body.expected_revision === undefined &&
+    Number.isInteger(expectedRevision) &&
+    expectedRevision >= 0
+  ) {
+    body.expected_revision = expectedRevision;
+  }
+
+  try {
+    const res = await apiJson(
+      `/api/campaign/${encodeURIComponent(charId)}/spine-action`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      }
+    );
+
+    if (typeof onBeforeSync === "function") {
+      onBeforeSync(res);
+    }
+    if (res?.character && typeof ctx?.setActiveCharacter === "function") {
+      await ctx.setActiveCharacter(res.character);
+    } else if (typeof ctx?.refreshActiveExplorerHud === "function" && res?.character) {
+      ctx.refreshActiveExplorerHud(res.character);
+    }
+    if (typeof ctx?.refreshRoster === "function") {
+      ctx.refreshRoster().catch(() => {});
+    }
+
+    const rewardParts = [];
+    if (Number(res?.xp_awarded || 0) > 0) {
+      rewardParts.push(`+${Number(res.xp_awarded).toLocaleString("en-US")} XP`);
+    }
+    if (Number(res?.domars_awarded || 0) > 0) {
+      rewardParts.push(`+${Number(res.domars_awarded).toLocaleString("en-US")}D`);
+    }
+    const rewardSuffix = rewardParts.length > 0 ? ` (${rewardParts.join(" · ")})` : "";
+
+    if (action === "resolve_finale") {
+      playSfx(ctx, "fanfare_milestone");
+      const victorTitle = res?.spine_status?.epilogue?.victor_title || "";
+      const finaleMsg =
+        res?.summary ||
+        `Campaign Finale Resolved: ${res?.title || "The 2471 Signal Ends"}${victorTitle ? ` · ${victorTitle}` : ""}`;
+      showToast(`${finaleMsg}${rewardSuffix}`, "gold", 5600);
+    } else if (res?.act_advanced) {
+      playSfx(ctx, "fanfare_milestone");
+      const newAct = res?.new_act || res?.spine_status?.act || "";
+      const actHeadline = res?.title || res?.spine_status?.act_title || "Campaign Advanced";
+      showToast(
+        `★ Act ${newAct} Unlocked: ${actHeadline}${rewardSuffix}`,
+        "gold",
+        4800
+      );
+    } else if (action === "claim_npc_quest") {
+      playSfx(ctx, "artifact_ping");
+      const msg = res?.summary || res?.title || "Haven story stage claimed.";
+      showToast(`${msg}${rewardSuffix}`, "gold", 4000);
+    } else {
+      playSfx(ctx, "discovery");
+      const msg = res?.summary || res?.title || "Campaign milestone updated.";
+      showToast(`${msg}${rewardSuffix}`, "gold", 4000);
+    }
+
+    return res;
+  } catch (err) {
+    if (err?.status === 409) {
+      showToast(
+        err.message || "Campaign state changed in another view. Syncing latest campaign.",
+        "warn",
+        3800
+      );
+      if (typeof ctx?.setActiveCharacter === "function") {
+        await ctx.setActiveCharacter(charId);
+      }
+      if (typeof ctx?.refreshRoster === "function") {
+        ctx.refreshRoster().catch(() => {});
+      }
+      return null;
+    }
+    playSfx(ctx, "hazard_alarm");
+    showToast(err?.message || "Could not complete campaign spine action.", "danger", 3800);
+    throw err;
+  }
+}
+
+const SPINE_ACT_STEPS = [
+  { num: 1, roman: "I", label: "First Breach" },
+  { num: 2, roman: "II", label: "2322 Signal" },
+  { num: 3, roman: "III", label: "Convergence" },
+  { num: 4, roman: "IV", label: "Omega Core" },
+];
+
+export function renderCampaignSpinePanel({
+  character = null,
+  spineStatus = null,
+  ctx = null,
+  defaultOpen = false,
+  onChanged = null,
+  onBeforeSync = null,
+  onToggle = null,
+} = {}) {
+  if (!spineStatus || typeof spineStatus !== "object" || !hasActiveSoloCampaign(character)) {
+    return null;
+  }
+
+  const meta = getCampaignDisplayMeta(character);
+  const act = Math.max(1, Math.min(4, Number(spineStatus.act ?? meta.act ?? 1) || 1));
+  const actTitle = String(spineStatus.act_title || meta.actTitle || `Act ${act}`).trim();
+  const nextObjective = String(spineStatus.next_objective || "").trim();
+  const nextHint = String(spineStatus.next_action_hint || "").trim();
+
+  const fragments = Array.isArray(spineStatus.signal_fragments)
+    ? spineStatus.signal_fragments
+    : [];
+  const fragmentsCount = Number.isFinite(Number(spineStatus.fragments_count))
+    ? Math.max(0, Number(spineStatus.fragments_count))
+    : fragments.length;
+  const fragmentsNeeded = Math.max(1, Number(spineStatus.fragments_needed ?? 3));
+
+  const canDecrypt = Boolean(spineStatus.can_decrypt_signal);
+  const decryptLockReason = spineStatus.decrypt_lock_reason
+    ? String(spineStatus.decrypt_lock_reason).trim()
+    : null;
+
+  const npcQuests = Array.isArray(spineStatus.npc_quests) ? spineStatus.npc_quests : [];
+  const convOptions = Array.isArray(spineStatus.convergence_options)
+    ? spineStatus.convergence_options
+    : [];
+  const omegaClearance = Boolean(spineStatus.omega_clearance);
+  const finaleVaultCleared = Boolean(spineStatus.finale_vault_cleared);
+  const finaleCompleted = Boolean(spineStatus.finale_completed);
+  const finaleReady = finaleVaultCleared && !finaleCompleted;
+  const finaleChoices = Array.isArray(spineStatus.finale_choices)
+    ? spineStatus.finale_choices
+    : [];
+  const epilogue =
+    spineStatus.epilogue && typeof spineStatus.epilogue === "object"
+      ? spineStatus.epilogue
+      : null;
+
+  const hasClaimableQuest = npcQuests.some((q) => Boolean(q?.can_claim));
+  const hasActionableConvergence =
+    act === 3 && !omegaClearance && convOptions.some((o) => Boolean(o?.available));
+  const isActionReady =
+    canDecrypt || hasClaimableQuest || hasActionableConvergence || finaleReady;
+  const isOpen = Boolean(defaultOpen || canDecrypt || finaleReady);
+
+  const runActionAndNotify = async (payload, btn, pendingLabel, restoreFn) => {
+    if (!character?.id || (btn && btn.disabled)) return;
+    const prevText = btn ? btn.textContent : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = pendingLabel;
+    }
+    try {
+      const res = await runCampaignSpineAction(ctx, character.id, payload, {
+        expectedRevision: meta.revision,
+        onBeforeSync,
+      });
+      if (typeof onChanged === "function") {
+        await onChanged(res);
+      }
+    } catch {
+      if (typeof restoreFn === "function") {
+        restoreFn();
+      } else if (btn) {
+        btn.disabled = false;
+        btn.textContent = prevText;
+      }
+    }
+  };
+
+  // 4-Act Stepper
+  const actStepper = el(
+    "ol",
+    { className: "spine-act-stepper", "aria-label": "4-Act Campaign Progress" },
+    ...SPINE_ACT_STEPS.map((step) => {
+      const isDone = step.num < act || (step.num === 4 && finaleCompleted);
+      const isCurrent = step.num === act && !(step.num === 4 && finaleCompleted);
+      const cls = ["spine-act-step"];
+      if (isDone) cls.push("is-done");
+      if (isCurrent) cls.push("is-current");
+      return el(
+        "li",
+        {
+          className: cls.join(" "),
+          "aria-current": isCurrent ? "step" : null,
+        },
+        el(
+          "span",
+          { className: "spine-act-num", "aria-hidden": "true" },
+          isDone ? "✓" : step.roman
+        ),
+        el("span", { className: "spine-act-label" }, step.label)
+      );
+    })
+  );
+
+  // Signal Fragments pills
+  const fragmentNodes = fragments.map((frag) =>
+    el(
+      "span",
+      {
+        className: `badge ${frag.decrypted ? "badge-gold" : "badge-barrier"} spine-fragment-pill`,
+        title: [frag.sector_name, frag.title].filter(Boolean).join(" · "),
+      },
+      `${frag.decrypted ? "★" : "◉"} ${frag.code || frag.id || "SIG-2322"}${frag.sector_name ? ` · ${frag.sector_name}` : ""}`
+    )
+  );
+  if (fragmentsCount < fragmentsNeeded) {
+    for (let i = fragments.length; i < fragmentsNeeded; i += 1) {
+      fragmentNodes.push(
+        el(
+          "span",
+          { className: "badge spine-fragment-pill is-empty" },
+          `◌ Fragment ${i + 1}/${fragmentsNeeded}`
+        )
+      );
+    }
+  }
+
+  const objectiveBox = el(
+    "div",
+    { className: "spine-objective-box" },
+    el(
+      "div",
+      { className: "spine-objective-copy" },
+      el(
+        "strong",
+        { className: "spine-objective-text" },
+        nextObjective || (finaleCompleted ? "Campaign Complete — Free Roam Active" : "Continue exploring the 2471 frontier.")
+      ),
+      nextHint ? el("span", { className: "spine-objective-hint muted" }, nextHint) : null
+    ),
+    fragmentNodes.length > 0
+      ? el(
+          "div",
+          { className: "spine-fragments-strip", "aria-label": "Signal Fragments" },
+          ...fragmentNodes
+        )
+      : null
+  );
+
+  // Act II Decrypt Bar
+  let decryptBar = null;
+  if (act === 2 && fragmentsCount >= fragmentsNeeded) {
+    const decryptBtn = el(
+      "button",
+      {
+        type: "button",
+        id: "spine-decrypt-btn",
+        className: "btn btn-primary btn-sm",
+        disabled: !canDecrypt || !character?.id,
+      },
+      "Decrypt 2322 Signal"
+    );
+    decryptBtn.addEventListener("click", () => {
+      runActionAndNotify(
+        { action: "decrypt_signal" },
+        decryptBtn,
+        "Decrypting…",
+        () => {
+          decryptBtn.disabled = !canDecrypt || !character?.id;
+          decryptBtn.textContent = "Decrypt 2322 Signal";
+        }
+      );
+    });
+
+    decryptBar = el(
+      "div",
+      { className: "spine-decrypt-bar" },
+      el(
+        "div",
+        { className: "spine-decrypt-copy" },
+        el(
+          "strong",
+          { className: "spine-decrypt-title" },
+          "All 3 Signal Fragments Ready for Decryption"
+        ),
+        !canDecrypt && decryptLockReason
+          ? el("p", { className: "spine-lock-note muted" }, decryptLockReason)
+          : el(
+              "p",
+              { className: "spine-decrypt-sub muted" },
+              "Cross-reference the 2322 transmissions at Haven to unlock Act III: Convergence."
+            )
+      ),
+      decryptBtn
+    );
+  }
+
+  // Act III Convergence Grid
+  let convergenceSection = null;
+  if (act === 3 && !omegaClearance && convOptions.length > 0) {
+    const convCards = convOptions.map((opt) => {
+      const pathId = String(opt?.path || "");
+      const available = Boolean(opt?.available) && Boolean(character?.id);
+      const costDomars = Math.max(0, Number(opt?.cost_domars || 0));
+      const eligibleAlliances = Array.isArray(opt?.eligible_alliances)
+        ? opt.eligible_alliances
+        : [];
+      const isPatron = pathId === "patron_alliance";
+
+      let patronSelect = null;
+      if (isPatron && eligibleAlliances.length > 0) {
+        patronSelect = el(
+          "select",
+          {
+            id: "spine-patron-select",
+            className: "spine-patron-select",
+            "aria-label": "Select Patron Cryptic Alliance",
+          },
+          ...eligibleAlliances.map((a) => {
+            const rep = Number(a?.reputation ?? 0);
+            const repTxt = `${rep >= 0 ? "+" : ""}${rep}`;
+            return el(
+              "option",
+              { value: String(a?.id || "") },
+              `${a?.name || formatSlugLabel(a?.id)} (${repTxt})`
+            );
+          })
+        );
+      }
+
+      const btnLabel =
+        costDomars > 0
+          ? `${opt?.label || "Forge Path"} · ${costDomars}D`
+          : String(opt?.label || "Forge Path");
+      const convBtn = el(
+        "button",
+        {
+          type: "button",
+          className: `btn ${available ? "btn-primary" : "btn-secondary"} btn-sm`,
+          "data-convergence-path": pathId,
+          disabled: !available,
+        },
+        btnLabel
+      );
+      convBtn.addEventListener("click", () => {
+        const actionPayload = { action: "forge_convergence", path: pathId };
+        if (isPatron && patronSelect && patronSelect.value) {
+          actionPayload.alliance_id = patronSelect.value;
+        }
+        runActionAndNotify(actionPayload, convBtn, "Forging…", () => {
+          convBtn.disabled = !available;
+          convBtn.textContent = btnLabel;
+        });
+      });
+
+      return el(
+        "article",
+        {
+          className: `spine-convergence-card${available ? " is-available" : " is-locked"}`,
+          "data-convergence-card": pathId,
+        },
+        el("strong", { className: "spine-convergence-title" }, opt?.label || formatSlugLabel(pathId)),
+        opt?.summary ? el("p", { className: "spine-convergence-summary muted" }, opt.summary) : null,
+        patronSelect,
+        !opt?.available && opt?.lock_reason
+          ? el("p", { className: "spine-lock-note muted" }, opt.lock_reason)
+          : null,
+        el("div", { className: "spine-convergence-footer" }, convBtn)
+      );
+    });
+
+    convergenceSection = el(
+      "section",
+      { className: "spine-convergence-section", "aria-label": "Act III Convergence Paths" },
+      el("p", { className: "eyebrow spine-section-eyebrow" }, "Act III · Forge Starport Omega Clearance"),
+      el("div", { className: "spine-convergence-grid" }, ...convCards)
+    );
+  }
+
+  // Act IV Finale Decision Panel
+  let finalePanel = null;
+  if (finaleReady) {
+    const choiceCards = finaleChoices.map((fc) => {
+      const choiceKey = String(fc?.choice || "");
+      const chooseBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-primary btn-sm",
+          "data-finale-choice": choiceKey,
+          disabled: !character?.id,
+        },
+        `Choose: ${fc?.label || formatSlugLabel(choiceKey)}`
+      );
+      chooseBtn.addEventListener("click", () => {
+        runActionAndNotify(
+          { action: "resolve_finale", finale_choice: choiceKey },
+          chooseBtn,
+          "Resolving…",
+          () => {
+            chooseBtn.disabled = !character?.id;
+            chooseBtn.textContent = `Choose: ${fc?.label || formatSlugLabel(choiceKey)}`;
+          }
+        );
+      });
+
+      return el(
+        "article",
+        { className: "spine-finale-choice-card" },
+        el(
+          "div",
+          { className: "spine-finale-choice-head" },
+          el("strong", { className: "spine-finale-choice-title" }, fc?.label || formatSlugLabel(choiceKey)),
+          fc?.victor_title
+            ? el("span", { className: "badge badge-gold" }, `Title: ${fc.victor_title}`)
+            : null
+        ),
+        fc?.summary ? el("p", { className: "spine-finale-choice-summary muted" }, fc.summary) : null,
+        el("div", { className: "spine-finale-choice-footer" }, chooseBtn)
+      );
+    });
+
+    finalePanel = el(
+      "section",
+      {
+        id: "campaign-finale-panel",
+        className: "spine-finale-panel",
+        "aria-label": "Act IV Finale Decision",
+      },
+      el("p", { className: "eyebrow spine-section-eyebrow" }, "★ Act IV Finale · Apocalypse Core Secured"),
+      el("h3", { className: "spine-finale-heading" }, "Choose the Fate of the Apocalypse Core"),
+      el("div", { className: "spine-finale-choices" }, ...choiceCards)
+    );
+  }
+
+  // Epilogue Celebration Card
+  let epilogueCard = null;
+  if (finaleCompleted && epilogue) {
+    epilogueCard = el(
+      "section",
+      {
+        id: "campaign-epilogue-card",
+        className: "spine-epilogue-card",
+        "aria-label": "Campaign Epilogue",
+      },
+      el(
+        "div",
+        { className: "spine-epilogue-head" },
+        el(
+          "div",
+          { className: "spine-epilogue-titles" },
+          el(
+            "p",
+            { className: "eyebrow spine-section-eyebrow" },
+            `Campaign Complete${epilogue.completed_day ? ` · Day ${epilogue.completed_day}` : ""}`
+          ),
+          el(
+            "h3",
+            { className: "spine-epilogue-headline" },
+            epilogue.headline || epilogue.title || "The 2471 Signal Ends"
+          )
+        ),
+        epilogue.victor_title
+          ? el("span", { className: "badge badge-gold spine-victor-badge" }, `★ ${epilogue.victor_title}`)
+          : null
+      ),
+      epilogue.narrative
+        ? el("p", { className: "spine-epilogue-narrative" }, epilogue.narrative)
+        : null,
+      el(
+        "p",
+        { className: "spine-epilogue-note muted" },
+        "Keep exploring the 2471 wasteland in free roam, or click End Campaign anytime while keeping your permanent Victor Title on your explorer."
+      )
+    );
+  }
+
+  // Compact 4-row NPC Story Chains
+  let npcQuestSection = null;
+  if (npcQuests.length > 0) {
+    const doneQuests = npcQuests.filter((q) => Boolean(q?.all_completed)).length;
+    const rows = npcQuests.map((q) => {
+      const qId = String(q?.id || "");
+      const stagesDone = Math.max(0, Number(q?.stages_completed ?? 0));
+      const totalStages = Math.max(1, Number(q?.total_stages ?? 3));
+      const allDone = Boolean(q?.all_completed);
+      const canClaim = Boolean(q?.can_claim);
+      const progress = Math.max(0, Number(q?.progress ?? 0));
+      const target = Math.max(0, Number(q?.target ?? 0));
+
+      let actionNode;
+      if (canClaim) {
+        const claimBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "btn btn-primary btn-sm",
+            "data-claim-npc-quest": qId,
+            disabled: !character?.id,
+          },
+          "Claim Reward"
+        );
+        claimBtn.addEventListener("click", () => {
+          runActionAndNotify(
+            { action: "claim_npc_quest", quest_id: qId },
+            claimBtn,
+            "Claiming…",
+            () => {
+              claimBtn.disabled = !character?.id;
+              claimBtn.textContent = "Claim Reward";
+            }
+          );
+        });
+        actionNode = claimBtn;
+      } else if (allDone) {
+        actionNode = el("span", { className: "badge badge-ok" }, "Complete ✓");
+      } else if (target > 0) {
+        actionNode = el("span", { className: "badge" }, `${Math.min(progress, target)}/${target}`);
+      } else {
+        actionNode = null;
+      }
+
+      const rowCls = ["npc-quest-row"];
+      if (canClaim) rowCls.push("is-claimable");
+      if (allDone) rowCls.push("is-complete");
+
+      const stageDesc = allDone
+        ? "All story stages completed."
+        : [
+            q?.current_stage_title ? String(q.current_stage_title) : "",
+            q?.objective ? String(q.objective) : "",
+          ]
+            .filter(Boolean)
+            .join(": ");
+
+      return el(
+        "div",
+        {
+          className: rowCls.join(" "),
+          "data-npc-quest-id": qId,
+        },
+        el(
+          "div",
+          { className: "npc-quest-main" },
+          el(
+            "div",
+            { className: "npc-quest-meta" },
+            q?.patron ? el("span", { className: "badge" }, String(q.patron)) : null,
+            el("strong", { className: "npc-quest-title" }, String(q?.title || formatSlugLabel(qId))),
+            el(
+              "span",
+              { className: `badge${allDone ? " badge-ok" : canClaim ? " badge-gold" : ""}` },
+              `Stage ${stagesDone}/${totalStages}`
+            )
+          ),
+          stageDesc ? el("span", { className: "npc-quest-objective muted" }, stageDesc) : null,
+          !allDone && q?.reward_summary
+            ? el("span", { className: "npc-quest-reward" }, `Reward: ${q.reward_summary}`)
+            : null
+        ),
+        actionNode ? el("div", { className: "npc-quest-actions" }, actionNode) : null
+      );
+    });
+
+    npcQuestSection = el(
+      "section",
+      { className: "npc-quest-section", "aria-label": "Haven NPC Story Chains" },
+      el(
+        "div",
+        { className: "npc-quest-head" },
+        el("span", { className: "eyebrow spine-section-eyebrow" }, "Haven NPC Story Chains"),
+        el("span", { className: "badge" }, `${doneQuests}/${npcQuests.length} Complete`)
+      ),
+      el("div", { className: "npc-quest-list" }, ...rows)
+    );
+  }
+
+  const drawer = el(
+    "details",
+    {
+      className: "panel char-log-drawer campaign-spine-drawer",
+      id: "campaign-spine-drawer",
+      open: isOpen,
+    },
+    el(
+      "summary",
+      { className: "haven-upgrades-summary campaign-spine-summary" },
+      el(
+        "span",
+        { className: "haven-upgrades-summary-main" },
+        el(
+          "strong",
+          { className: "haven-upgrades-title" },
+          `Act ${act} · ${actTitle}`
+        ),
+        renderStatusPill(
+          `Fragments ${fragmentsCount}/${fragmentsNeeded}`,
+          fragmentsCount >= fragmentsNeeded ? "gold" : "default"
+        ),
+        finaleCompleted && epilogue?.victor_title
+          ? renderStatusPill(`★ ${epilogue.victor_title}`, "gold")
+          : omegaClearance
+            ? renderStatusPill("Omega Clearance", "ok")
+            : null,
+        isActionReady ? renderStatusPill("★ Action Ready", "gold") : null
+      )
+    ),
+    el(
+      "div",
+      { className: "campaign-spine-body" },
+      actStepper,
+      finalePanel,
+      epilogueCard,
+      objectiveBox,
+      decryptBar,
+      convergenceSection,
+      npcQuestSection
+    )
+  );
+
+  if (typeof onToggle === "function") {
+    drawer.addEventListener("toggle", () => {
+      onToggle(Boolean(drawer.open));
+    });
+  }
+
+  return drawer;
+}
+
 export function openEndCampaignConfirmModal(
   ctx,
   character,

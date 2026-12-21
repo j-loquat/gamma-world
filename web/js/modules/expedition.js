@@ -31,6 +31,11 @@ import {
   isPlayCombatDefeatPendingSync,
 } from "/web/js/modules/combat.js?v=20";
 import { renderVaultDelvePanel } from "/web/js/modules/vault_delve.js?v=20";
+import {
+  countTrailRationsFromInventory,
+  fetchLogisticsStatus,
+  renderLogisticsReloadPanel,
+} from "/web/js/modules/logistics_ui.js?v=20";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const MAP_WIDTH = 560;
@@ -661,9 +666,14 @@ export const expeditionModule = {
       busyAction: "",
       errorMessage: null,
       noticeBanner: null,
+      finaleUnlockedNow: false,
       confirmingEndExpedition: false,
       drawerTab: "pack", // "pack" | "contracts" | "journal"
       outfitterLookup: cachedOutfitterLookup,
+      logistics: null,
+      logisticsLoadedForKey: null,
+      logisticsErrorForKey: null,
+      logisticsLoading: false,
       unsubscribeChar: null,
     };
     activeSession = state;
@@ -772,6 +782,35 @@ export const expeditionModule = {
       }
       if (state.mounted) {
         syncAtmosphereAndHud(state.character);
+      }
+    }
+
+    async function ensureFieldLogistics(char) {
+      const charId = char?.id;
+      if (!charId || !state.mounted || state.logisticsLoading) return;
+      const rev = Number.isInteger(Number(char.inventory_revision))
+        ? Number(char.inventory_revision)
+        : 0;
+      const key = `${charId}:${rev}`;
+      if (state.logisticsLoadedForKey === key && state.logistics) return;
+      if (state.logisticsErrorForKey === key) return;
+      state.logisticsLoading = true;
+      try {
+        const data = await fetchLogisticsStatus(ctx, charId);
+        const activeIdNow = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!state.mounted || (activeIdNow && activeIdNow !== charId)) return;
+        state.logistics = data;
+        state.logisticsLoadedForKey = key;
+        state.logisticsErrorForKey = null;
+        if (state.drawerTab === "pack" && state.expedition) {
+          render();
+        }
+      } catch {
+        if (state.mounted) {
+          state.logisticsErrorForKey = key;
+        }
+      } finally {
+        state.logisticsLoading = false;
       }
     }
 
@@ -1068,6 +1107,19 @@ export const expeditionModule = {
           if (Number(res.healed_hp || 0) > 0) {
             parts.push(`Recovered +${res.healed_hp} HP.`);
           }
+          if (res.ration_status === "fed") {
+            parts.push(
+              `Well-Fed Camp (-1 Trail Ration, ${res.rations_remaining ?? 0} left).`
+            );
+          } else if (res.ration_status === "lean") {
+            parts.push("Lean Camp (no Trail Rations — reduced recovery).");
+          } else if (res.ration_status === "haven_hearth") {
+            parts.push("Haven Hearth rest (no ration consumed).");
+          }
+          if (res.ration_consumed) {
+            state.logisticsLoadedForKey = null;
+            state.logisticsErrorForKey = null;
+          }
           if (res.ambushed) {
             parts.push("Night ambush!");
           }
@@ -1079,6 +1131,15 @@ export const expeditionModule = {
               .map((m) => m.name || String(m))
               .join(", ");
             parts.push(`Mutation manifested: ${names}!`);
+          }
+          if (res.ration_status === "fed" || res.ration_status === "lean") {
+            showToast(
+              res.ration_status === "fed"
+                ? `Well-Fed Camp · Trail Ration consumed (${res.rations_remaining ?? 0} left)`
+                : "Lean Camp · Out of Trail Rations (reduced recovery)",
+              res.ambushed ? "danger" : res.ration_status === "fed" ? "ok" : "warn",
+              3400
+            );
           }
           state.noticeBanner =
             parts.length > 0
@@ -1487,6 +1548,22 @@ export const expeditionModule = {
           } else if (Number(res.domars_delta || 0) < 0) {
             bits.push(`${res.domars_delta} Domars`);
           }
+          if (res.signal_fragment_recovered) {
+            const frag = res.signal_fragment_recovered;
+            const fragLabel = [frag.code, frag.title].filter(Boolean).join(" · ") || "Signal Fragment";
+            bits.push(`Signal Fragment: ${fragLabel}`);
+            showToast(`★ Signal Fragment Recovered: ${fragLabel}`, "gold", 4600);
+          }
+          if (res.finale_unlocked_now) {
+            state.finaleUnlockedNow = true;
+            bits.push("Apocalypse Core Breached — Choose Your Finale Destiny at Haven!");
+            ctx.audio?.playSfx("fanfare_milestone");
+            showToast(
+              "★ Apocalypse Core Breached! Return to Haven to choose your Finale Destiny.",
+              "gold",
+              5200
+            );
+          }
           if (res.experience_status?.pending_milestones?.length > 0) {
             bits.push("1978 XP Milestone unlocked — roll your 1d10 bonus!");
           }
@@ -1544,17 +1621,39 @@ export const expeditionModule = {
           else if (Number(res.domars_delta || 0) < 0) bits.push(`${res.domars_delta} Domars`);
           if (Number(res.damage_taken || 0) > 0) bits.push(`-${res.damage_taken} HP`);
           if (res.relic_recovered) bits.push(`Relic: ${res.relic_recovered}`);
+          if (res.signal_fragment_recovered) {
+            const frag = res.signal_fragment_recovered;
+            const fragLabel = [frag.code, frag.title].filter(Boolean).join(" · ") || "Signal Fragment";
+            bits.push(`Signal Fragment: ${fragLabel}`);
+          }
+          if (res.finale_unlocked_now) {
+            state.finaleUnlockedNow = true;
+            bits.push("Apocalypse Core Breached!");
+          }
           if (milestonePending) bits.push("1978 XP Milestone unlocked!");
 
           const bannerText =
             bits.length > 0 ? bits.join(" · ") : res.mechanics_line || res.flavor_line || "Chamber resolved.";
           const tone = res.combat_triggered
             ? "danger"
-            : res.completed || milestonePending || res.relic_recovered
+            : res.completed || res.finale_unlocked_now || res.signal_fragment_recovered || milestonePending || res.relic_recovered
               ? "gold"
               : "ok";
           state.noticeBanner = { tone, text: bannerText };
           showToast(bannerText, tone, 3800);
+          if (res.signal_fragment_recovered) {
+            const frag = res.signal_fragment_recovered;
+            const fragLabel = [frag.code, frag.title].filter(Boolean).join(" · ") || "Signal Fragment";
+            showToast(`★ Signal Fragment Recovered: ${fragLabel}`, "gold", 4800);
+          }
+          if (res.finale_unlocked_now) {
+            ctx.audio?.playSfx("fanfare_milestone");
+            showToast(
+              "★ Apocalypse Core Breached! Return to Haven to choose your Finale Destiny.",
+              "gold",
+              5200
+            );
+          }
           if (!res.completed) {
             focusVaultDelveStage();
           }
@@ -1586,13 +1685,31 @@ export const expeditionModule = {
 
           const milestonePending = Boolean(res.experience_status?.pending_milestones?.length > 0);
           if (res.objective_completed) {
-            ctx.audio?.playSfx(milestonePending ? "fanfare_milestone" : "victory");
+            ctx.audio?.playSfx(
+              milestonePending || res.finale_unlocked_now ? "fanfare_milestone" : "victory"
+            );
             const msg =
               res.mechanics_line ||
               res.flavor_line ||
               "Vault Objective Completed! Extracted safely with your haul.";
-            state.noticeBanner = { tone: "gold", text: msg };
-            showToast(msg, "gold", 4200);
+            const fragNote = res.signal_fragment_recovered
+              ? ` · Signal Fragment: ${[res.signal_fragment_recovered.code, res.signal_fragment_recovered.title].filter(Boolean).join(" · ") || "Recovered"}`
+              : "";
+            state.noticeBanner = { tone: "gold", text: `${msg}${fragNote}` };
+            showToast(`${msg}${fragNote}`, "gold", 4200);
+            if (res.signal_fragment_recovered) {
+              const frag = res.signal_fragment_recovered;
+              const fragLabel = [frag.code, frag.title].filter(Boolean).join(" · ") || "Signal Fragment";
+              showToast(`★ Signal Fragment Recovered: ${fragLabel}`, "gold", 4800);
+            }
+            if (res.finale_unlocked_now) {
+              state.finaleUnlockedNow = true;
+              showToast(
+                "★ Apocalypse Core Breached! Return to Haven to choose your Finale Destiny.",
+                "gold",
+                5200
+              );
+            }
           } else {
             ctx.audio?.playSfx("discovery");
             const msg =
@@ -3427,6 +3544,47 @@ export const expeditionModule = {
       let panelContent = null;
 
       if (state.drawerTab === "pack") {
+        const revNum = Number.isInteger(Number(char.inventory_revision))
+          ? Number(char.inventory_revision)
+          : 0;
+        const logKey = `${char.id}:${revNum}`;
+        if (state.logisticsLoadedForKey !== logKey && state.logisticsErrorForKey !== logKey) {
+          ensureFieldLogistics(char);
+        }
+        const fieldReloadPanel =
+          state.logistics && state.logistics.char_id === char.id
+            ? renderLogisticsReloadPanel({
+                character: char,
+                logistics: state.logistics,
+                ctx,
+                compact: true,
+                onBeforeSync: (res) => {
+                  if (res?.character) {
+                    state.character = res.character;
+                    if (res.character.expedition_state) {
+                      state.expedition = res.character.expedition_state;
+                    }
+                  }
+                  if (res?.logistics) {
+                    state.logistics = res.logistics;
+                    const nextRev = Number.isInteger(Number(res.character?.inventory_revision))
+                      ? Number(res.character.inventory_revision)
+                      : Number(res.logistics.inventory_revision ?? 0);
+                    state.logisticsLoadedForKey = `${char.id}:${nextRev}`;
+                    state.logisticsErrorForKey = null;
+                  }
+                },
+                onChanged: async (res) => {
+                  if (!res) {
+                    state.logisticsLoadedForKey = null;
+                    state.logisticsErrorForKey = null;
+                    await reloadExpeditionStateQuietly();
+                    return;
+                  }
+                  render();
+                },
+              })
+            : null;
         const eqWeapons = Array.isArray(char.equipped_weapons) ? char.equipped_weapons : [];
         const equippedBar = el(
           "div",
@@ -3452,6 +3610,7 @@ export const expeditionModule = {
             "div",
             {},
             equippedBar,
+            fieldReloadPanel,
             el(
               "p",
               { className: "muted", style: "margin: 4px 0;" },
@@ -3580,6 +3739,7 @@ export const expeditionModule = {
             "div",
             {},
             equippedBar,
+            fieldReloadPanel,
             el("div", { className: "haven-supply-list" }, ...rows)
           );
         }
@@ -3804,6 +3964,7 @@ function renderSectorMemoryStrip(expedition) {
         state.activeEvent || expedition.pending_event
       );
       const liveHp = getLiveCombatHpInfo(state.character, activeCombat);
+      const rationsCount = countTrailRationsFromInventory(state.character?.inventory);
 
       return el(
         "header",
@@ -3849,6 +4010,7 @@ function renderSectorMemoryStrip(expedition) {
                 )
               : null,
             renderStatusPill(`Steps: ${expedition.steps_taken ?? 0}`, "default"),
+            renderStatusPill(`Rations: ${rationsCount}`, rationsCount > 0 ? "ok" : "warn"),
             readyClaims > 0
               ? renderStatusPill(
                   `★ ${readyClaims} Contract Ready`,
@@ -3876,6 +4038,33 @@ function renderSectorMemoryStrip(expedition) {
       );
     }
 
+    function renderFinaleDestinyCallout(char) {
+      const spine = state.haven?.spine_status || char?.solo_campaign?.spine || null;
+      const finaleReady =
+        !spine?.finale_completed &&
+        Boolean(state.finaleUnlockedNow || spine?.finale_vault_cleared);
+      if (!finaleReady) return null;
+      return el(
+        "div",
+        { className: "vault-finale-cta-bar", role: "status" },
+        el(
+          "p",
+          { className: "vault-extract-copy" },
+          "★ Apocalypse Core Breached! Head to Haven Outpost to choose the fate of the 2322 Signal and claim your permanent Victor Title."
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            id: "expedition-finale-destiny-btn",
+            className: "btn btn-primary btn-sm",
+            onClick: () => ctx.navigate("#haven"),
+          },
+          "Choose Your Finale Destiny"
+        )
+      );
+    }
+
     function renderActiveCockpit(char, expedition) {
       const watchSlug = WATCH_SLUGS[Number(expedition.watch || 2)] || "morning";
       const weatherId = expedition.weather?.id || "clear_sky";
@@ -3885,11 +4074,14 @@ function renderSectorMemoryStrip(expedition) {
         expedition,
         state.activeEvent || expedition.pending_event
       );
+      const spineStatus =
+        state.haven?.spine_status || char?.solo_campaign?.spine || null;
       const goalTracker = buildActiveGoalTracker({
         character: char,
         haven: state.haven,
         expedition,
         activeCombat,
+        spineStatus,
         context: "expedition",
         onNavigate: ctx.navigate,
         onAction: (action) => {
@@ -3916,6 +4108,7 @@ function renderSectorMemoryStrip(expedition) {
               onExtract: handleVaultDelveExtract,
               onLaunchGuardianCombat: handleLaunchDelveGuardianCombat,
               onExamineRelic: (trigger) => openInlineFieldExaminer({ trigger }),
+              onOpenFinale: () => ctx.navigate("#haven"),
               ctx,
             })
           )
@@ -3929,6 +4122,7 @@ function renderSectorMemoryStrip(expedition) {
         },
         renderCockpitHeader(expedition),
         goalTracker,
+        !activeDelve ? renderFinaleDestinyCallout(char) : null,
         state.errorMessage
           ? el("div", { className: "expedition-banner is-danger" }, state.errorMessage)
           : null,
@@ -3984,9 +4178,13 @@ function renderSectorMemoryStrip(expedition) {
       if (nextId !== currentTargetId) {
         state.activeEvent = null;
         state.noticeBanner = null;
+        state.finaleUnlockedNow = false;
         state.errorMessage = null;
         state.campfireOverlay = null;
         state.confirmingEndExpedition = false;
+        state.logistics = null;
+        state.logisticsLoadedForKey = null;
+        state.logisticsErrorForKey = null;
         loadExpeditionForCharacter(nextChar);
       } else if (nextChar) {
         state.character = nextChar;

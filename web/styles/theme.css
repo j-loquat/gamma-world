@@ -9144,6 +9144,748 @@ body.is-combat-active .hud-title-badge {
   }
 }
 
+/* ==================== CHUNK 3: LOGISTICS & COMPANION BOND ==================== */
+
+.logistics-reload-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.logistics-reload-panel.is-compact {
+  margin-bottom: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(215, 180, 120, 0.28);
+  background: rgba(13, 21, 16, 0.72);
+  gap: 8px;
+}
+
+.logistics-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.logistics-panel-title-wrap {
+  min-width: 0;
+}
+
+.logistics-panel-heading {
+  margin: 2px 0 0;
+  font-size: 1.08rem;
+}
+
+.logistics-panel-title {
+  font-size: 0.85rem;
+  color: var(--gold);
+  letter-spacing: 0.02em;
+}
+
+.logistics-supply-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+
+.logistics-weapon-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.logistics-weapon-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: rgba(15, 24, 18, 0.82);
+  min-width: 0;
+}
+
+.logistics-weapon-row.is-depleted {
+  border-color: rgba(232, 178, 92, 0.45);
+}
+
+.logistics-weapon-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.logistics-weapon-name {
+  font-size: 0.88rem;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.logistics-weapon-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.logistics-reusable-tag {
+  font-size: 0.68rem;
+}
+
+.logistics-empty-note {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.companion-bond-panel {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+
+.companion-sheet-card .companion-bond-panel {
+  margin-top: 2px;
+  padding-top: 8px;
+}
+
+.companion-bond-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.companion-bond-name {
+  font-size: 0.96rem;
+  color: var(--ink);
+}
+
+.bond-xp-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bond-xp-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+}
+
+.bond-xp-bar {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(215, 180, 120, 0.35);
+  background: rgba(9, 15, 11, 0.92);
+  overflow: hidden;
+}
+
+.bond-xp-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #b88b43, #e6c681, #7ad4e2);
+  transition: width 0.25s ease;
+}
+
+.companion-bond-stats,
+.companion-installed-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.companion-modules-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.companion-module-card {
+  padding: 9px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: rgba(13, 21, 16, 0.84);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.companion-module-card.is-installed {
+  border-color: rgba(120, 196, 148, 0.55);
+  background: rgba(19, 34, 24, 0.82);
+}
+
+.companion-module-card.is-locked {
+  opacity: 0.84;
+}
+
+.companion-module-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.companion-module-name {
+  font-size: 0.84rem;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.companion-module-summary {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  flex: 1 1 auto;
+}
+
+.companion-module-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.companion-module-lock {
+  font-size: 0.74rem;
+  line-height: 1.3;
+}
+
+.sheet-ammo-readiness-note {
+  font-size: 0.74rem;
+}
+
+.combat-pack-reload {
+  border-color: rgba(122, 212, 226, 0.55);
+  color: #a8eaf3;
+}
+
+@media (max-width: 640px) {
+  .logistics-weapon-row {
+    align-items: flex-start;
+    padding: 7px 8px;
+  }
+
+  .logistics-weapon-actions {
+    width: 100%;
+  }
+
+  .companion-modules-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Chunk 4: 4-Act Campaign Spine, NPC Story Chains, Convergence, Finale & Epilogue */
+
+.campaign-spine-drawer {
+  padding: 0;
+  border-radius: 9px;
+  border: 1px solid rgba(215, 180, 120, 0.42);
+  border-left: 3px solid var(--gold);
+  background: linear-gradient(180deg, rgba(25, 37, 29, 0.96), rgba(16, 24, 19, 0.97));
+  overflow: hidden;
+  min-width: 0;
+}
+
+.campaign-spine-drawer[open] .campaign-spine-summary {
+  border-bottom: 1px solid var(--line);
+}
+
+.campaign-spine-drawer[open] .campaign-spine-summary::after {
+  content: "Hide ▴";
+}
+
+.campaign-spine-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.spine-section-eyebrow {
+  margin: 0;
+  font-size: 0.68rem;
+  letter-spacing: 0.16em;
+}
+
+.spine-act-stepper {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.spine-act-step {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: rgba(12, 19, 15, 0.78);
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.25;
+  min-width: 0;
+}
+
+.spine-act-step.is-done {
+  border-color: rgba(120, 196, 148, 0.48);
+  background: rgba(120, 196, 148, 0.11);
+  color: #cfeeda;
+}
+
+.spine-act-step.is-current {
+  border-color: rgba(215, 180, 120, 0.78);
+  background: linear-gradient(135deg, rgba(215, 180, 120, 0.18), rgba(16, 25, 20, 0.92));
+  color: #f6e7c4;
+}
+
+.spine-act-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  flex-shrink: 0;
+  border: 1px solid rgba(180, 187, 170, 0.35);
+  background: rgba(10, 16, 12, 0.65);
+}
+
+.spine-act-step.is-done .spine-act-num {
+  border-color: rgba(120, 196, 148, 0.6);
+  color: #78c494;
+}
+
+.spine-act-step.is-current .spine-act-num {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.spine-act-label {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.spine-objective-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: rgba(12, 20, 15, 0.78);
+  min-width: 0;
+}
+
+.spine-objective-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.spine-objective-text {
+  font-size: 0.88rem;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.spine-objective-hint {
+  font-size: 0.78rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.spine-fragments-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.spine-fragment-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.spine-fragment-pill.is-empty {
+  opacity: 0.68;
+  border-style: dashed;
+}
+
+.spine-decrypt-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(215, 180, 120, 0.62);
+  background: linear-gradient(135deg, rgba(215, 180, 120, 0.16), rgba(16, 25, 20, 0.94));
+}
+
+.spine-decrypt-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.spine-decrypt-title {
+  color: #f6e7c4;
+  font-size: 0.88rem;
+}
+
+.spine-decrypt-sub,
+.spine-lock-note {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.spine-convergence-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.spine-convergence-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.spine-convergence-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(13, 21, 16, 0.84);
+  min-width: 0;
+}
+
+.spine-convergence-card.is-available {
+  border-color: rgba(215, 180, 120, 0.56);
+}
+
+.spine-convergence-card.is-locked {
+  opacity: 0.88;
+}
+
+.spine-convergence-title {
+  font-size: 0.88rem;
+  color: #f6e7c4;
+}
+
+.spine-convergence-summary {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.38;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.spine-patron-select {
+  width: 100%;
+  max-width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(215, 180, 120, 0.45);
+  background: rgba(10, 16, 12, 0.92);
+  color: var(--ink);
+  font-size: 0.8rem;
+}
+
+.spine-convergence-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+}
+
+#campaign-finale-panel,
+.spine-finale-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 9px;
+  border: 1px solid rgba(215, 180, 120, 0.85);
+  background: linear-gradient(145deg, rgba(215, 180, 120, 0.2), rgba(20, 31, 24, 0.96));
+  box-shadow: 0 0 20px rgba(215, 180, 120, 0.16);
+}
+
+.spine-finale-heading {
+  margin: 0;
+  font-size: 1.15rem;
+  color: #f9eccb;
+}
+
+.spine-finale-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.spine-finale-choice-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(215, 180, 120, 0.48);
+  background: rgba(12, 19, 15, 0.88);
+  min-width: 0;
+}
+
+.spine-finale-choice-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.spine-finale-choice-title {
+  color: #f6e7c4;
+  font-size: 0.92rem;
+}
+
+.spine-finale-choice-summary {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.38;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.spine-finale-choice-footer {
+  margin-top: auto;
+}
+
+#campaign-epilogue-card,
+.spine-epilogue-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px 14px;
+  border-radius: 9px;
+  border: 1px solid rgba(215, 180, 120, 0.75);
+  background: linear-gradient(150deg, rgba(215, 180, 120, 0.18), rgba(16, 26, 20, 0.96) 55%, rgba(120, 196, 148, 0.1));
+}
+
+.spine-epilogue-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.spine-epilogue-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.spine-epilogue-headline {
+  margin: 0;
+  font-size: 1.15rem;
+  color: #f9eccb;
+}
+
+.spine-victor-badge {
+  font-size: 0.8rem;
+  padding: 4px 10px;
+}
+
+.spine-epilogue-narrative {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: #efe5cf;
+  overflow-wrap: anywhere;
+}
+
+.spine-epilogue-note {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+.npc-quest-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.npc-quest-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.npc-quest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.npc-quest-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: rgba(13, 21, 16, 0.82);
+  min-width: 0;
+}
+
+.npc-quest-row.is-claimable {
+  border-color: rgba(215, 180, 120, 0.68);
+  background: linear-gradient(135deg, rgba(215, 180, 120, 0.12), rgba(13, 21, 16, 0.92));
+}
+
+.npc-quest-row.is-complete {
+  border-color: rgba(120, 196, 148, 0.42);
+}
+
+.npc-quest-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.npc-quest-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+}
+
+.npc-quest-title {
+  font-size: 0.84rem;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.npc-quest-objective {
+  font-size: 0.76rem;
+  line-height: 1.32;
+  overflow-wrap: anywhere;
+}
+
+.npc-quest-reward {
+  font-size: 0.73rem;
+  color: var(--gold);
+  overflow-wrap: anywhere;
+}
+
+.npc-quest-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.vault-finale-badge,
+.sector-finale-badge {
+  border-color: rgba(215, 180, 120, 0.85);
+  background: rgba(215, 180, 120, 0.2);
+  color: #f9eccb;
+  letter-spacing: 0.04em;
+}
+
+.vault-delve-panel.is-finale-vault {
+  border-color: rgba(215, 180, 120, 0.8);
+  box-shadow: 0 0 24px rgba(215, 180, 120, 0.16);
+}
+
+.vault-finale-cta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(215, 180, 120, 0.78);
+  background: linear-gradient(135deg, rgba(215, 180, 120, 0.18), rgba(16, 25, 20, 0.94));
+}
+
+@media (max-width: 640px) {
+  .campaign-spine-body {
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .spine-act-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .spine-convergence-grid,
+  .spine-finale-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .spine-decrypt-bar .btn,
+  .spine-convergence-footer .btn,
+  .spine-finale-choice-footer .btn,
+  .npc-quest-actions,
+  .npc-quest-actions .btn,
+  .vault-finale-cta-bar .btn {
+    width: 100%;
+  }
+
+  .npc-quest-row {
+    align-items: flex-start;
+  }
+}
+
 @media print {
   html,
   html.modal-open,

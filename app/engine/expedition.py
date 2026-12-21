@@ -36,6 +36,13 @@ from app.engine.expedition_flavor import (
 )
 from app.engine.experience import award_experience, get_experience_status
 from app.engine.inventory_state import MAX_CURRENCY_VALUE
+from app.engine.logistics import (
+    award_companion_bond_xp,
+    build_logistics_status,
+    compute_companion_bond_info,
+    consume_trail_ration,
+    count_trail_rations,
+)
 from app.engine.solo_campaign import (
     advance_faction_clocks_after_expedition,
     compute_effective_contract_domars,
@@ -47,6 +54,7 @@ from app.engine.solo_campaign import (
     extract_permanent_explorer_flags,
     get_active_campaign,
     get_active_campaign_modifiers,
+    get_campaign_spine_status,
     get_campaign_summary,
     get_faction_clocks_view,
     get_frontier_memory_view,
@@ -54,6 +62,8 @@ from app.engine.solo_campaign import (
     get_haven_upgrade_ranks,
     has_active_campaign,
     record_expedition_in_frontier_memory,
+    recover_signal_fragment,
+    sync_campaign_spine_progress,
 )
 from app.engine.survival import (
     POISON_HAZARD_KINDS,
@@ -1029,7 +1039,7 @@ def generate_expedition_map(
                 coords.append((q, r))
 
     hex_by_coord: dict[tuple[int, int], dict[str, Any]] = {}
-    scout_radius = (2 if sensor_scout_bonus else 1) + max(0, int(scout_radius_bonus))
+    scout_radius = min(3, (2 if sensor_scout_bonus else 1) + max(0, int(scout_radius_bonus)))
 
     for q, r in coords:
         is_origin = q == 0 and r == 0
@@ -1186,9 +1196,17 @@ def start_expedition(
         rng=random.Random(int(map_seed) ^ 0xCA742471),
     )
 
-    _robot, robot_name, has_sensor_targeting, _has_med_patch = _get_companion_info(working_base)
+    robot_obj, robot_name, has_sensor_targeting, _has_med_patch = _get_companion_info(working_base)
     camp_mods = get_active_campaign_modifiers(working_base)
     recon_bonus = int(camp_mods["starting_recon_radius_bonus"])
+    installed_mods = (
+        set(compute_companion_bond_info(robot_obj)["installed_modules"])
+        if robot_obj is not None
+        else set()
+    )
+    has_sensor_mast = "sensor-mast" in installed_mods
+    if has_sensor_mast:
+        recon_bonus += 1
     expedition = generate_expedition_map(
         data,
         sector_name=sector_name,
@@ -1240,8 +1258,11 @@ def start_expedition(
             f"(deployment #{returning_deploys + 1}) surface key waypoints across the sector."
         )
     if recon_bonus > 0:
-        eff_radius = (2 if has_sensor_targeting else 1) + recon_bonus
-        scout_note = f"Watchtower Rank 3 recon sweeps a {eff_radius}-hex ring around Haven."
+        eff_radius = min(3, (2 if has_sensor_targeting else 1) + recon_bonus)
+        if has_sensor_mast and robot_name:
+            scout_note = f"{robot_name}'s Sensor Mast recon sweeps a {eff_radius}-hex ring around Haven."
+        else:
+            scout_note = f"Watchtower Rank 3 recon sweeps a {eff_radius}-hex ring around Haven."
     elif has_sensor_targeting and robot_name:
         scout_note = f"{robot_name} sensor sweep reveals 2-hex ring."
     else:
@@ -2312,7 +2333,14 @@ def scavenge_current_hex(
 
     working_char = character.model_copy(deep=True)
     explorer_name = working_char.name or "Explorer"
-    _robot, robot_name, _has_sensor, _has_med_patch = _get_companion_info(working_char)
+    scav_robot, robot_name, _has_sensor, _has_med_patch = _get_companion_info(working_char)
+    salvage_domar_bonus_pct = 0
+    if scav_robot is not None:
+        scav_bond = compute_companion_bond_info(scav_robot)
+        if int(scav_bond["bond_rank"]) >= 4:
+            salvage_domar_bonus_pct += 15
+        if "salvage-winch" in set(scav_bond["installed_modules"]):
+            salvage_domar_bonus_pct += 20
 
     day = int(expedition.get("day", 1))
     watch = int(expedition.get("watch", 1)) + 1
@@ -2425,6 +2453,8 @@ def scavenge_current_hex(
             else parse_salvage_domar_pouch(str(salvage.get("description") or ""), rng=meta_scav_rng)
         )
         if pouch_domars is not None:
+            if salvage_domar_bonus_pct > 0:
+                pouch_domars = round(pouch_domars * (1.0 + salvage_domar_bonus_pct / 100.0))
             working_char = working_char.model_copy(
                 update={"domars": working_char.domars + pouch_domars}
             )
@@ -2437,6 +2467,7 @@ def scavenge_current_hex(
                 robot_name=robot_name,
                 rng=generator,
             )
+            bonus_note = f" (+{salvage_domar_bonus_pct}% companion salvage bonus)" if salvage_domar_bonus_pct > 0 else ""
             event = {
                 "id": _event_id(generator),
                 "event_type": "salvage",
@@ -2450,7 +2481,7 @@ def scavenge_current_hex(
                 "flavor_line": flavor_line,
                 "mechanics_line": (
                     f"Opened a salvaged domar pouch (d100={salvage['roll']}) holding "
-                    f"+{pouch_domars} Domars (Total: {working_char.domars})."
+                    f"+{pouch_domars} Domars{bonus_note} (Total: {working_char.domars})."
                 ),
                 "resolved": True,
                 "domars_found": pouch_domars,
@@ -2508,6 +2539,8 @@ def scavenge_current_hex(
             }
     elif outcome == "domars":
         domars_found = generator.randint(10, 45)
+        if salvage_domar_bonus_pct > 0:
+            domars_found = round(domars_found * (1.0 + salvage_domar_bonus_pct / 100.0))
         working_char = working_char.model_copy(update={"domars": working_char.domars + domars_found})
         working_char = _bump_campaign_stat(working_char, "domars_earned", domars_found)
         flavor_line = narrate_scavenge(
@@ -2518,6 +2551,7 @@ def scavenge_current_hex(
             robot_name=robot_name,
             rng=generator,
         )
+        bonus_note = f" (+{salvage_domar_bonus_pct}% companion salvage bonus)" if salvage_domar_bonus_pct > 0 else ""
         event = {
             "id": _event_id(generator),
             "event_type": "salvage",
@@ -2529,7 +2563,7 @@ def scavenge_current_hex(
             "watch": watch,
             "watch_label": watch_label,
             "flavor_line": flavor_line,
-            "mechanics_line": f"Recovered {domars_found} domars (Total: {working_char.domars}).",
+            "mechanics_line": f"Recovered {domars_found} domars{bonus_note} (Total: {working_char.domars}).",
             "resolved": True,
             "domars_found": domars_found,
             "choices": [],
@@ -2828,6 +2862,9 @@ def camp_and_rest(
     if is_explorer_fallen(working_char):
         healed_hp = 0
         ambushed = False
+        ration_consumed = False
+        ration_status = "haven_hearth" if safe_haven else "lean"
+        rations_remaining = count_trail_rations(working_char)
         new_hp = working_char.current_hp
         flavor_line = (
             f"Before dawn breaks over {terrain_lbl}, the untreated toxin coursing through "
@@ -2851,6 +2888,9 @@ def camp_and_rest(
             "mechanics_line": mechanics_line,
             "resolved": True,
             "expired_poisons": expired_poisons,
+            "ration_status": ration_status,
+            "ration_consumed": ration_consumed,
+            "rations_remaining": rations_remaining,
             "choices": [],
         }
     else:
@@ -2859,7 +2899,19 @@ def camp_and_rest(
         heal_dice = 2 if (safe_haven or has_med_patch) else 1
         heal_roll = roll_dice(heal_dice, 6, rng=generator)
         camp_weather_mod = 0 if safe_haven else int(weather_mods.get("camp_heal_mod", 0))
-        effective_heal_roll = max(1, heal_roll + camp_weather_mod)
+        if safe_haven:
+            ration_consumed = False
+            ration_status = "haven_hearth"
+            effective_heal_roll = max(1, heal_roll)
+        else:
+            ration_consumed, working_char = consume_trail_ration(working_char)
+            if ration_consumed:
+                ration_status = "fed"
+                effective_heal_roll = max(1, heal_roll + camp_weather_mod + 2)
+            else:
+                ration_status = "lean"
+                effective_heal_roll = max(1, (heal_roll + camp_weather_mod) // 2)
+        rations_remaining = count_trail_rations(working_char)
         old_hp = working_char.current_hp
         new_hp = (
             min(working_char.max_hp, old_hp + effective_heal_roll)
@@ -2883,6 +2935,15 @@ def camp_and_rest(
             ambushed=ambushed,
             rng=generator,
         )
+        ration_note = (
+            " · Haven hearth meal (no ration used)"
+            if ration_status == "haven_hearth"
+            else (
+                f" · Consumed 1 Trail Ration (+2 HP well-fed bonus; {rations_remaining} left)"
+                if ration_status == "fed"
+                else " · Lean camp (no Trail Rations; half recovery)"
+            )
+        )
 
         if ambushed:
             enc = _roll_fallback_creature_encounter(data, terrain, generator)
@@ -2898,7 +2959,8 @@ def camp_and_rest(
             )
             mechanics_line = (
                 f"Night ambush on Day {day} ({watch_label})! {count}x {creature['name']} attacks camp "
-                f"(Recovered {healed_hp} HP before alarm; now {new_hp}/{working_char.max_hp} HP){gm_note}."
+                f"(Recovered {healed_hp} HP before alarm; now {new_hp}/{working_char.max_hp} HP)"
+                f"{ration_note}{gm_note}."
             )
             event = {
                 "id": _event_id(generator),
@@ -2919,6 +2981,9 @@ def camp_and_rest(
                 "encounter_roll": enc.get("encounter_roll"),
                 "gm_balance": gm_balance,
                 "target_name": creature["name"],
+                "ration_status": ration_status,
+                "ration_consumed": ration_consumed,
+                "rations_remaining": rations_remaining,
                 "choices": [
                     {"id": "fight_arena", "label": "Fight in Combat Arena", "style": "danger"},
                     {"id": "evade", "label": "Evade into Darkness (DX Roll)", "style": "secondary"},
@@ -2940,8 +3005,8 @@ def camp_and_rest(
                 else ""
             )
             mechanics_line = (
-                f"Rested until Day {day} Dawn ({heal_source}: rolled {heal_roll}{weather_camp_note}, "
-                f"restored {healed_hp} HP -> {new_hp}/{working_char.max_hp} HP)."
+                f"Rested until Day {day} Dawn ({heal_source}: rolled {heal_roll}{weather_camp_note}"
+                f"{ration_note}, restored {healed_hp} HP -> {new_hp}/{working_char.max_hp} HP)."
             )
             event = {
                 "id": _event_id(generator),
@@ -2956,6 +3021,9 @@ def camp_and_rest(
                 "flavor_line": flavor_line,
                 "mechanics_line": mechanics_line,
                 "resolved": True,
+                "ration_status": ration_status,
+                "ration_consumed": ration_consumed,
+                "rations_remaining": rations_remaining,
                 "choices": [],
             }
 
@@ -3031,6 +3099,9 @@ def camp_and_rest(
             "expedition": expedition,
             "event": event,
             "healed_hp": healed_hp,
+            "ration_status": ration_status,
+            "ration_consumed": ration_consumed,
+            "rations_remaining": rations_remaining,
             "manifested_mutations": manifested_mutations,
             "ambushed": ambushed,
         },
@@ -3112,6 +3183,7 @@ def resolve_expedition_choice(
 
     xp_awarded = 0
     domars_delta = 0
+    signal_fragment_recovered: dict[str, Any] | None = None
     outcome = cleaned_choice
     resolved_event: dict[str, Any]
 
@@ -3167,6 +3239,14 @@ def resolve_expedition_choice(
         expedition["objective_completed"] = True
         sync_sector_contract_progress(expedition)
 
+        if has_active_campaign(working_char):
+            signal_fragment_recovered, working_char = recover_signal_fragment(
+                working_char,
+                str(expedition.get("sector_id") or get_sector_profile(sector_name)["id"]),
+                sector_name,
+            )
+            _, working_char = sync_campaign_spine_progress(working_char)
+
         flavor_line = narrate_vault_objective(
             explorer_name,
             sector_name,
@@ -3174,9 +3254,14 @@ def resolve_expedition_choice(
             rng=generator,
         )
         cond_label = str(salvage["condition"]["condition"])
+        frag_suffix = (
+            f" Recovered Signal Fragment {signal_fragment_recovered['code']}."
+            if signal_fragment_recovered is not None
+            else ""
+        )
         mechanics_line = (
             f"Ancient Vault breached! Awarded +{xp_awarded} XP and recovered {relic_name} "
-            f"(Condition: {cond_label})."
+            f"(Condition: {cond_label}).{frag_suffix}"
         )
         outcome = "vault_breached"
         resolved_event = {
@@ -4254,6 +4339,7 @@ def resolve_expedition_choice(
             "outcome": outcome,
             "xp_awarded": xp_awarded,
             "domars_delta": domars_delta,
+            "signal_fragment_recovered": signal_fragment_recovered,
             "experience_status": get_experience_status(updated_character),
         },
         updated_character,
@@ -4521,6 +4607,7 @@ def _finalize_expedition(
         working_char = _bump_campaign_stat(working_char, "domars_earned", contracts_domars)
 
     frontier_update: dict[str, Any] | None = None
+    spine_update: dict[str, Any] | None = None
     updated_solo_campaign = None
     if has_active_campaign(working_char):
         active_campaign = get_active_campaign(working_char)
@@ -4529,6 +4616,9 @@ def _finalize_expedition(
                 active_campaign["campaign_day"] = max(1, int(active_campaign.get("campaign_day", 1))) + day
             active_campaign["campaign_revision"] = max(1, int(active_campaign.get("campaign_revision", 1))) + 1
             working_char = working_char.model_copy(deep=True, update={"solo_campaign": active_campaign})
+
+            if objective_completed:
+                _, working_char = recover_signal_fragment(working_char, sector_id, sector_name)
 
             if had_field_progress:
                 mem_res, working_char = record_expedition_in_frontier_memory(
@@ -4564,7 +4654,29 @@ def _finalize_expedition(
                     "new_world_events": new_world_events,
                     "boon_rewards": boon_rewards,
                 }
+            spine_sync, working_char = sync_campaign_spine_progress(working_char)
+            s_stat = get_campaign_spine_status(working_char)
+            if s_stat is not None:
+                spine_update = {
+                    "act": s_stat["act"],
+                    "act_title": s_stat["act_title"],
+                    "fragments_count": s_stat["fragments_count"],
+                    "fragments_needed": s_stat["fragments_needed"],
+                    "omega_clearance": s_stat["omega_clearance"],
+                    "finale_vault_cleared": s_stat["finale_vault_cleared"],
+                    "act_advanced": bool(spine_sync.get("act_advanced")),
+                    "new_act": spine_sync.get("new_act"),
+                }
             updated_solo_campaign = copy.deepcopy(working_char.solo_campaign)
+
+    companion_bond_update: dict[str, Any] | None = None
+    if had_field_progress:
+        companion_bond_update, working_char = award_companion_bond_xp(
+            working_char,
+            25,
+            reason=f"Returned from {sector_name}",
+            increment_expeditions=1,
+        )
 
     debrief: dict[str, Any] = {
         "sector_id": sector_id,
@@ -4589,10 +4701,12 @@ def _finalize_expedition(
         "is_fallen": is_fallen,
         "companion_needs_repair": companion_needs_repair,
         "companion_repair_cost": companion_repair_cost,
+        "companion_bond_update": companion_bond_update,
         "narrative": flavor_line,
         "completed_sectors_count": len(completed_list),
         "acknowledged": False,
         "frontier_update": frontier_update,
+        "spine_update": spine_update,
     }
 
     haven_state = copy.deepcopy(working_char.haven_state) if isinstance(working_char.haven_state, dict) else {}
@@ -5085,6 +5199,7 @@ def get_haven_outpost_state(
     return {
         "has_active_campaign": campaign_active,
         "campaign": campaign_summary,
+        "spine_status": get_campaign_spine_status(character),
         "haven_upgrades": haven_upgrades,
         "haven_prosperity": haven_prosperity,
         "facility_catalog": get_haven_facility_catalog(character),
@@ -5110,6 +5225,7 @@ def get_haven_outpost_state(
         "last_debrief": last_debrief,
         "frontier_bulletin": build_frontier_bulletin(data, character, expedition=expedition),
         "explorer_domars": character.domars,
+        "logistics": build_logistics_status(character),
     }
 
 

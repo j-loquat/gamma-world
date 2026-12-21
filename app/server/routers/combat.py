@@ -51,6 +51,7 @@ from app.engine.equipment import (
 from app.engine.expedition import ExpeditionConflictError, record_expedition_combat_return
 from app.engine.experience import get_experience_status
 from app.engine.inventory_state import InventoryConflictError
+from app.engine.logistics import award_companion_bond_xp
 from app.engine.workshop import build_combat_creature_from_robot
 from app.engine.workshop_store import (
     is_robot_destroyed,
@@ -1225,6 +1226,13 @@ async def api_combat_aftermath(
                 payload.companion_robot_state,
                 destroyed_slugs=destroyed_slugs,
             )
+        companion_bond_update: dict[str, Any] | None = None
+        if payload.sync_expedition_outcome in (None, "victory"):
+            companion_bond_update, updated = award_companion_bond_xp(
+                updated,
+                15,
+                reason=f"Victory over {payload.creature_name or 'wasteland foe'}",
+            )
         if payload.sync_expedition_outcome is not None:
             try:
                 exp_return_res, updated = record_expedition_combat_return(
@@ -1253,6 +1261,7 @@ async def api_combat_aftermath(
         "domars_found": domars_found,
         "inventory_index": added_inv_index,
         "relic_name": relic_name,
+        "companion_bond_update": companion_bond_update if target_sheet is not None else None,
         "saved": saved_sheet is not None,
         "character": saved_sheet.model_dump(mode="json") if saved_sheet is not None else None,
     }

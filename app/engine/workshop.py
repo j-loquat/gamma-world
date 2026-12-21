@@ -2153,6 +2153,28 @@ def normalize_companion_robot(raw: dict[str, Any]) -> dict[str, Any]:
         image_url = raw_image_url
     clearance = copy.deepcopy(data["clearance"]) if isinstance(data.get("clearance"), dict) else {}
 
+    bond_xp = max(0, int(data.get("bond_xp") or 0))
+    if bond_xp >= 300:
+        bond_rank, bond_title = 5, "Iron Soulmate"
+    elif bond_xp >= 180:
+        bond_rank, bond_title = 4, "Wasteland Veteran"
+    elif bond_xp >= 100:
+        bond_rank, bond_title = 3, "Trusted Escort"
+    elif bond_xp >= 40:
+        bond_rank, bond_title = 2, "Field Partner"
+    else:
+        bond_rank, bond_title = 1, "Linked Unit"
+    bond_rank5_hp_applied = bool(data.get("bond_rank5_hp_applied", False))
+    expeditions_together = max(0, int(data.get("expeditions_together") or 0))
+    vault_rooms_together = max(0, int(data.get("vault_rooms_together") or 0))
+    raw_modules = data.get("installed_modules")
+    installed_modules: list[str] = []
+    if isinstance(raw_modules, list):
+        for entry in raw_modules:
+            clean_mod = str(entry or "").strip().lower()
+            if clean_mod and clean_mod not in installed_modules:
+                installed_modules.append(clean_mod)
+
     normalized: dict[str, Any] = {
         "id": slug,
         "slug": slug,
@@ -2181,6 +2203,13 @@ def normalize_companion_robot(raw: dict[str, Any]) -> dict[str, Any]:
         "kills": kills,
         "image_url": image_url,
         "clearance": clearance,
+        "bond_xp": bond_xp,
+        "bond_rank": bond_rank,
+        "bond_title": bond_title,
+        "bond_rank5_hp_applied": bond_rank5_hp_applied,
+        "expeditions_together": expeditions_together,
+        "vault_rooms_together": vault_rooms_together,
+        "installed_modules": installed_modules,
     }
     if data.get("destroyed_at") is not None:
         normalized["destroyed_at"] = int(data["destroyed_at"])
@@ -2191,7 +2220,7 @@ def merge_companion_runtime_state(
     robot_entry: dict[str, Any],
     saved_state: dict[str, Any],
 ) -> dict[str, Any]:
-    """Overlay latest persisted companion battle state (HP, Energy Screen, kills, status) onto a robot entry."""
+    """Overlay latest persisted companion battle state (HP, Energy Screen, kills, bond, modules, status)."""
     merged = copy.deepcopy(robot_entry)
     norm_saved = normalize_companion_robot(saved_state)
     max_hp = int(norm_saved["max_hp"])
@@ -2206,6 +2235,64 @@ def merge_companion_runtime_state(
     merged["kills"] = int(norm_saved["kills"])
     merged["status"] = str(norm_saved["status"])
     merged["degradation_tier"] = int(norm_saved["degradation_tier"])
+
+    # Preserve permanent bond progression and installed chassis modules cleanly.
+    merged_bond_xp = max(int(merged.get("bond_xp") or 0), int(norm_saved.get("bond_xp") or 0))
+    if merged_bond_xp >= 300:
+        merged_bond_rank, merged_bond_title = 5, "Iron Soulmate"
+    elif merged_bond_xp >= 180:
+        merged_bond_rank, merged_bond_title = 4, "Wasteland Veteran"
+    elif merged_bond_xp >= 100:
+        merged_bond_rank, merged_bond_title = 3, "Trusted Escort"
+    elif merged_bond_xp >= 40:
+        merged_bond_rank, merged_bond_title = 2, "Field Partner"
+    else:
+        merged_bond_rank, merged_bond_title = 1, "Linked Unit"
+    merged["bond_xp"] = merged_bond_xp
+    merged["bond_rank"] = merged_bond_rank
+    merged["bond_title"] = merged_bond_title
+    merged["bond_rank5_hp_applied"] = bool(merged.get("bond_rank5_hp_applied")) or bool(
+        norm_saved.get("bond_rank5_hp_applied")
+    )
+    merged["expeditions_together"] = max(
+        int(merged.get("expeditions_together") or 0),
+        int(norm_saved.get("expeditions_together") or 0),
+    )
+    merged["vault_rooms_together"] = max(
+        int(merged.get("vault_rooms_together") or 0),
+        int(norm_saved.get("vault_rooms_together") or 0),
+    )
+    combined_modules: list[str] = []
+    for src in (merged.get("installed_modules") or [], norm_saved.get("installed_modules") or []):
+        if isinstance(src, list):
+            for mod in src:
+                clean_mod = str(mod or "").strip().lower()
+                if clean_mod and clean_mod not in combined_modules:
+                    combined_modules.append(clean_mod)
+    merged["installed_modules"] = combined_modules
+    if combined_modules:
+        merged["armor_class"] = min(
+            int(merged.get("armor_class") if merged.get("armor_class") is not None else norm_saved["armor_class"]),
+            int(norm_saved["armor_class"]),
+        )
+        merged_features: list[str] = []
+        for src in (merged.get("features") or [], norm_saved.get("features") or []):
+            if isinstance(src, list):
+                for feat in src:
+                    clean_feat = str(feat or "").strip().lower()
+                    if clean_feat and clean_feat not in merged_features:
+                        merged_features.append(clean_feat)
+        merged["features"] = merged_features
+        merged["feature_labels"] = _feature_labels_for(merged_features)
+        merged_sensors: list[str] = []
+        for src in (merged.get("sensors") or [], norm_saved.get("sensors") or []):
+            if isinstance(src, list):
+                for sen in src:
+                    clean_sen = str(sen or "").strip()
+                    if clean_sen and clean_sen not in merged_sensors:
+                        merged_sensors.append(clean_sen)
+        merged["sensors"] = merged_sensors
+
     if norm_saved.get("destroyed_at") is not None:
         merged["destroyed_at"] = int(norm_saved["destroyed_at"])
     else:

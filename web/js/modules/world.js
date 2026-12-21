@@ -415,7 +415,32 @@ export const worldModule = {
           statusPill = renderStatusPill("Uncharted Frontier", "muted");
         }
 
+        const spineFragments = Array.isArray(codex?.spine_status?.signal_fragments)
+          ? codex.spine_status.signal_fragments
+          : [];
+        const isFinaleSector = Boolean(inCampaign && sector.is_finale_sector);
+        const signalRecovered = Boolean(
+          inCampaign &&
+            (sector.signal_fragment_recovered ||
+              spineFragments.some(
+                (f) =>
+                  f &&
+                  String(f.sector_id || "").trim().toLowerCase() ===
+                    String(sector.id || "").trim().toLowerCase()
+              ))
+        );
+
         const memoryPills = [];
+        if (isFinaleSector) {
+          memoryPills.push(
+            el("span", { className: "badge badge-gold sector-finale-badge" }, "★ ACT IV FINALE")
+          );
+        }
+        if (signalRecovered) {
+          memoryPills.push(
+            el("span", { className: "badge badge-ok" }, "Signal Recovered ✓")
+          );
+        }
         if (mem) {
           const deployed = Math.max(0, Number(mem.times_deployed ?? 0));
           if (deployed > 0) {
@@ -471,11 +496,13 @@ export const worldModule = {
 
         const cardBorderStyle = comp.isActive
           ? "border-color: var(--gold); box-shadow: 0 0 18px rgba(215, 180, 120, 0.2);"
-          : comp.vaultBreached
-            ? "border-color: rgba(215, 180, 120, 0.62);"
-            : comp.runs > 0
-              ? "border-color: rgba(120, 196, 148, 0.45);"
-              : "";
+          : isFinaleSector
+            ? "border-color: rgba(215, 180, 120, 0.72); box-shadow: 0 0 16px rgba(215, 180, 120, 0.16);"
+            : comp.vaultBreached
+              ? "border-color: rgba(215, 180, 120, 0.62);"
+              : comp.runs > 0
+                ? "border-color: rgba(120, 196, 148, 0.45);"
+                : "";
 
         return el(
           "article",

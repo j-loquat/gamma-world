@@ -4,7 +4,7 @@ Boots an isolated live FastAPI server on an ephemeral port backed strictly by
 ``tmp_path`` for CharacterStore, WorkshopStore, and CampaignStore (never touching
 real ``characters/``, ``workshop_creatures/``, or ``campaigns/``), then runs
 ``node tests/frontend_regression.mjs <base_url>`` which imports and executes the
-ACTUAL unmodified production ES modules from ``web/js/`` across all 18 critical
+ACTUAL unmodified production ES modules from ``web/js/`` across all 20 critical
 cross-module browser workflows.
 """
 
@@ -42,7 +42,7 @@ def _wait_for_health(base_url: str, timeout_seconds: float = 15.0) -> None:
 
 
 def test_phase19_cross_module_frontend_regressions(tmp_path: Path) -> None:
-    """Run all 18 live cross-module frontend workflows against an isolated FastAPI server."""
+    """Run all 20 live cross-module frontend workflows against an isolated FastAPI server."""
     node_bin = shutil.which("node")
     assert node_bin is not None, "Node.js is required to execute tests/frontend_regression.mjs"
 
@@ -99,8 +99,8 @@ def test_phase19_cross_module_frontend_regressions(tmp_path: Path) -> None:
             f"--- STDOUT ---\n{proc.stdout}\n"
             f"--- STDERR ---\n{proc.stderr}"
         )
-        assert "ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (18/18)" in proc.stdout, (
-            f"Expected all 18 workflows to pass.\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        assert "ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (20/20)" in proc.stdout, (
+            f"Expected all 20 workflows to pass.\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
         )
     finally:
         server.should_exit = True

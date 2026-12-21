@@ -35,6 +35,11 @@ import {
   hasActiveSoloCampaign,
   renderCampaignControlCard,
 } from "/web/js/modules/campaign_ui.js?v=20";
+import {
+  countLogisticsCellsAndClips,
+  fetchLogisticsStatus,
+  renderCompanionBondPanel,
+} from "/web/js/modules/logistics_ui.js?v=20";
 
 const CHARACTER_TYPES = ["Pure Strain Human", "Humanoid", "Mutated Animal"];
 const TIME_FIELD_MANIPULATION = "Time Field Manipulation";
@@ -663,6 +668,11 @@ export const charactersModule = {
       selectablePhysicalDefects: [],
       selectableMentalDefects: [],
       slotSelections: {},
+      logistics: null,
+      logisticsCharId: null,
+      logisticsLoadedKey: null,
+      logisticsErrorKey: null,
+      logisticsLoading: false,
       busy: false,
       statusBanner: "",
       errorBanner: "",
@@ -725,6 +735,12 @@ export const charactersModule = {
       state.dirtyFields = new Set();
       state.pendingPortraitB64 = null;
       state.confirmDelete = false;
+      if (state.logisticsCharId !== (sheet?.id || null)) {
+        state.logistics = null;
+        state.logisticsCharId = null;
+        state.logisticsLoadedKey = null;
+        state.logisticsErrorKey = null;
+      }
     }
 
     function mergeServerSheetPreservingOtherDirty(updatedSheet, clearedKeys = []) {
@@ -761,6 +777,40 @@ export const charactersModule = {
       }
     }
 
+    async function loadLogisticsForSheet(sheet) {
+      const charId = sheet?.id;
+      if (!charId || !isMounted || state.logisticsLoading) return;
+      const rev = Number.isInteger(Number(sheet.inventory_revision))
+        ? Number(sheet.inventory_revision)
+        : 0;
+      const key = `${charId}:${rev}`;
+      if (state.logisticsLoadedKey === key && state.logisticsCharId === charId && state.logistics) {
+        return;
+      }
+      if (state.logisticsErrorKey === key) return;
+      state.logisticsLoading = true;
+      try {
+        const data = await fetchLogisticsStatus(ctx, charId);
+        const activeIdNow = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
+        if (!isMounted || (activeIdNow && activeIdNow !== charId) || state.selectedSheet?.id !== charId) {
+          return;
+        }
+        state.logistics = data;
+        state.logisticsCharId = charId;
+        state.logisticsLoadedKey = key;
+        state.logisticsErrorKey = null;
+        if (state.view === "sheet" && state.sheetTab === "overview") {
+          renderBody();
+        }
+      } catch {
+        if (isMounted) {
+          state.logisticsErrorKey = key;
+        }
+      } finally {
+        state.logisticsLoading = false;
+      }
+    }
+
     async function loadSheetForChar(charId, fallbackSheet = null) {
       if (!charId) {
         setLoadedSheet(null);
@@ -783,6 +833,7 @@ export const charactersModule = {
           if (ctx.refreshActiveExplorerHud) {
             ctx.refreshActiveExplorerHud(fresh);
           }
+          loadLogisticsForSheet(fresh);
         }
         renderBody();
         return fresh;
@@ -2447,6 +2498,25 @@ export const charactersModule = {
         const hazardsCount = (sheet.active_hazards || []).filter(
           (h) => h && normalizeName(h.kind) !== "stasis"
         ).length;
+        const eqWeaponsCheck = Array.isArray(sheet.equipped_weapons) ? sheet.equipped_weapons : [];
+        const depletedWeaponsCount = eqWeaponsCheck.filter(
+          (w) =>
+            w &&
+            w.max_shots !== null &&
+            w.max_shots !== undefined &&
+            Number(w.max_shots) > 0 &&
+            w.shots_remaining !== null &&
+            w.shots_remaining !== undefined &&
+            Number(w.shots_remaining) < Number(w.max_shots)
+        ).length;
+        const ammoReadiness = countLogisticsCellsAndClips(sheet.inventory);
+        const sheetRevNum = Number.isInteger(Number(sheet.inventory_revision))
+          ? Number(sheet.inventory_revision)
+          : 0;
+        const sheetLogKey = `${sheet.id}:${sheetRevNum}`;
+        if (comp && state.logisticsLoadedKey !== sheetLogKey && state.logisticsErrorKey !== sheetLogKey) {
+          loadLogisticsForSheet(sheet);
+        }
 
         const portraitThumb = sheet.portrait_url
           ? el("img", {
@@ -2657,6 +2727,13 @@ export const charactersModule = {
                       `☢ ${hazardsCount} Active Hazard${hazardsCount === 1 ? "" : "s"}`,
                       "danger",
                       () => ctx.navigate("#haven/bays")
+                    )
+                  : null,
+                depletedWeaponsCount > 0
+                  ? renderStatusPill(
+                      `⚡ ${depletedWeaponsCount} Depleted Weapon${depletedWeaponsCount === 1 ? "" : "s"} · ${ammoReadiness.cells} Cell${ammoReadiness.cells === 1 ? "" : "s"} / ${ammoReadiness.clips} Clip${ammoReadiness.clips === 1 ? "" : "s"}`,
+                      "warn",
+                      () => ctx.navigate("#haven/market")
                     )
                   : null
               ),
@@ -2965,7 +3042,89 @@ export const charactersModule = {
           xpHistoryBlock
         );
 
-        target.append(overviewPanel, experiencePanel);
+        const sheetBondPanel =
+          comp &&
+          state.logistics &&
+          state.logisticsCharId === sheet.id &&
+          state.logistics.companion_bond
+            ? renderCompanionBondPanel({
+                character: sheet,
+                logistics: state.logistics,
+                ctx,
+                allowInstall: false,
+              })
+            : null;
+        const compFallbackModules = Array.isArray(comp?.installed_modules)
+          ? comp.installed_modules
+          : [];
+        const companionSheetCard = comp
+          ? el(
+              "section",
+              { className: "panel companion-sheet-card", id: "sheet-companion-card" },
+              el(
+                "div",
+                { className: "char-sheet-header", style: "margin-bottom: 10px;" },
+                el(
+                  "div",
+                  { style: "display: flex; align-items: center; gap: 10px; min-width: 0;" },
+                  el("img", {
+                    className: "companion-portrait-strip",
+                    src: resolveCompanionPortraitUrl(comp),
+                    alt: comp.name || "Companion Robot",
+                    onError: (ev) => {
+                      ev.currentTarget.hidden = true;
+                    },
+                  }),
+                  el(
+                    "div",
+                    { style: "min-width: 0;" },
+                    el("p", { className: "eyebrow", style: "margin: 0;" }, "Permanent Companion Robot"),
+                    el("h2", { style: "margin: 2px 0 0; font-size: 1.08rem;" }, comp.name || "Companion Robot")
+                  )
+                ),
+                el(
+                  "div",
+                  { className: "card-meta" },
+                  el(
+                    "span",
+                    { className: "badge badge-gold" },
+                    `${getCompanionCurrentHp(comp)}/${getCompanionMaxHp(comp)} HP`
+                  ),
+                  el("span", { className: "badge" }, `AC ${comp.armor_class ?? "—"}`),
+                  el(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn btn-chip btn-sm",
+                      onClick: () => ctx.navigate("#haven/bays"),
+                    },
+                    "Robot Bay →"
+                  )
+                )
+              ),
+              sheetBondPanel ||
+                el(
+                  "div",
+                  { className: "card-meta" },
+                  el(
+                    "span",
+                    { className: "badge badge-gold" },
+                    `Rank ${comp.bond_rank ?? 1} · ${comp.bond_title || "Linked Unit"}`
+                  ),
+                  el("span", { className: "badge" }, `${Number(comp.bond_xp ?? 0)} Bond XP`),
+                  el(
+                    "span",
+                    { className: "badge badge-gold" },
+                    `Chassis Modules ${compFallbackModules.length}/3`
+                  ),
+                  ...compFallbackModules.map((modId) =>
+                    el("span", { className: "badge badge-barrier" }, `⚙ ${String(modId)}`)
+                  )
+                )
+            )
+          : null;
+
+        target.append(overviewPanel, ...(companionSheetCard ? [companionSheetCard] : []), experiencePanel);
         return;
       }
 
@@ -3242,6 +3401,17 @@ export const charactersModule = {
             : [el("li", { className: "muted" }, "No weapons equipped. Equip one from your pack below or visit Haven's Market.")])
         );
 
+        const eqDepleted = equippedWeapons.filter(
+          (w) =>
+            w &&
+            w.max_shots !== null &&
+            w.max_shots !== undefined &&
+            Number(w.max_shots) > 0 &&
+            w.shots_remaining !== null &&
+            w.shots_remaining !== undefined &&
+            Number(w.shots_remaining) < Number(w.max_shots)
+        ).length;
+        const eqAmmoStats = countLogisticsCellsAndClips(sheet.inventory);
         const equippedPanel = el(
           "section",
           { className: "panel" },
@@ -3254,6 +3424,13 @@ export const charactersModule = {
               { className: "card-meta" },
               el("span", { className: "badge badge-gold" }, `Effective AC ${sheet.armor_class}`),
               el("span", { className: "badge" }, `${formatXpNumber(sheet.domars)} Domars`),
+              eqDepleted > 0
+                ? el(
+                    "span",
+                    { className: "badge badge-warn sheet-ammo-readiness-note" },
+                    `${eqDepleted} Depleted · ${eqAmmoStats.cells} Cells / ${eqAmmoStats.clips} Clips`
+                  )
+                : null,
               el(
                 "button",
                 {

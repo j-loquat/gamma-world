@@ -41,9 +41,14 @@ import {
 import {
   hasActiveSoloCampaign,
   renderCampaignControlCard,
+  renderCampaignSpinePanel,
   renderFactionClocksPanel,
   renderHavenUpgradesDrawer,
 } from "/web/js/modules/campaign_ui.js?v=20";
+import {
+  renderCompanionBondPanel,
+  renderLogisticsReloadPanel,
+} from "/web/js/modules/logistics_ui.js?v=20";
 
 const VALID_TABS = new Set(["cantina", "market", "bench", "bays", "gate"]);
 const SELECTED_SECTOR_STORAGE_KEY = "gw_selected_sector_v1";
@@ -389,6 +394,7 @@ export async function mountHaven(container, ctx) {
     confirmReleaseCompanion: false,
     upgradesOpen: false,
     clocksOpen: false,
+    spineOpen: null,
     dialogueCard: null, // { speaker, portrait_url, glyph, quote, summary, unlocked_lore }
     busy: false,
     errorBanner: "",
@@ -1096,6 +1102,21 @@ export async function mountHaven(container, ctx) {
         const txt = formatDebriefItemText(ev, "");
         if (txt) frontierBullets.push({ tone: "default", text: txt });
       }
+    }
+    const bondUpdate =
+      debrief.companion_bond_update && typeof debrief.companion_bond_update === "object"
+        ? debrief.companion_bond_update
+        : null;
+    if (bondUpdate) {
+      const compName = String(bondUpdate.companion_name || "Companion").trim();
+      const xpGain = Math.max(0, Number(bondUpdate.xp_awarded ?? 0));
+      const rankSuffix = bondUpdate.rank_up
+        ? ` · Rank Up! -> ${bondUpdate.bond_title || `Rank ${bondUpdate.new_rank ?? ""}`}`
+        : "";
+      frontierBullets.push({
+        tone: bondUpdate.rank_up ? "gold" : "barrier",
+        text: `Companion Bond (${compName}): +${xpGain} Bond XP${rankSuffix}`,
+      });
     }
     const frontierUpdateBox =
       frontierBullets.length > 0
@@ -2079,6 +2100,29 @@ export async function mountHaven(container, ctx) {
 
     const topGrid = el("div", { className: "haven-market-grid" }, rustjawPanel, suppliesPanel);
 
+    // 2.5. Character-Scoped Logistics & Solar Reload Bench
+    const logisticsReloadPanel = h.logistics
+      ? renderLogisticsReloadPanel({
+          character: c,
+          logistics: h.logistics,
+          ctx,
+          compact: false,
+          onBeforeSync: (res) => {
+            if (res?.character) state.char = res.character;
+            if (res?.logistics && state.haven) {
+              state.haven = { ...state.haven, logistics: res.logistics };
+            }
+          },
+          onChanged: async (res) => {
+            if (!res) {
+              await loadHaven(state.loadedCharId || state.charId);
+              return;
+            }
+            await refreshHaven({ updatedChar: res.character || null });
+          },
+        })
+      : null;
+
     // 3. Armory & Pack Outfitter
     const armoryPanel = renderArmoryPanel(lockMsg);
 
@@ -2122,7 +2166,14 @@ export async function mountHaven(container, ctx) {
       mountTradingPostContent();
     }
 
-    return el("div", { className: "haven-stage" }, topGrid, armoryPanel, tradingPostDetails);
+    return el(
+      "div",
+      { className: "haven-stage" },
+      topGrid,
+      logisticsReloadPanel,
+      armoryPanel,
+      tradingPostDetails
+    );
   }
 
   function renderArmoryPanel(lockMsg) {
@@ -3282,6 +3333,29 @@ export async function mountHaven(container, ctx) {
       );
     }
 
+    const companionBondPanel =
+      activeComp && h.logistics?.companion_bond
+        ? renderCompanionBondPanel({
+            character: c,
+            logistics: h.logistics,
+            ctx,
+            allowInstall: true,
+            onBeforeSync: (res) => {
+              if (res?.character) state.char = res.character;
+              if (res?.logistics && state.haven) {
+                state.haven = { ...state.haven, logistics: res.logistics };
+              }
+            },
+            onChanged: async (res) => {
+              if (!res) {
+                await loadHaven(state.loadedCharId || state.charId);
+                return;
+              }
+              await refreshHaven({ updatedChar: res.character || null });
+            },
+          })
+        : null;
+
     const robotBayCard = el(
       "section",
       { className: "panel" },
@@ -3298,7 +3372,8 @@ export async function mountHaven(container, ctx) {
           ? el("span", { className: "badge badge-barrier" }, "Active Escort")
           : el("span", { className: "badge badge-ok" }, "Bay Slot Open")
       ),
-      robotBayBody
+      robotBayBody,
+      companionBondPanel
     );
 
     return el("div", { className: "haven-bays-grid" }, clinicCard, robotBayCard);
@@ -3316,6 +3391,56 @@ export async function mountHaven(container, ctx) {
       sectors.find((s) => normalizeName(s.id) === normalizeName(state.selectedSectorId)) ||
       sectors[0] ||
       null;
+    const spineStatus = h.spine_status || state.codex?.spine_status || null;
+    const spineFragments = Array.isArray(spineStatus?.signal_fragments)
+      ? spineStatus.signal_fragments
+      : [];
+    const recoveredSectorIds = new Set(
+      spineFragments.map((f) => normalizeName(f?.sector_id)).filter(Boolean)
+    );
+    const recoveredSectorNames = new Set(
+      spineFragments.map((f) => normalizeName(f?.sector_name)).filter(Boolean)
+    );
+    const omegaFinaleActive = Boolean(
+      spineStatus?.omega_clearance && !spineStatus?.finale_completed
+    );
+    const spineAct = Number(spineStatus?.act || 0);
+
+    function isStarportOmegaSector(sec) {
+      if (!sec) return false;
+      return (
+        Boolean(sec.is_finale_sector) ||
+        normalizeName(sec.id) === "starport-omega-deadzone" ||
+        normalizeName(sec.name).includes("starport omega")
+      );
+    }
+
+    function getSectorSpineBadge(sec) {
+      if (!sec || !spineStatus) return null;
+      if (omegaFinaleActive && isStarportOmegaSector(sec)) {
+        return el(
+          "span",
+          { className: "badge badge-gold sector-finale-badge" },
+          "★ ACT IV FINALE · APOCALYPSE CORE"
+        );
+      }
+      if (spineStatus.finale_completed) {
+        return null;
+      }
+      const isRecovered =
+        Boolean(sec.signal_fragment_recovered) ||
+        recoveredSectorIds.has(normalizeName(sec.id)) ||
+        recoveredSectorNames.has(normalizeName(sec.name));
+      if (spineAct === 1 || spineAct === 2) {
+        return isRecovered
+          ? el("span", { className: "badge badge-ok" }, "Fragment Recovered ✓")
+          : el("span", { className: "badge badge-barrier" }, "Signal Fragment Available");
+      }
+      if (isRecovered) {
+        return el("span", { className: "badge badge-ok" }, "Fragment Recovered ✓");
+      }
+      return null;
+    }
 
     const nodes = [];
 
@@ -3623,7 +3748,8 @@ export async function mountHaven(container, ctx) {
                 selectedSector.primary_biome
                   ? el("span", { className: "badge" }, String(selectedSector.primary_biome).replace(/_/g, " "))
                   : null,
-                getSectorCompletionBadge(c.completed_sectors, selectedSector)
+                getSectorCompletionBadge(c.completed_sectors, selectedSector),
+                getSectorSpineBadge(selectedSector)
               )
             ),
             launchActions
@@ -3636,6 +3762,8 @@ export async function mountHaven(container, ctx) {
     const sectorCards = sectors.map((sec) => {
       const isSelected = selectedSector && sec.id === selectedSector.id;
       const completionBadge = getSectorCompletionBadge(c.completed_sectors, sec);
+      const spineBadge = getSectorSpineBadge(sec);
+      const isFinaleHighlight = omegaFinaleActive && isStarportOmegaSector(sec);
       const radText = Array.isArray(sec.rad_range)
         ? `Rad ${sec.rad_range[0]}–${sec.rad_range[1]}`
         : "";
@@ -3643,12 +3771,14 @@ export async function mountHaven(container, ctx) {
       return el(
         "article",
         {
-          className: "panel",
+          className: `panel${isFinaleHighlight ? " is-finale-sector" : ""}`,
           style: [
             "padding: 0; overflow: hidden; display: flex; flex-direction: column; cursor: pointer; transition: border-color 0.16s ease, transform 0.16s ease;",
             isSelected
               ? "border-color: var(--gold); box-shadow: 0 0 0 1px rgba(215, 180, 120, 0.45);"
-              : "",
+              : isFinaleHighlight
+                ? "border-color: rgba(215, 180, 120, 0.72); box-shadow: 0 0 16px rgba(215, 180, 120, 0.18);"
+                : "",
           ].join(" "),
           onClick: () => {
             state.selectedSectorId = sec.id;
@@ -3694,6 +3824,7 @@ export async function mountHaven(container, ctx) {
             el("strong", { style: "font-size: 1rem; color: #f6e7c4;" }, sec.name),
             isSelected ? el("span", { className: "badge badge-gold" }, "Selected") : null
           ),
+          spineBadge ? el("div", { className: "card-meta" }, spineBadge) : null,
           el("p", { className: "muted", style: "margin: 0; font-size: 0.83rem; line-height: 1.45;" }, sec.tagline || ""),
           sec.vibe
             ? el("p", { className: "muted", style: "margin: 0; font-size: 0.78rem; font-style: italic; opacity: 0.9;" }, sec.vibe)
@@ -3788,10 +3919,12 @@ export async function mountHaven(container, ctx) {
       state.loadSeq += 1;
       state.upgradesOpen = false;
       state.clocksOpen = false;
+      state.spineOpen = null;
       state.haven = {
         ...(state.haven || {}),
         has_active_campaign: false,
         campaign: null,
+        spine_status: null,
         haven_upgrades: null,
         haven_prosperity: null,
         facility_catalog: [],
@@ -3813,15 +3946,33 @@ export async function mountHaven(container, ctx) {
     clearEl(chromeSlot);
 
     const inCampaign = isCampaignActive();
+    const spineStatus =
+      state.haven?.spine_status ||
+      state.codex?.spine_status ||
+      state.char?.solo_campaign?.spine ||
+      null;
     const activeCombat = getActivePlayCombatSnapshot({ charId: state.char.id });
     const goalTrackerNode = buildActiveGoalTracker({
       character: state.char,
       haven: state.haven,
       expedition: state.char?.expedition_state || null,
       activeCombat,
+      spineStatus,
       context: "haven",
       onNavigate: ctx.navigate,
       onAction: (actionKey) => {
+        if (actionKey === "spine") {
+          state.spineOpen = true;
+          renderChrome();
+          const drawer = document.getElementById("campaign-spine-drawer");
+          if (drawer) {
+            drawer.open = true;
+            if (typeof drawer.scrollIntoView === "function") {
+              drawer.scrollIntoView({ behavior: "smooth", block: "start" });
+            }
+          }
+          return;
+        }
         if (VALID_TABS.has(actionKey)) {
           switchTab(actionKey);
         }
@@ -3858,11 +4009,57 @@ export async function mountHaven(container, ctx) {
       onBeforeSync: (res) => {
         if (res?.character) state.char = res.character;
         if (res?.haven) state.haven = res.haven;
+        else if (res?.spine_status && state.haven) {
+          state.haven = { ...state.haven, spine_status: res.spine_status };
+        }
       },
       onChanged: async (res) => {
         if (!res) {
           await loadHaven(state.loadedCharId || state.charId);
           return;
+        }
+        const savedY = window.scrollY;
+        renderStage();
+        window.scrollTo({ top: savedY, behavior: "instant" });
+      },
+    });
+
+    const effectiveSpineOpen =
+      state.spineOpen !== null
+        ? state.spineOpen
+        : Boolean(
+            spineStatus?.can_decrypt_signal ||
+              (spineStatus?.finale_vault_cleared && !spineStatus?.finale_completed) ||
+              (spineStatus?.finale_completed && spineStatus?.epilogue)
+          );
+
+    const spinePanel = renderCampaignSpinePanel({
+      character: state.char,
+      spineStatus: state.haven?.spine_status || state.codex?.spine_status || null,
+      ctx,
+      defaultOpen: effectiveSpineOpen,
+      onToggle: (isOpen) => {
+        state.spineOpen = isOpen;
+      },
+      onBeforeSync: (res) => {
+        if (res?.character) state.char = res.character;
+        if (res?.haven) state.haven = res.haven;
+        else if (res?.spine_status && state.haven) {
+          state.haven = { ...state.haven, spine_status: res.spine_status };
+        }
+        if (res?.act_advanced || res?.action === "resolve_finale") {
+          state.spineOpen = true;
+        }
+      },
+      onChanged: async (res) => {
+        if (!res) {
+          await loadHaven(state.loadedCharId || state.charId);
+          return;
+        }
+        if (res.character) state.char = res.character;
+        if (res.haven) state.haven = res.haven;
+        else if (res.spine_status && state.haven) {
+          state.haven = { ...state.haven, spine_status: res.spine_status };
         }
         const savedY = window.scrollY;
         renderStage();
@@ -3877,6 +4074,7 @@ export async function mountHaven(container, ctx) {
       renderReadinessBar(),
       campaignStrip,
       goalTrackerNode,
+      spinePanel,
       renderDistrictTabs(),
     ].filter(Boolean);
 
@@ -3986,6 +4184,7 @@ export async function mountHaven(container, ctx) {
         if (nextSheet.id !== state.charId || prevCampaignActive !== nextCampaignActive) {
           state.upgradesOpen = false;
           state.clocksOpen = false;
+          state.spineOpen = null;
         }
         state.charId = nextSheet.id;
         state.char = nextSheet;

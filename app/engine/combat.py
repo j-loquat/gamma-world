@@ -53,6 +53,11 @@ from app.engine.inventory_state import (
     parse_shots_from_notes,
     resolve_inventory_target,
 )
+from app.engine.logistics import (
+    compute_companion_bond_info,
+    is_ammo_clip_item,
+    is_energy_cell_item,
+)
 from app.engine.matrices import (
     resolve_mental_attack,
     resolve_physical_attack_m1,
@@ -1117,6 +1122,23 @@ def get_usable_combat_inventory(
     # Sort longest match first so e.g. "laser rifle" beats "rifle" and "two handed sword" beats "sword"
     candidates.sort(key=lambda entry: len(entry[0]), reverse=True)
 
+    has_depleted_powered = any(
+        w.is_powered
+        and w.max_shots is not None
+        and int(w.max_shots) > 0
+        and w.shots_remaining is not None
+        and int(w.shots_remaining) < int(w.max_shots)
+        for w in character.equipped_weapons
+    )
+    has_depleted_unpowered = any(
+        (not w.is_powered)
+        and w.max_shots is not None
+        and int(w.max_shots) > 0
+        and w.shots_remaining is not None
+        and int(w.shots_remaining) < int(w.max_shots)
+        for w in character.equipped_weapons
+    )
+
     usable: list[dict[str, Any]] = []
     for idx, inv_item in enumerate(character.inventory):
         if inv_item.quantity <= 0:
@@ -1178,6 +1200,53 @@ def get_usable_combat_inventory(
                     "display_name": "Stim Dose",
                     "image_url": "/assets/images/items/stim-dose.webp",
                     "summary": "+3 PS, +1 DX for 1 hour",
+                    "weapon": None,
+                }
+            )
+            continue
+
+        # 1b. 1978 Energy Cells & Ammo Clips (only surface when a matching depleted weapon is equipped)
+        is_cell, is_reusable_cell = is_energy_cell_item(raw_name)
+        if is_cell and has_depleted_powered:
+            usable.append(
+                {
+                    "inventory_index": idx,
+                    "item_uid": inv_item.item_uid,
+                    "inventory_name": raw_name,
+                    "quantity": inv_item.quantity,
+                    "notes": inv_item.notes,
+                    "usable_type": "reload_cell",
+                    "action_type": "reload",
+                    "combat_role": "reload_cell",
+                    "catalog_id": "energy_cell_reusable" if is_reusable_cell else "energy_cell",
+                    "display_name": raw_name,
+                    "image_url": None,
+                    "reusable": is_reusable_cell,
+                    "reusable_cell": is_reusable_cell,
+                    "summary": (
+                        "Recharges powered weapon (reusable; not consumed)"
+                        if is_reusable_cell
+                        else "Recharges powered weapon (consumes 1)"
+                    ),
+                    "weapon": None,
+                }
+            )
+            continue
+        if is_ammo_clip_item(raw_name) and has_depleted_unpowered:
+            usable.append(
+                {
+                    "inventory_index": idx,
+                    "item_uid": inv_item.item_uid,
+                    "inventory_name": raw_name,
+                    "quantity": inv_item.quantity,
+                    "notes": inv_item.notes,
+                    "usable_type": "reload_ammo",
+                    "action_type": "reload",
+                    "combat_role": "reload_ammo",
+                    "catalog_id": "ammo_clip",
+                    "display_name": raw_name,
+                    "image_url": None,
+                    "summary": "Reloads unpowered weapon (consumes 1)",
                     "weapon": None,
                 }
             )
@@ -3606,14 +3675,18 @@ def resolve_companion_robot_turn(
         }
 
     features = set(robot.get("features") or [])
+    bond_info = compute_companion_bond_info(robot)
+    installed_modules = set(bond_info["installed_modules"])
+    has_auto_triage = "auto-triage" in installed_modules
 
     # Smart AI #1: Medical Patch if explorer is hurt below 50% HP (once per encounter)
     if (
-        "medical_patch" in features
+        ("medical_patch" in features or has_auto_triage)
         and not medical_patch_used
         and 0 < explorer_hp < (explorer_max_hp * 0.5)
     ):
-        heal_roll = roll_dice(1, 6, rng=generator)
+        patch_dice_count = 2 if has_auto_triage else 1
+        heal_roll = roll_dice(patch_dice_count, 6, rng=generator)
         new_explorer_hp = min(explorer_max_hp, explorer_hp + heal_roll)
         healed = max(0, new_explorer_hp - explorer_hp)
         flavor_line = narrate_companion_medical_patch(
@@ -3622,8 +3695,9 @@ def resolve_companion_robot_turn(
             healed,
             rng=generator,
         )
+        triage_tag = " [Auto-Triage]" if has_auto_triage else ""
         mechanics_line = (
-            f"{robot['name']} Medical Patch (1d6={heal_roll}): "
+            f"{robot['name']} Medical Patch{triage_tag} ({patch_dice_count}d6={heal_roll}): "
             f"{actor_explorer} HP {explorer_hp} -> {new_explorer_hp}/{explorer_max_hp} "
             f"(+{healed} HP, 1/encounter used)."
         )
@@ -3706,7 +3780,11 @@ def resolve_companion_robot_turn(
 
     hit_dice = max(1, int(robot["hit_dice"]))
     sensor_bonus = 1 if "sensor_targeting" in features else 0
-    to_hit_mod = sensor_bonus - degradation_tier
+    bond_to_hit_bonus = int(bond_info["to_hit_bonus"])
+    bond_damage_bonus = int(bond_info["damage_bonus"])
+    module_to_hit_bonus = 2 if "targeting-bus" in installed_modules else 0
+    module_damage_bonus = 2 if "targeting-bus" in installed_modules else 0
+    to_hit_mod = sensor_bonus + bond_to_hit_bonus + module_to_hit_bonus - degradation_tier
 
     m2 = resolve_physical_attack_m2(
         data,
@@ -3723,6 +3801,10 @@ def resolve_companion_robot_turn(
     mod_parts: list[str] = []
     if sensor_bonus:
         mod_parts.append("+1 Sensor Targeting")
+    if bond_to_hit_bonus:
+        mod_parts.append(f"+{bond_to_hit_bonus} Bond")
+    if module_to_hit_bonus:
+        mod_parts.append(f"+{module_to_hit_bonus} Targeting Bus")
     if degradation_tier:
         mod_parts.append(f"-{degradation_tier} Degradation")
     mod_note = f" ({', '.join(mod_parts)} -> {modified_roll})" if mod_parts else ""
@@ -3750,7 +3832,8 @@ def resolve_companion_robot_turn(
             )
         else:
             rolled = parse_and_roll(damage_dice, rng=generator)
-            damage = max(1, rolled.total)
+            total_dmg_bonus = bond_damage_bonus + module_damage_bonus
+            damage = max(1, rolled.total + total_dmg_bonus)
             screen_absorbed, target_new_energy_screen_hp, target_new_hp, target_defeated = _apply_energy_screen(
                 damage, target_hp, resolved_screen_hp
             )
@@ -3762,11 +3845,17 @@ def resolve_companion_robot_turn(
                 if screen_absorbed > 0
                 else ""
             )
+            dmg_bonus_parts: list[str] = []
+            if bond_damage_bonus:
+                dmg_bonus_parts.append(f"+{bond_damage_bonus} Bond")
+            if module_damage_bonus:
+                dmg_bonus_parts.append(f"+{module_damage_bonus} Targeting Bus")
+            dmg_bonus_note = f" {' '.join(dmg_bonus_parts)}" if dmg_bonus_parts else ""
             stun_note = f", STUNNED {target_stunned_turns}t" if target_stunned_turns > 0 else ""
             kill_note = " [DEFEATED]" if target_defeated else ""
             mechanics_line = (
                 f"{robot['name']} {weapon_name} vs {target_name} (HD {hit_dice} [{hd_bracket}] vs AC {target_ac}: "
-                f"rolled {raw_roll}{mod_note} vs {needed_roll}+) -> HIT for {damage} dmg ({damage_dice}: {rolled.rolls}; "
+                f"rolled {raw_roll}{mod_note} vs {needed_roll}+) -> HIT for {damage} dmg ({damage_dice}: {rolled.rolls}{dmg_bonus_note}; "
                 f"HP {target_hp} -> {target_new_hp}{screen_note}{stun_note}{kill_note})."
             )
             flavor_line = narrate_companion_attack(
@@ -3815,6 +3904,10 @@ def resolve_companion_robot_turn(
         "medical_patch_used": medical_patch_used,
         "degradation_tier": degradation_tier,
         "sensor_targeting_bonus": sensor_bonus,
+        "bond_to_hit_bonus": bond_to_hit_bonus,
+        "bond_damage_bonus": bond_damage_bonus,
+        "module_to_hit_bonus": module_to_hit_bonus,
+        "module_damage_bonus": module_damage_bonus,
         "raw_roll": raw_roll,
         "needed_roll": needed_roll,
         "modified_roll": modified_roll,
@@ -5388,6 +5481,7 @@ def resolve_inventory_item_use(
     is_equip_path = usable_type in ("equip_weapon", "equip_armor") or (
         usable_type == "defensive_device" and catalog_id == "shield"
     )
+    is_reload_path = usable_type in ("reload_cell", "reload_ammo")
     if is_equip_path:
         equip_subject = character
         if not inv_item.catalog_id and catalog_id:
@@ -5396,6 +5490,9 @@ def resolve_inventory_item_use(
                 update={"catalog_id": catalog_id}
             )
             equip_subject = character.model_copy(update={"inventory": patched_inv})
+        updated_char = character
+    elif is_reload_path:
+        equip_subject = character
         updated_char = character
     else:
         equip_subject = character
@@ -5882,6 +5979,63 @@ def resolve_inventory_item_use(
         mechanics_line = f"Equipped {display_name} -> Effective AC {updated_char.armor_class}{stowed_suffix}."
         log_line = f"{actor_name} quick-equips {display_name} from pack (AC {updated_char.armor_class}){stowed_suffix}."
 
+    elif usable_type in ("reload_cell", "reload_ammo"):
+        expect_cell = usable_type == "reload_cell"
+        target_w_idx = next(
+            (
+                i
+                for i, w in enumerate(character.equipped_weapons)
+                if bool(w.is_powered) == expect_cell
+                and w.max_shots is not None
+                and int(w.max_shots) > 0
+                and w.shots_remaining is not None
+                and int(w.shots_remaining) < int(w.max_shots)
+            ),
+            None,
+        )
+        if target_w_idx is None:
+            kind_label = "powered" if expect_cell else "unpowered"
+            raise ValueError(f"No depleted {kind_label} equipped weapon available to reload.")
+        target_w = character.equipped_weapons[target_w_idx]
+        shots_before = int(target_w.shots_remaining or 0)
+        max_shots = int(target_w.max_shots or 0)
+        _, reusable_cell = is_energy_cell_item(inv_item.name) if expect_cell else (False, False)
+        if reusable_cell:
+            consumed_item = None
+            updated_char = character.model_copy(
+                update={"inventory_revision": int(character.inventory_revision) + 1}
+            )
+        else:
+            consumed_item = inv_item.name
+            updated_char = _decrement_inventory_index(character, resolved_idx)
+        new_weapons = list(updated_char.equipped_weapons)
+        new_weapons[target_w_idx] = target_w.model_copy(update={"shots_remaining": max_shots})
+        updated_char = updated_char.model_copy(update={"equipped_weapons": new_weapons})
+        action_result = {
+            "reloaded": True,
+            "target_kind": "weapon",
+            "target_name": target_w.name,
+            "weapon_uid": target_w.item_uid,
+            "weapon_id": target_w.id,
+            "consumed_item": consumed_item,
+            "reusable_cell": reusable_cell,
+            "shots_before": shots_before,
+            "shots_after": max_shots,
+            "max_shots": max_shots,
+        }
+        if reusable_cell:
+            mechanics_line = (
+                f"Recharged {target_w.name} ({shots_before}/{max_shots} -> {max_shots}/{max_shots}) "
+                f"using reusable {display_name} (not consumed)."
+            )
+        else:
+            mechanics_line = (
+                f"Reloaded {target_w.name} ({shots_before}/{max_shots} -> {max_shots}/{max_shots}) "
+                f"consuming 1x {display_name}."
+            )
+        flavor_line = f"{actor_name} swaps in {display_name}, bringing {target_w.name} back to full readiness!"
+        log_line = f"{actor_name} uses {display_name} -> {mechanics_line}"
+
     else:
         raise ValueError(f"Unsupported usable_type '{usable_type}'.")
 
@@ -5915,6 +6069,13 @@ def resolve_inventory_item_use(
         "character": updated_char.model_dump(mode="json"),
         "usable_inventory": recomputed_usable,
     }
+    if action_result.get("reloaded"):
+        payload["reloaded"] = True
+        payload["reusable_cell"] = bool(action_result.get("reusable_cell", False))
+        payload["consumed_item"] = action_result.get("consumed_item")
+        payload["shots_before"] = action_result.get("shots_before")
+        payload["shots_after"] = action_result.get("shots_after")
+        payload["max_shots"] = action_result.get("max_shots")
     return payload, updated_char
 
 

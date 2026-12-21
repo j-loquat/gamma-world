@@ -565,6 +565,7 @@ export function buildActiveGoalTracker({
   haven = null,
   expedition = null,
   activeCombat = null,
+  spineStatus = null,
   context = "haven",
   onNavigate = null,
   onAction = null,
@@ -618,6 +619,19 @@ export function buildActiveGoalTracker({
   const hasActiveCampaign = Boolean(
     character.solo_campaign || haven?.has_active_campaign
   );
+  const spine = spineStatus || haven?.spine_status || character?.solo_campaign?.spine || null;
+  const spineAct = Math.max(1, Number(spine?.act ?? 1) || 1);
+  const spineFragments = Number.isFinite(Number(spine?.fragments_count))
+    ? Math.max(0, Number(spine.fragments_count))
+    : Array.isArray(spine?.signal_fragments)
+      ? spine.signal_fragments.length
+      : 0;
+  const spineOmega = Boolean(spine?.omega_clearance);
+  const spineFinaleCleared = Boolean(spine?.finale_vault_cleared);
+  const spineFinaleDone = Boolean(spine?.finale_completed);
+  const spineVictorTitle = String(
+    spine?.epilogue?.victor_title || spine?.victor_title || "Omega Victor"
+  ).trim();
 
   if (isDefeatPendingSync) {
     tone = "danger";
@@ -699,13 +713,73 @@ export function buildActiveGoalTracker({
   } else if (expedition && expedition.objective_completed) {
     tone = "gold";
     label = "Vault Objective Secured!";
-    hint = "Return to Haven (0, 0) or End Expedition to collect contract payouts.";
+    hint =
+      hasActiveCampaign && spineFinaleCleared && !spineFinaleDone
+        ? "Return to Haven (0, 0) to choose the fate of the Apocalypse Core!"
+        : "Return to Haven (0, 0) or End Expedition to collect contract payouts.";
     if (context === "expedition") {
       ctaLabel = "Return to Haven →";
       ctaHandler = () => navigateOrAct("#haven");
     } else {
       ctaLabel = "Step Into Sector →";
       ctaHandler = () => navigateOrAct("#wasteland");
+    }
+  } else if (hasActiveCampaign && spine) {
+    if (spineFinaleCleared && !spineFinaleDone) {
+      tone = "gold";
+      label = "★ Choose the Fate of the Apocalypse Core!";
+      hint =
+        spine.next_action_hint ||
+        "The Apocalypse Core is breached — decide its fate in your Campaign Spine at Haven.";
+      ctaLabel = context === "haven" ? "Choose Finale →" : "Return to Haven →";
+      ctaHandler = () => navigateOrAct("#haven", context === "haven" ? "spine" : null);
+    } else if (spineFinaleDone) {
+      tone = "gold";
+      label = `Campaign Complete · ${spineVictorTitle} — Free Roam or End Campaign`;
+      hint = "Your permanent Victor Title stays on your explorer even if you start a new campaign.";
+      ctaLabel = context === "haven" ? "View Epilogue →" : "Open Haven →";
+      ctaHandler = () => navigateOrAct("#haven", context === "haven" ? "spine" : null);
+    } else if (spineAct === 4 && spineOmega && !spineFinaleDone) {
+      tone = "gold";
+      label = "Act IV: Deploy to Starport Omega Deadzone & breach the Apocalypse Core";
+      hint =
+        spine.next_action_hint ||
+        "Starport Omega clearance is forged — launch the final assault from Haven Gate.";
+      ctaLabel = "Open Deploy Gate →";
+      ctaHandler = () => navigateOrAct("#haven/gate", context === "haven" ? "gate" : null);
+    } else if (spineAct === 3 && !spineOmega) {
+      tone = "gold";
+      label = "Act III: Forge Starport Omega Clearance at Haven";
+      hint =
+        spine.next_action_hint ||
+        "Pick a Convergence path inside your Campaign Spine drawer to unlock Act IV.";
+      ctaLabel = context === "haven" ? "Open Spine →" : "Open Haven →";
+      ctaHandler = () => navigateOrAct("#haven", context === "haven" ? "spine" : null);
+    } else if (spineAct === 2 && spineFragments >= 3) {
+      tone = "gold";
+      label = "Act II: Decrypt the 2322 Signal at Haven";
+      hint =
+        spine.next_action_hint ||
+        "All 3 Signal Fragments are ready — decrypt them inside your Campaign Spine drawer.";
+      ctaLabel = context === "haven" ? "Decrypt Signal →" : "Return to Haven →";
+      ctaHandler = () => navigateOrAct("#haven", context === "haven" ? "spine" : null);
+    } else if (spineAct === 2) {
+      const remaining = Math.max(1, 3 - spineFragments);
+      tone = "ok";
+      label = `Act II: Recover ${remaining} more Signal Fragment(s) from distinct Sector Vaults`;
+      hint =
+        spine.next_action_hint ||
+        "Breach unrecovered sector vaults to assemble the 2322 transmission.";
+      ctaLabel = "Open Deploy Gate →";
+      ctaHandler = () => navigateOrAct("#haven/gate", context === "haven" ? "gate" : null);
+    } else {
+      tone = "ok";
+      label = "Act I: Breach a Vault & build 1 Haven Upgrade";
+      hint =
+        spine.next_action_hint ||
+        "Deploy from Haven Gate to breach your first Vault and upgrade an Outpost facility.";
+      ctaLabel = "Open Deploy Gate →";
+      ctaHandler = () => navigateOrAct("#haven/gate", context === "haven" ? "gate" : null);
     }
   } else {
     const pendingXp = Math.max(

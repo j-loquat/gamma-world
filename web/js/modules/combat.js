@@ -14,6 +14,7 @@ import {
   showToast,
 } from "/web/js/ui_shared.js?v=20";
 import { openFieldArtifactExaminerModal } from "/web/js/modules/artifact_lab.js?v=20";
+import { formatBondUpdateText } from "/web/js/modules/logistics_ui.js?v=20";
 import {
   COMBAT_EXPEDITION_CTX_KEY,
   buildCombatEncounterKey,
@@ -146,6 +147,7 @@ function resolvePackFallbackKind(item) {
   const actionType = getPackActionType(item);
   if (actionType === "heal" || actionType === "cure" || actionType === "buff") return "medical";
   if (actionType === "equip_armor" || actionType === "defensive") return "armor";
+  if (actionType === "reload") return "energy";
   if (actionType === "equip_weapon" || actionType === "throw" || actionType === "throw_aoe") return "weapon";
   return "gear";
 }
@@ -718,6 +720,15 @@ function getPackActionType(item) {
   if (raw === "defensive_device" || raw === "defensive") return "defensive";
   if (raw === "equip_weapon") return "equip_weapon";
   if (raw === "equip_armor") return "equip_armor";
+  if (
+    raw === "reload" ||
+    raw === "reload_weapon" ||
+    raw === "recharge" ||
+    raw === "energy_cell" ||
+    raw === "ammo_clip"
+  ) {
+    return "reload";
+  }
   return raw || "use";
 }
 
@@ -739,6 +750,8 @@ function getPackActionLabel(actionType) {
       return "Equip";
     case "equip_armor":
       return "Wear";
+    case "reload":
+      return "Reload";
     default:
       return "Use";
   }
@@ -2332,6 +2345,15 @@ export const combatModule = {
                     ? `${state.companionRobot.name} (DESTROYED)`
                     : `${state.companionRobot.name} (${getCompanionCurrentHp(state.companionRobot)}/${getCompanionMaxHp(state.companionRobot)} HP)`
                 )
+              : null,
+            af.companion_bond_update
+              ? makeStatPill(
+                  el,
+                  "Bond XP",
+                  af.companion_bond_update.rank_up
+                    ? `+${af.companion_bond_update.xp_awarded ?? 0} · Rank Up!`
+                    : `+${af.companion_bond_update.xp_awarded ?? 0} XP`
+                )
               : null
           );
           bannerChildren.push(rewardPills);
@@ -3172,6 +3194,32 @@ export const combatModule = {
               explorerFallen ||
               explorerParalyzed ||
               explorerIncapacitated;
+          } else if (actionType === "reload") {
+            btnClass += " combat-pack-reload";
+            const itemNameLow = String(item.display_name || item.inventory_name || "").toLowerCase();
+            const wantsPowered =
+              item.target_is_powered !== undefined && item.target_is_powered !== null
+                ? Boolean(item.target_is_powered)
+                : itemNameLow.includes("energy cell");
+            const hasDepletedMatch = (Array.isArray(ex.equipped_weapons) ? ex.equipped_weapons : []).some(
+              (w) =>
+                w &&
+                Boolean(w.is_powered) === wantsPowered &&
+                Number(w.max_shots || 0) > 0 &&
+                w.shots_remaining !== null &&
+                w.shots_remaining !== undefined &&
+                Number(w.shots_remaining) < Number(w.max_shots)
+            );
+            if (!hasDepletedMatch) {
+              btnLabel = "All Full";
+            }
+            btnDisabled =
+              state.busy ||
+              combatEnded ||
+              explorerFallen ||
+              explorerParalyzed ||
+              explorerIncapacitated ||
+              !hasDepletedMatch;
           } else if (actionType === "equip_weapon" || actionType === "equip_armor") {
             btnClass += " combat-pack-equip";
             btnDisabled =
@@ -3217,6 +3265,9 @@ export const combatModule = {
                     { className: "combat-pack-title-line" },
                     el("strong", {}, itemTitle),
                     el("span", { className: "badge badge-gold" }, `x${item.quantity ?? 1}`),
+                    item.reusable
+                      ? el("span", { className: "badge badge-barrier" }, "Reusable")
+                      : null,
                     showCondBadge
                       ? el(
                           "span",
@@ -6033,6 +6084,26 @@ export const combatModule = {
             text: res.log_line || res.log || `${state.explorer.name} used ${res.item_name}.`,
             exchangeId,
           });
+        } else if (resolvedAction === "reload" || res.reloaded || actionRes.reloaded) {
+          const itemNameLow = String(res.item_name || item.display_name || item.inventory_name || "").toLowerCase();
+          ctx.audio?.playSfx(itemNameLow.includes("cell") ? "artifact_ping" : "panel_shift");
+          ensureSelectedWeapon();
+          persistCombatState();
+          const reloadMsg =
+            res.log_line ||
+            res.log ||
+            actionRes.summary ||
+            res.summary ||
+            `Reloaded using ${res.item_name || item.display_name}.`;
+          showToast(reloadMsg, res.reusable_cell || actionRes.reusable_cell ? "gold" : "ok", 3200);
+          pushLogEntry({
+            roundLabel: roundTag,
+            tone: "barrier",
+            flavor: res.flavor_line || actionRes.flavor_line || "",
+            mechanics: res.mechanics_line || actionRes.mechanics_line || res.summary || "",
+            text: reloadMsg,
+            exchangeId,
+          });
         } else {
           ctx.audio?.playSfx("panel_shift");
           if (resolvedAction === "equip_weapon") {
@@ -6418,6 +6489,18 @@ export const combatModule = {
           text: res.log_line,
           exchangeId,
         });
+        if (res.companion_bond_update && typeof res.companion_bond_update === "object") {
+          const bondText = formatBondUpdateText(res.companion_bond_update);
+          if (bondText) {
+            showToast(bondText, res.companion_bond_update.rank_up ? "gold" : "ok", 3600);
+            pushLogEntry({
+              roundLabel: "Bond",
+              tone: "barrier",
+              text: bondText,
+              exchangeId,
+            });
+          }
+        }
         persistCombatState();
       } catch (err) {
         if (err?.status === 409 || /already.*claimed/i.test(String(err?.message || ""))) {

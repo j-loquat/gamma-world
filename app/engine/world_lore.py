@@ -23,6 +23,7 @@ from app.engine.solo_campaign import (
     extract_permanent_explorer_flags,
     get_active_campaign,
     get_campaign_faction_reputation,
+    get_campaign_spine_status,
     get_campaign_summary,
     get_faction_clocks_view,
     get_frontier_memory_view,
@@ -2550,6 +2551,43 @@ def build_frontier_bulletin(
     completed = list(character.completed_sectors or [])
     titles = list(character.explorer_titles or [])
     rep_map = get_campaign_faction_reputation(character)
+    spine_status = get_campaign_spine_status(character)
+    if spine_status is not None:
+        epilogue = spine_status.get("epilogue")
+        if spine_status.get("finale_completed") and isinstance(epilogue, dict):
+            items.append(
+                {
+                    "tag": "CAMPAIGN EPILOGUE",
+                    "headline": str(epilogue.get("headline") or "Campaign Complete"),
+                    "detail": (
+                        f"{epilogue.get('victor_title', 'Victor')} — {epilogue.get('title', '')}"
+                    ).strip(" —"),
+                }
+            )
+        elif spine_status.get("finale_vault_cleared"):
+            items.append(
+                {
+                    "tag": "FINALE READY",
+                    "headline": "The Apocalypse Core Awaits Your Decision",
+                    "detail": "Resolve your 3-way Campaign Finale choice to seal the fate of 2471 AD.",
+                }
+            )
+        elif int(spine_status.get("act") or 1) == 4 and spine_status.get("omega_clearance"):
+            items.append(
+                {
+                    "tag": "ACT IV · FINALE",
+                    "headline": "Starport Omega Unlocked: The Apocalypse Core",
+                    "detail": "Omega Clearance is forged. Deploy to Starport Omega Deadzone to breach the Core.",
+                }
+            )
+        elif int(spine_status.get("act") or 1) == 3:
+            items.append(
+                {
+                    "tag": "ACT III · CONVERGENCE",
+                    "headline": "The 2322 Signal Points to Starport Omega",
+                    "detail": "Forge Omega Clearance at Haven via Patron Alliance, Haven Coalition, or Clock Sabotage.",
+                }
+            )
 
     if completed:
         latest = completed[-1]
@@ -2733,6 +2771,20 @@ HAVEN_SUPPLIES: tuple[dict[str, Any], ...] = (
         "notes": "Preserved wasteland travel rations (1 day).",
         "desc": "Sturdy Mech-Land canned provisions for the road.",
     },
+    {
+        "id": "ammo-clip",
+        "name": "Ammo Clip",
+        "cost_domars": 15,
+        "notes": "Standard slug & projectile reload clip for unpowered ranged weapons.",
+        "desc": "Standard slug & projectile reload clip for unpowered ranged weapons.",
+    },
+    {
+        "id": "chemical-energy-cell",
+        "name": "Chemical Energy Cell",
+        "cost_domars": 25,
+        "notes": "Single-use 1978 power cell recharging powered weapons or robot energy screens.",
+        "desc": "Single-use 1978 power cell recharging powered weapons or robot energy screens.",
+    },
 )
 
 _CURIOSITY_APPRAISALS: tuple[tuple[str, int, str], ...] = (
@@ -2826,6 +2878,7 @@ _NON_CURIOSITY_NAMES: frozenset[str] = frozenset(
         "chemical energy cell",
         "hydrogen energy cell",
         "solar energy cell",
+        "ammo clip",
     }
 )
 
@@ -3408,6 +3461,7 @@ def build_world_codex_payload(
 
     campaign_active = has_active_campaign(character)
     active_campaign = get_active_campaign(character) if campaign_active else None
+    spine_status = get_campaign_spine_status(character)
     frontier_memory = get_frontier_memory_view(character)
     faction_clocks = get_faction_clocks_view(character)
     haven_prosperity = (
@@ -3416,10 +3470,23 @@ def build_world_codex_payload(
         else compute_haven_prosperity({})
     )
     sector_memory_map = frontier_memory["sectors"]
+    recovered_sector_ids = {
+        str(f.get("sector_id") or "").strip().lower()
+        for f in ((spine_status or {}).get("signal_fragments") or [])
+        if isinstance(f, dict) and f.get("sector_id")
+    }
+    finale_active = bool(
+        campaign_active
+        and spine_status
+        and spine_status.get("omega_clearance")
+        and not spine_status.get("finale_completed")
+    )
     enriched_sectors: list[dict[str, Any]] = []
     for sec in SECTOR_ATLAS:
         sec_copy = copy.deepcopy(sec)
         sec_copy["memory"] = copy.deepcopy(sector_memory_map.get(sec["id"])) if campaign_active else None
+        sec_copy["signal_fragment_recovered"] = bool(sec["id"] in recovered_sector_ids)
+        sec_copy["is_finale_sector"] = bool(finale_active and sec["id"] == "starport-omega-deadzone")
         enriched_sectors.append(sec_copy)
 
     return {
@@ -3427,6 +3494,7 @@ def build_world_codex_payload(
         "year": 2471,
         "has_active_campaign": campaign_active,
         "campaign": get_campaign_summary(character),
+        "spine_status": spine_status,
         "haven_prosperity": haven_prosperity,
         "faction_clocks": faction_clocks,
         "frontier_memory": frontier_memory,

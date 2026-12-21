@@ -19,7 +19,14 @@ from app.engine.data_store import GameData
 from app.engine.dice import roll_dice
 from app.engine.experience import award_experience, get_experience_status
 from app.engine.inventory_state import generate_item_uid, validate_domar_addition
-from app.engine.solo_campaign import get_active_campaign_modifiers
+from app.engine.logistics import award_companion_bond_xp
+from app.engine.solo_campaign import (
+    get_active_campaign,
+    get_active_campaign_modifiers,
+    has_active_campaign,
+    recover_signal_fragment,
+    sync_campaign_spine_progress,
+)
 from app.engine.survival import (
     apply_poison_exposure,
     apply_radiation_exposure,
@@ -52,6 +59,62 @@ SECTOR_INSTALLATION_ARCHETYPES: dict[str, str] = {
     "starport-omega-deadzone": "Sealed Starship Hangar Archive",
 }
 DEFAULT_INSTALLATION_TITLE = "Pre-Cataclysm Sub-Surface Archive"
+
+APOCALYPSE_CORE_FINALE_ARCHETYPE: dict[str, Any] = {
+    "archetype_id": "apocalypse_core_finale",
+    "title": "Starport Omega: The Apocalypse Core",
+    "sector_id": "starport-omega-deadzone",
+    "operational_state": "active",
+    "operational_state_label": "Act IV Finale Vault",
+    "operational_state_summary": (
+        "Omega Clearance unlocks the blast-sealed starport beneath April 17, 2322. "
+        "Override the Stage IV airlock, walk the Orbital Telemetry Hall, cross the Sentinel Gantry, "
+        "and confront the Sealed Apocalypse Core."
+    ),
+    "security_stage": 4,
+    "rooms": (
+        {
+            "code": "R1",
+            "role": "entry",
+            "name": "Blast Apron Airlock (Stage IV Seal)",
+            "description": (
+                "Scorched shuttle blast doors tower beneath fused launch concrete. Your forged Omega Clearance "
+                "transponder hums in sync with the Stage IV biometric lock."
+            ),
+            "scene_image": "/assets/images/scenes/poi-vault.webp",
+        },
+        {
+            "code": "R2",
+            "role": "corridor",
+            "name": "2322 Orbital Telemetry Hall",
+            "description": (
+                "Ghostly phosphor holos replay the final telemetry of April 17, 2322: stalled orbital launches, "
+                "blinding fusion blooms, and emergency lockdown codes echoing through cold steel."
+            ),
+            "scene_image": "/assets/images/scenes/terrain-ruins.webp",
+        },
+        {
+            "code": "R3",
+            "role": "auxiliary",
+            "name": "Sentinel Gantry & Reactor Bridge",
+            "description": (
+                "Suspended catwalks span humming plasma conduits beneath sweeping turret eyes. Disabling this "
+                "junction opens a safe extraction shaft — or a clear shot at the Apocalypse Core."
+            ),
+            "scene_image": "/assets/images/scenes/poi-medical-bunker.webp",
+        },
+        {
+            "code": "R4",
+            "role": "core",
+            "name": "The Sealed Apocalypse Core",
+            "description": (
+                "Inside an armored containment cradle sleeps the intact 2322 master archive of The Apocalypse. "
+                "Conquer this chamber to decide the fate of 2471 AD."
+            ),
+            "scene_image": "/assets/images/scenes/poi-vault.webp",
+        },
+    ),
+}
 
 OPERATIONAL_STATES: dict[str, dict[str, str]] = {
     "depowered": {
@@ -587,6 +650,19 @@ def _living_companion(character: CharacterSheet) -> dict[str, Any] | None:
     return robot
 
 
+def _is_finale_vault_eligible(
+    character: CharacterSheet | None,
+    sector_id: str | None,
+) -> bool:
+    if character is None or str(sector_id or "").strip().lower() != "starport-omega-deadzone":
+        return False
+    campaign = get_active_campaign(character)
+    if campaign is None:
+        return False
+    spine = campaign.get("spine") or {}
+    return bool(spine.get("omega_clearance")) and not bool(spine.get("finale_completed"))
+
+
 def _build_room_choices(
     character: CharacterSheet,
     delve: dict[str, Any],
@@ -599,12 +675,43 @@ def _build_room_choices(
     roman_stage = _STAGE_ROMAN.get(security_stage, str(security_stage))
     alert_idx = _alert_index(delve.get("alert_level"))
     room_dc = 7 + (1 if room_index >= 2 else 0) + (1 if alert_idx >= 2 else 0)
+    is_finale = bool(delve.get("is_finale_vault"))
 
     choices: list[dict[str, Any]] = []
     mut_match = _match_character_mutation(character)
     companion = _living_companion(character)
     clearance = evaluate_robot_clearance(character, security_stage)
     char_stage = character.stage_id
+
+    # 0. Bespoke Act IV Finale Vault options
+    if is_finale and room_index == 0:
+        choices.append(
+            {
+                "id": "omega_bypass",
+                "label": "Broadcast Omega Clearance (Auto-Pass Seal)",
+                "tag": "Omega",
+                "tag_kind": "tech",
+                "style": "primary",
+                "hint": "Uses Act III Omega Clearance · Instant silent bypass of Stage IV airlock",
+                "disabled": False,
+                "disabled_reason": None,
+            }
+        )
+    elif is_finale and room_index == 1:
+        in_mod = _attr_mod(character.attributes.intelligence)
+        bonus = 3 if int(character.attributes.intelligence) >= 14 else 2
+        choices.append(
+            {
+                "id": "omega_lore_decode",
+                "label": "Decode 2322 Ghost Telemetry (IN Check)",
+                "tag": "2322 Log",
+                "tag_kind": "tech",
+                "style": "primary",
+                "hint": f"IN check 2d6 {in_mod + bonus:+d} vs {room_dc} · Unlocks April 17 records",
+                "disabled": False,
+                "disabled_reason": None,
+            }
+        )
 
     # 1. Mutation specialized choice
     if mut_match is not None:
@@ -728,6 +835,10 @@ def _build_room_choices(
     # Trim smartly to at most 4 choices while preserving core tactical variety.
     if len(choices) > 4:
         priority_ids: list[str] = []
+        if is_finale and room_index == 0:
+            priority_ids.append("omega_bypass")
+        elif is_finale and room_index == 1:
+            priority_ids.append("omega_lore_decode")
         if include_guardian:
             priority_ids.append("fight_guardian")
         else:
@@ -1075,7 +1186,61 @@ def _build_fresh_delve(
     data: GameData | None,
     expedition: dict[str, Any],
     current_hex: dict[str, Any],
+    *,
+    character: CharacterSheet | None = None,
 ) -> dict[str, Any]:
+    resolved_sector_id, resolved_sector_name = _resolve_sector_key(
+        str(expedition.get("sector_id") or ""),
+        str(expedition.get("sector_name") or ""),
+    )
+    if _is_finale_vault_eligible(character, resolved_sector_id):
+        spec = APOCALYPSE_CORE_FINALE_ARCHETYPE
+        rooms: list[dict[str, Any]] = []
+        for idx, bp in enumerate(spec["rooms"]):
+            rooms.append(
+                {
+                    "index": idx,
+                    "code": bp["code"],
+                    "name": bp["name"],
+                    "role": bp["role"],
+                    "status": "current" if idx == 0 else "locked",
+                    "description": bp["description"],
+                    "scene_image": bp["scene_image"],
+                    "resolved_outcome": None,
+                    "choices": [],
+                }
+            )
+        return {
+            "delve_id": f"delve-{uuid.uuid4().hex[:10]}",
+            "archetype_id": spec["archetype_id"],
+            "is_finale_vault": True,
+            "title": spec["title"],
+            "sector_id": resolved_sector_id,
+            "sector_name": resolved_sector_name,
+            "operational_state": spec["operational_state"],
+            "operational_state_label": spec["operational_state_label"],
+            "operational_state_summary": spec["operational_state_summary"],
+            "security_stage": spec["security_stage"],
+            "faction_id": None,
+            "faction_name": None,
+            "alert_level": "stealth",
+            "alert_label": "Stealth",
+            "status": "in_progress",
+            "current_room_index": 0,
+            "total_rooms": 4,
+            "can_extract_complete": False,
+            "pending_guardian_combat": None,
+            "haul": {
+                "xp": 0,
+                "domars": 0,
+                "relics": [],
+                "supplies": [],
+                "lore_slates": [],
+            },
+            "rooms": rooms,
+            "log": [],
+        }
+
     preview = preview_vault_installation(
         sector_id=str(expedition.get("sector_id") or ""),
         sector_name=str(expedition.get("sector_name") or ""),
@@ -1179,11 +1344,20 @@ def _build_delve_event(
     return ev
 
 
-def _build_delve_summary(delve: dict[str, Any], *, completed: bool, withdrawn_early: bool) -> dict[str, Any]:
+def _build_delve_summary(
+    delve: dict[str, Any],
+    *,
+    completed: bool,
+    withdrawn_early: bool,
+    finale_unlocked_now: bool = False,
+    signal_fragment_recovered: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     haul = delve.get("haul") or {}
     cleared_count = sum(1 for r in (delve.get("rooms") or []) if r.get("status") == "cleared")
     return {
         "delve_id": delve.get("delve_id"),
+        "archetype_id": delve.get("archetype_id"),
+        "is_finale_vault": bool(delve.get("is_finale_vault")),
         "title": delve.get("title"),
         "operational_state": delve.get("operational_state"),
         "operational_state_label": delve.get("operational_state_label"),
@@ -1195,6 +1369,8 @@ def _build_delve_summary(delve: dict[str, Any], *, completed: bool, withdrawn_ea
         "core_breached": cleared_count >= 4,
         "completed": completed,
         "withdrawn_early": withdrawn_early,
+        "finale_unlocked_now": finale_unlocked_now,
+        "signal_fragment_recovered": copy.deepcopy(signal_fragment_recovered) if isinstance(signal_fragment_recovered, dict) else None,
         "haul": copy.deepcopy(haul),
     }
 
@@ -1202,6 +1378,8 @@ def _build_delve_summary(delve: dict[str, Any], *, completed: bool, withdrawn_ea
 def _save_progress_on_hex(current_hex: dict[str, Any], delve: dict[str, Any]) -> None:
     current_hex["delve_progress"] = {
         "delve_id": delve["delve_id"],
+        "archetype_id": delve.get("archetype_id"),
+        "is_finale_vault": bool(delve.get("is_finale_vault")),
         "title": delve["title"],
         "sector_id": delve["sector_id"],
         "sector_name": delve["sector_name"],
@@ -1232,7 +1410,8 @@ def _award_room_rewards(
 ) -> tuple[CharacterSheet, int, int, str | None, int | None, dict[str, Any] | None, list[str]]:
     """Grant one-time rewards when clearing a Vault room."""
     working = character
-    base_xp_by_room = {0: 100, 1: 125, 2: 200, 3: 400}
+    is_finale_core = room_index == 3 and bool(delve.get("is_finale_vault"))
+    base_xp_by_room = {0: 100, 1: 125, 2: 200, 3: 1000 if is_finale_core else 400}
     vault_xp_mult = float(get_active_campaign_modifiers(working)["vault_xp_mult"])
     xp_gain = round((base_xp_by_room.get(room_index, 100) + (25 if stealth_bonus else 0)) * vault_xp_mult)
     xp_res, working = award_experience(
@@ -1282,10 +1461,10 @@ def _award_room_rewards(
             delve["haul"]["relics"].append(relic_name)
             extras.append(f"Relic: {relic_name}")
     else:
-        # Room 4 (Core Vault): guaranteed Chart B or C Ancient Relic + big bonus Domars + Lore!
-        domars_gain = rng.randint(60, 120)
+        # Room 4 (Core Vault): guaranteed Chart B or C Ancient Relic (Chart C for Finale Core!) + big bonus Domars + Lore!
+        domars_gain = rng.randint(100, 180) if is_finale_core else rng.randint(60, 120)
         working = _add_domars(working, domars_gain, "Vault Core prize")
-        salvage = _roll_vault_artifact(data, charts=("B", "C"), rng=rng)
+        salvage = _roll_vault_artifact(data, charts=("C",) if is_finale_core else ("B", "C"), rng=rng)
         working, inv_idx, relic_name = _store_cloaked_relic(
             working, salvage, source_label=f"{delve['title']} Core Relic"
         )
@@ -1299,6 +1478,16 @@ def _award_room_rewards(
                 delve["haul"]["lore_slates"].append(str(slate["title"]))
                 extras.append(f"Lore: {slate['title']}")
                 break
+
+    bond_update, working = award_companion_bond_xp(
+        working,
+        10,
+        reason=f"Cleared {delve['title']} R{room_index + 1}",
+        increment_vault_rooms=1,
+    )
+    if bond_update is not None:
+        rank_note = f" -> Rank {bond_update['new_rank']} {bond_update['bond_title']}!" if bond_update["rank_up"] else ""
+        extras.append(f"Bond +{bond_update['xp_awarded']} XP{rank_note}")
 
     delve["haul"]["xp"] = int(delve["haul"].get("xp", 0)) + xp_total
     delve["haul"]["domars"] = int(delve["haul"].get("domars", 0)) + domars_gain
@@ -1358,7 +1547,62 @@ def _complete_vault_delve(
     expedition["active_delve"] = None
     sync_sector_contract_progress(expedition)
 
-    delve_summary = _build_delve_summary(delve, completed=True, withdrawn_early=False)
+    signal_fragment_recovered: dict[str, Any] | None = None
+    finale_unlocked_now = False
+    if has_active_campaign(working):
+        signal_fragment_recovered, working = recover_signal_fragment(
+            working,
+            str(delve.get("sector_id") or expedition.get("sector_id") or ""),
+            str(delve.get("sector_name") or expedition.get("sector_name") or ""),
+        )
+        if not via_extraction and bool(delve.get("is_finale_vault")):
+            active_camp = get_active_campaign(working)
+            if active_camp is not None and not bool(active_camp["spine"].get("finale_vault_cleared")):
+                active_camp["spine"]["finale_vault_cleared"] = True
+                beats = list(active_camp["spine"].get("completed_beats") or [])
+                if "finale_vault_cleared" not in beats:
+                    beats.append("finale_vault_cleared")
+                active_camp["spine"]["completed_beats"] = beats
+                active_camp["campaign_revision"] = max(1, int(active_camp.get("campaign_revision") or 1)) + 1
+                memory = active_camp.setdefault("frontier_memory", {"sectors": {}, "world_events": []})
+                events = list(memory.get("world_events") or [])
+                events.append(
+                    {
+                        "id": f"wev-{uuid.uuid4().hex[:8]}",
+                        "day": int(active_camp.get("campaign_day") or 1),
+                        "tag": "APOCALYPSE CORE BREACHED",
+                        "headline": "Starport Omega: The Apocalypse Core Conquered!",
+                        "detail": (
+                            "Choose the fate of 2471 AD: Seal the Core, transfer it to your Patron Alliance, "
+                            "or broadcast Golden Age schematics to Haven."
+                        ),
+                        "sector_id": "starport-omega-deadzone",
+                    }
+                )
+                memory["world_events"] = events[-25:]
+                working = working.model_copy(deep=True, update={"solo_campaign": active_camp})
+                finale_unlocked_now = True
+        _, working = sync_campaign_spine_progress(working)
+
+    frag_note = (
+        f" Signal Fragment recovered: {signal_fragment_recovered['code']} ({signal_fragment_recovered['title']})."
+        if signal_fragment_recovered is not None
+        else ""
+    )
+    finale_note = (
+        " FINALE UNLOCKED: Choose the fate of the Apocalypse Core to claim +1,000 XP and your permanent Victor Title!"
+        if finale_unlocked_now
+        else ""
+    )
+    full_mechanics = f"{lead_mechanics}{frag_note}{finale_note}"
+
+    delve_summary = _build_delve_summary(
+        delve,
+        completed=True,
+        withdrawn_early=False,
+        finale_unlocked_now=finale_unlocked_now,
+        signal_fragment_recovered=signal_fragment_recovered,
+    )
     choices: list[dict[str, Any]] = []
     if relic_name is not None or delve["haul"].get("relics"):
         choices.append(
@@ -1368,7 +1612,13 @@ def _complete_vault_delve(
                 "style": "primary",
             }
         )
-    choices.append({"id": "dismiss", "label": "Continue Exploring Sector", "style": "secondary"})
+    choices.append(
+        {
+            "id": "dismiss",
+            "label": "Continue to Finale Destiny" if finale_unlocked_now else "Continue Exploring Sector",
+            "style": "primary" if finale_unlocked_now else "secondary",
+        }
+    )
 
     title = (
         f"Vault Objective Secured: {delve['title']}"
@@ -1381,7 +1631,7 @@ def _complete_vault_delve(
         current_hex=current_hex,
         title=title,
         flavor_line=lead_flavor,
-        mechanics_line=lead_mechanics,
+        mechanics_line=full_mechanics,
         rng=rng,
         resolved=True,
         choices=choices,
@@ -1508,7 +1758,17 @@ def start_vault_delve(
     working_char = character.model_copy(deep=True)
     saved_progress = current_hex.get("delve_progress")
 
-    if isinstance(saved_progress, dict) and isinstance(saved_progress.get("rooms"), list):
+    resolved_sec_id, _ = _resolve_sector_key(
+        str(expedition.get("sector_id") or ""),
+        str(expedition.get("sector_name") or ""),
+    )
+    finale_eligible = _is_finale_vault_eligible(working_char, resolved_sec_id)
+
+    if (
+        isinstance(saved_progress, dict)
+        and isinstance(saved_progress.get("rooms"), list)
+        and (not finale_eligible or bool(saved_progress.get("is_finale_vault")))
+    ):
         delve = copy.deepcopy(saved_progress)
         delve["status"] = "in_progress"
         delve["total_rooms"] = 4
@@ -1516,7 +1776,7 @@ def start_vault_delve(
         delve["alert_label"] = _ALERT_LABELS.get(str(delve.get("alert_level") or "stealth"), "Stealth")
         resumed = True
     else:
-        delve = _build_fresh_delve(data, expedition, current_hex)
+        delve = _build_fresh_delve(data, expedition, current_hex, character=working_char)
         resumed = False
 
     _refresh_active_room_choices(working_char, delve, data=data)
@@ -1693,8 +1953,41 @@ def perform_vault_delve_action(
         check_detail = ""
         auto_success = False
         shielded_by_companion = False
+        bonus_extras: list[str] = []
 
-        if cleaned_choice == "mut_bypass":
+        if cleaned_choice == "omega_bypass":
+            succeeded = True
+            auto_success = True
+            check_detail = "Omega Clearance Override (Auto-Pass Seal)"
+            flavor_line = (
+                f"{explorer_name}'s Act III Omega Clearance transponder floods the Blast Apron Airlock with "
+                "authentic 2322 command harmonics. Massive duralloy doors whisper wide in silence."
+            )
+        elif cleaned_choice == "omega_lore_decode":
+            in_mod = _attr_mod(working_char.attributes.intelligence)
+            bonus = 3 if int(working_char.attributes.intelligence) >= 14 else 2
+            raw = roll_dice(2, 6, rng=generator)
+            total = raw + in_mod + bonus
+            succeeded = total >= room_dc
+            check_detail = f"2322 Telemetry Decode 2d6={raw} ({in_mod + bonus:+d}) = {total} vs {room_dc}"
+            if succeeded:
+                slate, lore_xp, working_char = discover_lore_entry(
+                    working_char, lore_id="slate-spaceport-bay-9", rng=generator
+                )
+                if slate:
+                    delve["haul"]["xp"] = int(delve["haul"].get("xp", 0)) + int(lore_xp)
+                    delve["haul"]["lore_slates"].append(str(slate["title"]))
+                    bonus_extras.append(f"Lore: {slate['title']} (+{lore_xp} XP)")
+                flavor_line = (
+                    f"{explorer_name} synchronizes the flickering April 17, 2322 orbital tape with Haven's "
+                    "decrypted carrier wave, opening the shuttered telemetry hall untouched."
+                )
+            else:
+                flavor_line = (
+                    "Corrupted April 17 telemetry shrieks through the speakers — static overload trips "
+                    "the warning klaxons along the gantry!"
+                )
+        elif cleaned_choice == "mut_bypass":
             mut = _match_character_mutation(working_char) or {
                 "name": "Mutant Instinct",
                 "verb": "bypass the hazard",
@@ -1839,6 +2132,7 @@ def perform_vault_delve_action(
             if domars_delta > 0:
                 reward_bits.append(f"+{domars_delta} Domars")
             reward_bits.extend(extras)
+            reward_bits.extend(bonus_extras)
             mechanics_line = f"{check_detail} -> {'AUTO-PASS' if auto_success else 'SUCCESS'}! {', '.join(reward_bits)}."
 
             _append_delve_log(
@@ -2051,6 +2345,8 @@ def perform_vault_delve_action(
             "delve": delve,
             "delve_summary": delve_summary,
             "completed": completed,
+            "finale_unlocked_now": bool((delve_summary or {}).get("finale_unlocked_now")),
+            "signal_fragment_recovered": (delve_summary or {}).get("signal_fragment_recovered"),
             "combat_triggered": combat_triggered,
             "combat_handoff": combat_handoff,
             "outcome": outcome,
@@ -2188,6 +2484,8 @@ def extract_vault_delve(
             "extracted": True,
             "objective_completed": objective_completed,
             "delve_summary": delve_summary,
+            "finale_unlocked_now": bool((delve_summary or {}).get("finale_unlocked_now")),
+            "signal_fragment_recovered": (delve_summary or {}).get("signal_fragment_recovered"),
             "flavor_line": flavor_line,
             "mechanics_line": mechanics_line,
             "xp_awarded": xp_awarded,
@@ -2395,6 +2693,8 @@ def resolve_delve_guardian_combat_return(
             "delve": delve,
             "delve_summary": delve_summary,
             "completed": completed,
+            "finale_unlocked_now": bool((delve_summary or {}).get("finale_unlocked_now")),
+            "signal_fragment_recovered": (delve_summary or {}).get("signal_fragment_recovered"),
             "event": event,
             "flavor_line": flavor_line,
             "summary": mechanics_line,

@@ -17,10 +17,12 @@ from app.engine.solo_campaign import (
     CampaignConflictError,
     end_solo_campaign,
     get_active_campaign,
+    get_campaign_spine_status,
     get_faction_clocks_view,
     get_frontier_memory_view,
     get_haven_facility_catalog,
     has_active_campaign,
+    perform_campaign_spine_action,
     perform_faction_clock_action,
     start_solo_campaign,
     upgrade_haven_facility,
@@ -48,6 +50,15 @@ class HavenUpgradeRequest(BaseModel):
 class FactionClockActionRequest(BaseModel):
     clock_id: str = Field(..., min_length=1, max_length=64)
     action: str = Field(..., min_length=1, max_length=32)
+    expected_revision: int | None = Field(default=None, ge=1)
+
+
+class CampaignSpineActionRequest(BaseModel):
+    action: str = Field(..., min_length=1, max_length=64)
+    quest_id: str | None = Field(default=None, max_length=64)
+    path: str | None = Field(default=None, max_length=64)
+    alliance_id: str | None = Field(default=None, max_length=80)
+    finale_choice: str | None = Field(default=None, max_length=64)
     expected_revision: int | None = Field(default=None, ge=1)
 
 
@@ -83,6 +94,7 @@ async def api_get_campaign_status(request: Request, char_id: str) -> dict[str, A
         "can_start": not active,
         "can_end": active,
         "campaign": campaign,
+        "spine_status": get_campaign_spine_status(sheet),
         "facility_catalog": get_haven_facility_catalog(sheet),
         "faction_clocks": get_faction_clocks_view(sheet),
         "frontier_memory": get_frontier_memory_view(sheet),
@@ -208,6 +220,41 @@ async def api_faction_clock_action(
             sheet,
             payload.clock_id,
             payload.action,
+            expected_revision=payload.expected_revision,
+        )
+    except CampaignConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated)
+    haven = get_haven_outpost_state(data, saved)
+    return {
+        **result,
+        "haven": haven,
+        "character": saved.model_dump(mode="json"),
+    }
+
+
+@router.post("/{char_id}/spine-action")
+async def api_campaign_spine_action(
+    request: Request,
+    char_id: str,
+    payload: CampaignSpineActionRequest,
+) -> dict[str, Any]:
+    """Execute one 4-Act Campaign Spine, NPC Story Chain, Convergence, or Finale action."""
+    store = _get_store(request)
+    data = _get_game_data(request)
+    sheet = _load_character_or_404(store, char_id)
+
+    try:
+        result, updated = perform_campaign_spine_action(
+            sheet,
+            payload.action,
+            quest_id=payload.quest_id,
+            path=payload.path,
+            alliance_id=payload.alliance_id,
+            finale_choice=payload.finale_choice,
             expected_revision=payload.expected_revision,
         )
     except CampaignConflictError as exc:

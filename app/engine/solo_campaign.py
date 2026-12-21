@@ -13,8 +13,13 @@ import time
 import uuid
 from typing import Any
 
-from app.engine.characters import CharacterSheet, default_campaign_stats
-from app.engine.inventory_state import is_explorer_at_haven
+from app.engine.characters import CharacterSheet, InventoryItem, default_campaign_stats
+from app.engine.experience import award_experience
+from app.engine.inventory_state import (
+    MAX_CURRENCY_VALUE,
+    generate_item_uid,
+    is_explorer_at_haven,
+)
 
 DEFAULT_CAMPAIGN_PRESET_ID = "apocalypse-signal-2471"
 DEFAULT_CAMPAIGN_TITLE = "The 2471 Apocalypse Signal"
@@ -256,6 +261,260 @@ SECTOR_BOON_SPECS: dict[str, dict[str, str]] = {
 DEFAULT_ACT_TITLE = "Act I: Static on the Duralloy Line"
 DEFAULT_PROSPERITY_LABEL = "Frontier Camp"
 
+ACT_TITLES: dict[int, str] = {
+    1: "Act I: Static on the Duralloy Line",
+    2: "Act II: Triangulating 2322",
+    3: "Act III: The Faction Convergence",
+    4: "Act IV: Starport Omega — The Apocalypse Core",
+}
+SIGNAL_FRAGMENTS_NEEDED = 3
+NPC_QUEST_IDS: tuple[str, ...] = (
+    "quest-tilda",
+    "quest-orla",
+    "quest-vex",
+    "quest-rustjaw",
+)
+VALID_CONVERGENCE_PATHS: tuple[str, ...] = (
+    "patron_alliance",
+    "haven_coalition",
+    "clock_sabotage",
+)
+VALID_FINALE_CHOICES: tuple[str, ...] = (
+    "seal_core",
+    "patron_handover",
+    "haven_broadcast",
+)
+_STARTER_LORE_IDS: frozenset[str] = frozenset(
+    {"slate-golden-age", "slate-apocalypse-2322", "slate-life-in-2471"}
+)
+_SIGNAL_FRAGMENT_TITLES: dict[str, str] = {
+    "sector-7-shattered-spire": "Orbital Relay Burst — April 17 Vector",
+    "glass-crater-basin": "Trinitite Pulse Log — First-Strike Echo",
+    "bramble-verge": "Canopy Transponder — Bio-Vault Beacon",
+    "rustbelt-deadlands": "Foundry Clockwork Sync — Carrier Tone",
+    "old-metro-floodplain": "Sunken Concourse Ping — Transit Key",
+    "cinder-ridge-sector": "Highland Bunker Cipher — Fallback Grid",
+    "mech-land-fringe-44": "Agro-Brain Carrier — Star-Route Packet",
+    "starport-omega-deadzone": "Launch Apron Telemetry — Omega Handshake",
+}
+_QUEST_ITEM_NOTES: dict[str, str] = {
+    "Trail Rations": "Preserved wasteland travel rations (1 day).",
+    "Field Antidote": "Wasteland emergency antitoxin for 1978 2-round poison windows.",
+    "Medi-Kit": "Pre-Cataclysm trauma pack (restores 3d6 HP in combat or medical bay).",
+    "Cur-In Dose": "Pre-Cataclysm universal poison cure (100% cure, 0 damage).",
+    "Chemical Energy Cell": "Single-use 1978 chemical power cell.",
+    "Solar Energy Cell": "Reusable solar cell (canonical sunlight recharge; not consumed).",
+}
+NPC_STORY_CHAIN_SPECS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "quest-tilda",
+        "title": "Tilda's Duralloy Charter",
+        "patron": "Caravan Master Tilda",
+        "stages": (
+            {
+                "stage": 1,
+                "title": "First Trail Report",
+                "objective": "Complete 1 field expedition",
+                "reward_summary": "+60 Domars, +100 XP",
+                "domars": 60,
+                "xp": 100,
+                "item": None,
+                "bond_xp": 0,
+                "unlock_slate": False,
+            },
+            {
+                "stage": 2,
+                "title": "Eyes on the Overpass",
+                "objective": "Upgrade Watchtower to Rank 1+ OR deploy to 2 distinct sectors",
+                "reward_summary": "+100 Domars, +150 XP (+15 Companion Bond XP if active)",
+                "domars": 100,
+                "xp": 150,
+                "item": None,
+                "bond_xp": 15,
+                "unlock_slate": False,
+            },
+            {
+                "stage": 3,
+                "title": "Three-Sector Charter",
+                "objective": "Clear Vaults in 3 distinct sectors",
+                "reward_summary": "+180 Domars, +250 XP, +1 Trail Rations",
+                "domars": 180,
+                "xp": 250,
+                "item": "Trail Rations",
+                "bond_xp": 0,
+                "unlock_slate": False,
+            },
+        ),
+    },
+    {
+        "id": "quest-orla",
+        "title": "Orla's Echoes of 2322",
+        "patron": "Shaman Orla",
+        "stages": (
+            {
+                "stage": 1,
+                "title": "Voices in the Static",
+                "objective": "Unlock 2 Data-Slates OR recover 1 Signal Fragment",
+                "reward_summary": "+50 Domars, +120 XP",
+                "domars": 50,
+                "xp": 120,
+                "item": None,
+                "bond_xp": 0,
+                "unlock_slate": False,
+            },
+            {
+                "stage": 2,
+                "title": "Raising the Relay Dish",
+                "objective": "Upgrade Archive Hearth to Rank 1+",
+                "reward_summary": "+90 Domars, +180 XP, unlocks 1 locked Data-Slate",
+                "domars": 90,
+                "xp": 180,
+                "item": None,
+                "bond_xp": 0,
+                "unlock_slate": True,
+            },
+            {
+                "stage": 3,
+                "title": "The Triangulated Broadcast",
+                "objective": "Reach Act III (Signal Triangulated)",
+                "reward_summary": "+150 Domars, +300 XP",
+                "domars": 150,
+                "xp": 300,
+                "item": None,
+                "bond_xp": 0,
+                "unlock_slate": False,
+            },
+        ),
+    },
+    {
+        "id": "quest-vex",
+        "title": "Doc Vex's Frontier Triage",
+        "patron": "Doc Vex & Cog",
+        "stages": (
+            {
+                "stage": 1,
+                "title": "Field Clinic Foundations",
+                "objective": "Upgrade Med-Bay OR Robot Bay to Rank 1+",
+                "reward_summary": "+60 Domars, +100 XP, +1 Field Antidote",
+                "domars": 60,
+                "xp": 100,
+                "item": "Field Antidote",
+                "bond_xp": 0,
+                "unlock_slate": False,
+            },
+            {
+                "stage": 2,
+                "title": "Proof Under Fire",
+                "objective": "Win 2 combats OR survive 1 field expedition with hazards/steps >= 3",
+                "reward_summary": "+95 Domars, +160 XP, +1 Medi-Kit",
+                "domars": 95,
+                "xp": 160,
+                "item": "Medi-Kit",
+                "bond_xp": 0,
+                "unlock_slate": False,
+            },
+            {
+                "stage": 3,
+                "title": "Regional Beacon Hospital",
+                "objective": "Reach Haven Prosperity Tier 2 (Regional Beacon)",
+                "reward_summary": "+160 Domars, +250 XP, +1 Cur-In Dose",
+                "domars": 160,
+                "xp": 250,
+                "item": "Cur-In Dose",
+                "bond_xp": 0,
+                "unlock_slate": False,
+            },
+        ),
+    },
+    {
+        "id": "quest-rustjaw",
+        "title": "Rustjaw's Relic Ledger",
+        "patron": "Old Rustjaw",
+        "stages": (
+            {
+                "stage": 1,
+                "title": "First Honest Appraisal",
+                "objective": "Identify 1 Ancient Relic OR sell 2 curiosities",
+                "reward_summary": "+70 Domars, +100 XP",
+                "domars": 70,
+                "xp": 100,
+                "item": None,
+                "bond_xp": 0,
+                "unlock_slate": False,
+            },
+            {
+                "stage": 2,
+                "title": "Power to the Bench",
+                "objective": "Upgrade Solar Bench to Rank 1+",
+                "reward_summary": "+110 Domars, +160 XP, +1 Chemical Energy Cell",
+                "domars": 110,
+                "xp": 160,
+                "item": "Chemical Energy Cell",
+                "bond_xp": 0,
+                "unlock_slate": False,
+            },
+            {
+                "stage": 3,
+                "title": "Master Salvage Ledger",
+                "objective": "Identify 3 Ancient Relics OR upgrade Solar Bench to Rank 2+",
+                "reward_summary": "+190 Domars, +260 XP, +1 Solar Energy Cell",
+                "domars": 190,
+                "xp": 260,
+                "item": "Solar Energy Cell",
+                "bond_xp": 0,
+                "unlock_slate": False,
+            },
+        ),
+    },
+)
+_NPC_QUEST_BY_ID: dict[str, dict[str, Any]] = {
+    spec["id"]: spec for spec in NPC_STORY_CHAIN_SPECS
+}
+_FINALE_CHOICE_SPECS: tuple[dict[str, str], ...] = (
+    {
+        "choice": "seal_core",
+        "label": "Seal the Apocalypse Core Forever",
+        "victor_title": "Warden of the 2322 Seal",
+        "summary": "+1,000 XP, +300 Domars, pulls back all active hostile Faction Clocks (-2 segments).",
+        "domars": "300",
+        "headline": "The Apocalypse Core Sleeps Forever",
+        "narrative": (
+            "You drove the final lock-bolt through the 2322 cradle beneath Starport Omega and vented the launch "
+            "keys into dead rock. No ambitious warlord or rogue relay will wake the fire that broke April 17th again. "
+            "Across the frontier, scouts toast the Warden who closed the Black Years."
+        ),
+    },
+    {
+        "choice": "patron_handover",
+        "label": "Transfer the Archive to Your Patron Alliance",
+        "victor_title": "Herald of the New Order",
+        "summary": "+1,000 XP, +400 Domars, +35 standing with your Patron Alliance.",
+        "domars": "400",
+        "headline": "A New Order Claims the 2322 Archive",
+        "narrative": (
+            "Couriers in encrypted banners descended the blast apron before dawn to haul the intact Starport Omega "
+            "memory cores away under heavy escort. With your backing, your Patron Alliance commands the finest "
+            "Pre-Cataclysm archive since the Great Disaster, reshaping the balance of 2471 AD."
+        ),
+    },
+    {
+        "choice": "haven_broadcast",
+        "label": "Broadcast Golden Age Schematics to Haven",
+        "victor_title": "Architect of the Dawn",
+        "summary": "+1,000 XP, +250 Domars, upgrades Haven facilities toward Bastion of 2471.",
+        "domars": "250",
+        "headline": "Golden Age Schematics Flood the Frontier",
+        "narrative": (
+            "Instead of hoarding Starport Omega's secrets, you opened the orbital relay wide toward Haven Outpost. "
+            "Blueprint packets for hydroponics, water filtration, and clean broadcast power cascaded across the "
+            "palisade. Tomorrow morning, Haven Outpost wakes as a true beacon of a rebuilt world."
+        ),
+    },
+)
+_FINALE_CHOICE_BY_ID: dict[str, dict[str, str]] = {
+    spec["choice"]: spec for spec in _FINALE_CHOICE_SPECS
+}
+
 
 class CampaignConflictError(ValueError):
     """Raised on conflicting campaign lifecycle or campaign-scope operations (HTTP 409)."""
@@ -326,12 +585,17 @@ def _build_initial_haven_prosperity() -> dict[str, Any]:
 def _build_initial_spine() -> dict[str, Any]:
     return {
         "act": 1,
-        "act_title": DEFAULT_ACT_TITLE,
+        "act_title": ACT_TITLES[1],
         "signal_fragments": [],
         "completed_beats": [],
         "active_quests": [],
+        "npc_quest_stages": {qid: 0 for qid in NPC_QUEST_IDS},
+        "coalition_path": None,
         "omega_clearance": False,
+        "finale_vault_cleared": False,
         "finale_choice": None,
+        "finale_completed": False,
+        "epilogue": None,
     }
 
 
@@ -471,14 +735,43 @@ def get_active_campaign(character: CharacterSheet | None) -> dict[str, Any] | No
 
     default_spine = _build_initial_spine()
     spine = raw.get("spine") if isinstance(raw.get("spine"), dict) else {}
+    try:
+        spine_act = max(1, min(4, int(spine.get("act") or default_spine["act"])))
+    except (TypeError, ValueError):
+        spine_act = 1
+    raw_beats = spine.get("completed_beats") if isinstance(spine.get("completed_beats"), list) else []
+    clean_beats: list[str] = []
+    for b in raw_beats:
+        bs = str(b or "").strip()
+        if bs and bs not in clean_beats:
+            clean_beats.append(bs)
+    raw_stages = spine.get("npc_quest_stages") if isinstance(spine.get("npc_quest_stages"), dict) else {}
+    clean_stages: dict[str, int] = {}
+    for qid in NPC_QUEST_IDS:
+        try:
+            clean_stages[qid] = max(0, min(3, int(raw_stages.get(qid, 0) or 0)))
+        except (TypeError, ValueError):
+            clean_stages[qid] = 0
+    raw_coalition = str(spine.get("coalition_path") or "").strip().lower()
+    raw_finale = str(spine.get("finale_choice") or "").strip().lower()
+    raw_epilogue = spine.get("epilogue")
     raw["spine"] = {
-        "act": max(1, int(spine.get("act") or default_spine["act"])),
-        "act_title": str(spine.get("act_title") or default_spine["act_title"]),
-        "signal_fragments": list(spine.get("signal_fragments")) if isinstance(spine.get("signal_fragments"), list) else [],
-        "completed_beats": list(spine.get("completed_beats")) if isinstance(spine.get("completed_beats"), list) else [],
+        "act": spine_act,
+        "act_title": str(spine.get("act_title") or ACT_TITLES.get(spine_act, DEFAULT_ACT_TITLE)),
+        "signal_fragments": [
+            copy.deepcopy(f)
+            for f in (spine.get("signal_fragments") if isinstance(spine.get("signal_fragments"), list) else [])
+            if isinstance(f, dict)
+        ],
+        "completed_beats": clean_beats,
         "active_quests": list(spine.get("active_quests")) if isinstance(spine.get("active_quests"), list) else [],
+        "npc_quest_stages": clean_stages,
+        "coalition_path": raw_coalition if raw_coalition in VALID_CONVERGENCE_PATHS else None,
         "omega_clearance": bool(spine.get("omega_clearance", False)),
-        "finale_choice": spine.get("finale_choice"),
+        "finale_vault_cleared": bool(spine.get("finale_vault_cleared", False)),
+        "finale_choice": raw_finale if raw_finale in VALID_FINALE_CHOICES else None,
+        "finale_completed": bool(spine.get("finale_completed", False)),
+        "epilogue": copy.deepcopy(raw_epilogue) if isinstance(raw_epilogue, dict) else None,
     }
 
     return raw
@@ -1103,6 +1396,8 @@ def upgrade_haven_facility(
             "campaign_journal": updated_journal,
         },
     )
+    spine_sync, updated_char = sync_campaign_spine_progress(updated_char)
+    campaign = get_active_campaign(updated_char) or campaign
     result = {
         "upgraded": True,
         "facility_id": clean_fid,
@@ -1112,6 +1407,10 @@ def upgrade_haven_facility(
         "cost_domars": cost,
         "haven_prosperity": copy.deepcopy(new_prosperity),
         "effect_summary": effect_summary,
+        "act_advanced": bool(spine_sync.get("act_advanced")),
+        "new_act": spine_sync.get("new_act"),
+        "spine_update": spine_sync,
+        "spine_status": get_campaign_spine_status(updated_char),
         "campaign": copy.deepcopy(campaign),
     }
     return result, updated_char
@@ -1261,6 +1560,11 @@ def perform_faction_clock_action(
     rep_map = dict(campaign["factions"]["reputation"])
     rep_map[aid] = max(-100, min(100, int(rep_map.get(aid, 0)) + rep_delta))
     campaign["factions"]["reputation"] = rep_map
+    if clean_action == "disrupt":
+        beats = list(campaign["spine"].get("completed_beats") or [])
+        if "clock_disrupted" not in beats:
+            beats.append("clock_disrupted")
+        campaign["spine"]["completed_beats"] = beats
     campaign["campaign_revision"] = current_rev + 1
 
     alliance_name = _ALLIANCE_DISPLAY_NAMES.get(aid, aid.replace("-", " ").title())
@@ -1579,3 +1883,900 @@ def get_frontier_memory_view(character: CharacterSheet | None) -> dict[str, Any]
         "active_boons": active_boons,
         "world_events": events,
     }
+
+
+def _safe_add_domars(current: int, amount: int) -> tuple[int, int]:
+    """Add Domars capped safely at ``MAX_CURRENCY_VALUE``."""
+    actual = min(max(0, int(amount)), max(0, MAX_CURRENCY_VALUE - int(current)))
+    return int(current) + actual, actual
+
+
+def _bump_char_stat(character: CharacterSheet, key: str, delta: int) -> CharacterSheet:
+    if delta <= 0:
+        return character
+    stats = default_campaign_stats()
+    if isinstance(character.campaign_stats, dict):
+        for k, v in character.campaign_stats.items():
+            if isinstance(v, int):
+                stats[k] = v
+    stats[key] = max(0, int(stats.get(key, 0)) + int(delta))
+    return character.model_copy(update={"campaign_stats": stats})
+
+
+def _add_quest_reward_item(character: CharacterSheet, item_name: str, quantity: int = 1) -> CharacterSheet:
+    notes = _QUEST_ITEM_NOTES.get(item_name, "Campaign reward supply item.")
+    copied = [entry.model_copy() for entry in character.inventory]
+    norm = item_name.strip().lower()
+    for idx, entry in enumerate(copied):
+        if entry.name.strip().lower() == norm and entry.notes.strip() == notes.strip():
+            copied[idx] = entry.model_copy(update={"quantity": entry.quantity + quantity})
+            return character.model_copy(
+                update={
+                    "inventory": copied,
+                    "inventory_revision": int(character.inventory_revision) + 1,
+                }
+            )
+    copied.append(
+        InventoryItem(
+            name=item_name[:160],
+            quantity=quantity,
+            notes=notes[:500],
+            item_uid=generate_item_uid("inv"),
+        )
+    )
+    return character.model_copy(
+        update={
+            "inventory": copied,
+            "inventory_revision": int(character.inventory_revision) + 1,
+        }
+    )
+
+
+def recover_signal_fragment(
+    character: CharacterSheet,
+    sector_id: str | None,
+    sector_name: str | None = None,
+) -> tuple[dict[str, Any] | None, CharacterSheet]:
+    """Recover a deterministic 2322 Signal Fragment when a sector Vault is cleared."""
+    if not has_active_campaign(character):
+        return None, character.model_copy(deep=True)
+    campaign = get_active_campaign(character)
+    assert campaign is not None
+    canonical_id = _resolve_sector_id(sector_id, sector_name)
+    resolved_name = str(sector_name or _SECTOR_ID_TO_NAME.get(canonical_id) or canonical_id)
+    spine = campaign["spine"]
+    fragments = list(spine.get("signal_fragments") or [])
+    if any(str(f.get("sector_id") or "").strip().lower() == canonical_id for f in fragments):
+        return None, character.model_copy(deep=True)
+
+    idx = len(fragments) + 1
+    fragment: dict[str, Any] = {
+        "id": f"frag-{canonical_id}",
+        "sector_id": canonical_id,
+        "sector_name": resolved_name,
+        "code": f"SIG-2322-{idx}",
+        "title": _SIGNAL_FRAGMENT_TITLES.get(canonical_id, f"2322 Relay Fragment — {resolved_name}"),
+        "recovered_day": int(campaign.get("campaign_day") or 1),
+        "decrypted": False,
+    }
+    fragments.append(fragment)
+    spine["signal_fragments"] = fragments
+    beats = list(spine.get("completed_beats") or [])
+    if "first_vault" not in beats:
+        beats.append("first_vault")
+    spine["completed_beats"] = beats
+    campaign["campaign_revision"] = max(1, int(campaign.get("campaign_revision") or 1)) + 1
+
+    _append_world_event(
+        campaign,
+        tag="SIGNAL FRAGMENT",
+        headline=f"Recovered {fragment['code']} in {resolved_name}!",
+        detail=f"{fragment['title']} ({len(fragments)}/{SIGNAL_FRAGMENTS_NEEDED} needed for Act II decryption).",
+        sector_id=canonical_id,
+    )
+    updated = character.model_copy(deep=True, update={"solo_campaign": campaign})
+    return copy.deepcopy(fragment), updated
+
+
+def sync_campaign_spine_progress(
+    character: CharacterSheet,
+) -> tuple[dict[str, Any], CharacterSheet]:
+    """Auto-sync campaign spine beats and promote Act I -> Act II when conditions are met."""
+    if not has_active_campaign(character):
+        return (
+            {"act_advanced": False, "new_act": None, "xp_awarded": 0, "beats_added": []},
+            character.model_copy(deep=True),
+        )
+    working = character.model_copy(deep=True)
+    campaign = get_active_campaign(working)
+    assert campaign is not None
+    spine = campaign["spine"]
+    beats = list(spine.get("completed_beats") or [])
+    beats_added: list[str] = []
+    changed = False
+
+    if len(spine["signal_fragments"]) >= 1 and "first_vault" not in beats:
+        beats.append("first_vault")
+        beats_added.append("first_vault")
+        changed = True
+    if int(campaign["haven_prosperity"]["total_ranks"]) >= 1 and "first_upgrade" not in beats:
+        beats.append("first_upgrade")
+        beats_added.append("first_upgrade")
+        changed = True
+
+    act_advanced = False
+    new_act: int | None = None
+    xp_awarded = 0
+    if (
+        int(spine["act"]) == 1
+        and len(spine["signal_fragments"]) >= 1
+        and int(campaign["haven_prosperity"]["total_ranks"]) >= 1
+    ):
+        spine["act"] = 2
+        spine["act_title"] = ACT_TITLES[2]
+        if "act1_complete" not in beats:
+            beats.append("act1_complete")
+            beats_added.append("act1_complete")
+        act_advanced = True
+        new_act = 2
+        changed = True
+        _append_world_event(
+            campaign,
+            tag="ACT II UNLOCKED",
+            headline=ACT_TITLES[2],
+            detail=(
+                "With Fragment #1 recovered and Haven strengthened, Shaman Orla isolates the carrier wave. "
+                "Recover 3 distinct Signal Fragments to triangulate Starport Omega."
+            ),
+        )
+
+    if not changed:
+        return (
+            {"act_advanced": False, "new_act": None, "xp_awarded": 0, "beats_added": []},
+            working,
+        )
+
+    spine["completed_beats"] = beats
+    campaign["campaign_revision"] = max(1, int(campaign.get("campaign_revision") or 1)) + 1
+    working = working.model_copy(deep=True, update={"solo_campaign": campaign})
+
+    if act_advanced:
+        xp_res, working = award_experience(
+            working,
+            250,
+            reason="Act I Complete: Triangulating 2322",
+        )
+        xp_awarded = int(xp_res["xp_awarded"])
+        updated_journal = _prepend_campaign_journal(
+            working,
+            day=int(campaign["campaign_day"]),
+            event_type="campaign_milestone",
+            title=f"Act II Unlocked: {ACT_TITLES[2]}",
+            flavor=(
+                "Haven's upgraded relays hum beneath the night sky as Fragment #1 locks onto a faint "
+                "repeating pulse dated April 17, 2322. Two more sector Vault fragments will pinpoint its origin."
+            ),
+            mechanics=f"Advanced to Act II (+{xp_awarded} Story XP). Recover 3 distinct Signal Fragments.",
+        )
+        working = working.model_copy(deep=True, update={"campaign_journal": updated_journal})
+
+    return (
+        {
+            "act_advanced": act_advanced,
+            "new_act": new_act,
+            "xp_awarded": xp_awarded,
+            "beats_added": beats_added,
+        },
+        working,
+    )
+
+
+def _compute_spine_metrics(character: CharacterSheet, campaign: dict[str, Any]) -> dict[str, Any]:
+    stats = character.campaign_stats if isinstance(character.campaign_stats, dict) else {}
+    ranks = get_haven_upgrade_ranks(character)
+    prosperity = campaign["haven_prosperity"]
+    spine = campaign["spine"]
+    fragments = list(spine.get("signal_fragments") or [])
+    completed_sectors = list(character.completed_sectors or [])
+    mem_sectors = (campaign.get("frontier_memory") or {}).get("sectors") or {}
+
+    deployed_sector_ids: set[str] = set()
+    cleared_vault_sector_ids: set[str] = set()
+    for sid, entry in mem_sectors.items():
+        if not isinstance(entry, dict):
+            continue
+        if int(entry.get("times_deployed") or 0) >= 1:
+            deployed_sector_ids.add(str(sid).strip().lower())
+        if bool(entry.get("vault_cleared")):
+            cleared_vault_sector_ids.add(str(sid).strip().lower())
+    for sec in completed_sectors:
+        if not isinstance(sec, dict):
+            continue
+        sid = _resolve_sector_id(sec.get("sector_id"), sec.get("sector_name"))
+        deployed_sector_ids.add(sid)
+        if bool(sec.get("objective_completed")):
+            cleared_vault_sector_ids.add(sid)
+    for frag in fragments:
+        fid = str(frag.get("sector_id") or "").strip().lower()
+        if fid:
+            cleared_vault_sector_ids.add(fid)
+
+    non_starter_slates = len(
+        {
+            str(lid).strip()
+            for lid in (character.discovered_lore or [])
+            if str(lid).strip() and str(lid).strip() not in _STARTER_LORE_IDS
+        }
+    )
+    expeditions_completed = max(int(stats.get("expeditions_completed") or 0), len(completed_sectors))
+    combats_won = int(stats.get("combats_won") or 0)
+    relics_identified = int(stats.get("relics_identified") or 0)
+    curiosities_sold = int(stats.get("curiosities_sold") or 0)
+    has_endurance_run = any(
+        isinstance(e, dict) and int(e.get("steps_taken") or 0) >= 3 for e in completed_sectors
+    ) or (len(completed_sectors) >= 1 and len(character.active_hazards or []) >= 1)
+
+    return {
+        "ranks": ranks,
+        "prosperity_tier": int(prosperity.get("tier") or 0),
+        "act": int(spine.get("act") or 1),
+        "fragments_count": len(fragments),
+        "expeditions_completed": expeditions_completed,
+        "distinct_sectors_deployed": len(deployed_sector_ids),
+        "distinct_vaults_cleared": len(cleared_vault_sector_ids),
+        "unlocked_slates": non_starter_slates,
+        "combats_won": combats_won,
+        "has_endurance_run": has_endurance_run,
+        "relics_identified": relics_identified,
+        "curiosities_sold": curiosities_sold,
+    }
+
+
+def _evaluate_npc_quest_stage(
+    quest_id: str,
+    stage_num: int,
+    metrics: dict[str, Any],
+) -> tuple[bool, int, int]:
+    """Return ``(condition_met, progress, target)`` for a given NPC quest stage (1..3)."""
+    ranks = metrics["ranks"]
+    if quest_id == "quest-tilda":
+        if stage_num == 1:
+            p = metrics["expeditions_completed"]
+            return p >= 1, min(1, p), 1
+        if stage_num == 2:
+            met = ranks["watchtower"] >= 1 or metrics["distinct_sectors_deployed"] >= 2
+            prog = 2 if met else min(2, metrics["distinct_sectors_deployed"])
+            return met, prog, 2
+        p = metrics["distinct_vaults_cleared"]
+        return p >= 3, min(3, p), 3
+
+    if quest_id == "quest-orla":
+        if stage_num == 1:
+            met = metrics["unlocked_slates"] >= 2 or metrics["fragments_count"] >= 1
+            prog = 2 if met else min(2, metrics["unlocked_slates"])
+            return met, prog, 2
+        if stage_num == 2:
+            p = ranks["archive_hearth"]
+            return p >= 1, min(1, p), 1
+        met = metrics["act"] >= 3
+        return met, 1 if met else 0, 1
+
+    if quest_id == "quest-vex":
+        if stage_num == 1:
+            met = ranks["med_bay"] >= 1 or ranks["robot_bay"] >= 1
+            return met, 1 if met else 0, 1
+        if stage_num == 2:
+            met = metrics["combats_won"] >= 2 or metrics["has_endurance_run"]
+            prog = 2 if met else min(2, metrics["combats_won"])
+            return met, prog, 2
+        p = metrics["prosperity_tier"]
+        return p >= 2, min(2, p), 2
+
+    if quest_id == "quest-rustjaw":
+        if stage_num == 1:
+            met = metrics["relics_identified"] >= 1 or metrics["curiosities_sold"] >= 2
+            prog = 2 if met else min(2, metrics["curiosities_sold"])
+            return met, prog, 2
+        if stage_num == 2:
+            p = ranks["solar_bench"]
+            return p >= 1, min(1, p), 1
+        met = metrics["relics_identified"] >= 3 or ranks["solar_bench"] >= 2
+        prog = 3 if met else min(3, metrics["relics_identified"])
+        return met, prog, 3
+
+    return False, 0, 1
+
+
+def _build_convergence_options(
+    character: CharacterSheet,
+    campaign: dict[str, Any],
+    *,
+    at_haven: bool,
+) -> list[dict[str, Any]]:
+    spine = campaign["spine"]
+    act = int(spine["act"])
+    omega_clearance = bool(spine["omega_clearance"])
+    rep_map = campaign["factions"]["reputation"]
+    tier = int(campaign["haven_prosperity"]["tier"])
+    has_disrupted = "clock_disrupted" in (spine.get("completed_beats") or [])
+    domars = int(character.domars)
+    sabotage_cost = 0 if has_disrupted else 150
+
+    eligible_alliances = [
+        {
+            "id": aid,
+            "name": _ALLIANCE_DISPLAY_NAMES.get(aid, aid.replace("-", " ").title()),
+            "reputation": int(rep),
+        }
+        for aid, rep in sorted(rep_map.items(), key=lambda kv: (-int(kv[1]), kv[0]))
+        if int(rep) >= 15
+    ]
+
+    def _base_lock() -> str | None:
+        if omega_clearance:
+            return "Omega Clearance already forged."
+        if act < 3:
+            return "Decrypt the 2322 Signal to reach Act III first."
+        if not at_haven:
+            return "Return to Haven Outpost (0, 0) to forge Omega Clearance."
+        return None
+
+    base_lock = _base_lock()
+
+    patron_lock = base_lock or (
+        None
+        if eligible_alliances
+        else "Reach +15 reputation with any Cryptic Alliance first."
+    )
+    coalition_lock = base_lock or (
+        None
+        if tier >= 2
+        else f"Upgrade Haven Prosperity to Tier 2 Regional Beacon (currently Tier {tier})."
+    )
+    sabotage_lock = base_lock or (
+        None
+        if (has_disrupted or domars >= sabotage_cost)
+        else f"Disrupt any Faction Clock at Archive Hearth OR bring {sabotage_cost} Domars (you have {domars})."
+    )
+
+    return [
+        {
+            "path": "patron_alliance",
+            "label": "Patron Alliance Strike Team",
+            "summary": (
+                "Enlist a trusted Cryptic Alliance (+15 rep required) to secure Starport Omega clearance "
+                "and grant +10 bonus standing with that Patron."
+            ),
+            "available": patron_lock is None,
+            "lock_reason": patron_lock,
+            "cost_domars": 0,
+            "eligible_alliances": eligible_alliances,
+        },
+        {
+            "path": "haven_coalition",
+            "label": "Haven Coalition Charter",
+            "summary": (
+                "Rally Haven Outpost as a Tier 2 Regional Beacon to forge independent Omega Clearance "
+                "under your own frontier banner."
+            ),
+            "available": coalition_lock is None,
+            "lock_reason": coalition_lock,
+            "cost_domars": 0,
+        },
+        {
+            "path": "clock_sabotage",
+            "label": "Intercepted Clock Sabotage Keys",
+            "summary": (
+                "Free if you have disrupted any Faction Clock; otherwise pay 150 Domars on the black wire "
+                "for forged Starport Omega launch codes."
+            ),
+            "available": sabotage_lock is None,
+            "lock_reason": sabotage_lock,
+            "cost_domars": sabotage_cost,
+        },
+    ]
+
+
+def get_campaign_spine_status(character: CharacterSheet | None) -> dict[str, Any] | None:
+    """Return computed 4-Act Campaign Spine status, or None outside an active campaign."""
+    campaign = get_active_campaign(character)
+    if campaign is None or character is None:
+        return None
+    spine = campaign["spine"]
+    act = int(spine["act"])
+    act_title = str(spine.get("act_title") or ACT_TITLES.get(act, DEFAULT_ACT_TITLE))
+    at_haven = is_explorer_at_haven(character)
+    fragments = copy.deepcopy(spine.get("signal_fragments") or [])
+    fragments_count = len(fragments)
+    archive_rank = get_haven_upgrade_ranks(character)["archive_hearth"]
+    has_decrypt_cap = archive_rank >= 1 or int(character.attributes.intelligence) >= 14
+    omega_clearance = bool(spine.get("omega_clearance"))
+    finale_vault_cleared = bool(spine.get("finale_vault_cleared"))
+    finale_completed = bool(spine.get("finale_completed"))
+    epilogue = copy.deepcopy(spine.get("epilogue")) if isinstance(spine.get("epilogue"), dict) else None
+
+    decrypt_lock_reason: str | None = None
+    if act < 2:
+        decrypt_lock_reason = "Complete Act I first."
+    elif act >= 3:
+        decrypt_lock_reason = "The 2322 Signal has already been decrypted."
+    elif fragments_count < SIGNAL_FRAGMENTS_NEEDED:
+        decrypt_lock_reason = (
+            f"Recover {SIGNAL_FRAGMENTS_NEEDED - fragments_count} more Signal Fragment(s) from distinct Sector Vaults."
+        )
+    elif not at_haven:
+        decrypt_lock_reason = "Return to Haven Outpost (0, 0) to decrypt the 2322 Signal."
+    elif not has_decrypt_cap:
+        decrypt_lock_reason = "Upgrade Archive Hearth to Rank 1+ (or have IN 14+) to decrypt the Signal."
+    can_decrypt_signal = decrypt_lock_reason is None
+
+    metrics = _compute_spine_metrics(character, campaign)
+    stages_map = spine.get("npc_quest_stages") or {}
+    npc_quests: list[dict[str, Any]] = []
+    for q_spec in NPC_STORY_CHAIN_SPECS:
+        qid = q_spec["id"]
+        claimed = max(0, min(3, int(stages_map.get(qid, 0) or 0)))
+        all_done = claimed >= 3
+        stage_spec = q_spec["stages"][2] if all_done else q_spec["stages"][claimed]
+        cond_met, prog, target = (
+            (True, 1, 1)
+            if all_done
+            else _evaluate_npc_quest_stage(qid, int(stage_spec["stage"]), metrics)
+        )
+        npc_quests.append(
+            {
+                "id": qid,
+                "title": q_spec["title"],
+                "patron": q_spec["patron"],
+                "stages_completed": claimed,
+                "total_stages": 3,
+                "all_completed": all_done,
+                "current_stage_num": None if all_done else int(stage_spec["stage"]),
+                "current_stage_title": "Story Chain Complete" if all_done else str(stage_spec["title"]),
+                "objective": "All three stages completed." if all_done else str(stage_spec["objective"]),
+                "progress": target if all_done else prog,
+                "target": target,
+                "reward_summary": "All rewards claimed." if all_done else str(stage_spec["reward_summary"]),
+                "can_claim": bool(at_haven and not all_done and cond_met),
+            }
+        )
+
+    if finale_completed and epilogue is not None:
+        next_objective = f"Campaign Complete · {epilogue.get('victor_title', 'Victor')}"
+        next_action_hint = (
+            "Keep exploring 2471 in free roam, or click End Campaign anytime while keeping your permanent Victor Title."
+        )
+    elif finale_vault_cleared and not finale_completed:
+        next_objective = "Choose the Fate of the Apocalypse Core!"
+        next_action_hint = "Resolve your 3-way Finale choice to claim +1,000 XP and a permanent Victor Title."
+    elif act == 4 and omega_clearance:
+        next_objective = "Deploy to Starport Omega Deadzone & breach the Apocalypse Core"
+        next_action_hint = "Travel to the Vault hex in Starport Omega Deadzone and conquer Room 4."
+    elif act == 3:
+        next_objective = "Forge Starport Omega Clearance at Haven"
+        next_action_hint = "Pick one of the three Act III Convergence paths to unlock Act IV."
+    elif act == 2 and fragments_count >= SIGNAL_FRAGMENTS_NEEDED:
+        next_objective = "Decrypt the 2322 Signal at Haven"
+        next_action_hint = decrypt_lock_reason or "Decrypt the 3 Signal Fragments to advance to Act III."
+    elif act == 2:
+        rem = SIGNAL_FRAGMENTS_NEEDED - fragments_count
+        next_objective = f"Recover {rem} more Signal Fragment(s) from distinct Sector Vaults"
+        next_action_hint = "Deploy to un-fragmented frontier sectors and clear their Ancient Vaults."
+    else:
+        next_objective = "Breach 1 Sector Vault & build 1 Haven Upgrade"
+        next_action_hint = "Complete your first Vault run for Fragment #1 and upgrade any Haven facility."
+
+    finale_choices = (
+        [
+            {
+                "choice": spec["choice"],
+                "label": spec["label"],
+                "victor_title": spec["victor_title"],
+                "summary": spec["summary"],
+            }
+            for spec in _FINALE_CHOICE_SPECS
+        ]
+        if (finale_vault_cleared and not finale_completed)
+        else []
+    )
+
+    return {
+        "act": act,
+        "act_title": act_title,
+        "next_objective": next_objective,
+        "next_action_hint": next_action_hint,
+        "at_haven": at_haven,
+        "signal_fragments": fragments,
+        "fragments_count": fragments_count,
+        "fragments_needed": SIGNAL_FRAGMENTS_NEEDED,
+        "can_decrypt_signal": can_decrypt_signal,
+        "decrypt_lock_reason": decrypt_lock_reason,
+        "npc_quests": npc_quests,
+        "convergence_options": _build_convergence_options(character, campaign, at_haven=at_haven),
+        "coalition_path": spine.get("coalition_path"),
+        "patron_alliance_id": campaign["factions"].get("patron_alliance_id"),
+        "omega_clearance": omega_clearance,
+        "finale_vault_cleared": finale_vault_cleared,
+        "finale_completed": finale_completed,
+        "finale_choice": spine.get("finale_choice"),
+        "epilogue": epilogue,
+        "finale_choices": finale_choices,
+    }
+
+
+def perform_campaign_spine_action(
+    character: CharacterSheet,
+    action: str,
+    *,
+    quest_id: str | None = None,
+    path: str | None = None,
+    alliance_id: str | None = None,
+    finale_choice: str | None = None,
+    expected_revision: int | None = None,
+    rng: random.Random | None = None,
+) -> tuple[dict[str, Any], CharacterSheet]:
+    """Execute one Campaign Spine action (pure, non-mutating)."""
+    if not has_active_campaign(character):
+        raise CampaignConflictError(
+            "Start an active solo campaign before taking Campaign Spine actions."
+        )
+    working = character.model_copy(deep=True)
+    campaign = get_active_campaign(working)
+    assert campaign is not None
+    current_rev = int(campaign["campaign_revision"])
+    if expected_revision is not None and int(expected_revision) != current_rev:
+        raise CampaignConflictError(
+            f"Campaign revision mismatch (expected {expected_revision}, current {current_rev}). Refresh and try again."
+        )
+
+    clean_action = str(action or "").strip().lower()
+    spine = campaign["spine"]
+    at_haven = is_explorer_at_haven(working)
+    xp_awarded = 0
+    domars_awarded = 0
+    act_advanced = False
+    new_act: int | None = None
+    title = ""
+    summary = ""
+
+    if clean_action == "decrypt_signal":
+        if int(spine["act"]) != 2:
+            raise ValueError("Decrypting the 2322 Signal requires Act II.")
+        if not at_haven:
+            raise ValueError("Return to Haven Outpost (0, 0) to decrypt the 2322 Signal.")
+        if len(spine["signal_fragments"]) < SIGNAL_FRAGMENTS_NEEDED:
+            raise ValueError(
+                f"Need {SIGNAL_FRAGMENTS_NEEDED} Signal Fragments to decrypt (have {len(spine['signal_fragments'])})."
+            )
+        archive_rank = get_haven_upgrade_ranks(working)["archive_hearth"]
+        if archive_rank < 1 and int(working.attributes.intelligence) < 14:
+            raise ValueError(
+                "Upgrade Archive Hearth to Rank 1+ (or reach Intelligence 14+) to decrypt the 2322 Signal."
+            )
+
+        for frag in spine["signal_fragments"]:
+            frag["decrypted"] = True
+        spine["act"] = 3
+        spine["act_title"] = ACT_TITLES[3]
+        if "signal_triangulated" not in spine["completed_beats"]:
+            spine["completed_beats"].append("signal_triangulated")
+        act_advanced = True
+        new_act = 3
+
+        new_domars, domars_awarded = _safe_add_domars(working.domars, 100)
+        working = working.model_copy(update={"domars": new_domars})
+        working = _bump_char_stat(working, "domars_earned", domars_awarded)
+        xp_res, working = award_experience(working, 400, reason="Decrypted the 2322 Signal")
+        xp_awarded = int(xp_res["xp_awarded"])
+
+        title = "2322 Signal Decrypted — Act III Unlocked!"
+        summary = (
+            f"All {len(spine['signal_fragments'])} fragments converge on Starport Omega Deadzone. "
+            f"Awarded +{xp_awarded} XP and +{domars_awarded} Domars."
+        )
+        _append_world_event(
+            campaign,
+            tag="ACT III UNLOCKED",
+            headline="The 2322 Signal Pinpoints Starport Omega!",
+            detail=summary,
+        )
+        journal_event_type = "campaign_milestone"
+        journal_flavor = (
+            "Shaman Orla's relay array clears the static at last: every pulse from April 17, 2322 "
+            "originates beneath the cratered aprons of Starport Omega Deadzone."
+        )
+
+    elif clean_action == "claim_npc_quest":
+        if not at_haven:
+            raise ValueError("Return to Haven Outpost (0, 0) to claim Haven NPC Story Chain rewards.")
+        clean_qid = str(quest_id or "").strip().lower()
+        q_spec = _NPC_QUEST_BY_ID.get(clean_qid)
+        if q_spec is None:
+            raise ValueError(f"Unknown NPC quest {quest_id!r}. Valid IDs: {', '.join(NPC_QUEST_IDS)}.")
+        claimed = max(0, min(3, int(spine["npc_quest_stages"].get(clean_qid, 0) or 0)))
+        if claimed >= 3:
+            raise ValueError(f"{q_spec['title']} is already complete (3/3).")
+        stage_spec = q_spec["stages"][claimed]
+        metrics = _compute_spine_metrics(working, campaign)
+        cond_met, prog, target = _evaluate_npc_quest_stage(clean_qid, int(stage_spec["stage"]), metrics)
+        if not cond_met:
+            raise ValueError(
+                f"Stage {stage_spec['stage']} of {q_spec['title']} is not ready yet "
+                f"({prog}/{target}: {stage_spec['objective']})."
+            )
+
+        new_domars, domars_awarded = _safe_add_domars(working.domars, int(stage_spec["domars"]))
+        working = working.model_copy(update={"domars": new_domars})
+        working = _bump_char_stat(working, "domars_earned", domars_awarded)
+        xp_res, working = award_experience(
+            working,
+            int(stage_spec["xp"]),
+            reason=f"{q_spec['title']} Stage {stage_spec['stage']}",
+        )
+        xp_awarded = int(xp_res["xp_awarded"])
+
+        extra_notes: list[str] = []
+        item_name = stage_spec.get("item")
+        if item_name:
+            working = _add_quest_reward_item(working, str(item_name), quantity=1)
+            extra_notes.append(f"+1 {item_name}")
+        bond_xp = int(stage_spec.get("bond_xp") or 0)
+        if bond_xp > 0:
+            from app.engine.logistics import award_companion_bond_xp
+
+            bond_res, working = award_companion_bond_xp(
+                working,
+                bond_xp,
+                reason=f"{q_spec['title']} Stage {stage_spec['stage']}",
+            )
+            if bond_res is not None:
+                extra_notes.append(f"+{bond_res['xp_awarded']} Companion Bond XP")
+        if stage_spec.get("unlock_slate"):
+            from app.engine.world_lore import discover_lore_entry
+
+            slate, lore_xp, working = discover_lore_entry(working, rng=rng)
+            if slate is not None:
+                xp_awarded += int(lore_xp)
+                extra_notes.append(f"Data-Slate: {slate['title']}")
+
+        spine["npc_quest_stages"][clean_qid] = claimed + 1
+        title = f"{q_spec['title']} — Stage {stage_spec['stage']}/3 Complete!"
+        extra_str = f" · {', '.join(extra_notes)}" if extra_notes else ""
+        summary = f"Claimed +{domars_awarded} Domars, +{xp_awarded} XP{extra_str}."
+        journal_event_type = "settlement"
+        journal_flavor = (
+            f"{q_spec['patron']} marks '{stage_spec['title']}' settled in Haven's ledger and presses "
+            "your reward into your pack."
+        )
+
+    elif clean_action == "forge_convergence":
+        if int(spine["act"]) != 3:
+            raise ValueError("Forging Omega Clearance requires Act III.")
+        if bool(spine["omega_clearance"]):
+            raise ValueError("Omega Clearance has already been forged.")
+        if not at_haven:
+            raise ValueError("Return to Haven Outpost (0, 0) to forge Starport Omega Clearance.")
+
+        clean_path = str(path or "").strip().lower()
+        if clean_path not in VALID_CONVERGENCE_PATHS:
+            raise ValueError(
+                f"Unknown convergence path {path!r}. Valid paths: {', '.join(VALID_CONVERGENCE_PATHS)}."
+            )
+
+        path_detail = ""
+        if clean_path == "patron_alliance":
+            rep_map = dict(campaign["factions"]["reputation"])
+            eligible = [
+                (aid, int(rep))
+                for aid, rep in sorted(rep_map.items(), key=lambda kv: (-int(kv[1]), kv[0]))
+                if int(rep) >= 15
+            ]
+            if not eligible:
+                raise ValueError(
+                    "Patron Alliance requires +15 reputation with at least one Cryptic Alliance."
+                )
+            if alliance_id:
+                chosen_aid = str(alliance_id).strip().lower()
+                if int(rep_map.get(chosen_aid, 0)) < 15:
+                    raise ValueError(
+                        f"Alliance {chosen_aid!r} does not meet the +15 reputation requirement."
+                    )
+            else:
+                chosen_aid = eligible[0][0]
+            rep_map[chosen_aid] = max(-100, min(100, int(rep_map.get(chosen_aid, 0)) + 10))
+            campaign["factions"]["reputation"] = rep_map
+            campaign["factions"]["patron_alliance_id"] = chosen_aid
+            working = working.model_copy(update={"faction_reputation": dict(rep_map)})
+            alliance_name = _ALLIANCE_DISPLAY_NAMES.get(chosen_aid, chosen_aid.replace("-", " ").title())
+            path_detail = f"Forged alliance with {alliance_name} (+10 rep -> {rep_map[chosen_aid]:+d})."
+
+        elif clean_path == "haven_coalition":
+            tier = int(campaign["haven_prosperity"]["tier"])
+            if tier < 2:
+                raise ValueError(
+                    f"Haven Coalition requires Prosperity Tier 2 Regional Beacon (currently Tier {tier})."
+                )
+            path_detail = f"Rallied Haven Outpost ({campaign['haven_prosperity']['label']})."
+
+        else:
+            has_disrupted = "clock_disrupted" in (spine.get("completed_beats") or [])
+            cost = 0 if has_disrupted else 150
+            if int(working.domars) < cost:
+                raise ValueError(
+                    f"Clock Sabotage requires disrupting a Faction Clock OR {cost} Domars (you have {working.domars})."
+                )
+            if cost > 0:
+                working = working.model_copy(update={"domars": int(working.domars) - cost})
+                path_detail = f"Paid {cost} Domars for intercepted Starport Omega launch codes."
+            else:
+                path_detail = "Leveraged disrupted Faction Clock telemetry at zero Domar cost."
+
+        spine["coalition_path"] = clean_path
+        spine["omega_clearance"] = True
+        spine["act"] = 4
+        spine["act_title"] = ACT_TITLES[4]
+        if "omega_clearance" not in spine["completed_beats"]:
+            spine["completed_beats"].append("omega_clearance")
+        act_advanced = True
+        new_act = 4
+
+        xp_res, working = award_experience(working, 500, reason="Act III Convergence: Omega Clearance Forged")
+        xp_awarded = int(xp_res["xp_awarded"])
+        title = "Omega Clearance Forged — Act IV Unlocked!"
+        summary = f"{path_detail} +{xp_awarded} Story XP. Deploy to Starport Omega Deadzone!"
+        _append_world_event(
+            campaign,
+            tag="ACT IV UNLOCKED",
+            headline="Starport Omega Open: The Apocalypse Core",
+            detail=summary,
+            sector_id="starport-omega-deadzone",
+        )
+        journal_event_type = "campaign_milestone"
+        journal_flavor = (
+            "Your forged Stage IV Omega Clearance transponder blinks green. The blast-sealed starport "
+            "at the heart of Starport Omega Deadzone awaits your final assault."
+        )
+
+    elif clean_action == "resolve_finale":
+        if int(spine["act"]) != 4 or not bool(spine["finale_vault_cleared"]):
+            raise ValueError(
+                "Conquer Room 4 of Starport Omega: The Apocalypse Core before resolving the Finale."
+            )
+        if bool(spine["finale_completed"]):
+            raise ValueError("The Campaign Finale has already been resolved.")
+        clean_choice = str(finale_choice or "").strip().lower()
+        spec = _FINALE_CHOICE_BY_ID.get(clean_choice)
+        if spec is None:
+            raise ValueError(
+                f"Unknown finale choice {finale_choice!r}. Valid choices: {', '.join(VALID_FINALE_CHOICES)}."
+            )
+
+        base_domars = int(spec["domars"])
+        new_domars, domars_awarded = _safe_add_domars(working.domars, base_domars)
+        working = working.model_copy(update={"domars": new_domars})
+        working = _bump_char_stat(working, "domars_earned", domars_awarded)
+        xp_res, working = award_experience(working, 1000, reason=f"Campaign Finale: {spec['label']}")
+        xp_awarded = int(xp_res["xp_awarded"])
+
+        world_effect = ""
+        if clean_choice == "seal_core":
+            pulled = 0
+            for c_spec in INITIAL_FACTION_CLOCK_SPECS:
+                if c_spec["alignment"] not in ("hostile", "ambitious"):
+                    continue
+                c_state = campaign["factions"]["clocks"][c_spec["id"]]
+                old_seg = int(c_state.get("segments") or 0)
+                if old_seg > 0:
+                    new_seg = max(0, old_seg - 2)
+                    c_state["segments"] = new_seg
+                    c_state["status"] = _clock_status_for_segments(
+                        new_seg, max(1, int(c_state.get("max_segments") or 6))
+                    )
+                    pulled += 1
+            world_effect = f"Pulled back {pulled} active hostile/ambitious Faction Clock(s) by -2 segments."
+        elif clean_choice == "patron_handover":
+            rep_map = dict(campaign["factions"]["reputation"])
+            target_aid = campaign["factions"].get("patron_alliance_id")
+            if not target_aid:
+                if rep_map:
+                    target_aid = max(rep_map.items(), key=lambda kv: (int(kv[1]), kv[0]))[0]
+                else:
+                    target_aid = "brotherhood-of-thought"
+            target_aid = str(target_aid).strip().lower()
+            rep_map[target_aid] = max(-100, min(100, int(rep_map.get(target_aid, 0)) + 35))
+            campaign["factions"]["reputation"] = rep_map
+            campaign["factions"]["patron_alliance_id"] = target_aid
+            working = working.model_copy(update={"faction_reputation": dict(rep_map)})
+            alliance_name = _ALLIANCE_DISPLAY_NAMES.get(target_aid, target_aid.replace("-", " ").title())
+            world_effect = f"{alliance_name} standing +35 ({rep_map[target_aid]:+d})."
+        else:
+            candidates = sorted(
+                HAVEN_FACILITY_IDS,
+                key=lambda fid: (int(campaign["haven_upgrades"].get(fid, 0) or 0), fid),
+            )
+            upgraded_names: list[str] = []
+            for fid in candidates:
+                if len(upgraded_names) >= 2:
+                    break
+                cur_r = int(campaign["haven_upgrades"].get(fid, 0) or 0)
+                if cur_r < HAVEN_MAX_FACILITY_RANK:
+                    campaign["haven_upgrades"][fid] = cur_r + 1
+                    upgraded_names.append(f"{_HAVEN_FACILITY_BY_ID[fid]['name']} (R{cur_r + 1})")
+            campaign["haven_prosperity"] = compute_haven_prosperity(campaign["haven_upgrades"])
+            if upgraded_names:
+                world_effect = (
+                    f"Upgraded {', '.join(upgraded_names)} — Haven is now {campaign['haven_prosperity']['label']}."
+                )
+            else:
+                world_effect = "Haven Outpost already stands maxed at Bastion of 2471."
+
+        victor_title = spec["victor_title"]
+        titles = list(working.explorer_titles or [])
+        if victor_title not in titles:
+            titles.append(victor_title)
+        working = working.model_copy(update={"explorer_titles": titles})
+
+        spine["finale_choice"] = clean_choice
+        spine["finale_completed"] = True
+        if "finale_resolved" not in spine["completed_beats"]:
+            spine["completed_beats"].append("finale_resolved")
+        spine["epilogue"] = {
+            "choice": clean_choice,
+            "title": spec["label"],
+            "headline": spec["headline"],
+            "narrative": spec["narrative"],
+            "victor_title": victor_title,
+            "completed_day": int(campaign["campaign_day"]),
+        }
+        title = f"Campaign Finale Complete: {spec['headline']}"
+        summary = (
+            f"Earned permanent title '{victor_title}', +{xp_awarded} XP, +{domars_awarded} Domars. {world_effect}"
+        )
+        _append_world_event(
+            campaign,
+            tag="CAMPAIGN EPILOGUE",
+            headline=spec["headline"],
+            detail=f"{victor_title}: {world_effect}",
+            sector_id="starport-omega-deadzone",
+        )
+        journal_event_type = "campaign_finale"
+        journal_flavor = spec["narrative"]
+
+    else:
+        raise ValueError(
+            f"Unknown campaign spine action {action!r}. "
+            "Valid actions: decrypt_signal, claim_npc_quest, forge_convergence, resolve_finale."
+        )
+
+    campaign["campaign_revision"] = current_rev + 1
+    updated_journal = _prepend_campaign_journal(
+        working,
+        day=int(campaign["campaign_day"]),
+        event_type=journal_event_type,
+        title=title,
+        flavor=journal_flavor,
+        mechanics=summary,
+    )
+    updated_char = working.model_copy(
+        deep=True,
+        update={
+            "solo_campaign": campaign,
+            "campaign_journal": updated_journal,
+        },
+    )
+    spine_status = get_campaign_spine_status(updated_char)
+    return (
+        {
+            "ok": True,
+            "action": clean_action,
+            "title": title,
+            "summary": summary,
+            "xp_awarded": xp_awarded,
+            "domars_awarded": domars_awarded,
+            "act_advanced": act_advanced,
+            "new_act": new_act,
+            "spine_status": spine_status,
+            "campaign": copy.deepcopy(campaign),
+        },
+        updated_char,
+    )

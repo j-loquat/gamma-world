@@ -3,7 +3,7 @@
  *
  * Imports and mounts the ACTUAL unmodified production ES modules under `web/js/`
  * via Node's `node:module` `registerHooks` against a live isolated FastAPI server,
- * exercising all 18 critical browser/cross-module workflows end-to-end with zero
+ * exercising all 19 critical browser/cross-module workflows end-to-end with zero
  * external npm dependencies.
  *
  * Usage:
@@ -4630,4 +4630,636 @@ await runWorkflow(
   }
 );
 
-console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/18)`);
+// ----------------------------------------------------------------------------
+// WORKFLOW 19: Character-Scoped Logistics Reloading & Companion Robot Bonds /
+//              Permanent Chassis Modules
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "19. Character-Scoped Logistics Reloading & Companion Robot Bonds / Permanent Modules",
+  async () => {
+    const explorer = await createSavedExplorer({
+      name: "Tessa Conduit",
+      intelligence: 14,
+      max_hp: 44,
+      current_hp: 44,
+      domars: 450,
+      xp: 900,
+      equipped_weapons: [
+        {
+          id: "laser-pistol",
+          name: "Laser Pistol",
+          weapon_class: 9,
+          damage_dice: "3d6",
+          is_ranged: true,
+          is_powered: true,
+          shots_remaining: 4,
+          max_shots: 10,
+        },
+        {
+          id: "slug-thrower",
+          name: "Slug Thrower",
+          weapon_class: 6,
+          damage_dice: "2d6",
+          is_ranged: true,
+          is_powered: false,
+          shots_remaining: 10,
+          max_shots: 75,
+        },
+      ],
+      inventory: [
+        { name: "Solar Energy Cell", quantity: 1, notes: "Reusable 1978 solar cell" },
+        { name: "Ammo Clip", quantity: 1, notes: "Projectile ammo clip" },
+        { name: "Trail Rations", quantity: 2, notes: "Field rations" },
+      ],
+      startCampaign: true,
+      campaignTitle: "Logistics & Iron Bond",
+    });
+
+    // Attach a deterministic active Companion Robot (20 Max HP, AC 5)
+    const withCompanion = await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        companions: [
+          {
+            id: "sparky-7",
+            slug: "sparky-7",
+            name: "Sparky-7",
+            status: "active",
+            hit_dice: 4,
+            current_hp: 20,
+            max_hp: 20,
+            armor_class: 5,
+            energy_screen_hp: 6,
+            energy_screen_max_hp: 12,
+            features: [],
+            sensors: ["Optical"],
+            attacks: [
+              {
+                name: "Blaster Mount",
+                damage_dice: "1d8",
+                attack_type: "ranged",
+                flavor_kind: "energy",
+                stun_turns: 0,
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    // Upgrade robot_bay to Rank 1 and solar_bench to Rank 1
+    await apiJson(`/api/campaign/${encodeURIComponent(explorer.id)}/haven-upgrade`, {
+      method: "POST",
+      body: JSON.stringify({ facility_id: "robot_bay" }),
+    });
+    const benchUp = await apiJson(`/api/campaign/${encodeURIComponent(explorer.id)}/haven-upgrade`, {
+      method: "POST",
+      body: JSON.stringify({ facility_id: "solar_bench" }),
+    });
+    const readyChar = benchUp.character;
+    assert.equal(readyChar.solo_campaign.haven_upgrades.robot_bay, 1);
+    assert.equal(readyChar.solo_campaign.haven_upgrades.solar_bench, 1);
+
+    // 1. Mount #haven/market -> verify #logistics-reload-panel, recharge Laser Pistol (reusable Solar Cell), reload Slug Thrower (Ammo Clip consumed)
+    const cMarket = makeFreshContainer();
+    const ctxMarket = createHarnessContext({
+      activeCharacter: readyChar,
+      mode: "play",
+      subroute: "market",
+    });
+    await havenModule.mount(cMarket, ctxMarket);
+    await waitFor(
+      () => cMarket.querySelector("#logistics-reload-panel"),
+      4000,
+      "Haven Market #logistics-reload-panel render"
+    );
+    await flushAsync();
+
+    const reloadPanel = cMarket.querySelector("#logistics-reload-panel");
+    const pillsText = reloadPanel.querySelector(".logistics-supply-pills")?.textContent || "";
+    assert.match(pillsText, /Trail Rations:\s*2/i, "Reload panel must show Trail Rations: 2");
+    assert.match(pillsText, /Energy Cells:\s*1/i, "Reload panel must show Energy Cells: 1");
+    assert.match(pillsText, /Reusable/i, "Reload panel must tag Solar Energy Cell as Reusable");
+    assert.match(pillsText, /Ammo Clips:\s*1/i, "Reload panel must show Ammo Clips: 1");
+    assert.match(reloadPanel.textContent, /Laser Pistol/i, "Reload panel must list Laser Pistol");
+    assert.match(reloadPanel.textContent, /Slug Thrower/i, "Reload panel must list Slug Thrower");
+
+    const cellReloadBtn = reloadPanel.querySelector(
+      'button[data-reload-weapon][data-reload-source="cell"]'
+    );
+    assert.ok(cellReloadBtn, "Laser Pistol must expose cell reload button");
+    cellReloadBtn.click();
+    await waitFor(() => {
+      const rp = cMarket.querySelector("#logistics-reload-panel");
+      return rp && /Laser Pistol[\s\S]*?10\/10 shots/i.test(rp.textContent);
+    }, 4000, "Laser Pistol reaching 10/10 shots");
+    await flushAsync();
+
+    const afterLaser = await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`);
+    assert.equal(
+      afterLaser.equipped_weapons.find((w) => w.id === "laser-pistol").shots_remaining,
+      10,
+      "Laser Pistol must persist 10/10 shots"
+    );
+    assert.equal(
+      afterLaser.inventory.some((it) => it.name === "Solar Energy Cell" && it.quantity >= 1),
+      true,
+      "Reusable Solar Energy Cell must remain in inventory after recharging Laser Pistol"
+    );
+
+    const ammoReloadBtn = cMarket.querySelector(
+      'button[data-reload-weapon][data-reload-source="ammo"]'
+    );
+    assert.ok(ammoReloadBtn, "Slug Thrower must expose ammo reload button");
+    ammoReloadBtn.click();
+    await waitFor(() => {
+      const rp = cMarket.querySelector("#logistics-reload-panel");
+      return rp && /Slug Thrower[\s\S]*?75\/75 shots/i.test(rp.textContent);
+    }, 4000, "Slug Thrower reaching 75/75 shots");
+    await flushAsync();
+
+    const afterSlug = await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`);
+    assert.equal(
+      afterSlug.equipped_weapons.find((w) => w.id === "slug-thrower").shots_remaining,
+      75,
+      "Slug Thrower must persist 75/75 shots"
+    );
+    assert.equal(
+      afterSlug.inventory.some((it) => it.name === "Ammo Clip"),
+      false,
+      "Ammo Clip must be consumed after reloading Slug Thrower"
+    );
+    havenModule.unmount();
+
+    // 2. Mount #haven/bays -> verify #companion-bond-panel, 6 module cards, install Duralloy Armor Plates (+8 Max HP, -1 AC)
+    const cBays = makeFreshContainer();
+    const ctxBays = createHarnessContext({
+      activeCharacter: afterSlug,
+      mode: "play",
+      subroute: "bays",
+    });
+    await havenModule.mount(cBays, ctxBays);
+    await waitFor(
+      () => cBays.querySelector("#companion-bond-panel"),
+      4000,
+      "Haven Bays #companion-bond-panel render"
+    );
+    await flushAsync();
+
+    const bondPanel = cBays.querySelector("#companion-bond-panel");
+    assert.match(bondPanel.textContent, /Rank 1 · Linked Unit/i, "Bond panel must show Rank 1 · Linked Unit");
+    assert.equal(
+      bondPanel.querySelectorAll(".companion-module-card").length,
+      6,
+      "Bond panel must render all 6 .companion-module-card entries"
+    );
+
+    const duralloyBtn = bondPanel.querySelector('button[data-install-module="duralloy-plates"]');
+    assert.ok(duralloyBtn, "Duralloy Armor Plates install button must exist at Robot Bay Rank 1");
+    duralloyBtn.click();
+    await waitFor(() => {
+      const card = cBays.querySelector('.companion-module-card[data-module-id="duralloy-plates"]');
+      return card && /Installed/i.test(card.textContent);
+    }, 4000, "Duralloy Armor Plates Installed state");
+    await flushAsync();
+
+    const afterInstall = await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`);
+    assert.equal(afterInstall.companions[0].max_hp, 28, "Duralloy plates must add +8 Max HP (20 -> 28)");
+    assert.equal(afterInstall.companions[0].armor_class, 4, "Duralloy plates must improve AC by 1 (5 -> 4)");
+    assert.deepEqual(
+      afterInstall.companions[0].installed_modules,
+      ["duralloy-plates"],
+      "installed_modules must record duralloy-plates"
+    );
+
+    // 3. End Campaign -> verify permanent companion modules, Bond Rank, reloaded weapons & Solar Cell survive on #explorer/sheet
+    await waitFor(
+      () => cBays.querySelector("#end-campaign-btn"),
+      4000,
+      "#end-campaign-btn in Haven Bays"
+    );
+    cBays.querySelector("#end-campaign-btn").click();
+    await waitFor(
+      () => document.getElementById("confirm-end-campaign-btn"),
+      4000,
+      "Confirm End Campaign button"
+    );
+    document.getElementById("confirm-end-campaign-btn").click();
+    await waitFor(
+      () => cBays.querySelector("#start-campaign-btn"),
+      4000,
+      "Haven back to inactive launch state after End Campaign"
+    );
+    await flushAsync();
+    havenModule.unmount();
+
+    const afterEnd = await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`);
+    assert.equal(afterEnd.solo_campaign, null, "Campaign must be ended");
+    assert.equal(
+      afterEnd.equipped_weapons.find((w) => w.id === "laser-pistol").shots_remaining,
+      10,
+      "Reloaded Laser Pistol shots must survive End Campaign"
+    );
+    assert.equal(
+      afterEnd.equipped_weapons.find((w) => w.id === "slug-thrower").shots_remaining,
+      75,
+      "Reloaded Slug Thrower shots must survive End Campaign"
+    );
+    assert.equal(
+      afterEnd.inventory.some((it) => it.name === "Solar Energy Cell" && it.quantity >= 1),
+      true,
+      "Solar Energy Cell must survive End Campaign"
+    );
+
+    const cSheet = makeFreshContainer();
+    await charactersModule.mount(
+      cSheet,
+      createHarnessContext({
+        activeCharacter: afterEnd,
+        mode: "play",
+        subroute: "sheet",
+      })
+    );
+    await waitFor(
+      () => {
+        const card = cSheet.querySelector("#sheet-companion-card");
+        return card && /Duralloy Armor Plates/i.test(card.textContent);
+      },
+      4000,
+      "#sheet-companion-card rendering installed Duralloy Armor Plates after End Campaign"
+    );
+    await flushAsync();
+    const sheetCardText = cSheet.querySelector("#sheet-companion-card").textContent;
+    assert.match(
+      sheetCardText,
+      /Rank 1 · Linked Unit/i,
+      "#sheet-companion-card must display Bond Rank outside a campaign"
+    );
+    assert.match(
+      sheetCardText,
+      /Duralloy Armor Plates/i,
+      "#sheet-companion-card must display installed Duralloy Armor Plates outside a campaign"
+    );
+    assert.match(sheetCardText, /28\/28 HP/i, "#sheet-companion-card must show boosted 28/28 HP");
+    assert.match(sheetCardText, /AC 4/i, "#sheet-companion-card must show boosted AC 4");
+    charactersModule.unmount();
+  }
+);
+
+// ----------------------------------------------------------------------------
+// WORKFLOW 20: 4-Act Campaign Spine, NPC Story Chains, Starport Omega Finale
+//              & Epilogue
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "20. 4-Act Campaign Spine, NPC Story Chains, Starport Omega Finale & Epilogue",
+  async () => {
+    const explorer = await createSavedExplorer({
+      name: "Mira Signal",
+      intelligence: 16,
+      max_hp: 52,
+      current_hp: 52,
+      domars: 600,
+      xp: 600,
+      stage_id: 5,
+      inventory: [{ name: "Trail Rations", quantity: 2, notes: "Field rations" }],
+      startCampaign: true,
+      campaignTitle: "The 2322 Signal Run",
+    });
+
+    const clearSectorVault = async (sectorName, seed) => {
+      const startRes = await apiJson("/api/expedition/start", {
+        method: "POST",
+        body: JSON.stringify({ char_id: explorer.id, sector_name: sectorName, seed }),
+      });
+      const exp = startRes.expedition;
+      const vaultHex = exp.hexes.find((h) => h.poi === "vault_objective");
+      assert.ok(vaultHex, `${sectorName} must contain a vault_objective hex`);
+      vaultHex.discovered = true;
+      vaultHex.visited = true;
+      exp.current_q = vaultHex.q;
+      exp.current_r = vaultHex.r;
+      exp.steps_taken = 2;
+      exp.pending_event = {
+        id: `evt-wf20-${seed}`,
+        event_type: "vault_objective",
+        title: "Ancient Vault Located",
+        terrain: vaultHex.terrain || "ruins",
+        hex_coord: `(${vaultHex.q}, ${vaultHex.r})`,
+        resolved: false,
+        choices: [
+          { id: "breach_vault", label: "Breach Vault", style: "primary" },
+          { id: "dismiss", label: "Hold Back", style: "secondary" },
+        ],
+      };
+      await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`, {
+        method: "PUT",
+        body: JSON.stringify({ expedition_state: exp }),
+      });
+      const breachRes = await apiJson("/api/expedition/resolve-choice", {
+        method: "POST",
+        body: JSON.stringify({ char_id: explorer.id, choice_id: "breach_vault", seed: seed + 5 }),
+      });
+      const endRes = await apiJson("/api/expedition/end", {
+        method: "POST",
+        body: JSON.stringify({ char_id: explorer.id }),
+      });
+      return { breachRes, endRes };
+    };
+
+    // 1. Clear Vault #1 -> build 1 Haven upgrade -> verify Act I -> Act II auto-promotion (+250 XP)
+    const run1 = await clearSectorVault("Sector 7: The Shattered Spire", 101);
+    assert.ok(run1.breachRes.signal_fragment_recovered, "Vault #1 must recover Signal Fragment #1");
+    const upRes = await apiJson(`/api/campaign/${encodeURIComponent(explorer.id)}/haven-upgrade`, {
+      method: "POST",
+      body: JSON.stringify({ facility_id: "archive_hearth" }),
+    });
+    assert.equal(upRes.act_advanced, true, "Fragment #1 + 1 Haven upgrade must promote Act I -> Act II");
+    assert.equal(upRes.new_act, 2, "Must promote to Act II");
+    assert.equal(upRes.spine_update?.xp_awarded, 250, "Act I -> Act II must grant +250 Story XP");
+
+    // Clear Vault #2 & Vault #3 in distinct sectors -> 3 Signal Fragments recovered
+    const run2 = await clearSectorVault("Bramble Verge", 202);
+    const run3 = await clearSectorVault("Rustbelt Deadlands", 303);
+    assert.ok(run2.breachRes.signal_fragment_recovered, "Vault #2 must recover Signal Fragment #2");
+    assert.ok(run3.breachRes.signal_fragment_recovered, "Vault #3 must recover Signal Fragment #3");
+    const readyForDecrypt = run3.endRes.character;
+    assert.equal(readyForDecrypt.solo_campaign.spine.act, 2);
+    assert.equal(readyForDecrypt.solo_campaign.spine.signal_fragments.length, 3);
+
+    // 2. Mount #haven -> #campaign-spine-drawer auto-opens with #spine-decrypt-btn enabled
+    const cHaven1 = makeFreshContainer();
+    const ctxHaven1 = createHarnessContext({
+      activeCharacter: readyForDecrypt,
+      mode: "play",
+      subroute: "cantina",
+    });
+    await havenModule.mount(cHaven1, ctxHaven1);
+    await waitFor(
+      () => cHaven1.querySelector("#campaign-spine-drawer"),
+      4000,
+      "#campaign-spine-drawer render"
+    );
+    await flushAsync();
+
+    const spineDrawer = cHaven1.querySelector("#campaign-spine-drawer");
+    assert.equal(spineDrawer.open, true, "#campaign-spine-drawer must auto-open when decrypt is ready");
+    const decryptBtn = cHaven1.querySelector("#spine-decrypt-btn");
+    assert.ok(decryptBtn && !decryptBtn.disabled, "#spine-decrypt-btn must be enabled with 3 fragments");
+
+    // Claim an NPC story quest stage via button[data-claim-npc-quest]
+    const tildaClaimBtn = cHaven1.querySelector('button[data-claim-npc-quest="quest-tilda"]');
+    assert.ok(tildaClaimBtn, "quest-tilda Stage 1 claim button must be enabled");
+    tildaClaimBtn.click();
+    await waitFor(() => {
+      const row = cHaven1.querySelector('.npc-quest-row[data-npc-quest-id="quest-tilda"]');
+      return row && /Stage 1\/3/i.test(row.textContent);
+    }, 4000, "quest-tilda advancing to Stage 1/3");
+    await flushAsync();
+
+    // Click #spine-decrypt-btn -> verify Act III & .spine-convergence-grid
+    const decryptBtnNow = cHaven1.querySelector("#spine-decrypt-btn");
+    assert.ok(decryptBtnNow && !decryptBtnNow.disabled, "#spine-decrypt-btn must remain enabled after quest claim");
+    decryptBtnNow.click();
+    await waitFor(
+      () => cHaven1.querySelector(".spine-convergence-grid"),
+      4000,
+      "Act III .spine-convergence-grid render"
+    );
+    await flushAsync();
+    assert.match(
+      cHaven1.querySelector("#campaign-spine-drawer").textContent,
+      /Act 3/i,
+      "Spine drawer must advance to Act 3"
+    );
+
+    // Click clock_sabotage -> verify Act IV & omega_clearance
+    const sabBtn = cHaven1.querySelector('button[data-convergence-path="clock_sabotage"]');
+    assert.ok(sabBtn && !sabBtn.disabled, "clock_sabotage convergence button must be enabled");
+    sabBtn.click();
+    await waitFor(() => {
+      const drawer = cHaven1.querySelector("#campaign-spine-drawer");
+      return drawer && /Act 4/i.test(drawer.textContent) && /Omega Clearance/i.test(drawer.textContent);
+    }, 4000, "Act IV & Omega Clearance unlocked");
+    await flushAsync();
+    havenModule.unmount();
+
+    const act4Char = await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`);
+    assert.equal(act4Char.solo_campaign.spine.act, 4, "Server must record Act 4");
+    assert.equal(act4Char.solo_campaign.spine.omega_clearance, true, "omega_clearance must be true");
+
+    // 3. Mount #world/sectors -> verify .sector-finale-badge on Starport Omega Deadzone
+    const cWorld = makeFreshContainer();
+    await worldModule.mount(
+      cWorld,
+      createHarnessContext({
+        activeCharacter: act4Char,
+        mode: "play",
+        subroute: "sectors",
+      })
+    );
+    await waitFor(
+      () => cWorld.querySelector(".sector-finale-badge"),
+      4000,
+      ".sector-finale-badge on Starport Omega Deadzone"
+    );
+    await flushAsync();
+    const omegaCard = cWorld
+      .querySelectorAll("article.sector-atlas-card")
+      .find((card) => /Starport Omega Deadzone/i.test(card.textContent));
+    assert.ok(omegaCard, "Starport Omega Deadzone card must render");
+    assert.ok(
+      omegaCard.querySelector(".sector-finale-badge"),
+      "Starport Omega Deadzone card must display .sector-finale-badge"
+    );
+    worldModule.unmount();
+
+    // 4. Deploy to Starport Omega Deadzone & enter bespoke Finale Vault Delve
+    const omegaStart = await apiJson("/api/expedition/start", {
+      method: "POST",
+      body: JSON.stringify({
+        char_id: explorer.id,
+        sector_name: "Starport Omega Deadzone",
+        seed: 707,
+      }),
+    });
+    const omegaExp = omegaStart.expedition;
+    const omegaVault = omegaExp.hexes.find((h) => h.poi === "vault_objective");
+    assert.ok(omegaVault, "Starport Omega Deadzone must contain a vault_objective hex");
+    omegaVault.discovered = true;
+    omegaVault.visited = true;
+    omegaExp.current_q = omegaVault.q;
+    omegaExp.current_r = omegaVault.r;
+    omegaExp.steps_taken = 1;
+    omegaExp.pending_event = {
+      id: "evt-wf20-omega-arrival",
+      event_type: "vault_objective",
+      title: "Starport Omega Vault Seal Located",
+      terrain: omegaVault.terrain || "ruins",
+      hex_coord: `(${omegaVault.q}, ${omegaVault.r})`,
+      resolved: false,
+      choices: [
+        {
+          id: "enter_vault_delve",
+          label: "⚡ Enter Tomb of the Ancients (4-Room Delve)",
+          style: "primary",
+        },
+        { id: "dismiss", label: "Hold Back", style: "secondary" },
+      ],
+    };
+    const placedOmega = await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ expedition_state: omegaExp }),
+    });
+
+    const cExp = makeFreshContainer();
+    await expeditionModule.mount(
+      cExp,
+      createHarnessContext({
+        activeCharacter: placedOmega,
+        mode: "play",
+      })
+    );
+    await waitFor(
+      () => findButton(cExp, /Enter Tomb of the Ancients/i),
+      4000,
+      "Enter Tomb of the Ancients button on Starport Omega"
+    );
+    findButton(cExp, /Enter Tomb of the Ancients/i).click();
+    await waitFor(
+      () => cExp.querySelector(".vault-finale-badge"),
+      4000,
+      ".vault-finale-badge render inside Starport Omega: The Apocalypse Core"
+    );
+    await flushAsync();
+    assert.match(
+      cExp.textContent,
+      /Starport Omega: The Apocalypse Core/i,
+      "Bespoke Finale Vault title must render"
+    );
+    assert.ok(
+      cExp.querySelector(".vault-delve-panel.is-finale-vault"),
+      "Finale Vault panel must carry .is-finale-vault class"
+    );
+
+    // Complete R1 (omega_bypass) and R2..R4 (Stage V tech_override auto-pass)
+    const r1Btn = cExp.querySelector('button[data-choice-id="omega_bypass"]');
+    assert.ok(r1Btn, "Room 1 must offer omega_bypass button");
+    r1Btn.click();
+    await waitFor(() => {
+      const btn = cExp.querySelector('button[data-choice-id="tech_override"]');
+      return btn && cExp.textContent.includes("2322 Orbital Telemetry Hall");
+    }, 4000, "Advancing to Room 2 (2322 Orbital Telemetry Hall)");
+    await flushAsync();
+
+    cExp.querySelector('button[data-choice-id="tech_override"]').click();
+    await waitFor(() => {
+      const btn = cExp.querySelector('button[data-choice-id="tech_override"]');
+      return btn && cExp.textContent.includes("Sentinel Gantry");
+    }, 4000, "Advancing to Room 3 (Sentinel Gantry)");
+    await flushAsync();
+
+    cExp.querySelector('button[data-choice-id="tech_override"]').click();
+    await waitFor(() => {
+      const btn = cExp.querySelector('button[data-choice-id="tech_override"]');
+      return btn && cExp.textContent.includes("The Sealed Apocalypse Core");
+    }, 4000, "Advancing to Room 4 (The Sealed Apocalypse Core)");
+    await flushAsync();
+
+    cExp.querySelector('button[data-choice-id="tech_override"]').click();
+    await waitFor(
+      () => cExp.querySelector("#expedition-finale-destiny-btn, #vault-finale-destiny-btn"),
+      4000,
+      "Finale Destiny button after clearing Apocalypse Core Room 4"
+    );
+    await flushAsync();
+    expeditionModule.unmount();
+
+    const postCoreChar = await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`);
+    assert.equal(postCoreChar.solo_campaign.spine.finale_vault_cleared, true);
+    assert.ok(
+      postCoreChar.inventory.some((it) => it.relic_chart === "C" && it.relic_examined === false),
+      "Clearing Apocalypse Core Room 4 must award a guaranteed Chart C cloaked relic"
+    );
+
+    // 5. Mount #haven -> #campaign-finale-panel renders -> pick haven_broadcast -> "Architect of the Dawn"
+    const cHaven2 = makeFreshContainer();
+    await havenModule.mount(
+      cHaven2,
+      createHarnessContext({
+        activeCharacter: postCoreChar,
+        mode: "play",
+        subroute: "cantina",
+      })
+    );
+    await waitFor(
+      () => cHaven2.querySelector("#campaign-finale-panel"),
+      4000,
+      "#campaign-finale-panel auto-open render at Haven"
+    );
+    await flushAsync();
+
+    const broadcastBtn = cHaven2.querySelector('button[data-finale-choice="haven_broadcast"]');
+    assert.ok(broadcastBtn, "haven_broadcast finale choice button must render");
+    broadcastBtn.click();
+    await waitFor(
+      () => cHaven2.querySelector("#campaign-epilogue-card"),
+      4000,
+      "#campaign-epilogue-card render"
+    );
+    await flushAsync();
+    assert.match(
+      cHaven2.querySelector("#campaign-epilogue-card").textContent,
+      /Architect of the Dawn/i,
+      "#campaign-epilogue-card must display permanent Victor Title 'Architect of the Dawn'"
+    );
+
+    // 6. End Campaign -> mount #explorer/sheet -> verify Victor Title survives while campaign wipes cleanly
+    await waitFor(() => cHaven2.querySelector("#end-campaign-btn"), 4000, "#end-campaign-btn");
+    cHaven2.querySelector("#end-campaign-btn").click();
+    await waitFor(
+      () => document.getElementById("confirm-end-campaign-btn"),
+      4000,
+      "#confirm-end-campaign-btn"
+    );
+    document.getElementById("confirm-end-campaign-btn").click();
+    await waitFor(
+      () => cHaven2.querySelector("#start-campaign-btn"),
+      4000,
+      "Haven returning to inactive state after End Campaign"
+    );
+    await flushAsync();
+    havenModule.unmount();
+
+    const afterEnd = await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`);
+    assert.equal(afterEnd.solo_campaign, null, "solo_campaign must be null after End Campaign");
+    assert.deepEqual(afterEnd.faction_reputation, {}, "faction_reputation must be empty after End Campaign");
+    assert.ok(
+      afterEnd.explorer_titles.includes("Architect of the Dawn"),
+      "Permanent Victor Title 'Architect of the Dawn' must survive End Campaign"
+    );
+
+    const cSheet = makeFreshContainer();
+    await charactersModule.mount(
+      cSheet,
+      createHarnessContext({
+        activeCharacter: afterEnd,
+        mode: "play",
+        subroute: "sheet",
+      })
+    );
+    await waitFor(
+      () => /Architect of the Dawn/i.test(cSheet.textContent),
+      4000,
+      "#explorer/sheet rendering surviving 'Architect of the Dawn' title"
+    );
+    await flushAsync();
+    assert.match(
+      cSheet.textContent,
+      /Architect of the Dawn/i,
+      "#explorer/sheet must show 'Architect of the Dawn' after End Campaign"
+    );
+    charactersModule.unmount();
+  }
+);
+
+console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/20)`);
