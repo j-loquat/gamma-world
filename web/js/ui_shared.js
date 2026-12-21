@@ -615,6 +615,9 @@ export function buildActiveGoalTracker({
     expedition?.active_delve && expedition.active_delve.status === "in_progress"
       ? expedition.active_delve
       : null;
+  const hasActiveCampaign = Boolean(
+    character.solo_campaign || haven?.has_active_campaign
+  );
 
   if (isDefeatPendingSync) {
     tone = "danger";
@@ -640,6 +643,12 @@ export function buildActiveGoalTracker({
     hint = "Stabilize at Doc Vex's Med-Bay or evacuate to Haven.";
     ctaLabel = "Open Med-Bay →";
     ctaHandler = () => navigateOrAct("#haven/bays", context === "haven" ? "bays" : null);
+  } else if (!hasActiveCampaign && !expedition) {
+    tone = "gold";
+    label = "Start Your Solo Campaign";
+    hint = "Open Haven Outpost's five districts, track Cryptic Alliance standings, and deploy into the 2471 wasteland.";
+    ctaLabel = "Start Solo Campaign →";
+    ctaHandler = () => navigateOrAct("#haven");
   } else if (activeDelve) {
     tone = "gold";
     const roomNum = Number(activeDelve.current_room_index || 0) + 1;

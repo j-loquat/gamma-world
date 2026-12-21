@@ -34,6 +34,11 @@ from app.engine.inventory_state import (
     ensure_equipment_uids,
     inventory_structure_signature,
 )
+from app.engine.solo_campaign import (
+    extract_permanent_explorer_flags,
+    get_active_campaign,
+    has_active_campaign,
+)
 
 SAFE_CHAR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,95}$")
 MAX_PORTRAIT_BYTES = 8 * 1024 * 1024  # 8 MiB raw upload limit
@@ -71,6 +76,8 @@ class CharacterUpdateRequest(BaseModel):
     completed_sectors: list[dict[str, Any]] | None = None
     campaign_stats: dict[str, int] | None = None
     haven_state: dict[str, Any] | None = None
+    solo_campaign: dict[str, Any] | None = None
+    explorer_flags: dict[str, Any] | None = None
     notes: str | None = Field(default=None, max_length=10000)
     backstory: str | None = Field(default=None, max_length=20000)
     portrait_url: str | None = None
@@ -388,6 +395,10 @@ class CharacterStore:
             preview = raw_bio[:140].rsplit(" ", 1)[0].rstrip(",.;:-") + "..."
         else:
             preview = raw_bio
+        campaign_active = has_active_campaign(sheet)
+        campaign = get_active_campaign(sheet) if campaign_active else None
+        campaign_title = str(campaign.get("title") or "") if campaign else ""
+        campaign_act = int((campaign.get("spine") or {}).get("act") or 1) if campaign else 0
 
         return CharacterSummary(
             id=sheet.id or "",
@@ -404,6 +415,9 @@ class CharacterStore:
             mutation_count=len(sheet.physical_mutations) + len(sheet.mental_mutations),
             has_expedition=exp_state is not None,
             active_sector=str(exp_state.get("sector_name") or "") if exp_state else "",
+            has_active_campaign=campaign_active,
+            campaign_title=campaign_title,
+            campaign_act=campaign_act,
             companion_name=str(active_comp.get("name") or "") if active_comp else "",
             companion_tier=str(active_comp.get("tier") or "") if active_comp else "",
             explorer_titles=list(sheet.explorer_titles or []),
@@ -475,7 +489,14 @@ class CharacterStore:
         recomputed = compute_derived_modifiers(
             sheet.attributes, sheet.character_type, self.game_data.attributes
         )
-        loaded = sheet.model_copy(update={"id": char_id, "modifiers": recomputed})
+        merged_flags = extract_permanent_explorer_flags(sheet)
+        loaded = sheet.model_copy(
+            update={
+                "id": char_id,
+                "modifiers": recomputed,
+                "explorer_flags": merged_flags,
+            }
+        )
         return ensure_equipment_uids(loaded, char_id=char_id, deterministic=True)
 
     def save_character(
@@ -495,11 +516,19 @@ class CharacterStore:
         )
         normalized = ensure_equipment_uids(sheet, char_id=char_id, deterministic=False)
         next_revision = _compute_next_inventory_revision(existing, normalized)
+        merged_flags = extract_permanent_explorer_flags(normalized)
+        enforced_rep = (
+            normalized.faction_reputation
+            if has_active_campaign(normalized)
+            else {}
+        )
         candidate = normalized.model_copy(
             update={
                 "id": char_id,
                 "name": normalized.name.strip() or "Unnamed Mutant",
                 "modifiers": modifiers,
+                "explorer_flags": merged_flags,
+                "faction_reputation": enforced_rep,
                 "inventory_revision": next_revision,
                 "portrait_url": portrait_url,
                 "created_at": normalized.created_at or now,
@@ -553,6 +582,7 @@ class CharacterStore:
             "completed_sectors",
             "campaign_stats",
             "haven_state",
+            "explorer_flags",
             "notes",
             "backstory",
         }
@@ -578,7 +608,19 @@ class CharacterStore:
             raw_existing if raw_existing is not None else existing,
             normalized,
         )
-        normalized = normalized.model_copy(update={"inventory_revision": next_revision})
+        merged_flags = extract_permanent_explorer_flags(normalized)
+        enforced_rep = (
+            normalized.faction_reputation
+            if has_active_campaign(normalized)
+            else {}
+        )
+        normalized = normalized.model_copy(
+            update={
+                "inventory_revision": next_revision,
+                "explorer_flags": merged_flags,
+                "faction_reputation": enforced_rep,
+            }
+        )
         updated = _validate_character_sheet(normalized)
 
         if patch.portrait_base64:

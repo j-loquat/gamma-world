@@ -3,7 +3,7 @@
  *
  * Imports and mounts the ACTUAL unmodified production ES modules under `web/js/`
  * via Node's `node:module` `registerHooks` against a live isolated FastAPI server,
- * exercising all 16 critical browser/cross-module workflows end-to-end with zero
+ * exercising all 18 critical browser/cross-module workflows end-to-end with zero
  * external npm dependencies.
  *
  * Usage:
@@ -856,8 +856,13 @@ function createHarnessContext({
       currentChar = sheet;
       for (const fn of charListeners) fn(sheet);
     },
-    async setActiveCharacter(charId) {
-      const sheet = await apiJson(`/api/characters/${encodeURIComponent(charId)}`);
+    async setActiveCharacter(charOrId) {
+      if (charOrId && typeof charOrId === "object") {
+        currentChar = charOrId;
+        for (const fn of charListeners) fn(charOrId);
+        return charOrId;
+      }
+      const sheet = await apiJson(`/api/characters/${encodeURIComponent(charOrId)}`);
       currentChar = sheet;
       for (const fn of charListeners) fn(sheet);
       return sheet;
@@ -941,6 +946,8 @@ async function createSavedExplorer({
   stage_id = null,
   physical_mutations = [],
   mental_mutations = [],
+  startCampaign = false,
+  campaignTitle = "",
 } = {}) {
   const baseAc = equipped_armor ? Number(equipped_armor.base_ac ?? 10) : 10;
   const armorClass = Math.max(1, baseAc - (equipped_shield ? 1 : 0));
@@ -973,10 +980,18 @@ async function createSavedExplorer({
       equipped_shield,
     },
   };
-  return apiJson("/api/characters", {
+  const saved = await apiJson("/api/characters", {
     method: "POST",
     body: JSON.stringify(payload),
   });
+  if (startCampaign) {
+    const startRes = await apiJson(`/api/campaign/${encodeURIComponent(saved.id)}/start`, {
+      method: "POST",
+      body: JSON.stringify(campaignTitle ? { title: campaignTitle } : {}),
+    });
+    return startRes.character;
+  }
+  return saved;
 }
 
 /* ============================================================================
@@ -997,9 +1012,10 @@ const {
 } = await import("/web/js/modules/artifact_lab.js?v=20");
 const { refereeModule } = await import("/web/js/modules/referee.js?v=20");
 const { workshopModule } = await import("/web/js/modules/workshop.js?v=20");
+const { worldModule } = await import("/web/js/modules/world.js?v=20");
 
 /* ============================================================================
- * 5. Execute All 16 Critical Browser / Cross-Module Workflows
+ * 5. Execute All 17 Critical Browser / Cross-Module Workflows
  * ========================================================================== */
 const results = [];
 
@@ -1472,8 +1488,8 @@ await runWorkflow("3. Character Notes Partial Save & Offline Bio Preserving Unsa
 // WORKFLOW 4: Haven Async Race-Condition Guard
 // ----------------------------------------------------------------------------
 await runWorkflow("4. Haven Async Race-Condition Guard", async () => {
-  const explorerA = await createSavedExplorer({ name: "Aria Slow-Link", domars: 111 });
-  const explorerB = await createSavedExplorer({ name: "Bram Fast-Link", domars: 222 });
+  const explorerA = await createSavedExplorer({ name: "Aria Slow-Link", domars: 111, startCampaign: true });
+  const explorerB = await createSavedExplorer({ name: "Bram Fast-Link", domars: 222, startCampaign: true });
 
   let releaseExplorerA;
   const explorerAGate = new Promise((resolve) => {
@@ -2174,6 +2190,7 @@ await runWorkflow(
     const explorer = await createSavedExplorer({
       name: "Vex Quartermaster",
       domars: 250,
+      startCampaign: true,
       equipped_armor: {
         id: "plastic-armor",
         name: "Plastic Armor (Unpowered)",
@@ -2302,9 +2319,15 @@ await runWorkflow(
     assert.ok(equipFullBtn, "75/75 Slug Thrower row must have Equip button");
     equipFullBtn.click();
     await waitFor(
-      () =>
-        cHaven.textContent.includes("75 shots") &&
-        Boolean(findPackRow("0/75 shots")),
+      () => {
+        const emptyRowNow = findPackRow("0/75 shots");
+        const emptyBtnNow = emptyRowNow ? findButton(emptyRowNow, /^Equip$/) : null;
+        return (
+          !findPackRow("75/75 shots") &&
+          Boolean(emptyRowNow) &&
+          Boolean(emptyBtnNow && !emptyBtnNow.disabled)
+        );
+      },
       4000,
       "75/75 Slug Thrower equipped while 0/75 remains in pack"
     );
@@ -2318,6 +2341,7 @@ await runWorkflow(
     equipEmptyBtn.click();
     await waitFor(
       () =>
+        !findPackRow("0/75 shots") &&
         cHaven.textContent.includes("0 shots") &&
         Boolean(findPackRow("75/75 shots")),
       4000,
@@ -2437,12 +2461,12 @@ await runWorkflow(
     });
     await havenModule.mount(cHavenAway, ctxHavenAway);
     await waitFor(
-      () => findAllButtons(cHavenAway, /^Buy \(\d+d\)/).length > 0,
+      () => findAllButtons(cHavenAway, /^Buy \(\d+d\)/i).length > 0,
       4000,
       "Haven Market supply Buy buttons"
     );
     await flushAsync();
-    const supplyBuyBtns = findAllButtons(cHavenAway, /^Buy \(\d+d\)/);
+    const supplyBuyBtns = findAllButtons(cHavenAway, /^Buy \(\d+d\)/i);
     assert.ok(
       supplyBuyBtns.every((b) => b.disabled),
       "Haven Market supply Buy buttons must be disabled away from Haven"
@@ -3616,6 +3640,7 @@ await runWorkflow(
       max_hp: 40,
       current_hp: 40,
       domars: 220,
+      startCampaign: true,
       equipped_weapons: [
         {
           id: "spear",
@@ -4018,4 +4043,591 @@ await runWorkflow(
   }
 );
 
-console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/16)`);
+// ----------------------------------------------------------------------------
+// WORKFLOW 17: Solo Campaign Start / Faction Isolation / End Lifecycle
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "17. Solo Campaign Start / Faction Isolation / End Lifecycle",
+  async () => {
+    const fresh = await createSavedExplorer({
+      name: "Kestrel Nomad",
+      max_hp: 42,
+      current_hp: 42,
+      domars: 185,
+      xp: 1200,
+      inventory: [
+        { name: "Medi-Kit", quantity: 1, notes: "Restores 3d6 HP" },
+        { name: "Trail Rations", quantity: 3, notes: "Field rations" },
+      ],
+    });
+    assert.equal(fresh.solo_campaign, null, "Fresh explorer must start campaign-free");
+
+    // 1. Haven inactive launch gate: ONLY #start-campaign-btn (no #end-campaign-btn, no Reset)
+    const cHaven1 = makeFreshContainer();
+    const ctxHaven1 = createHarnessContext({
+      activeCharacter: fresh,
+      mode: "play",
+      subroute: "cantina",
+    });
+    await havenModule.mount(cHaven1, ctxHaven1);
+    await waitFor(
+      () => cHaven1.querySelector("#start-campaign-btn"),
+      4000,
+      "Haven inactive Start Campaign button"
+    );
+    await flushAsync();
+    assert.ok(cHaven1.querySelector("#campaign-title-input"), "Haven must render #campaign-title-input");
+    assert.ok(cHaven1.querySelector("#start-campaign-btn"), "Haven must render #start-campaign-btn");
+    assert.equal(cHaven1.querySelector("#end-campaign-btn"), null, "Haven must NOT render #end-campaign-btn when inactive");
+    assert.equal(findButton(cHaven1, /Reset Campaign/i), null, "Haven must NEVER render a Reset Campaign button");
+    assert.equal(findButton(cHaven1, /Quartermaster & Market/i), null, "Haven districts must stay gated before Start Campaign");
+    havenModule.unmount();
+
+    // 2. Explorer Sheet inactive state: ONLY #start-campaign-btn (no #end-campaign-btn, no Reset)
+    const cSheet = makeFreshContainer();
+    const ctxSheet = createHarnessContext({
+      activeCharacter: fresh,
+      mode: "play",
+      subroute: "sheet",
+    });
+    await charactersModule.mount(cSheet, ctxSheet);
+    await waitFor(
+      () => cSheet.querySelector("#start-campaign-btn"),
+      4000,
+      "Explorer Sheet Start Campaign button"
+    );
+    await flushAsync();
+    assert.ok(cSheet.querySelector("#start-campaign-btn"), "Sheet must render #start-campaign-btn when inactive");
+    assert.equal(cSheet.querySelector("#end-campaign-btn"), null, "Sheet must NOT render #end-campaign-btn when inactive");
+    assert.equal(findButton(cSheet, /Reset Campaign/i), null, "Sheet must NEVER render Reset Campaign");
+    charactersModule.unmount();
+
+    // 3. World Atlas #world/alliances inactive state: notice banner + #world-start-campaign-btn + 13 "No Campaign" badges
+    const cWorld1 = makeFreshContainer();
+    const ctxWorld1 = createHarnessContext({
+      activeCharacter: fresh,
+      mode: "play",
+      subroute: "alliances",
+    });
+    await worldModule.mount(cWorld1, ctxWorld1);
+    await waitFor(
+      () => cWorld1.querySelector("#world-start-campaign-btn"),
+      4000,
+      "World Atlas #world-start-campaign-btn"
+    );
+    await flushAsync();
+    assert.ok(cWorld1.querySelector(".campaign-notice-banner"), "World alliances must render .campaign-notice-banner when inactive");
+    assert.equal(cWorld1.querySelector("#end-campaign-btn"), null, "World alliances must NOT render #end-campaign-btn when inactive");
+    const inactiveAllianceCards = cWorld1.querySelectorAll("article.world-alliance-card");
+    assert.equal(inactiveAllianceCards.length, 13, "World alliances must render all 13 Cryptic Alliances");
+    assert.equal(
+      cWorld1.querySelectorAll(".world-rep-track").length,
+      0,
+      "World alliances must NOT render numeric reputation bars outside an active campaign"
+    );
+    assert.ok(
+      inactiveAllianceCards.every((card) => card.textContent.includes("No Campaign")),
+      "All 13 alliance cards must show 'No Campaign' badge outside an active campaign"
+    );
+    worldModule.unmount();
+
+    // 4. Start Campaign from #haven with custom title -> districts unlock, ONLY #end-campaign-btn visible
+    const cHaven2 = makeFreshContainer();
+    const ctxHaven2 = createHarnessContext({
+      activeCharacter: fresh,
+      mode: "play",
+      subroute: "cantina",
+    });
+    await havenModule.mount(cHaven2, ctxHaven2);
+    await waitFor(
+      () => cHaven2.querySelector("#start-campaign-btn"),
+      4000,
+      "Haven Start Campaign button before launch"
+    );
+    const titleInput = cHaven2.querySelector("#campaign-title-input");
+    titleInput.value = "Iron Relay Signal";
+    titleInput.dispatchEvent(new Event("input"));
+    cHaven2.querySelector("#start-campaign-btn").click();
+    await waitFor(
+      () => cHaven2.querySelector("#end-campaign-btn"),
+      4000,
+      "Haven active #end-campaign-btn after start"
+    );
+    await flushAsync();
+    assert.equal(cHaven2.querySelector("#start-campaign-btn"), null, "Active Haven must NOT render #start-campaign-btn");
+    assert.equal(findButton(cHaven2, /Reset Campaign/i), null, "Active Haven must NEVER render Reset Campaign");
+    assert.ok(findButton(cHaven2, /Quartermaster & Market/i), "Haven districts must unlock after Start Campaign");
+    assert.match(cHaven2.textContent, /Iron Relay Signal/, "Active Haven strip must display campaign title");
+
+    const startedChar = await apiJson(`/api/characters/${encodeURIComponent(fresh.id)}`);
+    assert.equal(startedChar.solo_campaign?.title, "Iron Relay Signal");
+    assert.equal(startedChar.solo_campaign?.spine?.act, 1);
+    havenModule.unmount();
+
+    // 5. World Atlas #world/alliances active state -> no notice banner, 13 numeric meters & Neutral (0)
+    const cWorld2 = makeFreshContainer();
+    await worldModule.mount(
+      cWorld2,
+      createHarnessContext({
+        activeCharacter: startedChar,
+        mode: "play",
+        subroute: "alliances",
+      })
+    );
+    await waitFor(
+      () => cWorld2.querySelectorAll(".world-rep-track").length === 13,
+      4000,
+      "13 numeric reputation bars during active campaign"
+    );
+    await flushAsync();
+    assert.equal(cWorld2.querySelector(".campaign-notice-banner"), null, "Active campaign must hide inactive campaign notice");
+    assert.equal(cWorld2.querySelector("#world-start-campaign-btn"), null, "Active campaign must hide #world-start-campaign-btn");
+    assert.ok(
+      cWorld2.querySelectorAll("article.world-alliance-card").every((card) =>
+        card.textContent.includes("Neutral (0)") || card.textContent.includes("Neutral (+0)")
+      ),
+      "All 13 alliances must show active Neutral standing"
+    );
+    worldModule.unmount();
+
+    // 6. Stage a Play combat snapshot + start an expedition, then End Campaign via modal
+    const combatMap = {
+      [fresh.id]: {
+        combatId: "cmb-end-campaign-test",
+        explorer: { id: fresh.id, name: fresh.name, current_hp: 30, max_hp: 42 },
+        creature: { slug: "hoop", name: "Hoop" },
+        meleeRound: 2,
+      },
+    };
+    localStorage.setItem("gw_active_combat_play_v2", JSON.stringify(combatMap));
+
+    const expRes = await apiJson("/api/expedition/start", {
+      method: "POST",
+      body: JSON.stringify({ char_id: fresh.id, sector_id: "sector-7-shattered-spire", seed: 77 }),
+    });
+    const activeExpChar = expRes.character;
+    assert.ok(activeExpChar.expedition_state, "Expedition must be active before ending campaign");
+
+    const cHaven3 = makeFreshContainer();
+    const ctxHaven3 = createHarnessContext({
+      activeCharacter: activeExpChar,
+      mode: "play",
+      subroute: "cantina",
+    });
+    await havenModule.mount(cHaven3, ctxHaven3);
+    await waitFor(
+      () => cHaven3.querySelector("#end-campaign-btn"),
+      4000,
+      "Haven active #end-campaign-btn before End"
+    );
+    cHaven3.querySelector("#end-campaign-btn").click();
+    await waitFor(
+      () => document.getElementById("confirm-end-campaign-btn"),
+      4000,
+      "End Campaign confirmation modal button"
+    );
+    document.getElementById("confirm-end-campaign-btn").click();
+    await waitFor(
+      () => cHaven3.querySelector("#start-campaign-btn"),
+      4000,
+      "Haven returning to #start-campaign-btn after End Campaign"
+    );
+    await flushAsync();
+    assert.equal(cHaven3.querySelector("#end-campaign-btn"), null, "Inactive Haven must hide #end-campaign-btn after End");
+
+    // Combat snapshot for this explorer must be cleared
+    const rawCombatMapAfter = localStorage.getItem("gw_active_combat_play_v2");
+    const parsedCombatMapAfter = rawCombatMapAfter ? JSON.parse(rawCombatMapAfter) : {};
+    assert.equal(
+      parsedCombatMapAfter[fresh.id],
+      undefined,
+      "Ending a campaign must clear gw_active_combat_play_v2[charId]"
+    );
+
+    // Server persistence check: campaign cleared, explorer permanent traits preserved
+    const afterEnd = await apiJson(`/api/characters/${encodeURIComponent(fresh.id)}`);
+    assert.equal(afterEnd.solo_campaign, null, "solo_campaign must be null after End Campaign");
+    assert.equal(afterEnd.expedition_state, null, "expedition_state must be null after End Campaign");
+    assert.deepEqual(afterEnd.faction_reputation, {}, "faction_reputation must be empty after End Campaign");
+    assert.equal(afterEnd.domars, 185, "Domars must be preserved after End Campaign");
+    assert.equal(afterEnd.xp, 1200, "XP must be preserved after End Campaign");
+    assert.equal(afterEnd.max_hp, 42, "max_hp must be preserved after End Campaign");
+    assert.equal(afterEnd.inventory.length, 2, "Inventory items must be preserved after End Campaign");
+    havenModule.unmount();
+
+    // 7. World Atlas #world/alliances back to "No Campaign" after End
+    const cWorld3 = makeFreshContainer();
+    await worldModule.mount(
+      cWorld3,
+      createHarnessContext({
+        activeCharacter: afterEnd,
+        mode: "play",
+        subroute: "alliances",
+      })
+    );
+    await waitFor(
+      () => cWorld3.querySelector("#world-start-campaign-btn"),
+      4000,
+      "World Atlas returning to inactive state after End Campaign"
+    );
+    assert.equal(cWorld3.querySelectorAll(".world-rep-track").length, 0, "Meters must disappear after End Campaign");
+    worldModule.unmount();
+  }
+);
+
+// ----------------------------------------------------------------------------
+// WORKFLOW 18: Haven Outpost Upgrades, Faction Clocks & Frontier Sector Memory
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "18. Haven Outpost Upgrades, Faction Clocks & Frontier Sector Memory",
+  async () => {
+    const explorer = await createSavedExplorer({
+      name: "Dara Frontier",
+      intelligence: 15,
+      max_hp: 48,
+      current_hp: 48,
+      domars: 900,
+      xp: 1000,
+      inventory: [
+        { name: "Medi-Kit", quantity: 1, notes: "Restores 3d6 HP" },
+        { name: "Trail Rations", quantity: 2, notes: "Field rations" },
+      ],
+    });
+
+    const startRes = await apiJson(`/api/campaign/${encodeURIComponent(explorer.id)}/start`, {
+      method: "POST",
+      body: JSON.stringify({ title: "Frontier Beacon 2471", seed: 404 }),
+    });
+    const activeChar = startRes.character;
+    assert.ok(activeChar.solo_campaign, "Campaign must be active for Workflow 18");
+
+    // 1. Mount #haven -> #haven-upgrades-drawer starts closed, upgrade archive_hearth & watchtower
+    const cHaven1 = makeFreshContainer();
+    const ctxHaven1 = createHarnessContext({
+      activeCharacter: activeChar,
+      mode: "play",
+      subroute: "cantina",
+    });
+    await havenModule.mount(cHaven1, ctxHaven1);
+    await waitFor(
+      () => cHaven1.querySelector("#haven-upgrades-drawer"),
+      4000,
+      "Haven upgrades drawer render"
+    );
+    await flushAsync();
+
+    const upgradesDrawer = cHaven1.querySelector("#haven-upgrades-drawer");
+    assert.equal(
+      upgradesDrawer.open,
+      false,
+      "#haven-upgrades-drawer must start closed by default for compact UX"
+    );
+    upgradesDrawer.open = true;
+    upgradesDrawer.dispatchEvent(new Event("toggle"));
+
+    const archiveBtn = cHaven1.querySelector('button[data-upgrade-facility="archive_hearth"]');
+    assert.ok(archiveBtn, "Archive Hearth upgrade button must exist");
+    archiveBtn.click();
+    await waitFor(() => {
+      const card = cHaven1.querySelector('.facility-upgrade-card[data-facility-id="archive_hearth"]');
+      return card && card.querySelectorAll(".rank-pip.is-filled").length === 1;
+    }, 4000, "Archive Hearth Rank 1 upgrade");
+    await flushAsync();
+    assert.equal(
+      cHaven1.querySelector("#haven-upgrades-drawer")?.open,
+      true,
+      "#haven-upgrades-drawer must remain open across upgrade re-render"
+    );
+
+    const watchBtn = cHaven1.querySelector('button[data-upgrade-facility="watchtower"]');
+    assert.ok(watchBtn, "Watchtower upgrade button must exist");
+    watchBtn.click();
+    await waitFor(() => {
+      const drawerNow = cHaven1.querySelector("#haven-upgrades-drawer");
+      return (
+        drawerNow &&
+        drawerNow.textContent.includes("Fortified Outpost") &&
+        drawerNow.textContent.includes("2/15")
+      );
+    }, 4000, "Prosperity upgrade to Fortified Outpost (2/15)");
+    await flushAsync();
+
+    const watchCard = cHaven1.querySelector('.facility-upgrade-card[data-facility-id="watchtower"]');
+    assert.equal(
+      watchCard.querySelectorAll(".rank-pip.is-filled").length,
+      1,
+      "Watchtower must show 1 filled rank pip"
+    );
+    const havenAfterWatch = await apiJson(`/api/expedition/${encodeURIComponent(explorer.id)}/haven`);
+    assert.equal(havenAfterWatch.rumor_cost_domars, 8, "Watchtower R1 must discount rumor cost to 8D");
+    assert.equal(havenAfterWatch.base_rumor_cost_domars, 15, "Base rumor cost must remain 15D");
+
+    // 2. Open #haven-clocks-drawer -> 6 cards -> Support (+1) -> Disrupt (-1)
+    const clocksDrawer = cHaven1.querySelector("#haven-clocks-drawer");
+    assert.ok(clocksDrawer, "#haven-clocks-drawer must render inside Cantina");
+    clocksDrawer.open = true;
+    clocksDrawer.dispatchEvent(new Event("toggle"));
+
+    const clockCards = cHaven1.querySelectorAll("#faction-clocks-panel .faction-clock-card");
+    assert.equal(clockCards.length, 6, "#faction-clocks-panel must render 6 .faction-clock-card items");
+
+    const supportBtn = cHaven1.querySelector(
+      'button[data-clock-action="support"][data-clock-id="brotherhood-relay-accord"]'
+    );
+    assert.ok(supportBtn, "Brotherhood Relay Accord Support button must exist");
+    assert.equal(supportBtn.disabled, false, "Support button must be enabled at Archive Hearth Rank 1");
+    supportBtn.click();
+    await waitFor(() => {
+      const card = cHaven1.querySelector(
+        '.faction-clock-card[data-clock-id="brotherhood-relay-accord"]'
+      );
+      return card && card.querySelectorAll(".clock-seg.is-filled").length === 1;
+    }, 4000, "Brotherhood clock Support filling 1 segment");
+    await flushAsync();
+
+    const disruptBtn = cHaven1.querySelector(
+      'button[data-clock-action="disrupt"][data-clock-id="brotherhood-relay-accord"]'
+    );
+    assert.ok(disruptBtn, "Brotherhood Relay Accord Disrupt button must exist");
+    assert.equal(disruptBtn.disabled, false, "Disrupt button must be enabled when clock has 1 segment");
+    disruptBtn.click();
+    await waitFor(() => {
+      const card = cHaven1.querySelector(
+        '.faction-clock-card[data-clock-id="brotherhood-relay-accord"]'
+      );
+      return card && card.querySelectorAll(".clock-seg.is-filled").length === 0;
+    }, 4000, "Brotherhood clock Disrupt decrementing back to 0 segments");
+    await flushAsync();
+    havenModule.unmount();
+
+    // 3. Deploy to Sector 7, check Watchtower rumor discount in live Rumor Board UI, breach Vault, return
+    const deploy1 = await apiJson("/api/expedition/start", {
+      method: "POST",
+      body: JSON.stringify({
+        char_id: explorer.id,
+        sector_name: "Sector 7: The Shattered Spire",
+        seed: 2,
+      }),
+    });
+
+    const cHavenRumor = makeFreshContainer();
+    await havenModule.mount(
+      cHavenRumor,
+      createHarnessContext({
+        activeCharacter: deploy1.character,
+        mode: "play",
+        subroute: "cantina",
+      })
+    );
+    await waitFor(
+      () => cHavenRumor.textContent.includes("Caravan Master Tilda's Sector Rumor Board"),
+      4000,
+      "Haven rumor board during active expedition at (0,0)"
+    );
+    await flushAsync();
+    assert.match(
+      cHavenRumor.textContent,
+      /Discount:\s*8D\s*\(was\s*15D\)/i,
+      "Rumor board must display Watchtower R1 discount badge"
+    );
+    havenModule.unmount();
+
+    const exp1 = deploy1.expedition;
+    const vaultHex = exp1.hexes.find((h) => h.poi === "vault_objective");
+    assert.ok(vaultHex, "Sector 7 must contain a vault_objective hex");
+    vaultHex.discovered = true;
+    vaultHex.visited = true;
+    exp1.current_q = vaultHex.q;
+    exp1.current_r = vaultHex.r;
+    exp1.steps_taken = 1;
+    exp1.pending_event = {
+      id: "evt-wf18-vault",
+      event_type: "vault_objective",
+      title: "Ancient Vault Located",
+      terrain: vaultHex.terrain || "ruins",
+      hex_coord: `(${vaultHex.q}, ${vaultHex.r})`,
+      resolved: false,
+      choices: [
+        { id: "breach_vault", label: "Breach Vault", style: "primary" },
+        { id: "dismiss", label: "Hold Back", style: "secondary" },
+      ],
+    };
+    await apiJson(`/api/characters/${encodeURIComponent(explorer.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ expedition_state: exp1 }),
+    });
+    await apiJson("/api/expedition/resolve-choice", {
+      method: "POST",
+      body: JSON.stringify({ char_id: explorer.id, choice_id: "breach_vault", seed: 55 }),
+    });
+    const endRes = await apiJson("/api/expedition/end", {
+      method: "POST",
+      body: JSON.stringify({ char_id: explorer.id }),
+    });
+    const returnedChar = endRes.character;
+    assert.equal(
+      endRes.debrief?.frontier_update?.boon_unlocked_now,
+      true,
+      "Ending after breaching Sector 7 Vault must unlock its sector boon"
+    );
+
+    // 4. Homecoming Debrief displays .debrief-frontier-update
+    const cHavenDebrief = makeFreshContainer();
+    await havenModule.mount(
+      cHavenDebrief,
+      createHarnessContext({
+        activeCharacter: returnedChar,
+        mode: "play",
+        subroute: "cantina",
+      })
+    );
+    await waitFor(
+      () => cHavenDebrief.querySelector(".debrief-frontier-update"),
+      4000,
+      "Homecoming Debrief .debrief-frontier-update"
+    );
+    await flushAsync();
+    assert.match(
+      cHavenDebrief.querySelector(".debrief-frontier-update").textContent,
+      /Orbital Relay Telemetry/i,
+      "Debrief frontier update must announce unlocked Orbital Relay Telemetry boon"
+    );
+    havenModule.unmount();
+
+    // 5. #world/sectors displays .sector-memory-pills with Deployed 1x, Vault Cleared, Boon
+    const cWorldSectors = makeFreshContainer();
+    await worldModule.mount(
+      cWorldSectors,
+      createHarnessContext({
+        activeCharacter: returnedChar,
+        mode: "play",
+        subroute: "sectors",
+      })
+    );
+    await waitFor(
+      () => cWorldSectors.querySelector(".sector-memory-pills"),
+      4000,
+      "World sectors .sector-memory-pills render"
+    );
+    await flushAsync();
+    const s7PillsText = cWorldSectors.querySelector(".sector-memory-pills").textContent;
+    assert.match(s7PillsText, /Deployed 1x/i, "Sector memory pills must show Deployed 1x");
+    assert.match(s7PillsText, /Vault Cleared/i, "Sector memory pills must show Vault Cleared");
+    assert.match(
+      s7PillsText,
+      /Boon:\s*Orbital Relay Telemetry/i,
+      "Sector memory pills must show Boon: Orbital Relay Telemetry"
+    );
+    worldModule.unmount();
+
+    // 6. Re-deploy to Sector 7 -> #wasteland renders .sector-memory-strip
+    const redeploy = await apiJson("/api/expedition/start", {
+      method: "POST",
+      body: JSON.stringify({
+        char_id: explorer.id,
+        sector_name: "Sector 7: The Shattered Spire",
+        seed: 19,
+      }),
+    });
+    assert.equal(
+      redeploy.expedition?.frontier_memory_snapshot?.times_deployed,
+      1,
+      "Returning deployment must include frontier_memory_snapshot"
+    );
+
+    const cExp = makeFreshContainer();
+    await expeditionModule.mount(
+      cExp,
+      createHarnessContext({
+        activeCharacter: redeploy.character,
+        mode: "play",
+      })
+    );
+    await waitFor(
+      () => cExp.querySelector(".sector-memory-strip"),
+      4000,
+      "Expedition .sector-memory-strip render on returning deployment"
+    );
+    await flushAsync();
+    const stripText = cExp.querySelector(".sector-memory-strip").textContent;
+    assert.match(stripText, /Deployment #2/i, "Memory strip must display Deployment #2");
+    assert.match(stripText, /Vault Cleared/i, "Memory strip must display Vault Cleared");
+    assert.match(stripText, /Orbital Relay Telemetry/i, "Memory strip must display active boon");
+    expeditionModule.unmount();
+
+    // 7. End Campaign wipes upgrades, clocks & frontier memory while explorer stats/Domars/inventory survive
+    const preEndDomars = redeploy.character.domars;
+    const preEndXp = redeploy.character.xp;
+    const preEndInvLen = redeploy.character.inventory.length;
+
+    const cHavenEnd = makeFreshContainer();
+    await havenModule.mount(
+      cHavenEnd,
+      createHarnessContext({
+        activeCharacter: redeploy.character,
+        mode: "play",
+        subroute: "cantina",
+      })
+    );
+    await waitFor(
+      () => cHavenEnd.querySelector("#end-campaign-btn"),
+      4000,
+      "Haven #end-campaign-btn before wiping Chunk 2 state"
+    );
+    cHavenEnd.querySelector("#end-campaign-btn").click();
+    await waitFor(
+      () => document.getElementById("confirm-end-campaign-btn"),
+      4000,
+      "End Campaign confirmation button"
+    );
+    document.getElementById("confirm-end-campaign-btn").click();
+    await waitFor(
+      () => cHavenEnd.querySelector("#start-campaign-btn"),
+      4000,
+      "Haven back to inactive launch state after End Campaign"
+    );
+    await flushAsync();
+    havenModule.unmount();
+
+    const postEndStatus = await apiJson(`/api/campaign/${encodeURIComponent(explorer.id)}`);
+    assert.equal(postEndStatus.active, false);
+    assert.deepEqual(postEndStatus.faction_clocks, [], "Clocks must be cleared after End Campaign");
+    assert.deepEqual(
+      postEndStatus.frontier_memory,
+      { sectors: {}, active_boons: [], world_events: [] },
+      "Frontier memory must be wiped after End Campaign"
+    );
+    assert.ok(
+      postEndStatus.facility_catalog.every((f) => f.rank === 0),
+      "All 5 Haven facilities must reset to rank 0 after End Campaign"
+    );
+    const afterEnd = postEndStatus.character;
+    assert.equal(afterEnd.domars, preEndDomars, "Domars must survive End Campaign");
+    assert.equal(afterEnd.xp, preEndXp, "XP must survive End Campaign");
+    assert.equal(afterEnd.max_hp, 48, "max_hp must survive End Campaign");
+    assert.equal(afterEnd.inventory.length, preEndInvLen, "Inventory must survive End Campaign");
+
+    const cWorldCleared = makeFreshContainer();
+    await worldModule.mount(
+      cWorldCleared,
+      createHarnessContext({
+        activeCharacter: afterEnd,
+        mode: "play",
+        subroute: "sectors",
+      })
+    );
+    await waitFor(
+      () => cWorldCleared.querySelectorAll("article.sector-atlas-card").length === 8,
+      4000,
+      "World sectors after End Campaign"
+    );
+    assert.equal(
+      cWorldCleared.querySelectorAll(".sector-memory-pills").length,
+      0,
+      "Sector memory pills must be cleared after End Campaign"
+    );
+    worldModule.unmount();
+  }
+);
+
+console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/18)`);

@@ -36,6 +36,7 @@ from app.engine.expedition_flavor import (
     narrate_radiation_event,
 )
 from app.engine.experience import get_experience_status
+from app.engine.solo_campaign import CampaignConflictError
 from app.engine.survival import (
     apply_advanced_medical_device,
     apply_antidote_treatment,
@@ -305,7 +306,9 @@ async def api_haven_action(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     saved = store.save_character(updated)
-    if payload.action == "repair_companion":
+    if payload.action == "repair_companion" or (
+        payload.action == "rest_heal" and result.get("companion_screen_recharged")
+    ):
         workshop_store = getattr(request.app.state, "workshop_store", None)
         if workshop_store is not None and saved.companions:
             for comp in saved.companions:
@@ -477,6 +480,8 @@ async def api_resolve_choice(
             payload.choice_id,
             rng=_make_rng(payload.seed),
         )
+    except CampaignConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -530,7 +535,7 @@ async def api_vault_delve_action(
             payload.choice_id,
             rng=_make_rng(payload.seed),
         )
-    except ExpeditionConflictError as exc:
+    except (ExpeditionConflictError, CampaignConflictError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -27,7 +27,8 @@ from app.engine.artifacts import (
 )
 from app.engine.character_store import CharacterStore, validate_char_id
 from app.engine.data_store import GameData
-from app.engine.inventory_state import InventoryConflictError
+from app.engine.inventory_state import InventoryConflictError, is_explorer_at_haven
+from app.engine.solo_campaign import get_active_campaign_modifiers, has_active_campaign
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 
@@ -120,6 +121,7 @@ class ExamineStepResponse(BaseModel):
     in_modifier: int
     genius_modifier: int
     molecular_modifier: int = 0
+    archive_hearth_bonus: int = 0
     modifier: int
     adjusted_roll: int
     outcome: str
@@ -404,6 +406,17 @@ async def api_examine_step(
                 effective_chart = str(public_info["chart"])
                 revealed_payload = locked_revealed
 
+    archive_hearth_bonus = 0
+    if (
+        sheet is not None
+        and is_explorer_at_haven(sheet)
+        and has_active_campaign(sheet)
+        and str(effective_chart).strip().upper() in ("B", "C")
+    ):
+        archive_hearth_bonus = int(
+            get_active_campaign_modifiers(sheet)["archive_bench_chart_bc_bonus"]
+        )
+
     try:
         step_result = step_examination(
             data,
@@ -413,6 +426,7 @@ async def api_examine_step(
             has_genius_capability=has_genius,
             has_molecular_understanding=has_molecular,
             rng=rng,
+            archive_hearth_bonus=archive_hearth_bonus,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

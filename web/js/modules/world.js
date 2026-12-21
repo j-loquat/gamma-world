@@ -16,6 +16,11 @@ import {
   renderStatusPill,
   showToast,
 } from "/web/js/ui_shared.js?v=20";
+import {
+  hasActiveSoloCampaign,
+  renderFactionClocksPanel,
+  startExplorerCampaign,
+} from "/web/js/modules/campaign_ui.js?v=20";
 
 const SELECTED_SECTOR_STORAGE_KEY = "gw_selected_sector_v1";
 
@@ -60,6 +65,15 @@ function difficultyVariant(difficulty) {
 function formatBiomeLabel(biome) {
   return String(biome || "clear")
     .replace(/_/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function formatMemorySlug(val) {
+  const txt = String(val || "").trim();
+  if (!txt) return "";
+  if (txt.includes(" ") && txt !== txt.toLowerCase()) return txt;
+  return txt
+    .replace(/[_-]+/g, " ")
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
@@ -144,11 +158,13 @@ export const worldModule = {
       character: ctx.getActiveCharacter(),
       codex: null,
       loading: true,
+      loadSeq: 0,
       error: null,
       activeTab: resolveInitialTab(ctx.subroute),
       slateFilter: "all",
       allianceFilter: "all",
       allianceSearch: "",
+      worldEventsOpen: false,
       unsubscribeChar: null,
     };
     activeWorldSession = state;
@@ -171,6 +187,7 @@ export const worldModule = {
     }
 
     async function loadCodex(charSheet) {
+      const seq = ++state.loadSeq;
       state.character = charSheet || null;
       state.loading = true;
       state.error = null;
@@ -180,13 +197,13 @@ export const worldModule = {
           ? `?char_id=${encodeURIComponent(charSheet.id)}`
           : "";
         const data = await apiJson(`/api/world/codex${query}`);
-        if (!state.mounted) return;
+        if (!state.mounted || seq !== state.loadSeq) return;
         state.codex = data;
       } catch (err) {
-        if (!state.mounted) return;
+        if (!state.mounted || seq !== state.loadSeq) return;
         state.error = err.message || "Could not load 2471 AD World Codex.";
       } finally {
-        if (state.mounted) {
+        if (state.mounted && seq === state.loadSeq) {
           state.loading = false;
           render();
         }
@@ -252,6 +269,7 @@ export const worldModule = {
       ];
       const activeComp = getActiveCompanion(char);
       const hasExp = Boolean(char.expedition_state);
+      const inCampaign = Boolean(codex?.has_active_campaign ?? hasActiveSoloCampaign(char));
       const unlockedCount = codex?.unlocked_count ?? 3;
       const totalCount = codex?.total_lore_count ?? 24;
       const sectors = Array.isArray(codex?.sectors) ? codex.sectors : [];
@@ -317,15 +335,25 @@ export const worldModule = {
                     },
                     `Resume Expedition: ${char.expedition_state?.sector_name || "Active Sector"}`
                   )
-                : el(
-                    "button",
-                    {
-                      type: "button",
-                      className: "btn btn-primary",
-                      onClick: () => ctx.navigate?.("#haven/gate"),
-                    },
-                    "Prepare Expedition at Haven Gate"
-                  ),
+                : inCampaign
+                  ? el(
+                      "button",
+                      {
+                        type: "button",
+                        className: "btn btn-primary",
+                        onClick: () => ctx.navigate?.("#haven/gate"),
+                      },
+                      "Prepare Expedition at Haven Gate"
+                    )
+                  : el(
+                      "button",
+                      {
+                        type: "button",
+                        className: "btn btn-primary",
+                        onClick: () => ctx.navigate?.("#haven"),
+                      },
+                      "Open Haven Outpost"
+                    ),
               el(
                 "button",
                 {
@@ -353,10 +381,19 @@ export const worldModule = {
     function renderSectorsTab(codex, char) {
       const sectors = Array.isArray(codex?.sectors) ? codex.sectors : [];
       const weatherList = Array.isArray(codex?.weather_conditions) ? codex.weather_conditions : [];
+      const inCampaign = Boolean(
+        char && (codex?.has_active_campaign ?? hasActiveSoloCampaign(char))
+      );
+      const worldEvents = Array.isArray(codex?.frontier_memory?.world_events)
+        ? codex.frontier_memory.world_events
+        : Array.isArray(codex?.world_events)
+          ? codex.world_events
+          : [];
       const chartedCount = countUniqueCompletedSectors(char, sectors);
 
       const sectorCards = sectors.map((sector) => {
         const comp = summarizeSectorCompletions(char, sector);
+        const mem = inCampaign && sector.memory && typeof sector.memory === "object" ? sector.memory : null;
         const radRange = Array.isArray(sector.rad_range) && sector.rad_range.length >= 2
           ? `Rad ${sector.rad_range[0]}–${sector.rad_range[1]}`
           : "Rad 6–10";
@@ -376,6 +413,60 @@ export const worldModule = {
           );
         } else {
           statusPill = renderStatusPill("Uncharted Frontier", "muted");
+        }
+
+        const memoryPills = [];
+        if (mem) {
+          const deployed = Math.max(0, Number(mem.times_deployed ?? 0));
+          if (deployed > 0) {
+            memoryPills.push(el("span", { className: "badge" }, `Deployed ${deployed}x`));
+          }
+          if (mem.vault_cleared) {
+            memoryPills.push(el("span", { className: "badge badge-gold" }, "Vault Cleared"));
+          }
+          if (mem.boon_unlocked && mem.sector_boon?.name) {
+            memoryPills.push(
+              el(
+                "span",
+                {
+                  className: "badge badge-barrier",
+                  title: mem.sector_boon.summary || "",
+                },
+                `Boon: ${mem.sector_boon.name}`
+              )
+            );
+          }
+          if (mem.controlling_faction) {
+            memoryPills.push(
+              el(
+                "span",
+                { className: "badge badge-warn" },
+                `Faction: ${formatMemorySlug(mem.controlling_faction)}`
+              )
+            );
+          }
+          if (mem.threat_level) {
+            const threatLow = String(mem.threat_level).toLowerCase();
+            const threatCls =
+              threatLow === "high" || threatLow === "critical" || threatLow === "severe"
+                ? "badge badge-danger"
+                : threatLow === "elevated" || threatLow === "moderate"
+                  ? "badge badge-warn"
+                  : "badge";
+            memoryPills.push(
+              el("span", { className: threatCls }, `Threat: ${formatMemorySlug(mem.threat_level)}`)
+            );
+          }
+          if (Array.isArray(mem.remembered_landmarks) && mem.remembered_landmarks.length > 0) {
+            const lmCount = mem.remembered_landmarks.length;
+            memoryPills.push(
+              el(
+                "span",
+                { className: "badge badge-ok" },
+                `${lmCount} Landmark${lmCount === 1 ? "" : "s"}`
+              )
+            );
+          }
         }
 
         const cardBorderStyle = comp.isActive
@@ -413,6 +504,9 @@ export const worldModule = {
             el("p", { className: "expedition-event-flavor", style: "font-size: 0.88rem;" }, sector.tagline || ""),
             sector.vibe
               ? el("p", { className: "muted", style: "margin: 0; font-size: 0.8rem;" }, sector.vibe)
+              : null,
+            memoryPills.length > 0
+              ? el("div", { className: "sector-memory-pills" }, ...memoryPills)
               : null,
             el(
               "div",
@@ -479,9 +573,56 @@ export const worldModule = {
             )
           : null;
 
+      const worldEventsDrawer =
+        inCampaign && worldEvents.length > 0
+          ? el(
+              "details",
+              {
+                className: "panel char-log-drawer world-events-drawer",
+                id: "frontier-world-events-drawer",
+                open: Boolean(state.worldEventsOpen),
+              },
+              el(
+                "summary",
+                { className: "haven-upgrades-summary" },
+                el(
+                  "span",
+                  { className: "haven-upgrades-summary-main" },
+                  el("strong", { className: "haven-upgrades-title" }, "Frontier World Events"),
+                  renderStatusPill(`${worldEvents.length} Logged`, "gold")
+                )
+              ),
+              el(
+                "ul",
+                { className: "world-events-list" },
+                ...worldEvents.map((ev) =>
+                  el(
+                    "li",
+                    { className: "world-event-item" },
+                    el(
+                      "div",
+                      { className: "card-meta" },
+                      ev.day !== undefined && ev.day !== null
+                        ? el("span", { className: "badge badge-gold" }, `Day ${ev.day}`)
+                        : null,
+                      el("strong", {}, ev.headline || "Frontier Event")
+                    ),
+                    ev.detail ? el("p", { className: "muted" }, ev.detail) : null
+                  )
+                )
+              )
+            )
+          : null;
+      if (worldEventsDrawer) {
+        worldEventsDrawer.addEventListener("toggle", () => {
+          state.worldEventsOpen = Boolean(worldEventsDrawer.open);
+        });
+      }
+
       return el(
         "div",
         { className: "world-tab-stack" },
+        worldEventsDrawer,
         el(
           "section",
           { className: "panel" },
@@ -610,6 +751,9 @@ export const worldModule = {
 
     function renderAlliancesTab(codex, char) {
       const allAlliances = Array.isArray(codex?.alliances) ? codex.alliances : [];
+      const inCampaign = Boolean(
+        char && (codex?.has_active_campaign ?? hasActiveSoloCampaign(char))
+      );
       const cardsHost = el("div", { className: "world-alliance-grid" });
       const emptyNotice = el(
         "section",
@@ -617,11 +761,60 @@ export const worldModule = {
         el("p", { className: "muted" }, "No Cryptic Alliances match that filter.")
       );
 
+      let campaignNotice = null;
+      if (char && !inCampaign) {
+        const startWorldBtn = el(
+          "button",
+          {
+            type: "button",
+            id: "world-start-campaign-btn",
+            className: "btn btn-primary btn-sm",
+          },
+          "Start Campaign"
+        );
+        startWorldBtn.addEventListener("click", async () => {
+          if (startWorldBtn.disabled) return;
+          startWorldBtn.disabled = true;
+          startWorldBtn.textContent = "Starting…";
+          try {
+            const res = await startExplorerCampaign(ctx, char.id);
+            if (!res && state.mounted) {
+              await loadCodex(ctx.getActiveCharacter?.() || char);
+            }
+          } catch {
+            if (state.mounted) {
+              startWorldBtn.disabled = false;
+              startWorldBtn.textContent = "Start Campaign";
+            }
+          }
+        });
+
+        campaignNotice = el(
+          "section",
+          { className: "campaign-notice-banner", role: "status" },
+          el(
+            "div",
+            { className: "campaign-notice-copy" },
+            el("strong", {}, "Cryptic Alliance standings are campaign-scoped"),
+            el(
+              "p",
+              { className: "muted" },
+              `Reputation meters and faction clocks only exist inside an active solo campaign. Showing canonical 1978 species & trait compatibility for ${char.name || "your explorer"}.`
+            )
+          ),
+          startWorldBtn
+        );
+      }
+
       function paintAllianceCards() {
         clearEl(cardsHost);
         const q = state.allianceSearch.trim().toLowerCase();
         const filtered = allAlliances.filter((a) => {
-          if (state.allianceFilter !== "all" && standingFilterGroup(a.standing) !== state.allianceFilter) {
+          if (
+            inCampaign &&
+            state.allianceFilter !== "all" &&
+            standingFilterGroup(a.standing) !== state.allianceFilter
+          ) {
             return false;
           }
           if (!q) return true;
@@ -630,9 +823,15 @@ export const worldModule = {
         });
 
         for (const a of filtered) {
-          const pct = reputationPercent(a.reputation);
+          const allianceInCampaign = Boolean(
+            inCampaign &&
+              a.in_campaign &&
+              a.reputation !== null &&
+              a.reputation !== undefined
+          );
+          const pct = allianceInCampaign ? reputationPercent(a.reputation) : 0;
           const reasons = Array.isArray(a.explorer_verdict) ? a.explorer_verdict : [];
-          const repNum = Number(a.reputation || 0);
+          const repNum = allianceInCampaign ? Number(a.reputation) : null;
           const reactNum = Number(a.reaction_mod || 0);
 
           cardsHost.append(
@@ -640,7 +839,7 @@ export const worldModule = {
               "article",
               {
                 className: "panel world-alliance-card",
-                style: standingAccentBorder(a.standing),
+                style: allianceInCampaign ? standingAccentBorder(a.standing) : "",
               },
               el(
                 "div",
@@ -654,11 +853,13 @@ export const worldModule = {
                     ? el("span", { className: "muted" }, `Also known as: ${a.aliases.join(", ")}`)
                     : null
                 ),
-                el(
-                  "span",
-                  { className: standingBadgeClass(a.standing) },
-                  `${a.standing} (${repNum >= 0 ? "+" : ""}${repNum})`
-                )
+                allianceInCampaign
+                  ? el(
+                      "span",
+                      { className: standingBadgeClass(a.standing) },
+                      `${a.standing} (${repNum >= 0 ? "+" : ""}${repNum})`
+                    )
+                  : el("span", { className: "badge badge-muted" }, "No Campaign")
               ),
               el("p", { className: "expedition-event-flavor" }, a.summary || ""),
               el(
@@ -685,14 +886,20 @@ export const worldModule = {
                     `Parley Reaction: ${reactNum >= 0 ? "+" : ""}${reactNum}`
                   )
                 ),
-                el(
-                  "div",
-                  { className: "combat-hp-track world-rep-track" },
-                  el("div", {
-                    className: `combat-hp-fill ${repNum < 0 ? "hp-danger" : "hp-ok"}`,
-                    style: `width: ${pct}%;`,
-                  })
-                ),
+                allianceInCampaign
+                  ? el(
+                      "div",
+                      { className: "combat-hp-track world-rep-track" },
+                      el("div", {
+                        className: `combat-hp-fill ${repNum < 0 ? "hp-danger" : "hp-ok"}`,
+                        style: `width: ${pct}%;`,
+                      })
+                    )
+                  : el(
+                      "p",
+                      { className: "muted campaign-no-meter-note" },
+                      "No active campaign — start a campaign to track reputation and faction clocks."
+                    ),
                 reasons.length > 0
                   ? el("ul", { className: "world-verdict-list" }, ...reasons.map((r) => el("li", {}, r)))
                   : null
@@ -716,6 +923,43 @@ export const worldModule = {
         },
       });
 
+      const filterButtons = inCampaign
+        ? [
+            { id: "all", label: `All (${allAlliances.length})` },
+            {
+              id: "favorable",
+              label: `Favorable (${allAlliances.filter((a) => standingFilterGroup(a.standing) === "favorable").length})`,
+            },
+            {
+              id: "neutral",
+              label: `Neutral (${allAlliances.filter((a) => standingFilterGroup(a.standing) === "neutral").length})`,
+            },
+            {
+              id: "hostile",
+              label: `Wary / Hostile (${allAlliances.filter((a) => standingFilterGroup(a.standing) === "hostile").length})`,
+            },
+          ].map((f) =>
+            el(
+              "button",
+              {
+                type: "button",
+                className: `btn ${state.allianceFilter === f.id ? "btn-primary" : "btn-secondary"} btn-sm`,
+                onClick: () => {
+                  state.allianceFilter = f.id;
+                  render();
+                },
+              },
+              f.label
+            )
+          )
+        : [
+            el(
+              "span",
+              { className: "badge badge-muted" },
+              `All (${allAlliances.length})`
+            ),
+          ];
+
       const filterBar = el(
         "div",
         { className: "panel", style: "padding: 12px 14px;" },
@@ -725,47 +969,51 @@ export const worldModule = {
           el(
             "div",
             { className: "subtab-bar", style: "margin: 0;" },
-            ...[
-              { id: "all", label: `All (${allAlliances.length})` },
-              {
-                id: "favorable",
-                label: `Favorable (${allAlliances.filter((a) => standingFilterGroup(a.standing) === "favorable").length})`,
-              },
-              {
-                id: "neutral",
-                label: `Neutral (${allAlliances.filter((a) => standingFilterGroup(a.standing) === "neutral").length})`,
-              },
-              {
-                id: "hostile",
-                label: `Wary / Hostile (${allAlliances.filter((a) => standingFilterGroup(a.standing) === "hostile").length})`,
-              },
-            ].map((f) =>
-              el(
-                "button",
-                {
-                  type: "button",
-                  className: `btn ${state.allianceFilter === f.id ? "btn-primary" : "btn-secondary"} btn-sm`,
-                  onClick: () => {
-                    state.allianceFilter = f.id;
-                    render();
-                  },
-                },
-                f.label
-              )
-            )
+            ...filterButtons
           ),
           el("div", { style: "min-width: 220px; flex: 0 1 280px;" }, searchInput)
         ),
         el(
           "p",
           { className: "muted", style: "margin: 8px 0 0; font-size: 0.8rem;" },
-          "Standing shifts your 1978 Reaction Modifier when encountering Wasteland envoys, patrols, and faction checkpoints on expeditions."
+          inCampaign
+            ? "Standing shifts your 1978 Reaction Modifier when encountering Wasteland envoys, patrols, and faction checkpoints on expeditions."
+            : "Showing canonical 1978 compatibility reasons. Start a solo campaign to track live faction standings."
         )
       );
 
+      const factionClocks = Array.isArray(codex?.faction_clocks) ? codex.faction_clocks : [];
+      const activeExp = char?.expedition_state || null;
+      const atHaven =
+        !activeExp ||
+        (Number(activeExp.current_q ?? 0) === 0 && Number(activeExp.current_r ?? 0) === 0);
+      const clocksPanel =
+        inCampaign && factionClocks.length > 0
+          ? renderFactionClocksPanel({
+              character: char,
+              clocks: factionClocks,
+              ctx,
+              atHaven,
+              expectedRevision: char?.solo_campaign?.campaign_revision ?? null,
+              onChanged: async (res) => {
+                if (state.mounted && !state.loading) {
+                  await loadCodex(res?.character || ctx.getActiveCharacter?.() || char);
+                }
+              },
+            })
+          : null;
+
       paintAllianceCards();
 
-      return el("div", { className: "world-tab-stack" }, filterBar, cardsHost, emptyNotice);
+      return el(
+        "div",
+        { className: "world-tab-stack" },
+        campaignNotice,
+        clocksPanel,
+        filterBar,
+        cardsHost,
+        emptyNotice
+      );
     }
 
     function renderSlatesTab(codex) {
@@ -877,6 +1125,9 @@ export const worldModule = {
 
       const char = state.character;
       const hasExp = Boolean(char?.expedition_state);
+      const inCampaign = Boolean(
+        char && (state.codex?.has_active_campaign ?? hasActiveSoloCampaign(char))
+      );
       const sectors = Array.isArray(state.codex?.sectors) ? state.codex.sectors : [];
       const unlockedCount = state.codex?.unlocked_count ?? 0;
       const totalLore = state.codex?.total_lore_count ?? 24;
@@ -923,16 +1174,18 @@ export const worldModule = {
               },
               "Return to Haven Outpost"
             ),
-            el(
-              "button",
-              {
-                type: "button",
-                className: "btn btn-secondary btn-sm",
-                onClick: () => ctx.navigate?.("#haven/gate"),
-              },
-              "Haven Gate"
-            ),
-          ];
+            inCampaign
+              ? el(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn btn-secondary btn-sm",
+                    onClick: () => ctx.navigate?.("#haven/gate"),
+                  },
+                  "Haven Gate"
+                )
+              : null,
+          ].filter(Boolean);
 
       container.append(
         renderSceneBanner({

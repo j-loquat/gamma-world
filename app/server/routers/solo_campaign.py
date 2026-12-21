@@ -1,0 +1,224 @@
+"""FastAPI router for unified solo campaign lifecycle (start, status, end)."""
+
+from __future__ import annotations
+
+import random
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from app.engine.character_store import CharacterStore, validate_char_id
+from app.engine.characters import CharacterSheet
+from app.engine.data_store import GameData
+from app.engine.expedition import get_haven_outpost_state
+from app.engine.solo_campaign import (
+    DEFAULT_CAMPAIGN_PRESET_ID,
+    CampaignConflictError,
+    end_solo_campaign,
+    get_active_campaign,
+    get_faction_clocks_view,
+    get_frontier_memory_view,
+    get_haven_facility_catalog,
+    has_active_campaign,
+    perform_faction_clock_action,
+    start_solo_campaign,
+    upgrade_haven_facility,
+)
+
+router = APIRouter(prefix="/api/campaign", tags=["campaign"])
+
+
+class StartCampaignRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+    preset_id: str | None = Field(default=None, max_length=80)
+    seed: int | None = None
+
+
+class EndCampaignRequest(BaseModel):
+    expected_revision: int | None = Field(default=None, ge=1)
+    reason: str | None = Field(default=None, max_length=160)
+
+
+class HavenUpgradeRequest(BaseModel):
+    facility_id: str = Field(..., min_length=1, max_length=64)
+    expected_revision: int | None = Field(default=None, ge=1)
+
+
+class FactionClockActionRequest(BaseModel):
+    clock_id: str = Field(..., min_length=1, max_length=64)
+    action: str = Field(..., min_length=1, max_length=32)
+    expected_revision: int | None = Field(default=None, ge=1)
+
+
+def _get_game_data(request: Request) -> GameData:
+    return request.app.state.game_data
+
+
+def _get_store(request: Request) -> CharacterStore:
+    return request.app.state.character_store
+
+
+def _load_character_or_404(store: CharacterStore, char_id: str) -> CharacterSheet:
+    try:
+        safe_id = validate_char_id(char_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Character not found") from exc
+    sheet = store.get_character(safe_id)
+    if sheet is None:
+        raise HTTPException(status_code=404, detail=f"Character '{safe_id}' not found")
+    return sheet
+
+
+@router.get("/{char_id}")
+async def api_get_campaign_status(request: Request, char_id: str) -> dict[str, Any]:
+    """Return active solo campaign state and mutually exclusive start/end flags."""
+    store = _get_store(request)
+    sheet = _load_character_or_404(store, char_id)
+    active = has_active_campaign(sheet)
+    campaign = get_active_campaign(sheet) if active else None
+    return {
+        "char_id": sheet.id or char_id,
+        "active": active,
+        "can_start": not active,
+        "can_end": active,
+        "campaign": campaign,
+        "facility_catalog": get_haven_facility_catalog(sheet),
+        "faction_clocks": get_faction_clocks_view(sheet),
+        "frontier_memory": get_frontier_memory_view(sheet),
+        "character": sheet.model_dump(mode="json"),
+    }
+
+
+@router.post("/{char_id}/start")
+async def api_start_campaign(
+    request: Request,
+    char_id: str,
+    payload: StartCampaignRequest | None = None,
+) -> dict[str, Any]:
+    """Start a fresh solo campaign on a campaign-free explorer."""
+    store = _get_store(request)
+    data = _get_game_data(request)
+    sheet = _load_character_or_404(store, char_id)
+
+    title = payload.title if payload is not None else None
+    preset_id = (
+        payload.preset_id
+        if (payload is not None and payload.preset_id)
+        else DEFAULT_CAMPAIGN_PRESET_ID
+    )
+    rng = random.Random(payload.seed) if (payload is not None and payload.seed is not None) else None
+
+    try:
+        result, updated = start_solo_campaign(
+            sheet,
+            title=title,
+            preset_id=preset_id,
+            rng=rng,
+        )
+    except CampaignConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated)
+    haven = get_haven_outpost_state(data, saved)
+    return {
+        **result,
+        "haven": haven,
+        "character": saved.model_dump(mode="json"),
+    }
+
+
+@router.post("/{char_id}/end")
+async def api_end_campaign(
+    request: Request,
+    char_id: str,
+    payload: EndCampaignRequest | None = None,
+) -> dict[str, Any]:
+    """End an explorer's active solo campaign and preserve permanent explorer data."""
+    store = _get_store(request)
+    sheet = _load_character_or_404(store, char_id)
+
+    expected_revision = payload.expected_revision if payload is not None else None
+    reason = payload.reason if payload is not None else None
+
+    try:
+        result, updated = end_solo_campaign(
+            sheet,
+            expected_revision=expected_revision,
+            reason=reason,
+        )
+    except CampaignConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated)
+    return {
+        **result,
+        "character": saved.model_dump(mode="json"),
+    }
+
+
+@router.post("/{char_id}/haven-upgrade")
+async def api_upgrade_haven_facility(
+    request: Request,
+    char_id: str,
+    payload: HavenUpgradeRequest,
+) -> dict[str, Any]:
+    """Upgrade one of Haven Outpost's 5 facilities by 1 rank."""
+    store = _get_store(request)
+    data = _get_game_data(request)
+    sheet = _load_character_or_404(store, char_id)
+
+    try:
+        result, updated = upgrade_haven_facility(
+            sheet,
+            payload.facility_id,
+            expected_revision=payload.expected_revision,
+        )
+    except CampaignConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated)
+    haven = get_haven_outpost_state(data, saved)
+    return {
+        **result,
+        "haven": haven,
+        "character": saved.model_dump(mode="json"),
+    }
+
+
+@router.post("/{char_id}/clock-action")
+async def api_faction_clock_action(
+    request: Request,
+    char_id: str,
+    payload: FactionClockActionRequest,
+) -> dict[str, Any]:
+    """Run an Archive Hearth Disrupt or Support counter-op against a regional Faction Clock."""
+    store = _get_store(request)
+    data = _get_game_data(request)
+    sheet = _load_character_or_404(store, char_id)
+
+    try:
+        result, updated = perform_faction_clock_action(
+            sheet,
+            payload.clock_id,
+            payload.action,
+            expected_revision=payload.expected_revision,
+        )
+    except CampaignConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated)
+    haven = get_haven_outpost_state(data, saved)
+    return {
+        **result,
+        "haven": haven,
+        "character": saved.model_dump(mode="json"),
+    }

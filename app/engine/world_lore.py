@@ -17,6 +17,17 @@ from app.engine.characters import CharacterSheet, CharacterType
 from app.engine.data_store import GameData
 from app.engine.dice import roll_dice
 from app.engine.experience import award_experience
+from app.engine.solo_campaign import (
+    CampaignConflictError,
+    compute_haven_prosperity,
+    extract_permanent_explorer_flags,
+    get_active_campaign,
+    get_campaign_faction_reputation,
+    get_campaign_summary,
+    get_faction_clocks_view,
+    get_frontier_memory_view,
+    has_active_campaign,
+)
 from app.engine.workshop import get_active_companion_robot
 
 # ---------------------------------------------------------------------------
@@ -1090,7 +1101,12 @@ def evaluate_alliance_standing(
     """Compute canonical 1978 faction reaction modifier, standing tier, and narrative reasons."""
     alliance_id = str(alliance.get("id") or "").strip().lower()
     profile = ALLIANCE_FLAVOR_PROFILES.get(alliance_id, {})
-    rep = int((character.faction_reputation or {}).get(alliance_id, 0)) if character else 0
+    in_campaign = has_active_campaign(character)
+    rep = (
+        int(get_campaign_faction_reputation(character).get(alliance_id, 0))
+        if (character is not None and in_campaign)
+        else 0
+    )
 
     mod = 0
     reasons: list[str] = []
@@ -1101,18 +1117,19 @@ def evaluate_alliance_standing(
         robot = get_active_companion_robot(character)
         rad_affinity = _has_radiation_affinity(character)
 
-        if rep >= 35:
-            mod += 2
-            reasons.append(f"Trusted standing ({rep:+d})")
-        elif rep >= 15:
-            mod += 1
-            reasons.append(f"Respected standing ({rep:+d})")
-        elif rep <= -35:
-            mod -= 3
-            reasons.append(f"Hunted enemy ({rep:+d})")
-        elif rep <= -15:
-            mod -= 2
-            reasons.append(f"Hostile history ({rep:+d})")
+        if in_campaign:
+            if rep >= 35:
+                mod += 2
+                reasons.append(f"Trusted standing ({rep:+d})")
+            elif rep >= 15:
+                mod += 1
+                reasons.append(f"Respected standing ({rep:+d})")
+            elif rep <= -35:
+                mod -= 3
+                reasons.append(f"Hunted enemy ({rep:+d})")
+            elif rep <= -15:
+                mod -= 2
+                reasons.append(f"Hostile history ({rep:+d})")
 
         if alliance_id == "knights-of-genetic-purity":
             if ctype == CharacterType.PSH:
@@ -1196,8 +1213,9 @@ def evaluate_alliance_standing(
     return {
         "alliance_id": alliance_id,
         "emblem": profile.get("emblem", "⚑"),
-        "reputation": rep,
-        "standing": standing_label_for_score(rep),
+        "in_campaign": in_campaign,
+        "reputation": rep if in_campaign else None,
+        "standing": standing_label_for_score(rep) if in_campaign else "No Campaign",
         "reaction_mod": mod,
         "reasons": reasons or ["No strong faction bias yet."],
         "lore_id": profile.get("lore_id"),
@@ -1209,14 +1227,28 @@ def adjust_faction_reputation(
     alliance_id: str,
     delta: int,
 ) -> tuple[int, str, CharacterSheet]:
-    """Adjust persisted Cryptic Alliance standing clamped to [-100, +100]."""
+    """Adjust campaign-scoped Cryptic Alliance standing clamped to [-100, +100]."""
+    if not has_active_campaign(character):
+        raise CampaignConflictError(
+            "Faction standing is only tracked inside an active solo campaign."
+        )
     key = str(alliance_id or "").strip().lower()
     if not key:
         return 0, "Neutral", character.model_copy(deep=True)
-    rep_map = dict(character.faction_reputation or {})
+    campaign = get_active_campaign(character)
+    assert campaign is not None
+    rep_map = dict(campaign["factions"]["reputation"])
     new_score = max(-100, min(100, int(rep_map.get(key, 0)) + int(delta)))
     rep_map[key] = new_score
-    updated = character.model_copy(deep=True, update={"faction_reputation": rep_map})
+    campaign["factions"]["reputation"] = rep_map
+    campaign["campaign_revision"] = max(1, int(campaign.get("campaign_revision") or 1)) + 1
+    updated = character.model_copy(
+        deep=True,
+        update={
+            "solo_campaign": campaign,
+            "faction_reputation": dict(rep_map),
+        },
+    )
     updated = refresh_explorer_titles(updated)
     return new_score, standing_label_for_score(new_score), updated
 
@@ -2367,8 +2399,9 @@ def build_npc_contextual_greeting(
     titles = list(character.explorer_titles or [])
     muts = [m.name for m in (*character.physical_mutations, *character.mental_mutations) if not m.is_defect]
 
-    # Top faction relationship if notable
-    rep_items = list((character.faction_reputation or {}).items())
+    # Top faction relationship if notable (strictly inside an active campaign)
+    in_campaign = has_active_campaign(character)
+    rep_items = list(get_campaign_faction_reputation(character).items()) if in_campaign else []
     top_faction = max(rep_items, key=lambda kv: abs(kv[1]), default=None)
 
     if npc_id == "doc-vex":
@@ -2448,6 +2481,11 @@ def build_npc_contextual_greeting(
                 f"Here comes {explorer}, '{titles[0]}' of the frontier! "
                 "Need live Vault bearings or a paying Sector Contract before you step out?"
             )
+        if not in_campaign:
+            return (
+                f"Ready to sign the frontier charter, {explorer}? Start a solo campaign when you want "
+                "my outriders pinning live Vault bearings and Cryptic Alliance wires to your chart."
+            )
 
     if npc_id == "shaman-orla":
         if fresh_debrief and fresh_debrief.get("objective_completed"):
@@ -2489,9 +2527,29 @@ def build_frontier_bulletin(
     del data
     items: list[dict[str, str]] = []
     explorer = character.name or "Explorer"
+    in_campaign = has_active_campaign(character)
+    if not in_campaign:
+        return [
+            {
+                "tag": "CAMPAIGN CHARTER",
+                "headline": "Begin The 2471 Apocalypse Signal",
+                "detail": (
+                    f"Haven Outpost awaits {explorer}'s charter. Start a solo campaign to open the five "
+                    "districts, track Cryptic Alliance standings, and deploy into the frontier."
+                ),
+            },
+            {
+                "tag": "FREE EXPLORER",
+                "headline": "Inspect Gear & Roster Before Departure",
+                "detail": (
+                    "Attributes, mutations, Domars, pack gear, and your Companion Robot remain permanently "
+                    "saved on your explorer sheet between campaigns."
+                ),
+            },
+        ]
     completed = list(character.completed_sectors or [])
     titles = list(character.explorer_titles or [])
-    rep_map = dict(character.faction_reputation or {})
+    rep_map = get_campaign_faction_reputation(character)
 
     if completed:
         latest = completed[-1]
@@ -2556,6 +2614,54 @@ def build_frontier_bulletin(
                 }
             )
 
+    clocks = get_faction_clocks_view(character)
+    completed_clocks = [c for c in clocks if c["status"] == "completed"]
+    active_clocks = [c for c in clocks if c["status"] == "active"]
+    if completed_clocks:
+        top_c = completed_clocks[0]
+        items.append(
+            {
+                "tag": "FACTION CLOCK",
+                "headline": f"{top_c['label']} Completed (6/6)",
+                "detail": str(top_c["effect_summary"]),
+            }
+        )
+    elif active_clocks:
+        top_c = max(active_clocks, key=lambda c: int(c["segments"]))
+        items.append(
+            {
+                "tag": "RELAY THREAT",
+                "headline": f"{top_c['label']} ({top_c['segments']}/{top_c['max_segments']})",
+                "detail": str(top_c["effect_summary"]),
+            }
+        )
+
+    frontier_view = get_frontier_memory_view(character)
+    if frontier_view["world_events"]:
+        latest_ev = frontier_view["world_events"][-1]
+        items.append(
+            {
+                "tag": str(latest_ev.get("tag") or "FRONTIER EVENT"),
+                "headline": str(latest_ev.get("headline") or "Frontier Shift"),
+                "detail": str(latest_ev.get("detail") or ""),
+            }
+        )
+
+    active_camp = get_active_campaign(character)
+    if active_camp is not None:
+        prosperity = active_camp.get("haven_prosperity") or compute_haven_prosperity({})
+        if int(prosperity.get("tier") or 0) >= 1:
+            items.append(
+                {
+                    "tag": "HAVEN PROSPERITY",
+                    "headline": f"Haven Stands as {prosperity['label']} (Tier {prosperity['tier']})",
+                    "detail": (
+                        f"{prosperity['total_ranks']}/{prosperity.get('max_ranks', 15)} facility ranks built "
+                        "across Haven's five outpost wings."
+                    ),
+                }
+            )
+
     if expedition and isinstance(expedition.get("weather"), dict):
         w = expedition["weather"]
         items.append(
@@ -2588,7 +2694,7 @@ def build_frontier_bulletin(
             }
         )
 
-    return items[:3]
+    return items[:4]
 
 
 HAVEN_SUPPLIES: tuple[dict[str, Any], ...] = (
@@ -2800,6 +2906,7 @@ def resolve_curiosity_interaction(
     explorer = character.name or "Explorer"
     working = character.model_copy(deep=True)
     haven_state = copy.deepcopy(working.haven_state) if isinstance(working.haven_state, dict) else {}
+    explorer_flags = extract_permanent_explorer_flags(working)
     inv = [entry.model_copy() for entry in working.inventory]
 
     def _consume_one() -> None:
@@ -2812,11 +2919,12 @@ def resolve_curiosity_interaction(
 
     xp_awarded = 0
     if kind == "martian_snovi":
-        if bool(haven_state.get("snovi_consumed")):
+        if bool(explorer_flags.get("snovi_consumed")):
             raise ValueError(
                 "1978 Rule: Only one dose of Martian Snovi may ever be consumed per explorer! Sell extra cans to Old Rustjaw."
             )
         _consume_one()
+        explorer_flags["snovi_consumed"] = True
         haven_state["snovi_consumed"] = True
         if gen.random() < 0.50:
             hp_gain = roll_dice(2, 6, rng=gen)
@@ -2833,6 +2941,7 @@ def resolve_curiosity_interaction(
                     "current_hp": new_cur,
                     "inventory": inv,
                     "haven_state": haven_state,
+                    "explorer_flags": explorer_flags,
                 },
             )
             dialogue = (
@@ -2849,6 +2958,7 @@ def resolve_curiosity_interaction(
                     "current_hp": new_cur,
                     "inventory": inv,
                     "haven_state": haven_state,
+                    "explorer_flags": explorer_flags,
                 },
             )
             dialogue = (
@@ -2857,11 +2967,19 @@ def resolve_curiosity_interaction(
             )
             summary = f"Consumed Martian Snovi: violent stomach cramps dealt {cramp_dmg} HP ({new_cur}/{working.max_hp} HP)."
     elif kind == "rad_detector":
-        if bool(haven_state.get("has_rad_detector")):
+        if bool(explorer_flags.get("has_rad_detector")):
             raise ValueError("Explorer already carries an active Pocket Radiation Detector on their belt!")
         _consume_one()
+        explorer_flags["has_rad_detector"] = True
         haven_state["has_rad_detector"] = True
-        working = working.model_copy(deep=True, update={"inventory": inv, "haven_state": haven_state})
+        working = working.model_copy(
+            deep=True,
+            update={
+                "inventory": inv,
+                "haven_state": haven_state,
+                "explorer_flags": explorer_flags,
+            },
+        )
         dialogue = (
             f"{explorer} clips the pristine Pocket Radiation Intensity Indicator to their utility belt — "
             "its amber needle ticks reassuringly, reducing wasteland radiation hazard intensity by 1 in future Deathlands!"
@@ -3055,7 +3173,7 @@ def refresh_explorer_titles(character: CharacterSheet) -> CharacterSheet:
         _grant("Vault Breacher")
     if len(get_unlocked_lore_ids(character)) >= 6:
         _grant("Keeper of Ancient Slates")
-    if any(score >= 25 for score in (character.faction_reputation or {}).values()):
+    if any(score >= 25 for score in get_campaign_faction_reputation(character).values()):
         _grant("Envoy of the Wastes")
     if character.xp >= 3000:
         _grant("Seasoned Wastelander")
@@ -3280,6 +3398,7 @@ def build_world_codex_payload(
                 "secret_sign": alliance.get("secret_sign", "None specified."),
                 "attitude": alliance.get("attitude", ""),
                 "emblem": standing["emblem"],
+                "in_campaign": standing["in_campaign"],
                 "reputation": standing["reputation"],
                 "standing": standing["standing"],
                 "reaction_mod": standing["reaction_mod"],
@@ -3287,11 +3406,33 @@ def build_world_codex_payload(
             }
         )
 
+    campaign_active = has_active_campaign(character)
+    active_campaign = get_active_campaign(character) if campaign_active else None
+    frontier_memory = get_frontier_memory_view(character)
+    faction_clocks = get_faction_clocks_view(character)
+    haven_prosperity = (
+        copy.deepcopy(active_campaign["haven_prosperity"])
+        if active_campaign is not None
+        else compute_haven_prosperity({})
+    )
+    sector_memory_map = frontier_memory["sectors"]
+    enriched_sectors: list[dict[str, Any]] = []
+    for sec in SECTOR_ATLAS:
+        sec_copy = copy.deepcopy(sec)
+        sec_copy["memory"] = copy.deepcopy(sector_memory_map.get(sec["id"])) if campaign_active else None
+        enriched_sectors.append(sec_copy)
+
     return {
         "hero_image": WORLD_ATLAS_HERO_IMAGE,
         "year": 2471,
+        "has_active_campaign": campaign_active,
+        "campaign": get_campaign_summary(character),
+        "haven_prosperity": haven_prosperity,
+        "faction_clocks": faction_clocks,
+        "frontier_memory": frontier_memory,
+        "world_events": list(frontier_memory["world_events"]),
         "eras": list(WORLD_ERAS),
-        "sectors": list(SECTOR_ATLAS),
+        "sectors": enriched_sectors,
         "weather_conditions": list(WEATHER_CONDITIONS),
         "alliances": alliances,
         "lore_slates": slates,

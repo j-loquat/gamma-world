@@ -378,9 +378,19 @@ def test_returned_rules_are_isolated_copies():
 # ---------------------------------------------------------------------------
 
 
-def test_compute_modifiers_radiated_roger_and_legacy_roster():
-    roger_path = REPO_ROOT / "characters" / "radiated-roger-1746714420-1b8da3.json"
-    roger = CharacterSheet.model_validate(json.loads(roger_path.read_text(encoding="utf-8")))
+def test_compute_modifiers_radiated_roger_and_legacy_roster(game_data):
+    roger = _make_character(
+        game_data,
+        name="Radiated Roger",
+        ms=7,
+        intelligence=14,
+        dx=15,
+        ch=11,
+        cn=13,
+        ps=18,
+        physical=["Taller"],
+        mental=["Force Field Generation"],
+    )
     mods = compute_character_combat_modifiers(roger)
 
     assert mods["effective_ms"] == 7
@@ -396,8 +406,10 @@ def test_compute_modifiers_radiated_roger_and_legacy_roster():
     assert any("Taller" in b["label"] for b in mods["passive_badges"])
     assert mods["non_combat_mutations"] == []
 
-    # Verify all 5 saved characters compute cleanly without error
-    for char_file in sorted((REPO_ROOT / "characters").glob("*.json")):
+    # Verify all remaining saved characters compute cleanly without error
+    saved_files = sorted((REPO_ROOT / "characters").glob("*.json"))
+    assert len(saved_files) >= 1, "Expected at least one saved character in characters/"
+    for char_file in saved_files:
         sheet = CharacterSheet.model_validate(json.loads(char_file.read_text(encoding="utf-8")))
         result = compute_character_combat_modifiers(sheet)
         assert 3 <= result["effective_ms"] <= 18

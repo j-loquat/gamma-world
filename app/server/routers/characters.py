@@ -32,6 +32,7 @@ from app.engine.experience import (
     get_experience_status,
     roll_experience_bonus,
 )
+from app.engine.solo_campaign import extract_permanent_explorer_flags
 from app.server.ai_bridge import build_character_prompt, generate_backstory_byok
 
 router = APIRouter(prefix="/api/characters", tags=["characters"])
@@ -231,10 +232,12 @@ async def api_save_character(
     data = _get_game_data(request)
     sheet = payload.character
     try:
-        if payload.include_starter_kit and not bool(
-            (sheet.haven_state or {}).get("starter_kit_claimed")
-        ):
+        flags = extract_permanent_explorer_flags(sheet)
+        if payload.include_starter_kit and not bool(flags.get("starter_kit_claimed")):
             _, sheet = apply_haven_starter_kit(sheet, data)
+            updated_flags = extract_permanent_explorer_flags(sheet)
+            updated_flags["starter_kit_claimed"] = True
+            sheet = sheet.model_copy(update={"explorer_flags": updated_flags})
         return store.save_character(sheet, portrait_base64=payload.portrait_base64)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -257,10 +260,21 @@ async def api_claim_starter_kit(
     if sheet is None:
         raise HTTPException(status_code=404, detail=f"Character '{safe_id}' not found")
 
+    flags = extract_permanent_explorer_flags(sheet)
+    if bool(flags.get("starter_kit_claimed")):
+        raise HTTPException(
+            status_code=400,
+            detail="Haven Frontier Starter Kit has already been claimed for this explorer.",
+        )
+
     try:
         result, updated = apply_haven_starter_kit(sheet, data)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    updated_flags = extract_permanent_explorer_flags(updated)
+    updated_flags["starter_kit_claimed"] = True
+    updated = updated.model_copy(update={"explorer_flags": updated_flags})
 
     saved = store.save_character(updated)
     return {

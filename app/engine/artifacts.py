@@ -21,6 +21,7 @@ from app.engine.inventory_state import (
     resolve_inventory_target,
     validate_domar_addition,
 )
+from app.engine.solo_campaign import get_active_campaign_modifiers
 from app.engine.world_lore import refresh_explorer_titles
 
 _DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -216,6 +217,7 @@ def compute_intelligence_modifier(
     has_genius_capability: bool = False,
     has_molecular_understanding: bool = False,
     chart_id: str | None = None,
+    archive_hearth_bonus: int = 0,
 ) -> dict[str, Any]:
     """Compute 1E artifact examination diagram roll modifiers.
 
@@ -225,6 +227,7 @@ def compute_intelligence_modifier(
     - Scientific Genius Capability mutation: additional -1 on diagram rolls.
     - Molecular Understanding mutation: instantly identifies Chart A artifacts,
       and grants -2 on Charts B and C.
+    - Archive Hearth Rank 2+ (Haven Bench): optional -1 roll bonus on Charts B and C.
     """
     if in_score < 1 or in_score > 30:
         raise ValueError(f"Intelligence score must be between 1 and 30, got {in_score}")
@@ -240,12 +243,14 @@ def compute_intelligence_modifier(
     genius_mod = -1 if has_genius_capability else 0
     auto_identify = bool(has_molecular_understanding and norm_chart == "A")
     molecular_mod = -2 if (has_molecular_understanding and norm_chart != "A") else 0
+    hearth_mod = int(archive_hearth_bonus) if norm_chart in ("B", "C") else 0
     return {
         "in_modifier": in_mod,
         "genius_modifier": genius_mod,
         "molecular_modifier": molecular_mod,
+        "archive_hearth_bonus": hearth_mod,
         "auto_identify": auto_identify,
-        "total_modifier": in_mod + genius_mod + molecular_mod,
+        "total_modifier": in_mod + genius_mod + molecular_mod + hearth_mod,
     }
 
 
@@ -609,6 +614,8 @@ def step_examination(
     has_genius_capability: bool = False,
     has_molecular_understanding: bool = False,
     rng: random.Random | None = None,
+    *,
+    archive_hearth_bonus: int = 0,
 ) -> dict[str, Any]:
     """Execute one 1d10 step on Examination Chart A, B, or C."""
     charts_data = _extract_charts_dict(data)
@@ -633,6 +640,7 @@ def step_examination(
         has_genius_capability=has_genius_capability,
         has_molecular_understanding=has_molecular_understanding,
         chart_id=normalized_chart,
+        archive_hearth_bonus=archive_hearth_bonus,
     )
 
     if mods["auto_identify"] and "F" in nodes:
@@ -648,6 +656,7 @@ def step_examination(
             "in_modifier": mods["in_modifier"],
             "genius_modifier": mods["genius_modifier"],
             "molecular_modifier": mods["molecular_modifier"],
+            "archive_hearth_bonus": mods["archive_hearth_bonus"],
             "modifier": mods["total_modifier"],
             "adjusted_roll": 1,
             "outcome": "figured_out",
@@ -695,6 +704,8 @@ def step_examination(
         mod_parts.append(f"Genius {mods['genius_modifier']:+d}")
     if mods["molecular_modifier"] != 0:
         mod_parts.append(f"Molecular {mods['molecular_modifier']:+d}")
+    if mods["archive_hearth_bonus"] != 0:
+        mod_parts.append(f"Archive Hearth {mods['archive_hearth_bonus']:+d}")
     mod_summary = ", ".join(mod_parts) if mod_parts else "mod +0"
 
     log_entry = (
@@ -719,6 +730,7 @@ def step_examination(
         "in_modifier": mods["in_modifier"],
         "genius_modifier": mods["genius_modifier"],
         "molecular_modifier": mods["molecular_modifier"],
+        "archive_hearth_bonus": mods["archive_hearth_bonus"],
         "modifier": total_mod,
         "adjusted_roll": adjusted_roll,
         "outcome": outcome,
@@ -1741,7 +1753,10 @@ def trade_item_on_character(
             raise ValueError(f"Unknown artifact: {item_name!r}")
 
         pricing = estimate_artifact_domar_value(artifact, condition="Good")
-        unit_cost = int(pricing["buy_domars"])
+        base_unit_cost = int(pricing["buy_domars"])
+        camp_mods = get_active_campaign_modifiers(character)
+        buy_mult = float(camp_mods["artifact_buy_mult"])
+        unit_cost = base_unit_cost if abs(buy_mult - 1.0) < 1e-9 else max(1, round(base_unit_cost * buy_mult))
         total_cost = unit_cost * quantity
         if character.domars < total_cost:
             raise ValueError(
@@ -1770,8 +1785,9 @@ def trade_item_on_character(
                 "inventory_revision": character.inventory_revision + 1,
             }
         )
+        surcharge_note = " (Restorationist Archive Dig +15% surcharge)" if camp_mods["has_restorationist_dig"] else ""
         message = (
-            f"Bought {quantity}x {resolved_item_name} (Good, 60% works) for {total_cost} domars."
+            f"Bought {quantity}x {resolved_item_name} (Good, 60% works) for {total_cost} domars{surcharge_note}."
         )
 
     elif norm_action == "sell_inventory":
@@ -1852,8 +1868,15 @@ def trade_item_on_character(
             raise ValueError(f"'{slot.name}' in condition '{current_cond}' cannot be repaired.")
 
         next_pct = _CONDITION_CHANCE_MAP[next_cond]
-        repair_cost = int(
+        base_repair_cost = int(
             estimate_artifact_domar_value(artifact, condition=current_cond)["repair_domars"]
+        )
+        camp_mods = get_active_campaign_modifiers(character)
+        repair_mult = float(camp_mods["artifact_repair_mult"])
+        repair_cost = (
+            base_repair_cost
+            if abs(repair_mult - 1.0) < 1e-9
+            else max(1, round(base_repair_cost * repair_mult))
         )
         if character.domars < repair_cost:
             raise ValueError(
@@ -1920,9 +1943,14 @@ def trade_item_on_character(
                 "inventory_revision": character.inventory_revision + 1,
             }
         )
+        discount_note = (
+            f" (Solar Bench Rank {camp_mods['solar_bench_rank']} discount)"
+            if repair_cost < base_repair_cost
+            else ""
+        )
         message = (
             f"Repaired {slot.name} from {current_cond} to {next_cond} ({next_pct}% works) "
-            f"for {repair_cost} domars."
+            f"for {repair_cost} domars{discount_note}."
         )
 
     else:

@@ -31,6 +31,10 @@ import {
   showToast,
 } from "/web/js/ui_shared.js?v=20";
 import { openFieldArtifactExaminerModal } from "/web/js/modules/artifact_lab.js?v=20";
+import {
+  hasActiveSoloCampaign,
+  renderCampaignControlCard,
+} from "/web/js/modules/campaign_ui.js?v=20";
 
 const CHARACTER_TYPES = ["Pure Strain Human", "Humanoid", "Mutated Animal"];
 const TIME_FIELD_MANIPULATION = "Time Field Manipulation";
@@ -1108,6 +1112,16 @@ export const charactersModule = {
               );
 
           const statusPills = [];
+          if (item.has_active_campaign) {
+            statusPills.push(
+              renderStatusPill(
+                item.campaign_act ? `Campaign · Act ${item.campaign_act}` : "Active Campaign",
+                "gold"
+              )
+            );
+          } else {
+            statusPills.push(renderStatusPill("Free Explorer", "muted"));
+          }
           if (pendingXp > 0) {
             statusPills.push(
               renderStatusPill(
@@ -2407,6 +2421,22 @@ export const charactersModule = {
       );
 
       target.append(topNav);
+      const campaignControlCard = renderCampaignControlCard({
+        character: sheet,
+        ctx,
+        compact: true,
+        onChanged: async ({ result }) => {
+          if (result?.character) {
+            await syncAfterSheetMutation(result.character);
+          } else {
+            await loadSheetForChar(sheet.id, null);
+          }
+          renderBody();
+        },
+      });
+      if (campaignControlCard) {
+        target.append(campaignControlCard);
+      }
       renderBanners(target);
 
       /* ---------- SHEET TAB 1: OVERVIEW & XP ---------- */
@@ -4067,9 +4097,10 @@ export const charactersModule = {
       }
 
       /* ---------- SHEET TAB 4: JOURNAL & LEGACY ---------- */
+      const inCampaign = hasActiveSoloCampaign(sheet);
       const completedSectors = Array.isArray(sheet.completed_sectors) ? sheet.completed_sectors : [];
       const factionEntries =
-        sheet.faction_reputation && typeof sheet.faction_reputation === "object"
+        inCampaign && sheet.faction_reputation && typeof sheet.faction_reputation === "object"
           ? Object.entries(sheet.faction_reputation)
           : [];
       const unlockedSlates = Array.isArray(sheet.discovered_lore)
@@ -4147,30 +4178,36 @@ export const charactersModule = {
             )
           )
         ),
-        factionEntries.length > 0
+        !inCampaign
           ? el(
-              "div",
-              { className: "card-meta" },
-              ...factionEntries.map(([fid, score]) =>
-                el(
-                  "span",
-                  {
-                    className:
-                      Number(score) >= 15
-                        ? "badge badge-ok"
-                        : Number(score) < 0
-                          ? "badge badge-danger"
-                          : "badge",
-                  },
-                  `${fid.replace(/-/g, " ")}: ${Number(score) >= 0 ? "+" : ""}${score}`
-                )
-              )
-            )
-          : el(
               "p",
               { className: "muted", style: "margin: 0;" },
-              "Neutral standing across all 13 Cryptic Alliances. Encounter wasteland envoys to build reputation."
+              "Faction standings are tracked inside an active campaign."
             )
+          : factionEntries.length > 0
+            ? el(
+                "div",
+                { className: "card-meta" },
+                ...factionEntries.map(([fid, score]) =>
+                  el(
+                    "span",
+                    {
+                      className:
+                        Number(score) >= 15
+                          ? "badge badge-ok"
+                          : Number(score) < 0
+                            ? "badge badge-danger"
+                            : "badge",
+                    },
+                    `${fid.replace(/-/g, " ")}: ${Number(score) >= 0 ? "+" : ""}${score}`
+                  )
+                )
+              )
+            : el(
+                "p",
+                { className: "muted", style: "margin: 0;" },
+                "Neutral standing across all 13 Cryptic Alliances. Encounter wasteland envoys to build reputation."
+              )
       );
 
       const journalCards = journalEntries.map((entry) => {
@@ -4218,9 +4255,9 @@ export const charactersModule = {
             {
               type: "button",
               className: "btn btn-primary btn-sm",
-              onClick: () => ctx.navigate(hasExp ? "#wasteland" : "#haven/gate"),
+              onClick: () => ctx.navigate(hasExp ? "#wasteland" : inCampaign ? "#haven/gate" : "#haven"),
             },
-            hasExp ? "Continue Expedition →" : "Start Expedition →"
+            hasExp ? "Continue Expedition →" : inCampaign ? "Start Expedition →" : "Start Campaign in Haven →"
           )
         ),
         journalCards.length > 0

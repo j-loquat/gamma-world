@@ -19,6 +19,7 @@ from app.engine.data_store import GameData
 from app.engine.dice import roll_dice
 from app.engine.experience import award_experience, get_experience_status
 from app.engine.inventory_state import generate_item_uid, validate_domar_addition
+from app.engine.solo_campaign import get_active_campaign_modifiers
 from app.engine.survival import (
     apply_poison_exposure,
     apply_radiation_exposure,
@@ -1232,7 +1233,8 @@ def _award_room_rewards(
     """Grant one-time rewards when clearing a Vault room."""
     working = character
     base_xp_by_room = {0: 100, 1: 125, 2: 200, 3: 400}
-    xp_gain = base_xp_by_room.get(room_index, 100) + (25 if stealth_bonus else 0)
+    vault_xp_mult = float(get_active_campaign_modifiers(working)["vault_xp_mult"])
+    xp_gain = round((base_xp_by_room.get(room_index, 100) + (25 if stealth_bonus else 0)) * vault_xp_mult)
     xp_res, working = award_experience(
         working,
         xp_gain,
@@ -1332,8 +1334,11 @@ def _complete_vault_delve(
         delve["haul"]["relics"].append(relic_name)
 
     if via_extraction:
+        vault_xp_mult = float(get_active_campaign_modifiers(working)["vault_xp_mult"])
         xp_res, working = award_experience(
-            working, 150, reason=f"Extracted with objective data from {delve['title']}"
+            working,
+            round(150 * vault_xp_mult),
+            reason=f"Extracted with objective data from {delve['title']}",
         )
         bonus_xp = int(xp_res["xp_awarded"])
         delve["haul"]["xp"] = int(delve["haul"].get("xp", 0)) + bonus_xp
@@ -1343,6 +1348,9 @@ def _complete_vault_delve(
     current_hex["scavenged"] = True
     current_hex.pop("delve_progress", None)
     expedition["objective_completed"] = True
+    expedition["vault_installation_name"] = str(delve.get("title") or "")
+    if delve.get("faction_id"):
+        expedition["vault_faction_id"] = str(delve["faction_id"]).strip().lower()
     delve["status"] = "completed"
     delve["pending_guardian_combat"] = None
     for room in delve.get("rooms", []):

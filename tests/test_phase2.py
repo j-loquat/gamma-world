@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import random
 import struct
 import zlib
@@ -50,15 +51,158 @@ def game_data():
 
 
 @pytest.fixture()
-def isolated_settings(tmp_path: Path) -> Settings:
+def legacy_fixture_dirs(tmp_path: Path) -> tuple[Path, Path]:
+    """Create synthetic legacy character JSONs and portraits under tmp_path."""
+    legacy_dir = tmp_path / "legacy_characters"
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    images_dir = tmp_path / "images"
+    char_images_dir = images_dir / "characters"
+    char_images_dir.mkdir(parents=True, exist_ok=True)
+
+    png_bytes = _make_minimal_png()
+    fixtures = [
+        {
+            "id": "big-b-1746116888-b518e2",
+            "name": "Big B",
+            "character_type": "Humanoid",
+            "attributes": {
+                "mental_strength": 15,
+                "intelligence": 15,
+                "dexterity": 9,
+                "charisma": 15,
+                "constitution": 15,
+                "physical_strength": 13,
+            },
+            "hit_points": 54,
+            "physical_mutations": [
+                {"number": 42, "name": "Sonic Attack Ability", "is_defect": False, "description": "3d6 sonic burst."},
+                {"number": 49, "name": "Wings", "is_defect": False, "description": "Usable wings."},
+                {"number": 38, "name": "Regeneration", "is_defect": False, "description": "Heals damage."},
+            ],
+            "mental_mutations": [
+                {"number": 38, "name": "Repulsion Field", "is_defect": False, "description": "Improved force field."},
+                {"number": 49, "name": "Will Force", "is_defect": False, "description": "Double one ability."},
+                {"number": 13, "name": "Force Field Generation", "is_defect": False, "description": "5d6 energy wall."},
+                {"number": 24, "name": "Mental Blast", "is_defect": False, "description": "3d6 mental assault."},
+            ],
+            "backstory": "Big B is a striking figure, even in the shattered ruins.",
+            "portrait_in_chars": True,
+        },
+        {
+            "id": "felix-1746714338-13e412",
+            "name": "Felix",
+            "character_type": "Mutated Animal",
+            "base_animal_species": "Cat",
+            "attributes": {
+                "mental_strength": 11,
+                "intelligence": 12,
+                "dexterity": 15,
+                "charisma": 10,
+                "constitution": 11,
+                "physical_strength": 12,
+            },
+            "hit_points": 32,
+            "physical_mutations": [],
+            "mental_mutations": [],
+            "backstory": "Felix prowls the shattered overpasses.",
+        },
+        {
+            "id": "radiated-roger-1746714420-1b8da3",
+            "name": "Radiated Roger",
+            "character_type": "Humanoid",
+            "attributes": {
+                "mental_strength": 7,
+                "intelligence": 14,
+                "dexterity": 15,
+                "charisma": 11,
+                "constitution": 13,
+                "physical_strength": 18,
+            },
+            "hit_points": 42,
+            "physical_mutations": [
+                {"name": "Taller", "is_defect": False, "description": "Towering stature."},
+            ],
+            "mental_mutations": [
+                {"name": "Force Field Generation", "is_defect": False, "description": "5d6 energy wall."},
+            ],
+            "backstory": "Radiated Roger dominates the horizon.",
+        },
+        {
+            "id": "sneaky-steve-1746714551-2f3987",
+            "name": "Sneaky Steve",
+            "character_type": "Pure Strain Human",
+            "attributes": {
+                "mental_strength": 15,
+                "intelligence": 10,
+                "dexterity": 16,
+                "charisma": 13,
+                "constitution": 9,
+                "physical_strength": 13,
+            },
+            "hit_points": 26,
+            "physical_mutations": [],
+            "mental_mutations": [],
+            "backstory": "In the shattered ruins walks Sneaky Steve.",
+        },
+        {
+            "id": "wiggles-1753368215-3d82d9",
+            "name": "Wiggles",
+            "character_type": "Mutated Animal",
+            "base_animal_species": "Weasel",
+            "attributes": {
+                "mental_strength": 12,
+                "intelligence": 11,
+                "dexterity": 14,
+                "charisma": 10,
+                "constitution": 12,
+                "physical_strength": 10,
+            },
+            "hit_points": 28,
+            "physical_mutations": [],
+            "mental_mutations": [],
+            "backstory": "Wiggles tunnels under crumbling bunkers.",
+        },
+    ]
+
+    index_entries: list[dict[str, object]] = []
+    for item in fixtures:
+        char_id = str(item["id"])
+        raw = {
+            "name": item["name"],
+            "character_type": item["character_type"],
+            "attributes": item["attributes"],
+            "hit_points": item["hit_points"],
+            "physical_mutations": item["physical_mutations"],
+            "mental_mutations": item["mental_mutations"],
+            "backstory": item["backstory"],
+            "generation_log": [f"Legacy fixture for {item['name']}."],
+        }
+        if item.get("base_animal_species"):
+            raw["base_animal_species"] = item["base_animal_species"]
+        (legacy_dir / f"{char_id}.json").write_text(json.dumps(raw), encoding="utf-8")
+
+        if item.get("portrait_in_chars"):
+            (char_images_dir / f"{char_id}.png").write_bytes(png_bytes)
+        else:
+            (images_dir / f"{char_id}.png").write_bytes(png_bytes)
+
+        index_entries.append({"id": char_id, "name": item["name"], "image": f"{char_id}.png", "saved": 1746116888})
+
+    (legacy_dir / "index.json").write_text(json.dumps(index_entries), encoding="utf-8")
+    return legacy_dir, images_dir
+
+
+@pytest.fixture()
+def isolated_settings(tmp_path: Path, legacy_fixture_dirs: tuple[Path, Path]) -> Settings:
+    legacy_dir, images_dir = legacy_fixture_dirs
     return Settings(
         app_root=APP_ROOT,
         repo_root=REPO_ROOT,
         data_dir=REPO_ROOT / "data",
         web_dir=REPO_ROOT / "web",
         characters_dir=tmp_path / "characters",
-        legacy_characters_dir=REPO_ROOT / "characters",
-        images_dir=REPO_ROOT / "assets" / "images",
+        legacy_characters_dir=legacy_dir,
+        images_dir=images_dir,
     )
 
 
@@ -291,6 +435,11 @@ def test_legacy_five_character_migration(isolated_settings: Settings, game_data)
     assert len(big_b.physical_mutations) == 3
     assert len(big_b.mental_mutations) == 4
     assert big_b.backstory.startswith("Big B is a striking figure")
+
+    # Verify fallback to images_dir/<char_id>.png when not inside images_dir/characters/
+    felix = store.get_character("felix-1746714338-13e412")
+    assert felix is not None
+    assert felix.portrait_url == "/assets/images/felix-1746714338-13e412.png"
 
 
 # --- 4. CRUD API, Portrait Upload, Path Traversal Rejection, Prompt Builder & Graceful 503 ---

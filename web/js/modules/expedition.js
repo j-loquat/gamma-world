@@ -3738,6 +3738,58 @@ export const expeditionModule = {
       );
     }
 
+function formatSlugLabel(raw) {
+  const txt = String(raw || "").trim();
+  if (!txt) return "";
+  if (txt.includes(" ") && txt !== txt.toLowerCase()) return txt;
+  return txt
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function renderSectorMemoryStrip(expedition) {
+  const mem = expedition?.frontier_memory_snapshot;
+  if (!mem || typeof mem !== "object") return null;
+  const timesDeployed = Math.max(0, Number(mem.times_deployed ?? 0));
+  const hasFaction = Boolean(mem.controlling_faction);
+  const boonUnlocked = Boolean(mem.boon_unlocked);
+  if (timesDeployed < 1 && !hasFaction && !boonUnlocked) {
+    return null;
+  }
+
+  const parts = [];
+  if (timesDeployed >= 1) {
+    parts.push(`Deployment #${timesDeployed + 1}`);
+  }
+  if (mem.vault_cleared) {
+    parts.push("Vault Cleared");
+  }
+  if (boonUnlocked) {
+    parts.push(
+      mem.sector_boon?.name ? `Boon Active: ${mem.sector_boon.name}` : "Boon Active"
+    );
+  }
+  if (hasFaction) {
+    parts.push(`Contested: ${formatSlugLabel(mem.controlling_faction)}`);
+  }
+  if (Array.isArray(mem.remembered_landmarks) && mem.remembered_landmarks.length > 0) {
+    const cnt = mem.remembered_landmarks.length;
+    parts.push(`${cnt} Known Landmark${cnt === 1 ? "" : "s"}`);
+  }
+  if (parts.length === 0) return null;
+
+  return el(
+    "div",
+    {
+      className: "sector-memory-strip",
+      role: "status",
+      "aria-label": "Persistent Sector Memory",
+    },
+    el("span", { className: "sector-memory-strip-tag" }, "Sector Memory"),
+    el("span", { className: "sector-memory-strip-text" }, parts.join(" · "))
+  );
+}
+
     function renderCockpitHeader(expedition) {
       const watchTxt = formatWatchLabel(expedition.watch, expedition.watch_label);
       const difficulty = resolveDifficulty(expedition);
@@ -3813,6 +3865,7 @@ export const expeditionModule = {
             )
           )
         ),
+        renderSectorMemoryStrip(expedition),
         weather?.atmosphere
           ? el(
               "p",

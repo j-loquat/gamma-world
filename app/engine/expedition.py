@@ -35,6 +35,26 @@ from app.engine.expedition_flavor import (
     narrate_vault_objective,
 )
 from app.engine.experience import award_experience, get_experience_status
+from app.engine.inventory_state import MAX_CURRENCY_VALUE
+from app.engine.solo_campaign import (
+    advance_faction_clocks_after_expedition,
+    compute_effective_contract_domars,
+    compute_effective_curiosity_offer,
+    compute_effective_robot_repair_cost,
+    compute_effective_supply_cost,
+    compute_haven_prosperity,
+    ensure_active_campaign_for_expedition,
+    extract_permanent_explorer_flags,
+    get_active_campaign,
+    get_active_campaign_modifiers,
+    get_campaign_summary,
+    get_faction_clocks_view,
+    get_frontier_memory_view,
+    get_haven_facility_catalog,
+    get_haven_upgrade_ranks,
+    has_active_campaign,
+    record_expedition_in_frontier_memory,
+)
 from app.engine.survival import (
     POISON_HAZARD_KINDS,
     apply_advanced_medical_device,
@@ -947,6 +967,31 @@ def append_journal_entry(
     return [entry, *existing][:MAX_JOURNAL_ENTRIES]
 
 
+def _compute_wilderness_radiation_intensity(
+    base_intensity: int,
+    character: CharacterSheet,
+    expedition: dict[str, Any],
+) -> tuple[int, str]:
+    """Apply Pocket Radiation Detector, Med-Bay Rank 3, and Glass Crater Basin boon."""
+    intensity = int(base_intensity)
+    notes: list[str] = []
+    has_rad_detector = bool(extract_permanent_explorer_flags(character).get("has_rad_detector"))
+    if has_rad_detector:
+        intensity -= 1
+        notes.append("Pocket Radiation Detector -1 Intensity")
+    mods = get_active_campaign_modifiers(character)
+    if mods["wilderness_rad_reduction"] > 0:
+        intensity -= int(mods["wilderness_rad_reduction"])
+        notes.append("Med-Bay Rank 3 -1 Intensity")
+    difficulty = str(expedition.get("difficulty") or "").strip().lower()
+    if mods["deadzone_rad_reduction"] > 0 and difficulty == "deadzone":
+        intensity -= int(mods["deadzone_rad_reduction"])
+        notes.append("Trinitite Isotope Charts -1 Intensity")
+    clamped = max(3, min(18, intensity))
+    suffix = f" ({', '.join(notes)})" if notes else ""
+    return clamped, suffix
+
+
 def generate_expedition_map(
     data: GameData,
     *,
@@ -954,6 +999,7 @@ def generate_expedition_map(
     seed: int | None = None,
     radius: int = 3,
     sensor_scout_bonus: bool = False,
+    scout_radius_bonus: int = 0,
 ) -> dict[str, Any]:
     """Generate a deterministic axial hex-crawl sector map using all 7 canonical terrains."""
     if not isinstance(radius, int) or isinstance(radius, bool) or radius < 1 or radius > 6:
@@ -983,7 +1029,7 @@ def generate_expedition_map(
                 coords.append((q, r))
 
     hex_by_coord: dict[tuple[int, int], dict[str, Any]] = {}
-    scout_radius = 2 if sensor_scout_bonus else 1
+    scout_radius = (2 if sensor_scout_bonus else 1) + max(0, int(scout_radius_bonus))
 
     for q, r in coords:
         is_origin = q == 0 and r == 0
@@ -1135,39 +1181,87 @@ def start_expedition(
         generator = _resolve_rng(rng)
         map_seed = generator.randint(1, 2**31 - 1)
 
-    _robot, robot_name, has_sensor_targeting, _has_med_patch = _get_companion_info(character)
+    working_base = ensure_active_campaign_for_expedition(
+        character,
+        rng=random.Random(int(map_seed) ^ 0xCA742471),
+    )
+
+    _robot, robot_name, has_sensor_targeting, _has_med_patch = _get_companion_info(working_base)
+    camp_mods = get_active_campaign_modifiers(working_base)
+    recon_bonus = int(camp_mods["starting_recon_radius_bonus"])
     expedition = generate_expedition_map(
         data,
         sector_name=sector_name,
         seed=map_seed,
         radius=3,
         sensor_scout_bonus=has_sensor_targeting,
+        scout_radius_bonus=recon_bonus,
     )
     expedition["expedition_id"] = f"exp-{uuid.uuid4().hex[:12]}"
     expedition["resolved_combat_ids"] = []
     expedition["resolved_encounter_ids"] = []
 
-    explorer_name = character.name or "Explorer"
+    meta_rng = random.Random(int(map_seed) ^ 0x114477AA)
+    frontier_view = get_frontier_memory_view(working_base)
+    sector_id = str(expedition.get("sector_id") or "")
+    sector_mem = frontier_view["sectors"].get(sector_id)
+    expedition["frontier_memory_snapshot"] = copy.deepcopy(sector_mem) if isinstance(sector_mem, dict) else None
+
+    returning_deploys = int(sector_mem.get("times_deployed") or 0) if isinstance(sector_mem, dict) else 0
+    memory_reveal_count = min(2, returning_deploys) if returning_deploys >= 1 else 0
+    extra_poi_count = memory_reveal_count + int(camp_mods["bonus_deploy_pois"])
+    revealed_intel_names: list[str] = []
+    for _ in range(extra_poi_count):
+        revealed_hex = _reveal_random_poi_hex(expedition, meta_rng, prefer_vault=False)
+        if revealed_hex is None:
+            break
+        revealed_intel_names.append(
+            str(revealed_hex.get("landmark_name") or revealed_hex.get("poi_label") or "POI")
+        )
+
+    active_clock_threats: list[str] = []
+    for clock in get_faction_clocks_view(working_base):
+        if clock["status"] == "completed" and sector_id in clock["target_sectors"]:
+            active_clock_threats.append(str(clock["label"]))
+    expedition["active_clock_threats"] = active_clock_threats
+
+    explorer_name = working_base.name or "Explorer"
     flavor_line = narrate_expedition_start(
         explorer_name,
         expedition["sector_name"],
         robot_name=robot_name,
-        species=character.base_animal_species,
-        signature_mutation=_primary_signature_mutation(character),
+        species=working_base.base_animal_species,
+        signature_mutation=_primary_signature_mutation(working_base),
         rng=generator,
     )
-    scout_note = (
-        f"{robot_name} sensor sweep reveals 2-hex ring."
-        if has_sensor_targeting and robot_name
-        else "Adjacent hexes scouted around Haven Outpost."
+    if returning_deploys >= 1:
+        flavor_line = (
+            f"{flavor_line} Your previous trail notes from {expedition['sector_name']} "
+            f"(deployment #{returning_deploys + 1}) surface key waypoints across the sector."
+        )
+    if recon_bonus > 0:
+        eff_radius = (2 if has_sensor_targeting else 1) + recon_bonus
+        scout_note = f"Watchtower Rank 3 recon sweeps a {eff_radius}-hex ring around Haven."
+    elif has_sensor_targeting and robot_name:
+        scout_note = f"{robot_name} sensor sweep reveals 2-hex ring."
+    else:
+        scout_note = "Adjacent hexes scouted around Haven Outpost."
+    intel_note = (
+        f" · Recon revealed {len(revealed_intel_names)} POI(s): {', '.join(revealed_intel_names)}"
+        if revealed_intel_names
+        else ""
+    )
+    threat_note = (
+        f" · Active Faction Threat: {', '.join(active_clock_threats)}"
+        if active_clock_threats
+        else ""
     )
     mechanics_line = (
         f"Expedition launched in {expedition['sector_name']} (Seed {map_seed}) · "
-        f"{len(expedition['hexes'])} sector hexes · {scout_note}"
+        f"{len(expedition['hexes'])} sector hexes · {scout_note}{intel_note}{threat_note}"
     )
 
     origin_hex = _find_hex(expedition, 0, 0)
-    meta_rng = random.Random(int(map_seed) ^ 0x114477AA)
     event: dict[str, Any] = {
         "id": _event_id(generator),
         "event_type": "settlement",
@@ -1186,7 +1280,7 @@ def start_expedition(
     event = _attach_living_event_meta(
         event,
         target_hex=origin_hex,
-        character=character,
+        character=working_base,
         expedition=expedition,
         meta_rng=meta_rng,
         include_signature_choice=False,
@@ -1194,7 +1288,7 @@ def start_expedition(
     expedition["pending_event"] = copy.deepcopy(event)
 
     updated_journal = append_journal_entry(
-        character,
+        working_base,
         day=1,
         watch=1,
         hex_coord=format_hex_coord(0, 0),
@@ -1204,7 +1298,7 @@ def start_expedition(
         flavor=flavor_line,
         mechanics=mechanics_line,
     )
-    updated_character = character.model_copy(
+    updated_character = working_base.model_copy(
         deep=True,
         update={
             "expedition_state": expedition,
@@ -1521,11 +1615,10 @@ def travel_to_hex(
             "choices": [],
         }
     elif poi == "rad_hotspot" or (terrain == "radioactive_zones" and generator.random() < 0.55):
-        intensity = int(target_hex.get("hazard_intensity") or generator.randint(5, 11))
-        has_rad_detector = bool((working_char.haven_state or {}).get("has_rad_detector"))
-        if has_rad_detector:
-            intensity = max(3, intensity - 1)
-        intensity = max(3, min(18, intensity))
+        raw_intensity = int(target_hex.get("hazard_intensity") or generator.randint(5, 11))
+        intensity, detector_note = _compute_wilderness_radiation_intensity(
+            raw_intensity, working_char, expedition
+        )
         rad_res, working_char = apply_radiation_exposure(
             data,
             working_char,
@@ -1545,7 +1638,6 @@ def travel_to_hex(
             blocked_by_serum=bool(rad_res.get("blocked_by_serum", False)),
             rng=generator,
         )
-        detector_note = " (Pocket Radiation Detector -1 Intensity)" if has_rad_detector else ""
         event = {
             "id": _event_id(generator),
             "event_type": "radiation",
@@ -2100,6 +2192,14 @@ def travel_to_hex(
     if str(event.get("event_type") or "") == "alliance" and poi != "alliance_outpost":
         expedition["alliances_met"] = int(expedition.get("alliances_met", 0)) + 1
 
+    active_clock_threats = expedition.get("active_clock_threats") or []
+    if (
+        "Voice Machine Awakening" in active_clock_threats
+        and str(event.get("event_type") or "") in ("robot", "encounter")
+    ):
+        event["clock_threat_note"] = "Voice Machine Awakening relay alert active in this sector."
+        event["mechanics_line"] = f"{event['mechanics_line']} · Robotic threat alert active."
+
     event = _attach_living_event_meta(
         event,
         target_hex=target_hex,
@@ -2524,10 +2624,10 @@ def scavenge_current_hex(
             rng=generator,
         )
         if terrain in ("radioactive_zones", "ruins"):
-            intensity = generator.randint(5, 10)
-            has_rad_detector = bool((working_char.haven_state or {}).get("has_rad_detector"))
-            if has_rad_detector:
-                intensity = max(3, intensity - 1)
+            raw_intensity = generator.randint(5, 10)
+            intensity, det_note = _compute_wilderness_radiation_intensity(
+                raw_intensity, working_char, expedition
+            )
             rad_res, working_char = apply_radiation_exposure(
                 data,
                 working_char,
@@ -2535,7 +2635,6 @@ def scavenge_current_hex(
                 source="Scavenge Fallout Leak",
                 rng=generator,
             )
-            det_note = " (Pocket Radiation Detector -1 Intensity)" if has_rad_detector else ""
             event = {
                 "id": _event_id(generator),
                 "event_type": "radiation",
@@ -3032,9 +3131,10 @@ def resolve_expedition_choice(
     if cleaned_choice == "breach_vault":
         if current_hex.get("cleared") or expedition.get("objective_completed"):
             raise ValueError("This Ancient Vault has already been breached.")
+        vault_xp_mult = float(get_active_campaign_modifiers(working_char)["vault_xp_mult"])
         xp_res, working_char = award_experience(
             working_char,
-            500,
+            round(500 * vault_xp_mult),
             reason=f"Breached Ancient Vault in {sector_name}",
         )
         xp_awarded = int(xp_res["xp_awarded"])
@@ -4224,11 +4324,12 @@ def _finalize_expedition(
         if bool(contract.get("completed")) and not bool(contract.get("claimed")):
             contract["accepted"] = True
             contract["claimed"] = True
-            r_domars = int(contract.get("reward_domars") or 0)
+            base_domars = int(contract.get("reward_domars") or 0)
+            r_domars = compute_effective_contract_domars(base_domars, working_char)
             r_xp = int(contract.get("reward_xp") or 0)
             if r_domars > 0:
                 working_char = working_char.model_copy(
-                    update={"domars": working_char.domars + r_domars}
+                    update={"domars": min(MAX_CURRENCY_VALUE, working_char.domars + r_domars)}
                 )
             if r_xp > 0:
                 xp_res, working_char = award_experience(
@@ -4244,6 +4345,8 @@ def _finalize_expedition(
                     "id": str(contract.get("id") or ""),
                     "title": str(contract.get("title") or "Sector Contract"),
                     "reward_domars": r_domars,
+                    "base_reward_domars": base_domars,
+                    "bonus_domars": max(0, r_domars - base_domars),
                     "reward_xp": r_xp,
                 }
             )
@@ -4270,7 +4373,10 @@ def _finalize_expedition(
         appraised = appraise_curiosity_item(item.name, item.notes)
         if appraised is not None:
             curiosities_count += int(item.quantity)
-            curiosities_value += int(appraised["offer_domars"]) * int(item.quantity)
+            curiosities_value += (
+                compute_effective_curiosity_offer(int(appraised["offer_domars"]), working_char)
+                * int(item.quantity)
+            )
 
     explorer_name = working_char.name or "Explorer"
     comp, robot_name, _has_sensor, _has_med_patch = _get_companion_info(working_char)
@@ -4285,7 +4391,8 @@ def _finalize_expedition(
         miss_scr = max(0, s_max - s_cur)
         if miss_hp > 0 or miss_scr > 0:
             companion_needs_repair = True
-            companion_repair_cost = max(5, miss_hp * 2 + miss_scr)
+            base_rep_cost = max(5, miss_hp * 2 + miss_scr)
+            companion_repair_cost = compute_effective_robot_repair_cost(base_rep_cost, working_char)
 
     is_fallen = forced_outcome == "fallen_evac" or is_explorer_fallen(working_char)
     if forced_outcome is not None:
@@ -4296,6 +4403,52 @@ def _finalize_expedition(
             if objective_completed
             else ("fallen_evac" if is_fallen else "returned_safe")
         )
+
+    had_field_progress = bool(
+        objective_completed
+        or steps_taken > 0
+        or outcome == "fallen_evac"
+        or len(contracts_settled) > 0
+    )
+
+    boon_rewards: list[str] = []
+    camp_mods = get_active_campaign_modifiers(working_char)
+    if had_field_progress and has_active_campaign(working_char):
+        if (outcome == "fallen_evac" or is_fallen) and camp_mods["evac_stabilization_active"]:
+            stab_hp = max(int(working_char.current_hp), max(1, int(working_char.max_hp) // 4))
+            cleaned_hazards = [
+                h
+                for h in working_char.active_hazards
+                if isinstance(h, dict)
+                and not bool(h.get("fatal"))
+                and not bool(h.get("lethal_expired"))
+                and str(h.get("note") or "").strip().lower() != "radiation_fatal"
+            ]
+            working_char = working_char.model_copy(
+                update={"current_hp": stab_hp, "active_hazards": cleaned_hazards}
+            )
+            is_fallen = False
+            boon_rewards.append(
+                f"Med-Bay Rank 2+ emergency stabilization restored explorer to {stab_hp}/{working_char.max_hp} HP."
+            )
+        if camp_mods["ration_convoy_active"]:
+            new_inv, _ = _stack_inventory_item(
+                working_char.inventory,
+                "Trail Rations",
+                notes="Preserved wasteland travel rations (1 day).",
+                quantity=1,
+            )
+            working_char = working_char.model_copy(update={"inventory": new_inv})
+            boon_rewards.append("Automated Ration Convoy delivered +1 Trail Rations.")
+        flood_bonus = int(camp_mods["floodplain_salvage_bonus_domars"])
+        if flood_bonus > 0:
+            allowed_bonus = min(flood_bonus, max(0, MAX_CURRENCY_VALUE - int(working_char.domars)))
+            if allowed_bonus > 0:
+                working_char = working_char.model_copy(
+                    update={"domars": int(working_char.domars) + allowed_bonus}
+                )
+                working_char = _bump_campaign_stat(working_char, "domars_earned", allowed_bonus)
+                boon_rewards.append(f"Submerged Cell Caches yielded +{allowed_bonus} bonus salvage Domars.")
 
     flavor_line = (
         custom_flavor
@@ -4320,15 +4473,10 @@ def _finalize_expedition(
         if contracts_settled
         else ""
     )
-    had_field_progress = bool(
-        objective_completed
-        or steps_taken > 0
-        or outcome == "fallen_evac"
-        or len(contracts_settled) > 0
-    )
+    boon_suffix = f" {' '.join(boon_rewards)}" if boon_rewards else ""
     if custom_summary_prefix:
         summary = (
-            f"{custom_summary_prefix}{contract_suffix} "
+            f"{custom_summary_prefix}{contract_suffix}{boon_suffix} "
             "All XP, inventory, mutations, companion robot, and journal entries preserved."
         )
     elif not had_field_progress:
@@ -4340,7 +4488,7 @@ def _finalize_expedition(
     else:
         summary = (
             f"Expedition ended in {sector_name} after {day} day(s) and {steps_taken} step(s): "
-            f"{status_label}{reason_suffix}.{contract_suffix} "
+            f"{status_label}{reason_suffix}.{contract_suffix}{boon_suffix} "
             "All XP, inventory, mutations, companion robot, and journal entries preserved."
         )
     title = (
@@ -4372,6 +4520,52 @@ def _finalize_expedition(
     if contracts_domars > 0:
         working_char = _bump_campaign_stat(working_char, "domars_earned", contracts_domars)
 
+    frontier_update: dict[str, Any] | None = None
+    updated_solo_campaign = None
+    if has_active_campaign(working_char):
+        active_campaign = get_active_campaign(working_char)
+        if active_campaign is not None:
+            if had_field_progress:
+                active_campaign["campaign_day"] = max(1, int(active_campaign.get("campaign_day", 1))) + day
+            active_campaign["campaign_revision"] = max(1, int(active_campaign.get("campaign_revision", 1))) + 1
+            working_char = working_char.model_copy(deep=True, update={"solo_campaign": active_campaign})
+
+            if had_field_progress:
+                mem_res, working_char = record_expedition_in_frontier_memory(
+                    working_char,
+                    expedition,
+                    objective_completed=objective_completed,
+                    outcome=outcome,
+                )
+                vault_faction_id = str(expedition.get("vault_faction_id") or "").strip().lower() or None
+                if not vault_faction_id:
+                    for hx in expedition.get("hexes", []):
+                        if hx.get("poi") == "vault_objective":
+                            dp = hx.get("delve_progress") if isinstance(hx.get("delve_progress"), dict) else {}
+                            vf = str(dp.get("faction_id") or "").strip().lower()
+                            if vf:
+                                vault_faction_id = vf
+                                break
+                clock_changes, working_char = advance_faction_clocks_after_expedition(
+                    working_char,
+                    sector_id=sector_id,
+                    objective_completed=objective_completed,
+                    vault_faction_id=vault_faction_id,
+                    rng=generator,
+                )
+                new_world_events = list(mem_res.get("new_world_events") or [])
+                for cc in clock_changes:
+                    if isinstance(cc.get("world_event"), dict):
+                        new_world_events.append(cc["world_event"])
+                frontier_update = {
+                    "sector_memory": mem_res.get("sector_memory"),
+                    "boon_unlocked_now": bool(mem_res.get("boon_unlocked_now")),
+                    "clock_changes": clock_changes,
+                    "new_world_events": new_world_events,
+                    "boon_rewards": boon_rewards,
+                }
+            updated_solo_campaign = copy.deepcopy(working_char.solo_campaign)
+
     debrief: dict[str, Any] = {
         "sector_id": sector_id,
         "sector_name": sector_name,
@@ -4398,6 +4592,7 @@ def _finalize_expedition(
         "narrative": flavor_line,
         "completed_sectors_count": len(completed_list),
         "acknowledged": False,
+        "frontier_update": frontier_update,
     }
 
     haven_state = copy.deepcopy(working_char.haven_state) if isinstance(working_char.haven_state, dict) else {}
@@ -4414,16 +4609,17 @@ def _finalize_expedition(
         flavor=flavor_line,
         mechanics=summary,
     )
+    update_fields: dict[str, Any] = {
+        "expedition_state": None,
+        "completed_sectors": completed_list,
+        "haven_state": haven_state,
+        "campaign_journal": updated_journal,
+    }
+    if updated_solo_campaign is not None:
+        update_fields["solo_campaign"] = updated_solo_campaign
+
     updated_character = refresh_explorer_titles(
-        working_char.model_copy(
-            deep=True,
-            update={
-                "expedition_state": None,
-                "completed_sectors": completed_list,
-                "haven_state": haven_state,
-                "campaign_journal": updated_journal,
-            },
-        )
+        working_char.model_copy(deep=True, update=update_fields)
     )
     haven_snapshot = get_haven_outpost_state(data, updated_character, rng=generator)
     return (
@@ -4733,6 +4929,17 @@ def get_haven_outpost_state(
             }
         )
 
+    camp_mods = get_active_campaign_modifiers(character)
+    enriched_contracts: list[dict[str, Any]] = []
+    for c in contracts:
+        cc = dict(c)
+        base_r = int(cc.get("reward_domars") or 0)
+        eff_r = compute_effective_contract_domars(base_r, character)
+        cc["base_reward_domars"] = base_r
+        cc["effective_reward_domars"] = eff_r
+        cc["bonus_domars"] = max(0, eff_r - base_r)
+        enriched_contracts.append(cc)
+
     curiosities: list[dict[str, Any]] = []
     unidentified_relics: list[dict[str, Any]] = []
     for idx, item in enumerate(character.inventory):
@@ -4752,11 +4959,15 @@ def get_haven_outpost_state(
             continue
         appraised = appraise_curiosity_item(item.name, item.notes)
         if appraised is not None:
+            base_offer = int(appraised["offer_domars"])
+            eff_offer = compute_effective_curiosity_offer(base_offer, character)
             curiosities.append(
                 {
                     "inventory_index": idx,
                     "quantity": item.quantity,
                     **appraised,
+                    "base_offer_domars": base_offer,
+                    "offer_domars": eff_offer,
                 }
             )
 
@@ -4773,12 +4984,15 @@ def get_haven_outpost_state(
         scr_cur = int(comp.get("energy_screen_hp") or 0)
         miss_hp = max(0, max_hp - cur_hp)
         miss_scr = max(0, scr_max - scr_cur)
+        base_comp_cost = max(5, miss_hp * 2 + miss_scr) if (miss_hp > 0 or miss_scr > 0) else 0
+        eff_comp_cost = compute_effective_robot_repair_cost(base_comp_cost, character)
         companion_repair = {
             "name": str(comp.get("name") or "Companion Robot"),
             "needs_repair": (miss_hp > 0 or miss_scr > 0),
             "missing_hp": miss_hp,
             "missing_screen": miss_scr,
-            "cost_domars": max(5, miss_hp * 2 + miss_scr) if (miss_hp > 0 or miss_scr > 0) else 0,
+            "base_cost_domars": base_comp_cost,
+            "cost_domars": eff_comp_cost,
         }
 
     active_hazards = [h for h in character.active_hazards if isinstance(h, dict)]
@@ -4796,15 +5010,38 @@ def get_haven_outpost_state(
         "pending_mutations": pending_mutations,
         "pending_mutation_count": len(pending_mutations),
         "rest_cost_domars": 0,
-        "rejuv_cost_domars": 50,
+        "base_rejuv_cost_domars": 50,
+        "rejuv_cost_domars": int(camp_mods["rejuv_cost_domars"]),
     }
+
+    effective_supplies: list[dict[str, Any]] = []
+    for s in HAVEN_SUPPLIES:
+        base_s = int(s["cost_domars"])
+        eff_s = compute_effective_supply_cost(base_s, str(s["id"]), character)
+        effective_supplies.append(
+            {
+                **dict(s),
+                "base_cost_domars": base_s,
+                "cost_domars": eff_s,
+            }
+        )
 
     exp_status = get_experience_status(character)
     has_weapon = len(character.equipped_weapons) > 0
     has_armor = character.equipped_armor is not None
     hp_pct = int(round((int(character.current_hp) / max(1, int(character.max_hp))) * 100))
     haven_state = character.haven_state if isinstance(character.haven_state, dict) else {}
-    starter_kit_available = not bool(haven_state.get("starter_kit_claimed"))
+    explorer_flags = extract_permanent_explorer_flags(character)
+    starter_kit_available = not bool(explorer_flags.get("starter_kit_claimed"))
+    campaign_active = has_active_campaign(character)
+    active_campaign = get_active_campaign(character) if campaign_active else None
+    campaign_summary = get_campaign_summary(character)
+    haven_upgrades = get_haven_upgrade_ranks(character)
+    haven_prosperity = (
+        copy.deepcopy(active_campaign["haven_prosperity"])
+        if active_campaign is not None
+        else compute_haven_prosperity({})
+    )
     pending_milestones = int(exp_status.get("pending_count", 0))
 
     prep_hints: list[str] = []
@@ -4846,15 +5083,23 @@ def get_haven_outpost_state(
     )
 
     return {
+        "has_active_campaign": campaign_active,
+        "campaign": campaign_summary,
+        "haven_upgrades": haven_upgrades,
+        "haven_prosperity": haven_prosperity,
+        "facility_catalog": get_haven_facility_catalog(character),
+        "faction_clocks": get_faction_clocks_view(character),
+        "frontier_memory": get_frontier_memory_view(character),
         "at_haven": at_haven,
         "in_active_expedition": in_active_expedition,
         "can_enter_haven": at_haven,
         "scene_image": resolve_scene_image("clear", poi="settlement"),
-        "rumor_cost_domars": HAVEN_RUMOR_COST_DOMARS,
+        "base_rumor_cost_domars": HAVEN_RUMOR_COST_DOMARS,
+        "rumor_cost_domars": int(camp_mods["rumor_cost_domars"]),
         "unrevealed_rumors_available": unrevealed_pois,
         "npcs": npcs,
-        "contracts": contracts,
-        "supplies": [dict(s) for s in HAVEN_SUPPLIES],
+        "contracts": enriched_contracts,
+        "supplies": effective_supplies,
         "curiosities": curiosities,
         "total_curiosity_value": total_curiosity_value,
         "unidentified_relics": unidentified_relics,
@@ -4967,18 +5212,20 @@ def perform_haven_action(
     elif act == "hear_rumor":
         if expedition is None:
             raise ValueError("Start an expedition before buying sector map rumors.")
-        if working_char.domars < HAVEN_RUMOR_COST_DOMARS:
+        rumor_cost = int(get_active_campaign_modifiers(working_char)["rumor_cost_domars"])
+        if working_char.domars < rumor_cost:
             raise ValueError(
-                f"Caravan Master Tilda charges {HAVEN_RUMOR_COST_DOMARS} Domars for a sector rumor "
+                f"Caravan Master Tilda charges {rumor_cost} Domars for a sector rumor "
                 f"(you have {working_char.domars})."
             )
         revealed_hex = _reveal_random_poi_hex(expedition, generator, prefer_vault=False)
         if revealed_hex is None:
             raise ValueError("Every major landmark in this sector is already marked on your chart!")
-        working_char = working_char.model_copy(
-            update={"domars": working_char.domars - HAVEN_RUMOR_COST_DOMARS}
-        )
-        domars_delta = -HAVEN_RUMOR_COST_DOMARS
+        if rumor_cost > 0:
+            working_char = working_char.model_copy(
+                update={"domars": working_char.domars - rumor_cost}
+            )
+        domars_delta = -rumor_cost
         direction = _hex_compass_direction(0, 0, int(revealed_hex["q"]), int(revealed_hex["r"]))
         dist = hex_distance(0, 0, int(revealed_hex["q"]), int(revealed_hex["r"]))
         lm = str(revealed_hex.get("landmark_name") or revealed_hex.get("poi_label") or "Ancient Site")
@@ -4987,8 +5234,9 @@ def perform_haven_action(
             f"Keep this quiet, {explorer_name} — my outriders spotted {lm} roughly {dist} hexes "
             f"{direction} of Haven at ({revealed_hex['q']}, {revealed_hex['r']}). I've pinned it on your map!"
         )
+        cost_label = "Free (Watchtower Rank 3)" if rumor_cost == 0 else f"Paid {rumor_cost} Domars"
         summary = (
-            f"Paid {HAVEN_RUMOR_COST_DOMARS} Domars for sector intel: revealed {lm} at "
+            f"{cost_label} for sector intel: revealed {lm} at "
             f"({revealed_hex['q']}, {revealed_hex['r']}) ({dist} hexes {direction})."
         )
         rumors = list(expedition.get("rumors_heard") or [])
@@ -5010,9 +5258,10 @@ def perform_haven_action(
         if target is None:
             raise ValueError(f"Contract {contract_id!r} not found in this sector.")
         target["accepted"] = True
+        eff_domars = compute_effective_contract_domars(int(target["reward_domars"]), working_char)
         speaker = str(target.get("patron") or "Caravan Master Tilda")
-        dialogue = f"Good hunting, {explorer_name}. Complete '{target['title']}' and come collect {target['reward_domars']} domars!"
-        summary = f"Accepted Sector Contract: {target['title']} (Reward: {target['reward_domars']} Domars & {target['reward_xp']} XP)."
+        dialogue = f"Good hunting, {explorer_name}. Complete '{target['title']}' and come collect {eff_domars} domars!"
+        summary = f"Accepted Sector Contract: {target['title']} (Reward: {eff_domars} Domars & {target['reward_xp']} XP)."
     elif act == "claim_contract":
         if expedition is None:
             raise ValueError("Start an expedition to claim Sector Contracts.")
@@ -5026,10 +5275,11 @@ def perform_haven_action(
             raise ValueError("Contract objectives are not completed yet.")
         target["accepted"] = True
         target["claimed"] = True
-        reward_domars = int(target.get("reward_domars", 50))
+        base_domars = int(target.get("reward_domars", 50))
+        reward_domars = compute_effective_contract_domars(base_domars, working_char)
         reward_xp = int(target.get("reward_xp", 100))
         working_char = working_char.model_copy(
-            update={"domars": working_char.domars + reward_domars}
+            update={"domars": min(MAX_CURRENCY_VALUE, working_char.domars + reward_domars)}
         )
         working_char = _bump_campaign_stat(working_char, "domars_earned", reward_domars)
         xp_res, working_char = award_experience(
@@ -5044,7 +5294,9 @@ def perform_haven_action(
         supply = next((s for s in HAVEN_SUPPLIES if s["id"] == (item_id or "")), None)
         if supply is None:
             raise ValueError(f"Supply item {item_id!r} is not stocked at Haven Outpost.")
-        cost = int(supply["cost_domars"])
+        cost = compute_effective_supply_cost(
+            int(supply["cost_domars"]), str(supply["id"]), working_char
+        )
         if working_char.domars < cost:
             raise ValueError(
                 f"Need {cost} Domars to buy {supply['name']} (you have {working_char.domars})."
@@ -5069,14 +5321,17 @@ def perform_haven_action(
         appraised = appraise_curiosity_item(inv_item.name, inv_item.notes)
         if appraised is None:
             raise ValueError("Old Rustjaw only buys weird pre-Collapse salvage curiosities.")
-        payout = int(appraised["offer_domars"])
+        payout = compute_effective_curiosity_offer(int(appraised["offer_domars"]), working_char)
         new_inv = [it.model_copy() for it in working_char.inventory]
         if inv_item.quantity > 1:
             new_inv[inventory_index] = inv_item.model_copy(update={"quantity": inv_item.quantity - 1})
         else:
             new_inv.pop(inventory_index)
         working_char = working_char.model_copy(
-            update={"inventory": new_inv, "domars": working_char.domars + payout}
+            update={
+                "inventory": new_inv,
+                "domars": min(MAX_CURRENCY_VALUE, working_char.domars + payout),
+            }
         )
         working_char = _bump_campaign_stat(working_char, "curiosities_sold", 1)
         working_char = _bump_campaign_stat(working_char, "domars_earned", payout)
@@ -5100,14 +5355,17 @@ def perform_haven_action(
                 continue
             appraised = appraise_curiosity_item(item.name, item.notes)
             if appraised is not None:
-                subtotal = int(appraised["offer_domars"]) * int(item.quantity)
+                unit_offer = compute_effective_curiosity_offer(
+                    int(appraised["offer_domars"]), working_char
+                )
+                subtotal = unit_offer * int(item.quantity)
                 total_domars += subtotal
                 total_qty += int(item.quantity)
                 items_sold.append(
                     {
                         "name": item.name,
                         "quantity": int(item.quantity),
-                        "unit_domars": int(appraised["offer_domars"]),
+                        "unit_domars": unit_offer,
                         "subtotal_domars": subtotal,
                     }
                 )
@@ -5116,7 +5374,10 @@ def perform_haven_action(
         if not items_sold:
             raise ValueError("No pre-Collapse curiosities in your pack for Old Rustjaw to appraise.")
         working_char = working_char.model_copy(
-            update={"inventory": kept_inv, "domars": working_char.domars + total_domars}
+            update={
+                "inventory": kept_inv,
+                "domars": min(MAX_CURRENCY_VALUE, working_char.domars + total_domars),
+            }
         )
         working_char = _bump_campaign_stat(working_char, "curiosities_sold", total_qty)
         working_char = _bump_campaign_stat(working_char, "domars_earned", total_domars)
@@ -5139,7 +5400,51 @@ def perform_haven_action(
         extra_result["items_sold"] = items_sold
         extra_result["total_domars"] = total_domars
     elif act == "repair_companion":
-        rep_res, working_char = repair_companion_on_character(working_char, data)
+        active_comp = get_active_companion_robot(working_char)
+        if active_comp is not None:
+            c_max_hp = int(active_comp["max_hp"])
+            c_cur_hp = int(active_comp["current_hp"])
+            c_scr_max = int(active_comp["energy_screen_max_hp"])
+            c_scr_cur = int(active_comp["energy_screen_hp"])
+            miss_hp = max(0, c_max_hp - c_cur_hp)
+            miss_scr = max(0, c_scr_max - c_scr_cur)
+            base_cost = max(5, miss_hp * 2 + miss_scr) if (miss_hp > 0 or miss_scr > 0) else 0
+            eff_cost = compute_effective_robot_repair_cost(base_cost, working_char)
+        else:
+            base_cost = 0
+            eff_cost = 0
+        if active_comp is not None and base_cost > 0 and eff_cost != base_cost:
+            if working_char.domars < eff_cost:
+                raise ValueError(
+                    f"Insufficient Domars for field repair (requires {eff_cost} Domars, explorer has {working_char.domars})."
+                )
+            repaired = copy.deepcopy(active_comp)
+            repaired["current_hp"] = c_max_hp
+            repaired["hit_points"] = c_max_hp
+            repaired["energy_screen_hp"] = c_scr_max
+            repaired["status"] = "active"
+            target_slug = str(repaired.get("slug") or repaired.get("id") or "")
+            updated_companions = [
+                repaired
+                if isinstance(entry, dict)
+                and (entry.get("slug") == target_slug or entry.get("id") == target_slug)
+                else copy.deepcopy(entry)
+                for entry in working_char.companions
+            ]
+            working_char = working_char.model_copy(
+                update={
+                    "domars": working_char.domars - eff_cost,
+                    "companions": updated_companions,
+                }
+            )
+            rep_res = {
+                "repaired_hp": miss_hp,
+                "repaired_screen": miss_scr,
+                "cost_domars": eff_cost,
+                "companion": repaired,
+            }
+        else:
+            rep_res, working_char = repair_companion_on_character(working_char, data)
         domars_delta = -int(rep_res["cost_domars"])
         comp_name = str(rep_res["companion"].get("name") or "Companion Robot")
         speaker = "Doc Vex & Cog"
@@ -5160,6 +5465,30 @@ def perform_haven_action(
             and str(h.get("note") or "").strip().lower() != "radiation_fatal"
         ]
         stabilized = len(cleaned_hazards) < len(working_char.active_hazards) or old_hp <= 0
+        screen_recharged = False
+        screen_note = ""
+        if get_active_campaign_modifiers(working_char)["free_screen_recharge_on_rest"]:
+            active_comp = get_active_companion_robot(working_char)
+            if active_comp is not None:
+                scr_max = int(active_comp.get("energy_screen_max_hp") or 0)
+                scr_cur = int(active_comp.get("energy_screen_hp") or 0)
+                if scr_max > 0 and scr_cur < scr_max:
+                    target_slug = str(active_comp.get("slug") or active_comp.get("id") or "")
+                    recharged = copy.deepcopy(active_comp)
+                    recharged["energy_screen_hp"] = scr_max
+                    updated_companions = [
+                        recharged
+                        if isinstance(entry, dict)
+                        and (entry.get("slug") == target_slug or entry.get("id") == target_slug)
+                        else copy.deepcopy(entry)
+                        for entry in working_char.companions
+                    ]
+                    working_char = working_char.model_copy(update={"companions": updated_companions})
+                    screen_recharged = True
+                    screen_note = (
+                        f" Robot Bay Rank 2+ recharged {active_comp.get('name', 'Companion')}'s "
+                        f"Energy Screen ({scr_cur} -> {scr_max}) for free."
+                    )
         if expedition is None:
             new_hp = max_hp
             healed_hp = max(0, new_hp - old_hp)
@@ -5172,7 +5501,7 @@ def perform_haven_action(
                 "You're patched back to full fighting trim!"
             )
             stab_note = " Stabilized critical trauma." if stabilized else ""
-            summary = f"Full Haven clinic recovery: restored {healed_hp} HP ({new_hp}/{max_hp} HP).{stab_note}"
+            summary = f"Full Haven clinic recovery: restored {healed_hp} HP ({new_hp}/{max_hp} HP).{stab_note}{screen_note}"
         else:
             heal_roll = roll_dice(2, 6, rng=generator)
             new_hp = min(max_hp, max(1, old_hp + heal_roll))
@@ -5187,10 +5516,11 @@ def perform_haven_action(
             )
             summary = (
                 f"Rested at Haven Clinic (2d6={heal_roll}): restored {healed_hp} HP "
-                f"({new_hp}/{max_hp} HP)."
+                f"({new_hp}/{max_hp} HP).{screen_note}"
             )
         extra_result["healed_hp"] = healed_hp
         extra_result["stabilized"] = stabilized
+        extra_result["companion_screen_recharged"] = screen_recharged
     elif act == "recruit_companion":
         if get_active_companion_robot(working_char) is not None:
             raise ValueError(

@@ -488,6 +488,13 @@ function openExplorerSwitcherDialog(triggerEl = null) {
           { className: "switcher-card-head" },
           el("strong", { className: "switcher-card-name" }, c.name || "Explorer"),
           isActive ? el("span", { className: "badge badge-gold" }, "Active") : null,
+          c.has_active_campaign
+            ? el(
+                "span",
+                { className: "badge badge-gold" },
+                c.campaign_act ? `Act ${c.campaign_act}` : "In Campaign"
+              )
+            : null,
           hasExp ? el("span", { className: "badge badge-ok" }, "In Sector") : null
         ),
         el(
@@ -854,8 +861,8 @@ export async function refreshRoster() {
   return rosterSummaries;
 }
 
-export async function setActiveCharacter(charId) {
-  if (!charId) {
+export async function setActiveCharacter(charOrId) {
+  if (!charOrId) {
     activeCharacterSheet = null;
     try {
       localStorage.removeItem(ACTIVE_EXPLORER_STORAGE_KEY);
@@ -866,8 +873,19 @@ export async function setActiveCharacter(charId) {
     notifyActiveCharListeners();
     return null;
   }
+  if (typeof charOrId === "object" && charOrId.id) {
+    activeCharacterSheet = charOrId;
+    try {
+      localStorage.setItem(ACTIVE_EXPLORER_STORAGE_KEY, String(charOrId.id));
+    } catch {
+      // ignore
+    }
+    refreshActiveExplorerHud();
+    notifyActiveCharListeners();
+    return charOrId;
+  }
   try {
-    const sheet = await apiJson(`/api/characters/${encodeURIComponent(charId)}`);
+    const sheet = await apiJson(`/api/characters/${encodeURIComponent(charOrId)}`);
     activeCharacterSheet = sheet;
     try {
       localStorage.setItem(ACTIVE_EXPLORER_STORAGE_KEY, String(sheet.id));

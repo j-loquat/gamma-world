@@ -38,6 +38,12 @@ import {
   clearPlayCombatSnapshotForChar,
   getActivePlayCombatSnapshot,
 } from "/web/js/modules/combat.js?v=20";
+import {
+  hasActiveSoloCampaign,
+  renderCampaignControlCard,
+  renderFactionClocksPanel,
+  renderHavenUpgradesDrawer,
+} from "/web/js/modules/campaign_ui.js?v=20";
 
 const VALID_TABS = new Set(["cantina", "market", "bench", "bays", "gate"]);
 const SELECTED_SECTOR_STORAGE_KEY = "gw_selected_sector_v1";
@@ -98,6 +104,44 @@ function playSfx(ctx, cue) {
 
 function fmtNum(val) {
   return Math.max(0, Math.floor(Number(val || 0))).toLocaleString("en-US");
+}
+
+function formatPriceWithDiscount(cost, baseCost) {
+  const eff = Math.max(0, Number(cost ?? 0));
+  const hasBase = baseCost !== undefined && baseCost !== null && Number.isFinite(Number(baseCost));
+  const base = hasBase ? Math.max(0, Number(baseCost)) : eff;
+  const discounted = hasBase && base > eff;
+  if (eff === 0 && discounted) {
+    return { text: `Free (was ${base}D)`, eff, base, discounted: true, free: true };
+  }
+  if (eff === 0) {
+    return { text: "Free", eff, base, discounted: false, free: true };
+  }
+  if (discounted) {
+    return { text: `${eff}D (was ${base}D)`, eff, base, discounted: true, free: false };
+  }
+  return { text: `${eff}D`, eff, base, discounted: false, free: false };
+}
+
+function formatDebriefItemText(entry, fallback = "") {
+  if (typeof entry === "string") return entry.trim();
+  if (!entry || typeof entry !== "object") return fallback;
+  if (entry.summary && typeof entry.summary === "string") return entry.summary.trim();
+  if (entry.detail && entry.headline) return `${entry.headline}: ${entry.detail}`.trim();
+  if (entry.headline) return String(entry.headline).trim();
+  if (entry.label) {
+    const parts = [String(entry.label).trim()];
+    if (entry.delta !== undefined && entry.delta !== null) {
+      const d = Number(entry.delta);
+      parts.push(`${d >= 0 ? "+" : ""}${d}`);
+    }
+    if (entry.new_segments !== undefined && entry.max_segments !== undefined) {
+      parts.push(`(${entry.new_segments}/${entry.max_segments})`);
+    }
+    return parts.join(" ");
+  }
+  if (entry.name) return String(entry.name).trim();
+  return fallback;
 }
 
 function normalizeName(str) {
@@ -343,6 +387,8 @@ export async function mountHaven(container, ctx) {
     selectedCompanionTier: "random",
     companionCallsign: "",
     confirmReleaseCompanion: false,
+    upgradesOpen: false,
+    clocksOpen: false,
     dialogueCard: null, // { speaker, portrait_url, glyph, quote, summary, unlocked_lore }
     busy: false,
     errorBanner: "",
@@ -709,16 +755,23 @@ export async function mountHaven(container, ctx) {
 
   /* ---------------- TOP PANORAMIC BANNER & BULLETIN ---------------- */
 
+  function isCampaignActive() {
+    return hasActiveSoloCampaign(state.char) || Boolean(state.haven?.has_active_campaign);
+  }
+
   function renderTopBanner() {
     const c = state.char;
     const h = state.haven;
+    const inCampaign = isCampaignActive();
     const inExp = Boolean(h?.in_active_expedition);
     const atHaven = Boolean(h?.at_haven);
     const sectorName = c?.expedition_state?.sector_name || "Active Sector";
     const completedCount = Array.isArray(c?.completed_sectors) ? c.completed_sectors.length : 0;
 
     let subtitleText = h?.readiness?.summary || `${c.name} rests inside the lantern-lit stockade of Broken Spindle.`;
-    if (inExp && atHaven) {
+    if (!inCampaign) {
+      subtitleText = `${c.name} stands at the threshold of Broken Spindle. Start a solo campaign to open Haven's five districts and step beyond the stockade.`;
+    } else if (inExp && atHaven) {
       subtitleText = `Docked at Haven Outpost (0, 0) during your ${sectorName} expedition. Resupply, examine relics, or step straight back onto the frontier trail.`;
     } else if (inExp && !atHaven) {
       subtitleText = `${c.name} is currently out in ${sectorName}. Return to Haven hex (0, 0) on your sector map to trade, heal, or recruit at the outpost.`;
@@ -726,14 +779,16 @@ export async function mountHaven(container, ctx) {
 
     const badges = [
       renderStatusPill(`${fmtNum(c.domars)} Domars`, "gold"),
-      inExp
-        ? renderStatusPill(
-            atHaven ? `Docked · ${sectorName}` : `Out in ${sectorName}`,
-            atHaven ? "ok" : "warn"
-          )
-        : renderStatusPill("Home Between Runs", "ok"),
+      !inCampaign
+        ? renderStatusPill("No Active Campaign", "muted")
+        : inExp
+          ? renderStatusPill(
+              atHaven ? `Docked · ${sectorName}` : `Out in ${sectorName}`,
+              atHaven ? "ok" : "warn"
+            )
+          : renderStatusPill("Home Between Runs", "ok"),
     ];
-    if (completedCount > 0) {
+    if (inCampaign && completedCount > 0) {
       badges.push(
         renderStatusPill(
           `${completedCount} Sector${completedCount === 1 ? "" : "s"} Logged`,
@@ -743,33 +798,35 @@ export async function mountHaven(container, ctx) {
     }
 
     const actions = [];
-    if (inExp) {
-      actions.push(
-        el(
-          "button",
-          {
-            type: "button",
-            className: "btn btn-primary",
-            onClick: () => {
-              playSfx(ctx, "panel_shift");
-              ctx.navigate("#wasteland");
+    if (inCampaign) {
+      if (inExp) {
+        actions.push(
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary",
+              onClick: () => {
+                playSfx(ctx, "panel_shift");
+                ctx.navigate("#wasteland");
+              },
             },
-          },
-          "← Step Back Into Active Sector"
-        )
-      );
-    } else {
-      actions.push(
-        el(
-          "button",
-          {
-            type: "button",
-            className: "btn btn-primary",
-            onClick: () => switchTab("gate"),
-          },
-          "Open Deploy Gate →"
-        )
-      );
+            "← Step Back Into Active Sector"
+          )
+        );
+      } else {
+        actions.push(
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary",
+              onClick: () => switchTab("gate"),
+            },
+            "Open Deploy Gate →"
+          )
+        );
+      }
     }
     actions.push(
       el(
@@ -796,6 +853,10 @@ export async function mountHaven(container, ctx) {
       compact: true,
       tone: "haven",
     });
+
+    if (!inCampaign) {
+      return bannerNode;
+    }
 
     const bulletins = Array.isArray(h?.frontier_bulletin) ? h.frontier_bulletin : [];
     const firstHeadline = bulletins[0]?.headline || "Outpost Dispatch";
@@ -994,6 +1055,68 @@ export async function mountHaven(container, ctx) {
       "Dismiss Debrief"
     );
 
+    const frontierUpdate = debrief.frontier_update && typeof debrief.frontier_update === "object"
+      ? debrief.frontier_update
+      : null;
+    const frontierBullets = [];
+    if (frontierUpdate) {
+      const boonNow = frontierUpdate.boon_unlocked_now;
+      if (boonNow) {
+        const memBoon = frontierUpdate.sector_memory?.sector_boon;
+        const boonName =
+          typeof boonNow === "string"
+            ? boonNow
+            : boonNow?.name || memBoon?.name || "Sector Boon";
+        const boonSum =
+          typeof boonNow === "object" && boonNow?.summary
+            ? ` — ${boonNow.summary}`
+            : memBoon?.summary
+              ? ` — ${memBoon.summary}`
+              : "";
+        frontierBullets.push({ tone: "barrier", text: `Sector Boon Unlocked: ${boonName}${boonSum}` });
+      }
+      const clockChanges = Array.isArray(frontierUpdate.clock_changes)
+        ? frontierUpdate.clock_changes
+        : [];
+      for (const ch of clockChanges) {
+        const txt = formatDebriefItemText(ch, "");
+        if (txt) frontierBullets.push({ tone: "warn", text: `Clock Shift: ${txt}` });
+      }
+      const boonRewards = Array.isArray(frontierUpdate.boon_rewards)
+        ? frontierUpdate.boon_rewards
+        : [];
+      for (const rw of boonRewards) {
+        const txt = formatDebriefItemText(rw, "");
+        if (txt) frontierBullets.push({ tone: "gold", text: `Boon Reward: ${txt}` });
+      }
+      const newEvents = Array.isArray(frontierUpdate.new_world_events)
+        ? frontierUpdate.new_world_events
+        : [];
+      for (const ev of newEvents) {
+        const txt = formatDebriefItemText(ev, "");
+        if (txt) frontierBullets.push({ tone: "default", text: txt });
+      }
+    }
+    const frontierUpdateBox =
+      frontierBullets.length > 0
+        ? el(
+            "div",
+            { className: "debrief-frontier-update", "aria-label": "Frontier Update" },
+            el(
+              "span",
+              { className: "eyebrow", style: "margin: 0;" },
+              "Frontier Update Dispatches"
+            ),
+            el(
+              "ul",
+              { className: "debrief-frontier-list" },
+              ...frontierBullets.map((b) =>
+                el("li", { className: `is-${b.tone}` }, b.text)
+              )
+            )
+          )
+        : null;
+
     return el(
       "section",
       { className: "debrief-card", "aria-label": "Homecoming Expedition Debrief" },
@@ -1034,6 +1157,7 @@ export async function mountHaven(container, ctx) {
         : null,
       statsGrid,
       settledStrip,
+      frontierUpdateBox,
       el(
         "div",
         { className: "debrief-checklist" },
@@ -1414,6 +1538,7 @@ export async function mountHaven(container, ctx) {
 
     if (inExp) {
       const rumorCost = Number(h.rumor_cost_domars ?? 15);
+      const rumorPrice = formatPriceWithDiscount(rumorCost, h.base_rumor_cost_domars);
       const unrevealed = Number(h.unrevealed_rumors_available ?? 0);
       const canAffordRumor = Number(c.domars || 0) >= rumorCost;
       const rumorsHeard = Array.isArray(c.expedition_state?.rumors_heard)
@@ -1428,11 +1553,20 @@ export async function mountHaven(container, ctx) {
           { className: "char-sheet-header", style: "margin-bottom: 6px;" },
           el("strong", {}, "Caravan Master Tilda's Sector Rumor Board"),
           el(
-            "span",
-            { className: unrevealed > 0 ? "badge badge-gold" : "badge badge-ok" },
-            unrevealed > 0
-              ? `${unrevealed} Unmapped Site${unrevealed === 1 ? "" : "s"}`
-              : "All Sites Charted"
+            "div",
+            { className: "card-meta" },
+            rumorPrice.free
+              ? el("span", { className: "badge badge-ok" }, rumorPrice.discounted ? `Free (was ${rumorPrice.base}D)` : "Free")
+              : rumorPrice.discounted
+                ? el("span", { className: "badge badge-ok" }, `Discount: ${rumorPrice.text}`)
+                : null,
+            el(
+              "span",
+              { className: unrevealed > 0 ? "badge badge-gold" : "badge badge-ok" },
+              unrevealed > 0
+                ? `${unrevealed} Unmapped Site${unrevealed === 1 ? "" : "s"}`
+                : "All Sites Charted"
+            )
           )
         ),
         el(
@@ -1455,7 +1589,9 @@ export async function mountHaven(container, ctx) {
                   ? "Every major landmark in this sector is already marked."
                   : !canAffordRumor
                     ? `Needs ${rumorCost} Domars`
-                    : `Pay ${rumorCost} Domars for a sector map ping`),
+                    : rumorPrice.free
+                      ? "Get a free sector map ping"
+                      : `Pay ${rumorCost} Domars for a sector map ping`),
               onClick: () =>
                 runHavenAction(
                   { action: "hear_rumor" },
@@ -1466,7 +1602,9 @@ export async function mountHaven(container, ctx) {
                   }
                 ),
             },
-            `Buy Sector Rumor (${rumorCost} Domars)`
+            rumorPrice.free
+              ? "Get Sector Rumor (Free)"
+              : `Buy Sector Rumor (${rumorPrice.text})`
           )
         ),
         rumorsHeard.length > 0
@@ -1656,6 +1794,67 @@ export async function mountHaven(container, ctx) {
       );
     }
 
+    const factionClocks = Array.isArray(h.faction_clocks) ? h.faction_clocks : [];
+    if (isCampaignActive() && factionClocks.length > 0) {
+      const activeClockCount = factionClocks.filter(
+        (clk) => String(clk.status || "").toLowerCase() === "active"
+      ).length;
+      const doneClockCount = factionClocks.filter(
+        (clk) => String(clk.status || "").toLowerCase() === "completed"
+      ).length;
+      const lockedByHearth = factionClocks.some((clk) => clk.requires_archive_hearth);
+      const clocksPanel = renderFactionClocksPanel({
+        character: state.char,
+        clocks: factionClocks,
+        ctx,
+        atHaven: h.in_active_expedition ? Boolean(h.at_haven) : true,
+        expectedRevision:
+          state.char?.solo_campaign?.campaign_revision ??
+          h.campaign?.campaign_revision ??
+          null,
+        onBeforeSync: (res) => {
+          if (res?.character) state.char = res.character;
+          if (res?.haven) state.haven = res.haven;
+        },
+        onChanged: async (res) => {
+          if (!res) {
+            await loadHaven(state.loadedCharId || state.charId);
+            return;
+          }
+          const savedY = window.scrollY;
+          renderStage();
+          window.scrollTo({ top: savedY, behavior: "instant" });
+        },
+      });
+      if (clocksPanel) {
+        const clocksDrawer = el(
+          "details",
+          {
+            className: "panel char-log-drawer haven-clocks-drawer",
+            id: "haven-clocks-drawer",
+            open: Boolean(state.clocksOpen),
+          },
+          el(
+            "summary",
+            { className: "haven-clocks-summary" },
+            el(
+              "span",
+              { className: "haven-upgrades-summary-main" },
+              el("strong", { className: "haven-upgrades-title" }, "Regional Faction Clocks"),
+              renderStatusPill(`${activeClockCount} Active`, activeClockCount > 0 ? "warn" : "muted"),
+              renderStatusPill(`${doneClockCount} Completed`, doneClockCount > 0 ? "gold" : "muted"),
+              lockedByHearth ? renderStatusPill("Needs Archive Hearth", "default") : null
+            )
+          ),
+          clocksPanel
+        );
+        clocksDrawer.addEventListener("toggle", () => {
+          state.clocksOpen = Boolean(clocksDrawer.open);
+        });
+        sections.push(clocksDrawer);
+      }
+    }
+
     return el("div", { className: "haven-stage" }, ...sections);
   }
 
@@ -1758,7 +1957,12 @@ export async function mountHaven(container, ctx) {
               Number(cur.quantity || 1) > 1
                 ? el("span", { className: "badge" }, `×${cur.quantity}`)
                 : null,
-              el("span", { className: "badge badge-gold" }, `${cur.offer_domars}d each`)
+              el("span", { className: "badge badge-gold" }, `${cur.offer_domars}d each`),
+              cur.base_offer_domars !== undefined &&
+                cur.base_offer_domars !== null &&
+                Number(cur.offer_domars) > Number(cur.base_offer_domars)
+                ? el("span", { className: "badge badge-ok" }, `Bonus (base ${cur.base_offer_domars}D)`)
+                : null
             )
           ),
           el("div", { className: "card-meta" }, ...actionBtns)
@@ -1806,6 +2010,7 @@ export async function mountHaven(container, ctx) {
     const supplyRows = supplies.map((sup) => {
       const ownedQty = countOwnedItem(c.inventory, sup.name);
       const cost = Number(sup.cost_domars || 0);
+      const priceInfo = formatPriceWithDiscount(cost, sup.base_cost_domars);
       const canAfford = explorerDomars >= cost;
 
       return el(
@@ -1824,6 +2029,9 @@ export async function mountHaven(container, ctx) {
               el("strong", {}, sup.name),
               ownedQty > 0
                 ? el("span", { className: "badge badge-ok" }, `Owned ×${ownedQty}`)
+                : null,
+              priceInfo.discounted
+                ? el("span", { className: "badge badge-ok" }, priceInfo.free ? "Free" : `Was ${priceInfo.base}D`)
                 : null
             ),
             el("div", { className: "muted", style: "font-size: 0.79rem; margin-top: 2px;" }, sup.desc || sup.notes || "")
@@ -1842,7 +2050,7 @@ export async function mountHaven(container, ctx) {
                 { sfx: "coin_clink", toastVariant: "ok" }
               ),
           },
-          `Buy (${cost}d)`
+          priceInfo.free ? "Claim (Free)" : `Buy (${priceInfo.text})`
         )
       );
     });
@@ -2752,7 +2960,9 @@ export async function mountHaven(container, ctx) {
                   device_mode: "rejuv_chamber",
                 }),
             },
-            "Rejuv-Chamber (Full Heal & Purge)"
+            med.rejuv_cost_domars !== undefined && med.rejuv_cost_domars !== null
+              ? `Rejuv-Chamber (${formatPriceWithDiscount(med.rejuv_cost_domars, med.base_rejuv_cost_domars).text})`
+              : "Rejuv-Chamber (Full Heal & Purge)"
           ),
           el(
             "button",
@@ -2803,6 +3013,7 @@ export async function mountHaven(container, ctx) {
       const needsRepair =
         Boolean(repInfo?.needs_repair) || compCurHp < compMaxHp || (scrMax > 0 && scrCur < scrMax);
       const repCost = Number(repInfo?.cost_domars || 0);
+      const repPrice = formatPriceWithDiscount(repCost, repInfo?.base_cost_domars);
       const canAffordRep = Number(c.domars || 0) >= repCost;
       const robotSlug = activeComp.slug || activeComp.id || "";
       const tierLabel = COMPANION_TIER_LABELS[activeComp.tier] || "";
@@ -2895,7 +3106,7 @@ export async function mountHaven(container, ctx) {
                       { sfx: "heal_chime", toastVariant: "ok", showDialogue: true, npcHint: docVex }
                     ),
                 },
-                `⚙ Repair Robot (${repCost} Domars)`
+                `⚙ Repair Robot (${repPrice.text})`
               )
             : el("span", { className: "badge badge-ok" }, "Chassis & Screen 100%"),
           el(
@@ -3557,10 +3768,51 @@ export async function mountHaven(container, ctx) {
 
   /* ---------------- MASTER RENDER ---------------- */
 
+  async function handleCampaignChanged({ action, result }) {
+    if (result?.character) {
+      state.char = result.character;
+      state.charId = result.character.id;
+      state.loadedCharId = result.character.id;
+      state.dialogueCard = null;
+      state.confirmReleaseCompanion = false;
+      state.errorBanner = "";
+      state.busy = false;
+    }
+    if (action === "start" && result?.haven) {
+      state.loadSeq += 1;
+      state.haven = result.haven;
+      renderStage();
+      return;
+    }
+    if (action === "end" && result?.character) {
+      state.loadSeq += 1;
+      state.upgradesOpen = false;
+      state.clocksOpen = false;
+      state.haven = {
+        ...(state.haven || {}),
+        has_active_campaign: false,
+        campaign: null,
+        haven_upgrades: null,
+        haven_prosperity: null,
+        facility_catalog: [],
+        faction_clocks: [],
+        frontier_memory: null,
+        in_active_expedition: false,
+        last_debrief: null,
+      };
+      renderStage();
+    }
+    const targetId = result?.character?.id || ctx.getActiveCharacter?.()?.id || state.charId;
+    if (targetId) {
+      await loadHaven(targetId);
+    }
+  }
+
   function renderChrome() {
     if (!isMounted || !state.haven || !state.char) return;
     clearEl(chromeSlot);
 
+    const inCampaign = isCampaignActive();
     const activeCombat = getActivePlayCombatSnapshot({ charId: state.char.id });
     const goalTrackerNode = buildActiveGoalTracker({
       character: state.char,
@@ -3576,10 +3828,54 @@ export async function mountHaven(container, ctx) {
       },
     });
 
+    if (!inCampaign) {
+      const inactiveNodes = [renderTopBanner(), goalTrackerNode].filter(Boolean);
+      if (state.errorBanner) {
+        inactiveNodes.push(
+          el("div", { className: "char-banner char-banner-error", role: "alert" }, state.errorBanner)
+        );
+      }
+      chromeSlot.append(...inactiveNodes);
+      return;
+    }
+
+    const campaignStrip = renderCampaignControlCard({
+      character: state.char,
+      campaignSummary: state.haven?.campaign || null,
+      ctx,
+      compact: true,
+      onChanged: handleCampaignChanged,
+    });
+
+    const upgradesDrawer = renderHavenUpgradesDrawer({
+      character: state.char,
+      haven: state.haven,
+      ctx,
+      defaultOpen: Boolean(state.upgradesOpen),
+      onToggle: (isOpen) => {
+        state.upgradesOpen = isOpen;
+      },
+      onBeforeSync: (res) => {
+        if (res?.character) state.char = res.character;
+        if (res?.haven) state.haven = res.haven;
+      },
+      onChanged: async (res) => {
+        if (!res) {
+          await loadHaven(state.loadedCharId || state.charId);
+          return;
+        }
+        const savedY = window.scrollY;
+        renderStage();
+        window.scrollTo({ top: savedY, behavior: "instant" });
+      },
+    });
+
     const nodes = [
       renderTopBanner(),
+      upgradesDrawer,
       renderDebriefCard(),
       renderReadinessBar(),
+      campaignStrip,
       goalTrackerNode,
       renderDistrictTabs(),
     ].filter(Boolean);
@@ -3618,6 +3914,36 @@ export async function mountHaven(container, ctx) {
     teardownBenchHandle();
     clearEl(districtSlot);
 
+    if (!isCampaignActive()) {
+      const launchCard = renderCampaignControlCard({
+        character: state.char,
+        ctx,
+        compact: false,
+        heading: "Begin Your 2471 Solo Campaign",
+        description:
+          "Starting a solo campaign opens Haven Outpost's five districts, tracks Cryptic Alliance standings and regional clocks, records your frontier journal, and unlocks Wasteland Deployment.",
+        extraActions: [
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary",
+              onClick: () => {
+                playSfx(ctx, "panel_shift");
+                ctx.navigate("#explorer/sheet");
+              },
+            },
+            "Inspect Explorer Sheet"
+          ),
+        ],
+        onChanged: handleCampaignChanged,
+      });
+      districtSlot.append(
+        el("div", { className: "campaign-launch-panel" }, launchCard)
+      );
+      return;
+    }
+
     let activePanel = null;
     if (state.activeTab === "cantina") {
       activePanel = renderCantinaTab();
@@ -3645,7 +3971,22 @@ export async function mountHaven(container, ctx) {
         ctx.navigate("#explorer/welcome");
         return;
       }
-      if (nextSheet.id !== state.charId || nextSheet.id !== state.loadedCharId) {
+      const prevCampaignActive = hasActiveSoloCampaign(state.char);
+      const nextCampaignActive = hasActiveSoloCampaign(nextSheet);
+      const prevRev = state.char?.solo_campaign?.campaign_revision ?? null;
+      const nextRev = nextSheet?.solo_campaign?.campaign_revision ?? null;
+      const campaignChanged =
+        prevCampaignActive !== nextCampaignActive || prevRev !== nextRev;
+
+      if (
+        nextSheet.id !== state.charId ||
+        nextSheet.id !== state.loadedCharId ||
+        campaignChanged
+      ) {
+        if (nextSheet.id !== state.charId || prevCampaignActive !== nextCampaignActive) {
+          state.upgradesOpen = false;
+          state.clocksOpen = false;
+        }
         state.charId = nextSheet.id;
         state.char = nextSheet;
         state.dialogueCard = null;

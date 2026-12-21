@@ -193,6 +193,8 @@ class CharacterSheet(BaseModel):
     completed_sectors: list[dict[str, Any]] = Field(default_factory=list)
     campaign_stats: dict[str, int] = Field(default_factory=default_campaign_stats)
     haven_state: dict[str, Any] = Field(default_factory=dict)
+    solo_campaign: dict[str, Any] | None = None
+    explorer_flags: dict[str, Any] = Field(default_factory=dict)
     notes: str = Field(default="", max_length=10000)
     backstory: str = Field(default="", max_length=20000)
     portrait_url: str | None = None
@@ -216,6 +218,9 @@ class CharacterSummary(BaseModel):
     mutation_count: int = 0
     has_expedition: bool = False
     active_sector: str = ""
+    has_active_campaign: bool = False
+    campaign_title: str = ""
+    campaign_act: int = 0
     companion_name: str = ""
     companion_tier: str = ""
     explorer_titles: list[str] = Field(default_factory=list)
