@@ -3624,6 +3624,11 @@ def resolve_expedition_choice(
             fail_choices.append(
                 {"id": "evade", "label": "Attempt Escape (DX Roll)", "style": "secondary"}
             )
+            fail_action_hint = (
+                f"{target_name} presses the threat — fight or attempt escape!"
+                if pending.get("creature_slug")
+                else f"{target_name} breaks off talks and closes in — attempt escape!"
+            )
             resolved_event = {
                 **pending,
                 "id": _event_id(generator),
@@ -3637,7 +3642,7 @@ def resolve_expedition_choice(
                 "flavor_line": flavor_line,
                 "mechanics_line": (
                     f"CH Reaction 2d6={reaction['raw_roll']} ({reaction['total_modifier']:+d}) -> "
-                    f"{reaction['reaction']}. {target_name} presses the threat — fight or attempt escape!"
+                    f"{reaction['reaction']}. {fail_action_hint}"
                 ),
                 "resolved": False,
                 "choices": fail_choices,

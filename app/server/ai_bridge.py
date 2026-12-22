@@ -20,6 +20,22 @@ PORTRAIT_STYLE_GUIDE = (
 )
 
 
+def _truncate_on_boundary(text: str, max_len: int) -> str:
+    """Truncate text cleanly at a paragraph, sentence, or word boundary without mid-word cuts."""
+    cleaned = text.strip()
+    if len(cleaned) <= max_len:
+        return cleaned
+    window = cleaned[:max_len]
+    para_idx = window.rfind("\n\n")
+    if para_idx >= int(max_len * 0.55):
+        return window[:para_idx].rstrip()
+    for punct in (". ", "! ", "? ", ".\n", "!\n", "?\n"):
+        sent_idx = window.rfind(punct)
+        if sent_idx >= int(max_len * 0.55):
+            return window[: sent_idx + 1].rstrip()
+    return window.rsplit(" ", 1)[0].rstrip(" ,;:-") + "..."
+
+
 def _format_mutations(character: CharacterSheet) -> str:
     lines: list[str] = []
     if character.physical_mutations:
@@ -59,7 +75,7 @@ def build_backstory_prompt(
         else ""
     )
     setting_excerpt = (
-        f"\n## Gamma World 2471 Setting Notes\n{world_backstory.strip()[:1600]}\n"
+        f"\n## Gamma World 2471 Setting Notes\n{_truncate_on_boundary(world_backstory, 2600)}\n"
         if world_backstory.strip()
         else ""
     )
@@ -104,9 +120,7 @@ def build_portrait_prompt(character: CharacterSheet) -> str:
     phys_text = ", ".join(physical_names) if physical_names else "no visible physical mutations"
     ment_text = ", ".join(mental_names) if mental_names else "no mental mutations"
 
-    backstory_snippet = character.backstory.strip()
-    if len(backstory_snippet) > 900:
-        backstory_snippet = backstory_snippet[:900].rsplit(" ", 1)[0] + "..."
+    backstory_snippet = _truncate_on_boundary(character.backstory, 900)
 
     desc_block = (
         f"\nCharacter Appearance & Backstory Reference:\n{backstory_snippet}\n"

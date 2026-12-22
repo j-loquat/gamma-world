@@ -365,18 +365,35 @@ def test_active_campaign_play_stale_revision_and_end_campaign_preservation(isola
     assert any(h.get("kind") == "radiation" for h in after["active_hazards"])
 
 
-def test_real_roster_contains_only_compliant_zora(game_data):
+def test_real_roster_is_compliant_and_legacy_characters_removed(game_data):
     chars_dir = REPO_ROOT / "characters"
     char_files = sorted(chars_dir.glob("*.json"))
-    assert [p.name for p in char_files] == ["zora-1796995861-2d1d52.json"]
+    names = {p.name for p in char_files}
+    assert "zora-1796995861-2d1d52.json" in names
+    legacy_deleted = {
+        "big-b-1746116888-b518e2.json",
+        "felix-1746714338-13e412.json",
+        "radiated-roger-1746714420-1b8da3.json",
+        "sneaky-steve-1746714551-2f3987.json",
+        "wiggles-1753368215-3d82d9.json",
+    }
+    assert names.isdisjoint(legacy_deleted)
 
-    raw = json.loads(char_files[0].read_text(encoding="utf-8"))
+    zora_path = chars_dir / "zora-1796995861-2d1d52.json"
+    raw = json.loads(zora_path.read_text(encoding="utf-8"))
     store = CharacterStore(
         characters_dir=chars_dir,
         legacy_characters_dir=None,
         game_data=game_data,
         images_dir=REPO_ROOT / "assets" / "images",
     )
+    # Every character currently saved in characters/ must load and validate cleanly.
+    for path in char_files:
+        loaded = store.get_character(path.stem)
+        assert loaded is not None, f"Failed to load saved character {path.name}"
+        assert loaded.inventory_revision >= 1
+        assert all(bool(item.item_uid) for item in loaded.inventory)
+
     zora = store.get_character("zora-1796995861-2d1d52")
     assert zora is not None
     assert zora.name == "Zora"

@@ -727,15 +727,24 @@ export function refreshActiveExplorerHud(updatedSheet = null) {
     (h) => h && String(h.kind || "").toLowerCase() !== "stasis"
   ).length;
   const inStasis = hazards.some((h) => h && String(h.kind || "").toLowerCase() === "stasis");
-  const comp = getActiveCompanion(char);
+  const sheetComp = getActiveCompanion(char);
+  const liveCombatComp =
+    activeCombatSnap &&
+    activeCombatSnap.companionRobot &&
+    typeof activeCombatSnap.companionRobot === "object"
+      ? activeCombatSnap.companionRobot
+      : null;
+  const comp = liveCombatComp || sheetComp;
 
+  const compCurHp = comp ? getCompanionCurrentHp(comp) : 0;
+  const compMaxHp = comp ? getCompanionMaxHp(comp) : 0;
   const companionBadge = comp
     ? el(
         "button",
         {
           type: "button",
-          className: "hud-companion-pill",
-          title: `Companion Robot: ${comp.name} · HP ${getCompanionCurrentHp(comp)}/${getCompanionMaxHp(comp)}`,
+          className: `hud-companion-pill${compCurHp <= 0 ? " is-fallen" : ""}`,
+          title: `Companion Robot: ${comp.name} · HP ${compCurHp}/${compMaxHp}`,
           onClick: () => navigate("#haven/bays"),
         },
         el("img", {
@@ -750,7 +759,7 @@ export function refreshActiveExplorerHud(updatedSheet = null) {
           "span",
           { className: "hud-companion-meta" },
           el("strong", {}, comp.name || "Escort"),
-          el("span", {}, `${getCompanionCurrentHp(comp)}/${getCompanionMaxHp(comp)}`)
+          el("span", {}, `${compCurHp}/${compMaxHp}`)
         )
       )
     : null;

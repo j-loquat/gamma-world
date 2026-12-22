@@ -310,6 +310,31 @@ function slugifyItemName(raw) {
     .replace(/^-+|-+$/g, "");
 }
 
+const KNOWN_ITEM_ICON_MATCHERS = [
+  { pattern: /\bmartian\s+snovi\b|\bregeneration\s+grass\b/i, slug: "martian-snovi" },
+  { pattern: /\bfield\s+antidote\b/i, slug: "field-antidote" },
+  { pattern: /\btrail\s+rations?\b/i, slug: "trail-rations" },
+  { pattern: /\bammo\s+clip\b/i, slug: "ammo-clip" },
+  { pattern: /\bmedi[- ]?kit\b/i, slug: "medi-kit" },
+  { pattern: /\bcur[- ]?in\b/i, slug: "cur-in-dose" },
+  { pattern: /\banti[- ]?radiation\s+serum\b/i, slug: "anti-radiation-serum" },
+  { pattern: /\bchemical\s+energy\s+cell\b/i, slug: "chemical-energy-cell" },
+  { pattern: /\bsolar\s+energy\s+cell\b/i, slug: "solar-energy-cell" },
+  { pattern: /\bhydrogen\s+energy\s+cell\b/i, slug: "hydrogen-energy-cell" },
+  { pattern: /\batomic\s+energy\s+cell\b/i, slug: "atomic-energy-cell" },
+];
+
+function matchKnownItemIconSlug(rawName) {
+  const text = String(rawName || "").trim();
+  if (!text) return null;
+  for (const entry of KNOWN_ITEM_ICON_MATCHERS) {
+    if (entry.pattern.test(text)) {
+      return entry.slug;
+    }
+  }
+  return null;
+}
+
 function resolveItemIconUrl(nameOrItem) {
   if (!nameOrItem) return null;
   if (typeof nameOrItem === "object") {
@@ -317,14 +342,21 @@ function resolveItemIconUrl(nameOrItem) {
     if (isUnidentifiedRelicName(nameOrItem.name)) return MYSTERY_ICON_URL;
     if (nameOrItem.id) return `/assets/images/items/${nameOrItem.id}.webp`;
     if (nameOrItem.catalog_id) return `/assets/images/items/${nameOrItem.catalog_id}.webp`;
-    const slug = slugifyItemName(nameOrItem.name);
-    return slug ? `/assets/images/items/${slug}.webp` : null;
+    const matchedObjSlug = matchKnownItemIconSlug(nameOrItem.name);
+    if (matchedObjSlug) return `/assets/images/items/${matchedObjSlug}.webp`;
+    const objName = String(nameOrItem.name || "").trim();
+    const slug = slugifyItemName(objName);
+    if (!slug || slug.length > 48 || objName.includes(" - ")) return null;
+    return `/assets/images/items/${slug}.webp`;
   }
   const str = String(nameOrItem).trim();
   if (!str) return null;
   if (isUnidentifiedRelicName(str)) return MYSTERY_ICON_URL;
+  const matchedSlug = matchKnownItemIconSlug(str);
+  if (matchedSlug) return `/assets/images/items/${matchedSlug}.webp`;
   const slug = slugifyItemName(str);
-  return slug ? `/assets/images/items/${slug}.webp` : null;
+  if (!slug || slug.length > 48 || str.includes(" - ")) return null;
+  return `/assets/images/items/${slug}.webp`;
 }
 
 /**

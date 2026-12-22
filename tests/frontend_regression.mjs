@@ -2956,9 +2956,17 @@ await runWorkflow(
     evacBtn.click();
 
     await waitFor(
-      () => fetchLog.some((f) => f.method === "POST" && f.url === "/api/expedition/combat-return"),
+      () => {
+        const posted = fetchLog.some(
+          (f) => f.method === "POST" && f.url === "/api/expedition/combat-return"
+        );
+        if (!posted) return false;
+        const rawMap = localStorage.getItem("gw_active_combat_play_v2");
+        const parsed = rawMap ? JSON.parse(rawMap) : {};
+        return !parsed[explorer.id];
+      },
       4000,
-      "POST /api/expedition/combat-return"
+      "POST /api/expedition/combat-return and snapshot cleared"
     );
     await flushAsync(8);
 
@@ -5026,10 +5034,16 @@ await runWorkflow(
       "Act III .spine-convergence-grid render"
     );
     await flushAsync();
+    const act3DrawerText = cHaven1.querySelector("#campaign-spine-drawer").textContent;
     assert.match(
-      cHaven1.querySelector("#campaign-spine-drawer").textContent,
-      /Act 3/i,
-      "Spine drawer must advance to Act 3"
+      act3DrawerText,
+      /Act III:/i,
+      "Spine drawer must advance to Act III without duplicate Act prefix"
+    );
+    assert.doesNotMatch(
+      act3DrawerText,
+      /Act\s+\d+\s*·\s*Act\s+[IVX]+/i,
+      "Spine drawer must not render duplicate Act prefix"
     );
 
     // Click clock_sabotage -> verify Act IV & omega_clearance
@@ -5038,7 +5052,7 @@ await runWorkflow(
     sabBtn.click();
     await waitFor(() => {
       const drawer = cHaven1.querySelector("#campaign-spine-drawer");
-      return drawer && /Act 4/i.test(drawer.textContent) && /Omega Clearance/i.test(drawer.textContent);
+      return drawer && /Act IV:/i.test(drawer.textContent) && /Omega Clearance/i.test(drawer.textContent);
     }, 4000, "Act IV & Omega Clearance unlocked");
     await flushAsync();
     havenModule.unmount();
@@ -5143,25 +5157,46 @@ await runWorkflow(
 
     // Complete R1 (omega_bypass) and R2..R4 (Stage V tech_override auto-pass)
     const r1Btn = cExp.querySelector('button[data-choice-id="omega_bypass"]');
-    assert.ok(r1Btn, "Room 1 must offer omega_bypass button");
+    assert.ok(r1Btn && !r1Btn.disabled, "Room 1 must offer enabled omega_bypass button");
     r1Btn.click();
     await waitFor(() => {
+      const roomCard = cExp.querySelector(".vault-delve-room-card");
       const btn = cExp.querySelector('button[data-choice-id="tech_override"]');
-      return btn && cExp.textContent.includes("2322 Orbital Telemetry Hall");
+      return (
+        roomCard &&
+        /Chamber 2 of 4/i.test(roomCard.textContent) &&
+        roomCard.textContent.includes("2322 Orbital Telemetry Hall") &&
+        btn &&
+        !btn.disabled
+      );
     }, 4000, "Advancing to Room 2 (2322 Orbital Telemetry Hall)");
     await flushAsync();
 
     cExp.querySelector('button[data-choice-id="tech_override"]').click();
     await waitFor(() => {
+      const roomCard = cExp.querySelector(".vault-delve-room-card");
       const btn = cExp.querySelector('button[data-choice-id="tech_override"]');
-      return btn && cExp.textContent.includes("Sentinel Gantry");
+      return (
+        roomCard &&
+        /Chamber 3 of 4/i.test(roomCard.textContent) &&
+        roomCard.textContent.includes("Sentinel Gantry") &&
+        btn &&
+        !btn.disabled
+      );
     }, 4000, "Advancing to Room 3 (Sentinel Gantry)");
     await flushAsync();
 
     cExp.querySelector('button[data-choice-id="tech_override"]').click();
     await waitFor(() => {
+      const roomCard = cExp.querySelector(".vault-delve-room-card");
       const btn = cExp.querySelector('button[data-choice-id="tech_override"]');
-      return btn && cExp.textContent.includes("The Sealed Apocalypse Core");
+      return (
+        roomCard &&
+        /Chamber 4\/4/i.test(roomCard.textContent) &&
+        roomCard.textContent.includes("The Sealed Apocalypse Core") &&
+        btn &&
+        !btn.disabled
+      );
     }, 4000, "Advancing to Room 4 (The Sealed Apocalypse Core)");
     await flushAsync();
 

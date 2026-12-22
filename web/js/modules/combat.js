@@ -1617,6 +1617,9 @@ export const combatModule = {
           writeRefereeCombatSnapshot(snapshot);
         } else {
           writePlayCombatSnapshot(state.initialCharId || state.explorer?.id || null, snapshot);
+          if (typeof ctx.refreshActiveExplorerHud === "function") {
+            ctx.refreshActiveExplorerHud();
+          }
         }
       } catch {
         // Ignore storage quota or serialization issues
@@ -4293,7 +4296,11 @@ export const combatModule = {
         state.explorer.current_hp = nextExplorerHp;
         if (state.explorer.current_hp > 0) {
           state.explorerDefeated = false;
+          if (state.outcome === "defeat") {
+            state.outcome = null;
+          }
         }
+        persistCombatState();
         syncExplorerHudQuietly();
       } else if (res.action_kind === "attack") {
         ctx.audio?.playSfx("companion_chirp");
@@ -6042,6 +6049,7 @@ export const combatModule = {
               state.outcome = null;
             }
           }
+          persistCombatState();
           syncExplorerHudQuietly();
           pushLogEntry({
             roundLabel: roundTag,

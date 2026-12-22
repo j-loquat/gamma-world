@@ -1,0 +1,1737 @@
+{
+  "id": "kael-vance-1797946635-676f22",
+  "name": "Kael Vance",
+  "character_type": "Pure Strain Human",
+  "base_animal_species": null,
+  "origin": "Ancient Transit Hamlet",
+  "attributes": {
+    "mental_strength": 14,
+    "intelligence": 14,
+    "dexterity": 14,
+    "charisma": 18,
+    "constitution": 9,
+    "physical_strength": 9
+  },
+  "modifiers": {
+    "in_artifact_mod": 0,
+    "dx_to_hit_mod": 0,
+    "ps_damage_mod": 0,
+    "ch_reaction_mod": 3,
+    "ch_max_followers": 15,
+    "ch_morale_mod": 3,
+    "psh_robot_recognition": true
+  },
+  "max_hp": 30,
+  "current_hp": 30,
+  "armor_class": 7,
+  "xp": 9161,
+  "xp_milestones_claimed": [
+    3000,
+    6000
+  ],
+  "xp_to_hit_bonus": 0,
+  "xp_non_energy_dmg_per_die": 0,
+  "xp_bonus_history": [
+    {
+      "milestone": 3000,
+      "roll": 4,
+      "effect": "Charisma at cap (18) — no bonus",
+      "applied": false,
+      "attribute": "charisma",
+      "old_value": 18,
+      "new_value": 18,
+      "summary": "Milestone 3,000 XP (1d10=4): Charisma is already 18 (cap 18 reached; no bonus and no reroll per 1978 p.42)."
+    },
+    {
+      "milestone": 6000,
+      "roll": 2,
+      "effect": "+1 Constitution",
+      "applied": true,
+      "attribute": "constitution",
+      "old_value": 8,
+      "new_value": 9,
+      "summary": "Milestone 6,000 XP (1d10=2): Constitution increased from 8 to 9."
+    }
+  ],
+  "domars": 1122,
+  "gold": 0,
+  "stage_id": null,
+  "physical_mutations": [],
+  "mental_mutations": [],
+  "inventory": [
+    {
+      "name": "Trail Rations",
+      "quantity": 2,
+      "notes": "Preserved wasteland travel rations (1 day).",
+      "relic_artifact_id": "",
+      "relic_condition": "",
+      "relic_chart": "",
+      "item_uid": "inv-eb9d2831d4",
+      "catalog_id": "",
+      "shots_remaining": null,
+      "max_shots": null,
+      "item_condition": "",
+      "relic_examined": false
+    },
+    {
+      "name": "Anti-Radiation Serum",
+      "quantity": 1,
+      "notes": "Ancient isotope chelator negating radiation exposure.",
+      "relic_artifact_id": "",
+      "relic_condition": "",
+      "relic_chart": "",
+      "item_uid": "inv-a628551061",
+      "catalog_id": "",
+      "shots_remaining": null,
+      "max_shots": null,
+      "item_condition": "",
+      "relic_examined": false
+    },
+    {
+      "name": "Field Antidote",
+      "quantity": 2,
+      "notes": "Wasteland emergency antitoxin for 1978 2-round poison windows.",
+      "relic_artifact_id": "",
+      "relic_condition": "",
+      "relic_chart": "",
+      "item_uid": "inv-96bc9e0be2",
+      "catalog_id": "",
+      "shots_remaining": null,
+      "max_shots": null,
+      "item_condition": "",
+      "relic_examined": false
+    },
+    {
+      "name": "Military Alcohol Combustion",
+      "quantity": 1,
+      "notes": "Chart B · Fair (40% works)",
+      "relic_artifact_id": "",
+      "relic_condition": "",
+      "relic_chart": "",
+      "item_uid": "inv-8c7834c8d9",
+      "catalog_id": "military-alcohol-combustion",
+      "shots_remaining": null,
+      "max_shots": null,
+      "item_condition": "Condition: Fair (40% works)",
+      "relic_examined": false
+    },
+    {
+      "name": "Environmental Car",
+      "quantity": 1,
+      "notes": "Chart C · Excellent (80% works) · 4 weeks Earth / 1 week space",
+      "relic_artifact_id": "",
+      "relic_condition": "",
+      "relic_chart": "",
+      "item_uid": "inv-529c2d1af7",
+      "catalog_id": "environmental-car",
+      "shots_remaining": null,
+      "max_shots": null,
+      "item_condition": "Condition: Excellent (80% works)",
+      "relic_examined": false
+    },
+    {
+      "name": "Bubble Car",
+      "quantity": 1,
+      "notes": "Chart C · Fair (40% works) · Self-recharging; 24 hrs shield/backup",
+      "relic_artifact_id": "",
+      "relic_condition": "",
+      "relic_chart": "",
+      "item_uid": "inv-ec1a92401d",
+      "catalog_id": "bubble-car",
+      "shots_remaining": null,
+      "max_shots": null,
+      "item_condition": "Condition: Fair (40% works)",
+      "relic_examined": false
+    },
+    {
+      "name": "Field Antidote",
+      "quantity": 1,
+      "notes": "Wasteland emergency antitoxin for 1978 2-round poison windows.",
+      "relic_artifact_id": "",
+      "relic_condition": "",
+      "relic_chart": "",
+      "item_uid": "inv-1165e44d38",
+      "catalog_id": "",
+      "shots_remaining": null,
+      "max_shots": null,
+      "item_condition": "",
+      "relic_examined": false
+    },
+    {
+      "name": "Anti-Radiation Serum",
+      "quantity": 1,
+      "notes": "Chart A · Fair (40% works) · 1 dose",
+      "relic_artifact_id": "",
+      "relic_condition": "",
+      "relic_chart": "",
+      "item_uid": "inv-644b188b14",
+      "catalog_id": "anti-radiation-serum",
+      "shots_remaining": null,
+      "max_shots": null,
+      "item_condition": "Condition: Fair (40% works)",
+      "relic_examined": false
+    }
+  ],
+  "inventory_revision": 32,
+  "equipped_weapons": [
+    {
+      "id": "spear",
+      "name": "Spear",
+      "weapon_class": 1,
+      "damage_dice": "1d6",
+      "damage_large": "1d8",
+      "range_m": 20,
+      "is_ranged": false,
+      "is_powered": false,
+      "shots_remaining": null,
+      "max_shots": null,
+      "fatigue_key": "Spear",
+      "notes": "Versatile pole weapon; can be thrown up to 20m.",
+      "image_url": "/assets/images/items/spear.webp",
+      "item_uid": "wpn-c2996d9b95",
+      "condition_label": ""
+    },
+    {
+      "id": "dagger",
+      "name": "Dagger",
+      "weapon_class": 2,
+      "damage_dice": "1d4",
+      "damage_large": "1d3",
+      "range_m": 20,
+      "is_ranged": false,
+      "is_powered": false,
+      "shots_remaining": null,
+      "max_shots": null,
+      "fatigue_key": "Dagger",
+      "notes": "Light blade; can be thrown up to 20m.",
+      "image_url": "/assets/images/items/dagger.webp",
+      "item_uid": "wpn-fb774b35da",
+      "condition_label": ""
+    },
+    {
+      "id": "slug-thrower",
+      "name": "Slug Thrower",
+      "weapon_class": 10,
+      "damage_dice": "1d6",
+      "damage_large": null,
+      "range_m": 30,
+      "is_ranged": true,
+      "is_powered": true,
+      "shots_remaining": 68,
+      "max_shots": 75,
+      "fatigue_key": null,
+      "notes": "Condition: Poor (20% works) · Police riot-suppression and crowd-control pistol firing rubber slugs (15-50 per clip) in .17 derringer, .38, or .75 prison special calibers. When cumulative stunning damage reaches half the target original HP, the victim falls unconscious for 1-6 minutes and regains all stunning HP upon waking.",
+      "image_url": "/assets/images/items/slug-thrower.webp",
+      "item_uid": "inv-6d8b72f46a",
+      "condition_label": "Condition: Poor (20% works)"
+    }
+  ],
+  "equipped_armor": {
+    "id": "furs-or-skins",
+    "name": "Furs or Skins",
+    "base_ac": 8,
+    "is_powered": false,
+    "notes": "Furs or skins",
+    "image_url": "/assets/images/items/furs-or-skins.webp",
+    "item_uid": "arm-3dc290aa8a",
+    "condition_label": ""
+  },
+  "equipped_shield": true,
+  "companions": [
+    {
+      "id": "companion-aegis-4-escort-a83147",
+      "slug": "companion-aegis-4-escort-a83147",
+      "name": "Aegis-4 Escort",
+      "tier": "security",
+      "chassis_type": "Escort Automaton",
+      "classification": "Security Escort",
+      "armor_class": 1,
+      "hit_dice": 7,
+      "current_hp": 36,
+      "max_hp": 36,
+      "hit_points": 36,
+      "energy_screen_hp": 17,
+      "energy_screen_max_hp": 17,
+      "quarter_hp_threshold": 9,
+      "degradation_tier": 0,
+      "security_stage": 4,
+      "power_source": "Compact nuclear cell",
+      "sensors": [
+        "Standard (visual & audio)",
+        "Infrared",
+        "Ultraviolet",
+        "Extra-sensitive Audio"
+      ],
+      "movement": "Treads / Anti-grav pods 18m/turn",
+      "weapons": [
+        "Laser Emitter",
+        "Blaster Carbine"
+      ],
+      "attacks": [
+        {
+          "name": "Laser Emitter",
+          "damage_dice": "3d6",
+          "attack_type": "ranged",
+          "flavor_kind": "laser",
+          "stun_turns": 0
+        },
+        {
+          "name": "Blaster Carbine",
+          "damage_dice": "3d6",
+          "attack_type": "ranged",
+          "flavor_kind": "blaster",
+          "stun_turns": 0
+        }
+      ],
+      "features": [
+        "frontline_guard",
+        "sensor_targeting",
+        "energy_screen",
+        "mental_poison_immune"
+      ],
+      "feature_labels": [
+        "Frontline Guard (50% Aggro)",
+        "Sensor Targeting (+1 To-Hit)",
+        "Energy Screen",
+        "Mental & Poison Immune"
+      ],
+      "status": "active",
+      "kills": 2,
+      "image_url": "/assets/images/robots/companion-security.webp",
+      "clearance": {
+        "applicable": true,
+        "status": "cautious",
+        "robot_stage": 4,
+        "explorer_stage_id": null,
+        "is_psh": true,
+        "can_stand_down": false,
+        "initiative_bonus": 1,
+        "summary": "Pure Strain Human biometric recognized — robot pauses to challenge before firing (+1 initiative)."
+      },
+      "bond_xp": 135,
+      "bond_rank": 3,
+      "bond_title": "Trusted Escort",
+      "bond_rank5_hp_applied": false,
+      "expeditions_together": 2,
+      "vault_rooms_together": 4,
+      "installed_modules": [
+        "duralloy-plates"
+      ]
+    }
+  ],
+  "active_hazards": [],
+  "campaign_journal": [
+    {
+      "id": "jrnl-1c99c4c1",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Outpost · Doc Vex & Cog",
+      "flavor": "Fresh welds and charged screen capacitors! Aegis-4 Escort is purring like 2318 again!",
+      "mechanics": "Field-repaired Aegis-4 Escort (+2 HP, +17 Screen) for 16 Domars."
+    },
+    {
+      "id": "jrnl-5d0be199",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Outpost · Doc Vex & Cog",
+      "flavor": "Hot broth, clean dressings, and a quiet bunk by the hearth, Kael Vance. You're patched back to full fighting trim!",
+      "mechanics": "Full Haven clinic recovery: restored 14 HP (30/30 HP)."
+    },
+    {
+      "id": "jrnl-1a6edb06",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "artifact",
+      "title": "Identified Relic: Anti-Radiation Serum",
+      "flavor": "At the Artifact Bench, Kael Vance deciphers the pre-Cataclysm workings of Anti-Radiation Serum (Fair, 40% works).",
+      "mechanics": "Identified and stashed Anti-Radiation Serum (Fair, 40% works) into Kael Vance's inventory. (+100 XP)"
+    },
+    {
+      "id": "jrnl-a3770f19",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Outpost · Old Rustjaw",
+      "flavor": "Sweet Ancients' chrome, Kael Vance — what a haul! I'll take all 4 pre-Collapse oddities off your hands for 112 gleaming domars!",
+      "mechanics": "Sold 4 curiosity item(s) to Old Rustjaw for +112 Domars (Total: 1138)."
+    },
+    {
+      "id": "jrnl-2176534b",
+      "day": 3,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "expedition_end",
+      "title": "Expedition Completed: Bramble Verge",
+      "flavor": "Dust-caked and victorious after 3 days in Bramble Verge, Kael Vance stows the sector chart at Haven Outpost to rest, trade, and prepare for the next frontier. Power cells humming low, Aegis-4 Escort follows Kael Vance into shelter and enters standby maintenance mode.",
+      "mechanics": "Expedition ended in Bramble Verge after 3 day(s) and 8 step(s): Vault objective breached. Auto-settled 3 contract(s) for +305 Domars & +470 XP. All XP, inventory, mutations, companion robot, and journal entries preserved."
+    },
+    {
+      "id": "jrnl-18f10e69",
+      "day": 3,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Outpost",
+      "flavor": "As the morning sun climbs above the broken towers, Kael Vance strides across rolling mutant prairie where waist-high bronze grass bends over buried highway slabs. Through the haze rise the patched roofs, windmills, and banner poles of a frontier settlement. Aegis-4 Escort sweeps the perimeter with infrared optics and reports clear footing along the flank.",
+      "mechanics": "Safe settlement perimeter. Camp here for 2d6 HP recovery with 0% ambush chance."
+    },
+    {
+      "id": "jrnl-0bfdafbc",
+      "day": 3,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 1)",
+      "terrain": "forest",
+      "event_type": "travel",
+      "title": "Root-Split Boulevard",
+      "flavor": "As the first thin shafts of dawn pierce the ash haze, Kael Vance weaves through ancient, overgrown groves where twisted saplings erupt straight through rusted chassis hulls. Pale phosphorescent fog curls around broken beams, hiding every ambush lane. Aegis-4 Escort pivots its turret left and right, tracking windborne spores and distant movement for Kael Vance.",
+      "mechanics": "Advanced to Root-Split Boulevard (0, 1) (Forest). Watch is now Dawn."
+    },
+    {
+      "id": "jrnl-81000911",
+      "day": 2,
+      "watch": 6,
+      "watch_label": "Night",
+      "hex_coord": "(0, 2)",
+      "terrain": "ruins",
+      "event_type": "combat_return",
+      "title": "Combat Victory: Sleeth",
+      "flavor": "Dust settles over Ruins as Kael Vance stands victorious over Sleeth, securing the trail ahead.",
+      "mechanics": "Defeated Sleeth in the Combat Arena (+61 XP). Sector trail cleared."
+    },
+    {
+      "id": "jrnl-3cff05a5",
+      "day": 2,
+      "watch": 6,
+      "watch_label": "Night",
+      "hex_coord": "(0, 2)",
+      "terrain": "clear",
+      "event_type": "combat",
+      "title": "Combat Victory (+61 XP)",
+      "flavor": "Combat victory! Earned 61 XP from 1 defeated foe(s). Salvage (d100=26): Plastic container (unopened) - contains 1 kg household cleanser (Poor).",
+      "mechanics": "Defeated 1 foe(s); HP 16/30."
+    },
+    {
+      "id": "jrnl-5a072835",
+      "day": 2,
+      "watch": 6,
+      "watch_label": "Night",
+      "hex_coord": "(0, 2)",
+      "terrain": "ruins",
+      "event_type": "encounter",
+      "title": "Scavenge Ambush: Sleeth",
+      "flavor": "A shifted beam in the shattered Ancient ruins alerts hidden raiders, snapping the silence into a sudden ambush on Kael Vance! Aegis-4 Escort cross-checks serial stamps in its memory banks while scanning the surrounding scrap. 1x Sleeth lunges from cover!",
+      "mechanics": "Ambush during salvage: 1x Sleeth · GM Balanced for Solo + Aegis-4 Escort (61 HP total)."
+    },
+    {
+      "id": "jrnl-e1ef35f2",
+      "day": 2,
+      "watch": 5,
+      "watch_label": "Dusk",
+      "hex_coord": "(0, 2)",
+      "terrain": "ruins",
+      "event_type": "alliance",
+      "title": "Rough Escape: Seekers",
+      "flavor": "There is nowhere left to hide as Seekers spots Kael Vance crossing the open gap and closes fast! Taking a glancing hit while scrambling for cover, Kael Vance finally breaks free.",
+      "mechanics": "DX Evasion 2d6=6 (+0) = 6 < 7. Took 3 HP parting damage while breaking away (HP 17/30)."
+    },
+    {
+      "id": "jrnl-cc92010a",
+      "day": 2,
+      "watch": 5,
+      "watch_label": "Dusk",
+      "hex_coord": "(0, 2)",
+      "terrain": "ruins",
+      "event_type": "alliance",
+      "title": "Parley Failed: Seekers",
+      "flavor": "Kael Vance's attempt at parley falls flat—Seekers spits in the dust and refuses every peaceful overture!",
+      "mechanics": "CH Reaction 2d6=4 (+2) -> Uncertain. Seekers breaks off talks and closes in — attempt escape!"
+    },
+    {
+      "id": "jrnl-78b7a82f",
+      "day": 2,
+      "watch": 5,
+      "watch_label": "Dusk",
+      "hex_coord": "(0, 2)",
+      "terrain": "ruins",
+      "event_type": "alliance",
+      "title": "Cryptic Alliance: Seekers",
+      "flavor": "Zealots of Seekers level gleaming weapons at Kael Vance, snarling threats across the shattered stone! Displaying the coded token (Scanning the horizon using both hands to shade the eyes.) proves Kael Vance is no naive wanderer in Seekers territory.",
+      "mechanics": "Cryptic Alliance: Seekers · Reaction 2d6=5 (+2 CH, -5 Faction) -> Hostile · Faction Standing (Neutral, -5): Visible powered Ancient tech enrages the Seekers (-3)."
+    },
+    {
+      "id": "jrnl-003db7fb",
+      "day": 2,
+      "watch": 4,
+      "watch_label": "Afternoon",
+      "hex_coord": "(-1, 2)",
+      "terrain": "ruins",
+      "event_type": "salvage",
+      "title": "Scavenge: Field Antidote",
+      "flavor": "A bolted utility case half-buried in the shattered Ancient ruins provides Kael Vance with serviceable Field Antidote. With steady manipulator claws, Aegis-4 Escort lifts heavy debris slabs out of Kael Vance's way.",
+      "mechanics": "Added 1x Field Antidote to explorer inventory."
+    },
+    {
+      "id": "jrnl-bf5ca65e",
+      "day": 2,
+      "watch": 3,
+      "watch_label": "Midday",
+      "hex_coord": "(-1, 2)",
+      "terrain": "ruins",
+      "event_type": "poison",
+      "title": "Toxic Hazard (Intensity 8)",
+      "flavor": "The corrosive bite of Intensity 8 wasteland venom wracks Kael Vance's muscles for 10 HP of damage!",
+      "mechanics": "Veins throbbing with Intensity 8 wasteland venom, Kael Vance reels back and loses 10 HP!"
+    },
+    {
+      "id": "jrnl-f8e43601",
+      "day": 2,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(-2, 3)",
+      "terrain": "mountains",
+      "event_type": "salvage",
+      "title": "Scavenge: Ancient Salvage",
+      "flavor": "Following a glint of untarnished alloy in the jagged mountain crags, Kael Vance salvages Eyeglasses - obviously broken from the Shadow Years! Aegis-4 Escort sweeps the wreckage with a metallic probe, flagging dense alloy pockets for Kael Vance.",
+      "mechanics": "Recovered Eyeglasses - obviously broken (d100=39, Condition: Fair)."
+    },
+    {
+      "id": "jrnl-ef3a1612",
+      "day": 2,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(-2, 3)",
+      "terrain": "mountains",
+      "event_type": "vignette",
+      "title": "The Singing Crystal Gorge · Resolved",
+      "flavor": "The crystalline chorus snaps into razor focus inside Kael Vance's mind, revealing a crystal-clear echo of the final Shadow Years broadcasts and glittering shards worth heavy domars!",
+      "mechanics": "Mental Strength check 2d6=5 (+2) = 7 vs 7 -> SUCCESS! Unlocked Lore Slate: Whispers of the Hidden Base of The Apocalypse! +115 XP."
+    },
+    {
+      "id": "jrnl-132ec29c",
+      "day": 2,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(-2, 3)",
+      "terrain": "mountains",
+      "event_type": "vignette",
+      "title": "The Singing Crystal Gorge",
+      "flavor": "Translucent emerald-gold crystal spires ring a narrow canyon, humming in uncanny harmony whenever the wasteland breeze brushes their faceted edges.",
+      "mechanics": "Wasteland Discovery at Rusted Cableway Crags ((-2, 3)) · Choose how Kael Vance responds."
+    },
+    {
+      "id": "jrnl-3d37835f",
+      "day": 1,
+      "watch": 6,
+      "watch_label": "Night",
+      "hex_coord": "(-3, 3)",
+      "terrain": "ruins",
+      "event_type": "vault_objective",
+      "title": "Vault Mastered via Pure Strain Human Heritage!",
+      "flavor": "Channeling Pure Strain Human Heritage, Kael Vance bypasses the jammed pre-Cataclysm bulkhead in a flash of mastery — unlocking the inner Vault gallery and a side strongbox!",
+      "mechanics": "Signature Vault Breach (Pure Strain Human Heritage): +550 XP, +58 Domars, and recovered Unidentified Ancient Relic (Chart A, Vault)."
+    },
+    {
+      "id": "jrnl-fb69c5c1",
+      "day": 1,
+      "watch": 6,
+      "watch_label": "Night",
+      "hex_coord": "(-3, 3)",
+      "terrain": "ruins",
+      "event_type": "vault_objective",
+      "title": "Subterranean Botanical Gene-Vault (Depowered Tomb)",
+      "flavor": "As the cold night wind howls across the darkened sector, Kael Vance steps over buckled asphalt and corroded transit rails inside a vast, silent metropolis of dust. Weathered security pylons flank a pristine subterranean lock leading straight into the fabled Vault objective! Aegis-4 Escort pivots its turret left and right, tracking windborne spores and distant movement for Kael Vance. Emergency glow-strips died centuries ago. Corroded bulkheads, dead relays, and mutant scavengers haunt the silent dark shafts.",
+      "mechanics": "Tomb of the Ancients located (Ancient Vault Spire): Subterranean Botanical Gene-Vault · Depowered Tomb (Stage 3 I.D.). Enter the 4-room delve for Pre-Cataclysm loot and a guaranteed Chart B/C Core Relic!"
+    },
+    {
+      "id": "jrnl-3805017c",
+      "day": 1,
+      "watch": 5,
+      "watch_label": "Dusk",
+      "hex_coord": "(-2, 2)",
+      "terrain": "water_areas",
+      "event_type": "salvage",
+      "title": "Scavenge: +35 Domars",
+      "flavor": "Beneath a loose floorplate in the brackish marshlands, Kael Vance scoops up a heavy leather pouch holding 35 domars! Aegis-4 Escort cross-checks serial stamps in its memory banks while scanning the surrounding scrap.",
+      "mechanics": "Recovered 35 domars (Total: 663)."
+    },
+    {
+      "id": "jrnl-48fab09e",
+      "day": 1,
+      "watch": 4,
+      "watch_label": "Afternoon",
+      "hex_coord": "(-2, 2)",
+      "terrain": "water_areas",
+      "event_type": "salvage",
+      "title": "Wasteland Salvage Find",
+      "flavor": "Tucked inside a sheltered culvert in the brackish marshlands, Kael Vance finds usable Samurai sword - blade in good condition, grip rotted off left by past wanderers. With steady manipulator claws, Aegis-4 Escort lifts heavy debris slabs out of Kael Vance's way.",
+      "mechanics": "Found Samurai sword - blade in good condition, grip rotted off (d100=86, Condition: Obviously Broken). Stashed in inventory."
+    },
+    {
+      "id": "jrnl-a5bab0bf",
+      "day": 1,
+      "watch": 3,
+      "watch_label": "Midday",
+      "hex_coord": "(-1, 1)",
+      "terrain": "water_areas",
+      "event_type": "salvage",
+      "title": "Scavenge: Ancient Salvage",
+      "flavor": "Following a glint of untarnished alloy in the brackish marshlands, Kael Vance salvages Plastic box - containing 10 clips of 60 .17 cal. slugs from the Shadow Years! Aegis-4 Escort cross-checks serial stamps in its memory banks while scanning the surrounding scrap.",
+      "mechanics": "Recovered Plastic box - containing 10 clips of 60 .17 cal. slugs (d100=95, Condition: Obviously Broken)."
+    },
+    {
+      "id": "jrnl-d1180489",
+      "day": 1,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(-1, 1)",
+      "terrain": "water_areas",
+      "event_type": "encounter",
+      "title": "Parley Succeeded: Fen",
+      "flavor": "Kael Vance raises open hands and speaks with cool wasteland diplomacy, convincing Fen to stand down peacefully.",
+      "mechanics": "CH Reaction 2d6=8 (+2) -> Friendly, helpful. Peaceful resolution (+50 XP)."
+    },
+    {
+      "id": "jrnl-13218bdf",
+      "day": 1,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(-1, 1)",
+      "terrain": "water_areas",
+      "event_type": "encounter",
+      "title": "Encounter: Fen",
+      "flavor": "In the crisp morning glare, Kael Vance skirts a misty expanse of brackish lagoons where half-sunken barges jut like rusted ribs. Aegis-4 Escort paces effortlessly across the rough ground, keeping its defensive chassis angled toward the blind approaches. Suddenly, 2 Fen emerges across the path (Enthusiastic, loyal)!",
+      "mechanics": "Terrain Encounter (1d20=12): 2x Fen · Reaction: Enthusiastic, loyal · GM Balanced for Solo + Aegis-4 Escort (80 HP total)."
+    },
+    {
+      "id": "jrnl-3c9306fa",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Outpost · Brotherhood Liaison",
+      "flavor": "Good hunting, Kael Vance. Complete 'Cryptic Alliance Envoy Contact' and come collect 92 domars!",
+      "mechanics": "Accepted Sector Contract: Cryptic Alliance Envoy Contact (Reward: 92 Domars & 150 XP)."
+    },
+    {
+      "id": "jrnl-89f8697c",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Outpost · Shaman Orla",
+      "flavor": "Good hunting, Kael Vance. Complete 'Frontier Cartographer Survey' and come collect 75 domars!",
+      "mechanics": "Accepted Sector Contract: Frontier Cartographer Survey (Reward: 75 Domars & 120 XP)."
+    },
+    {
+      "id": "jrnl-71196410",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Expedition Launched: Bramble Verge",
+      "flavor": "Kael Vance checks straps, canteen, and worn sector charts before stepping off the trailhead into Bramble Verge. Aegis-4 Escort emits an affirmative chirp from its chest speaker and takes up escort distance alongside Kael Vance.",
+      "mechanics": "Expedition launched in Bramble Verge (Seed 1570138441) · 37 sector hexes · Aegis-4 Escort sensor sweep reveals 2-hex ring. · Recon revealed 1 POI(s): The Weeping Monorail Arcade"
+    },
+    {
+      "id": "jrnl-25570a05",
+      "day": 4,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Orla's Echoes of 2322 — Stage 2/3 Complete!",
+      "flavor": "Shaman Orla marks 'Raising the Relay Dish' settled in Haven's ledger and presses your reward into your pack.",
+      "mechanics": "Claimed +90 Domars, +205 XP · Data-Slate: Cryptic Dossier: The Brotherhood of Thought."
+    },
+    {
+      "id": "jrnl-10dae9bb",
+      "day": 4,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Tilda's Duralloy Charter — Stage 2/3 Complete!",
+      "flavor": "Caravan Master Tilda marks 'Eyes on the Overpass' settled in Haven's ledger and presses your reward into your pack.",
+      "mechanics": "Claimed +100 Domars, +150 XP · +15 Companion Bond XP."
+    },
+    {
+      "id": "jrnl-4acb2130",
+      "day": 4,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "alliance",
+      "title": "Relay Op: Supported Brotherhood Relay Accord",
+      "flavor": "Shaman Orla locks Haven's relay dish onto the frontier frequencies as your agents support Brotherhood Relay Accord across the outer sectors.",
+      "mechanics": "Supported Brotherhood Relay Accord (1 -> 2/6, active) for 45 Domars. Brotherhood of Thought standing +8 (+8)."
+    },
+    {
+      "id": "jrnl-48e59e39",
+      "day": 4,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Upgrade: Watchtower & Recon Network (Rank 1)",
+      "flavor": "Caravan Master Tilda oversees crews bolting fresh duralloy and salvaging relays onto Haven's Watchtower & Recon Network. R1: Rumors 50% off (8 Domars); +15% Sector Contract Domar payouts.",
+      "mechanics": "Spent 75 Domars to upgrade Watchtower & Recon Network to Rank 1/3. Prosperity: Fortified Outpost (3/15)."
+    },
+    {
+      "id": "jrnl-119dc2e4",
+      "day": 4,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Upgrade: Archive Hearth & Relay Dish (Rank 1)",
+      "flavor": "Shaman Orla oversees crews bolting fresh duralloy and salvaging relays onto Haven's Archive Hearth & Relay Dish. R1: Exposes live Faction Clock threats & unlocks Faction Clock Disrupt/Support operations (55/45 Domars, ±1 segment).",
+      "mechanics": "Spent 85 Domars to upgrade Archive Hearth & Relay Dish to Rank 1/3. Prosperity: Fortified Outpost (2/15)."
+    },
+    {
+      "id": "jrnl-fb4c56f7",
+      "day": 4,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Rustjaw's Relic Ledger — Stage 1/3 Complete!",
+      "flavor": "Old Rustjaw marks 'First Honest Appraisal' settled in Haven's ledger and presses your reward into your pack.",
+      "mechanics": "Claimed +70 Domars, +100 XP."
+    },
+    {
+      "id": "jrnl-f5656f66",
+      "day": 4,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Doc Vex's Frontier Triage — Stage 2/3 Complete!",
+      "flavor": "Doc Vex & Cog marks 'Proof Under Fire' settled in Haven's ledger and presses your reward into your pack.",
+      "mechanics": "Claimed +95 Domars, +160 XP · +1 Medi-Kit."
+    },
+    {
+      "id": "jrnl-63fb4f04",
+      "day": 4,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Doc Vex's Frontier Triage — Stage 1/3 Complete!",
+      "flavor": "Doc Vex & Cog marks 'Field Clinic Foundations' settled in Haven's ledger and presses your reward into your pack.",
+      "mechanics": "Claimed +60 Domars, +100 XP · +1 Field Antidote."
+    },
+    {
+      "id": "jrnl-99e60ed7",
+      "day": 4,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Orla's Echoes of 2322 — Stage 1/3 Complete!",
+      "flavor": "Shaman Orla marks 'Voices in the Static' settled in Haven's ledger and presses your reward into your pack.",
+      "mechanics": "Claimed +50 Domars, +120 XP."
+    },
+    {
+      "id": "jrnl-bc50b196",
+      "day": 4,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Tilda's Duralloy Charter — Stage 1/3 Complete!",
+      "flavor": "Caravan Master Tilda marks 'First Trail Report' settled in Haven's ledger and presses your reward into your pack.",
+      "mechanics": "Claimed +60 Domars, +100 XP."
+    },
+    {
+      "id": "jrnl-214fe391",
+      "day": 4,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "campaign_milestone",
+      "title": "Act II Unlocked: Act II: Triangulating 2322",
+      "flavor": "Haven's upgraded relays hum beneath the night sky as Fragment #1 locks onto a faint repeating pulse dated April 17, 2322. Two more sector Vault fragments will pinpoint its origin.",
+      "mechanics": "Advanced to Act II (+250 Story XP). Recover 3 distinct Signal Fragments."
+    },
+    {
+      "id": "jrnl-d16c0126",
+      "day": 4,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Upgrade: Robot Servicing Bay (Rank 1)",
+      "flavor": "Cog oversees crews bolting fresh duralloy and salvaging relays onto Haven's Robot Servicing Bay. R1: -25% companion robot repair cost; unlocks Tier 1 Modules.",
+      "mechanics": "Spent 85 Domars to upgrade Robot Servicing Bay to Rank 1/3. Prosperity: Frontier Camp (1/15)."
+    },
+    {
+      "id": "jrnl-53cb2f53",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "artifact",
+      "title": "Identified Relic: Bubble Car",
+      "flavor": "At the Artifact Bench, Kael Vance deciphers the pre-Cataclysm workings of Bubble Car (Fair, 40% works).",
+      "mechanics": "Identified and stashed Bubble Car (Fair, 40% works) into Kael Vance's inventory. (+2500 XP)"
+    },
+    {
+      "id": "jrnl-d049051f",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "artifact",
+      "title": "Identified Relic: Environmental Car",
+      "flavor": "At the Artifact Bench, Kael Vance deciphers the pre-Cataclysm workings of Environmental Car (Excellent, 80% works).",
+      "mechanics": "Identified and stashed Environmental Car (Excellent, 80% works) into Kael Vance's inventory. (+1750 XP)"
+    },
+    {
+      "id": "jrnl-38c012b5",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "artifact",
+      "title": "Identified Relic: Military Alcohol Combustion",
+      "flavor": "At the Artifact Bench, Kael Vance deciphers the pre-Cataclysm workings of Military Alcohol Combustion (Fair, 40% works).",
+      "mechanics": "Identified and stashed Military Alcohol Combustion (Fair, 40% works) into Kael Vance's inventory. (+500 XP)"
+    },
+    {
+      "id": "jrnl-7d343343",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "artifact",
+      "title": "Identified Relic: Slug Thrower",
+      "flavor": "At the Artifact Bench, Kael Vance deciphers the pre-Cataclysm workings of Slug Thrower (Poor, 20% works).",
+      "mechanics": "Identified and stashed Slug Thrower (Poor, 20% works) into Kael Vance's inventory. (+200 XP)"
+    },
+    {
+      "id": "jrnl-e2e36928",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Outpost · Old Rustjaw",
+      "flavor": "Rustjaw pinches his nose! 'Whoa — #303 Martian Snovi! Smells like swamp rot, though bold mutants swear eating it can toughen bone... or wreck your gut!'",
+      "mechanics": "Sold '#303 can of Martian Snovi (regeneration grass) - looks and smells like rot; any creature brave enough to consume this rolls d10: 1-5 no effect (1978 print lists' to Old Rustjaw for +50 Domars (Total: 483)."
+    },
+    {
+      "id": "jrnl-7aec697a",
+      "day": 3,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 3)",
+      "terrain": "ruins",
+      "event_type": "expedition_end",
+      "title": "Expedition Completed: Sector 7: The Shattered Spire",
+      "flavor": "After 3 days across Sector 7: The Shattered Spire, Kael Vance returns triumphant to Haven Outpost, pack heavy with pre-Cataclysm trophies and fresh frontier maps. Aegis-4 Escort seals the cargo panniers and chimes confirmation that all salvaged records arrived safely with Kael Vance.",
+      "mechanics": "Expedition ended in Sector 7: The Shattered Spire after 3 day(s) and 7 step(s): Vault objective breached. Auto-settled 3 contract(s) for +265 Domars & +470 XP. All XP, inventory, mutations, companion robot, and journal entries preserved."
+    },
+    {
+      "id": "jrnl-a7a31092",
+      "day": 3,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 3)",
+      "terrain": "ruins",
+      "event_type": "camp",
+      "title": "Camp Rest (Ruins)",
+      "flavor": "Finding a windbreak amid the shattered Ancient ruins, Kael Vance wraps in a bedroll and snatches watchful wasteland sleep. By morning, Kael Vance has recovered 1 HP. Glowing optical sensors narrow in the gloom as Aegis-4 Escort takes every watch shift without complaint.",
+      "mechanics": "Rested until Day 3 Dawn (Wild Camp (1d6): rolled 6 · Consumed 1 Trail Ration (+2 HP well-fed bonus; 2 left), restored 1 HP -> 30/30 HP)."
+    },
+    {
+      "id": "jrnl-745f0912",
+      "day": 2,
+      "watch": 4,
+      "watch_label": "Afternoon",
+      "hex_coord": "(0, 3)",
+      "terrain": "ruins",
+      "event_type": "vault_objective",
+      "title": "Orbital Relay Command Bunker · R4",
+      "flavor": "Aegis-4 Escort threads an optical probe into Armored Core Command Vault, silencing interlocks and sweeping a clean lane for Kael Vance.",
+      "mechanics": "Aegis-4 Escort assist 2d6=11 (+5) = 16 vs 8 -> SUCCESS! +450 XP, +82 Domars, Core Relic: Unidentified Ancient Relic (Chart C, Vault), Lore: Archive Seal: The Pioneers Who End the Black Years, Bond +10 XP."
+    },
+    {
+      "id": "jrnl-65781c5b",
+      "day": 2,
+      "watch": 4,
+      "watch_label": "Afternoon",
+      "hex_coord": "(0, 3)",
+      "terrain": "ruins",
+      "event_type": "vault_objective",
+      "title": "Orbital Relay Command Bunker · R3",
+      "flavor": "Aegis-4 Escort threads an optical probe into Reactor Sub-Station Deck, silencing interlocks and sweeping a clean lane for Kael Vance.",
+      "mechanics": "Aegis-4 Escort assist 2d6=4 (+5) = 9 vs 8 -> SUCCESS! +250 XP, +46 Domars, Lore: Five-Stage Robotic Clearance Manual, Relic: Unidentified Ancient Relic (Chart A, Vault), Bond +10 XP -> Rank 2 Field Partner!. Safe Exit Ready — extract now to complete the Vault objective OR push into the Sealed Core (R4)!"
+    },
+    {
+      "id": "jrnl-26bc0426",
+      "day": 2,
+      "watch": 4,
+      "watch_label": "Afternoon",
+      "hex_coord": "(0, 3)",
+      "terrain": "ruins",
+      "event_type": "vault_objective",
+      "title": "Orbital Relay Command Bunker · R2",
+      "flavor": "Working swiftly across worn toggle banks, Kael Vance bridges the control circuit and unlatches Laser-Grid Security Corridor cleanly.",
+      "mechanics": "IN/Stage check 2d6=4 (+4) = 8 vs 7 -> SUCCESS! +150 XP, +20 Domars, +1x Field Antidote, Bond +10 XP."
+    },
+    {
+      "id": "jrnl-dce5570c",
+      "day": 2,
+      "watch": 4,
+      "watch_label": "Afternoon",
+      "hex_coord": "(0, 3)",
+      "terrain": "ruins",
+      "event_type": "vault_objective",
+      "title": "Orbital Relay Command Bunker · R1",
+      "flavor": "Aegis-4 Escort threads an optical probe into Checkpoint Blast Airlock, silencing interlocks and sweeping a clean lane for Kael Vance.",
+      "mechanics": "Aegis-4 Escort assist 2d6=8 (+5) = 13 vs 7 -> SUCCESS! +125 XP, +16 Domars, Bond +10 XP."
+    },
+    {
+      "id": "jrnl-1a08ae8d",
+      "day": 2,
+      "watch": 4,
+      "watch_label": "Afternoon",
+      "hex_coord": "(0, 3)",
+      "terrain": "ruins",
+      "event_type": "vault_objective",
+      "title": "Entered Orbital Relay Command Bunker",
+      "flavor": "Kael Vance cracks the weather-sealed threshold of Orbital Relay Command Bunker. Broadcast power still hums through duralloy conduits. Five-Stage Robot I.D. locks, laser grids, and tireless Security Robots hold the decks.",
+      "mechanics": "Entered Orbital Relay Command Bunker (Active Facility · Stage III I.D.) Alert: Stealth."
+    },
+    {
+      "id": "jrnl-37146545",
+      "day": 2,
+      "watch": 4,
+      "watch_label": "Afternoon",
+      "hex_coord": "(0, 3)",
+      "terrain": "ruins",
+      "event_type": "vault_objective",
+      "title": "Orbital Relay Command Bunker (Active Facility)",
+      "flavor": "As slanting afternoon sunlight stretches every ruin shadow, Kael Vance navigates echoing arcade vaults and collapsed overpasses plastered with faded, unreadable signage. Luminous mutant spores drift lazily across every trail marker. Weathered security pylons flank a pristine subterranean lock leading straight into the fabled Vault objective! Aegis-4 Escort pivots its turret left and right, tracking windborne spores and distant movement for Kael Vance. Broadcast power still hums through duralloy conduits. Five-Stage Robot I.D. locks, laser grids, and tireless Security Robots hold the decks.",
+      "mechanics": "Tomb of the Ancients located (Sealed Vault Complex): Orbital Relay Command Bunker · Active Facility (Stage 3 I.D.). Enter the 4-room delve for Pre-Cataclysm loot and a guaranteed Chart B/C Core Relic!"
+    },
+    {
+      "id": "jrnl-1eb1bd9e",
+      "day": 2,
+      "watch": 3,
+      "watch_label": "Midday",
+      "hex_coord": "(0, 2)",
+      "terrain": "forest",
+      "event_type": "combat_return",
+      "title": "Combat Victory: Centisteed",
+      "flavor": "Dust settles over Forest as Kael Vance stands victorious over Centisteed, securing the trail ahead.",
+      "mechanics": "Defeated Centisteed in the Combat Arena (+25 XP). Sector trail cleared."
+    },
+    {
+      "id": "jrnl-27d619ac",
+      "day": 2,
+      "watch": 3,
+      "watch_label": "Midday",
+      "hex_coord": "(0, 2)",
+      "terrain": "clear",
+      "event_type": "combat",
+      "title": "Combat Victory (+25 XP)",
+      "flavor": "Combat victory! Earned 25 XP from 1 defeated foe(s). Salvage (d100=18): Unidentified Ancient Relic (Chart B, Condition: Fair) — examine in Artifact Lab to identify.",
+      "mechanics": "Defeated 1 foe(s); HP 29/30; recovered Unidentified Ancient Relic (Chart B, d100=18)."
+    },
+    {
+      "id": "jrnl-f40e2732",
+      "day": 2,
+      "watch": 3,
+      "watch_label": "Midday",
+      "hex_coord": "(0, 2)",
+      "terrain": "forest",
+      "event_type": "encounter",
+      "title": "Scavenge Ambush: Centisteed",
+      "flavor": "Scavenging in the mutated timberland wakes a territorial nest—hostile silhouettes converge swiftly on Kael Vance! Aegis-4 Escort's diagnostic lamp cuts cleanly through the dust, illuminating every recessed shelf. 1x Centisteed lunges from cover!",
+      "mechanics": "Ambush during salvage: 1x Centisteed · GM Balanced for Solo + Aegis-4 Escort (25 HP total)."
+    },
+    {
+      "id": "jrnl-1f998994",
+      "day": 2,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(0, 2)",
+      "terrain": "forest",
+      "event_type": "encounter",
+      "title": "Parley Succeeded: Fen",
+      "flavor": "Calm negotiation carries the day as Kael Vance persuades Fen that cooperation pays better than a firefight.",
+      "mechanics": "CH Reaction 2d6=8 (+2) -> Friendly, helpful. Peaceful resolution (+50 XP)."
+    },
+    {
+      "id": "jrnl-fb805634",
+      "day": 2,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(0, 2)",
+      "terrain": "forest",
+      "event_type": "encounter",
+      "title": "Encounter: Fen",
+      "flavor": "With morning thermals stirring dry dust across the trail, Kael Vance slips beneath a tangled canopy of bioluminescent pines, iron-bark oaks, and creeping crimson vines. Moving silently ahead, Aegis-4 Escort scans buried scrap with its sensor mast and flags hidden pitfalls. Suddenly, 1 Fen emerges across the path (Enthusiastic, loyal)!",
+      "mechanics": "Terrain Encounter (1d20=4): 1x Fen · Reaction: Enthusiastic, loyal · GM Balanced for Solo + Aegis-4 Escort (46 HP total)."
+    },
+    {
+      "id": "jrnl-66fa4640",
+      "day": 2,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 1)",
+      "terrain": "ruins",
+      "event_type": "salvage",
+      "title": "Shattered Storage Vault Discovered",
+      "flavor": "Behind a collapsed access panel in the shattered Ancient ruins, Kael Vance discovers Unidentified Ancient Relic (Chart C, d100=38), humming faintly with dormant promise! Aegis-4 Escort sweeps the wreckage with a metallic probe, flagging dense alloy pockets for Kael Vance.",
+      "mechanics": "Recovered Unidentified Ancient Relic (Chart C, d100=38) (d100=38, Condition: Fair). Added to inventory."
+    },
+    {
+      "id": "jrnl-cb107b5c",
+      "day": 1,
+      "watch": 6,
+      "watch_label": "Night",
+      "hex_coord": "(1, 1)",
+      "terrain": "forest",
+      "event_type": "medical_bunker",
+      "title": "Clinic Mastered via Pure Strain Human Heritage",
+      "flavor": "Using Pure Strain Human Heritage, Kael Vance cycles the Rejuv-Chamber AND pops open the locked emergency pharmacy drawer behind the triage console!",
+      "mechanics": "Signature Mastery (Pure Strain Human Heritage): Harmonic field coils hum inside the Rejuvenation Chamber as pre-Cataclysm cellular lasers knit Kael Vance whole again. (5 HP restored). Plus 1x Anti-Radiation Serum & +85 XP."
+    },
+    {
+      "id": "jrnl-bc12e418",
+      "day": 1,
+      "watch": 6,
+      "watch_label": "Night",
+      "hex_coord": "(1, 1)",
+      "terrain": "forest",
+      "event_type": "medical_bunker",
+      "title": "Pre-Cataclysm Triage Clinic",
+      "flavor": "Through eerie night gloom lit only by pale moonshine and phosphorescence, Kael Vance hacks past thorny brambles and luminous moss blankets that drape the forest floor in emerald shadow. Beneath an overgrown dome, hums of surviving backup power rise from a hidden Ancient medical bunker. Aegis-4 Escort paces effortlessly across the rough ground, keeping its defensive chassis angled toward the blind approaches.",
+      "mechanics": "Intact Ancient clinical bunker found. Enter the Rejuv-Chamber for full heal & cure, or scavenge medical supplies."
+    },
+    {
+      "id": "jrnl-3ff57a7a",
+      "day": 1,
+      "watch": 5,
+      "watch_label": "Dusk",
+      "hex_coord": "(2, 1)",
+      "terrain": "clear",
+      "event_type": "salvage",
+      "title": "Scavenge: Trail Rations",
+      "flavor": "Searching a dry alcove in the windswept plains, Kael Vance gathers Trail Rations fit for the long trail ahead. Hovering close behind Kael Vance, Aegis-4 Escort maintains a watchful telemetry sweep during the salvage.",
+      "mechanics": "Added 1x Trail Rations to explorer inventory."
+    },
+    {
+      "id": "jrnl-0e8c6cbe",
+      "day": 1,
+      "watch": 4,
+      "watch_label": "Afternoon",
+      "hex_coord": "(2, 1)",
+      "terrain": "clear",
+      "event_type": "medical",
+      "title": "Field Antidote Administered",
+      "flavor": "Perfectly matched to the toxin's intensity, the antidote breaks the venom's lethal grip on Kael Vance, leaving 5 HP of harsh systemic strain!",
+      "mechanics": "Perfectly matched to the toxin's intensity, the antidote breaks the venom's lethal grip on Kael Vance, leaving 5 HP of harsh systemic strain!"
+    },
+    {
+      "id": "jrnl-32cc31a8",
+      "day": 1,
+      "watch": 4,
+      "watch_label": "Afternoon",
+      "hex_coord": "(2, 1)",
+      "terrain": "clear",
+      "event_type": "poison",
+      "title": "Toxic Hazard (Intensity 8)",
+      "flavor": "Lethal Intensity 8 wasteland venom races toward Kael Vance's heart—only two frantic melee rounds remain to administer an antidote or Cur-In!",
+      "mechanics": "Lethal Intensity 8 wasteland venom races toward Kael Vance's heart—only two frantic melee rounds remain to administer an antidote or Cur-In!"
+    },
+    {
+      "id": "jrnl-cceab7c3",
+      "day": 1,
+      "watch": 3,
+      "watch_label": "Midday",
+      "hex_coord": "(2, 0)",
+      "terrain": "ruins",
+      "event_type": "salvage",
+      "title": "Collapsed Transit Cache Discovered",
+      "flavor": "Careful rummaging through the shattered Ancient ruins rewards Kael Vance with a welcome cache of #303 can of Martian Snovi (regeneration grass) - looks and smells like rot; any creature brave enough to consume this rolls d10: 1-5 no effect (1978 print lists 1-3), 6-9 add 2 pts to constitution and 2d6 to total hit points, 10 lose 2 pts from constitution and subtract 2d6 from total hit points; all effects are permanent. Only one dose per character!. Hovering close behind Kael Vance, Aegis-4 Escort maintains a watchful telemetry sweep during the salvage.",
+      "mechanics": "Recovered #303 can of Martian Snovi (regeneration grass) - looks and smells like rot; any creature brave enough to consume this rolls d10: 1-5 no effect (1978 print lists 1-3), 6-9 add 2 pts to constitution and 2d6 to total hit points, 10 lose 2 pts from constitution and subtract 2d6 from total hit points; all effects are permanent. Only one dose per character! (d100=91, Condition: Obviously Broken). Added to inventory."
+    },
+    {
+      "id": "jrnl-0f8dba38",
+      "day": 1,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(1, 0)",
+      "terrain": "mountains",
+      "event_type": "alliance",
+      "title": "Evaded Zoopremisists",
+      "flavor": "Moving like a desert phantom, Kael Vance slips through a blind ravine and evades Zoopremisists completely.",
+      "mechanics": "DX Evasion 2d6=11 (+0 +1 Amber Dust Squall) = 12 >= 7. Escaped cleanly (+25 XP)."
+    },
+    {
+      "id": "jrnl-ede28653",
+      "day": 1,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(1, 0)",
+      "terrain": "mountains",
+      "event_type": "alliance",
+      "title": "Parley Failed: Zoopremisists",
+      "flavor": "Despite Kael Vance's steady appeal, Zoopremisists narrows suspicious eyes and rejects negotiations outright!",
+      "mechanics": "CH Reaction 2d6=2 (+2) -> Hostile, distrustful, may attack. Zoopremisists presses the threat — fight or attempt escape!"
+    },
+    {
+      "id": "jrnl-2c121f2d",
+      "day": 1,
+      "watch": 2,
+      "watch_label": "Morning",
+      "hex_coord": "(1, 0)",
+      "terrain": "mountains",
+      "event_type": "alliance",
+      "title": "Cryptic Alliance: Zoopremisists",
+      "flavor": "Operatives of Zoopremisists keep hands near holstered blasters while sizing up Kael Vance from behind cover. Displaying the coded token (Telepathic signaling among their agents.) proves Kael Vance is no naive wanderer in Zoopremisists territory.",
+      "mechanics": "Cryptic Alliance: Zoopremisists · Reaction 2d6=9 (+2 CH, -3 Faction) -> Cautious · Faction Standing (Neutral, -3): Pure Strain Humans distrusted as old oppressors (-3)."
+    },
+    {
+      "id": "jrnl-8c329e29",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Outpost · Brotherhood Liaison",
+      "flavor": "Good hunting, Kael Vance. Complete 'Cryptic Alliance Envoy Contact' and come collect 80 domars!",
+      "mechanics": "Accepted Sector Contract: Cryptic Alliance Envoy Contact (Reward: 80 Domars & 150 XP)."
+    },
+    {
+      "id": "jrnl-65741305",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Outpost · Shaman Orla",
+      "flavor": "Good hunting, Kael Vance. Complete 'Frontier Cartographer Survey' and come collect 65 domars!",
+      "mechanics": "Accepted Sector Contract: Frontier Cartographer Survey (Reward: 65 Domars & 120 XP)."
+    },
+    {
+      "id": "jrnl-7d1da292",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Expedition Launched: Sector 7: The Shattered Spire",
+      "flavor": "With compass needle trembling near buried Ancient steel, Kael Vance begins the long trek through Sector 7: The Shattered Spire. Aegis-4 Escort glides into formation beside Kael Vance, optical sensors sweeping the treeline with a faint servo hum.",
+      "mechanics": "Expedition launched in Sector 7: The Shattered Spire (Seed 1187532849) · 37 sector hexes · Aegis-4 Escort sensor sweep reveals 2-hex ring."
+    },
+    {
+      "id": "jrnl-3f2fdb64",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Outpost · Doc Vex & Cog",
+      "flavor": "Freshly sealed Trail Rations — keep it dry and within arm's reach out past the palisade!",
+      "mechanics": "Purchased 1x Trail Rations for 8 Domars (Remaining: 4 Domars)."
+    },
+    {
+      "id": "jrnl-bc320c94",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Outpost · Doc Vex & Cog",
+      "flavor": "Freshly sealed Trail Rations — keep it dry and within arm's reach out past the palisade!",
+      "mechanics": "Purchased 1x Trail Rations for 8 Domars (Remaining: 12 Domars)."
+    },
+    {
+      "id": "jrnl-a652f5e7",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Outpost · Doc Vex & Cog",
+      "flavor": "Cog just cleared the logic diagnostics on Aegis-4 Escort (Escort Automaton) — servos greased, Stage 4 transponder synced to your voiceprint!",
+      "mechanics": "Recruited Companion Robot Aegis-4 Escort (Escort Automaton, 28 HP, AC 2)."
+    },
+    {
+      "id": "jrnl-af8691cb",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Outpost · Shaman Orla",
+      "flavor": "Good iron and steady eyes, Kael Vance. Tell me what weird relic hums in your pack today, and I'll share an old story from before the fire. Listen closely — I remember an old chronicle: 'Cryptic Dossier: The Created Among Us.'",
+      "mechanics": "Spoke with Shaman Orla and unlocked Lore Entry: Cryptic Dossier: The Created Among Us (+25 XP)."
+    },
+    {
+      "id": "jrnl-f11a0a91",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "settlement",
+      "title": "Haven Outpost · Frontier Starter Kit",
+      "flavor": "Caravan Master Tilda and Doc Vex press a weathered frontier pack into Kael Vance's hands by the Haven stockade gate: 'No scout leaves our palisade bare-handed in 2471.'",
+      "mechanics": "Claimed Haven Frontier Starter Kit: Spear, Dagger, Furs or Skins, 1x Medi-Kit, 1x Field Antidote (AC 8)."
+    },
+    {
+      "id": "jrnl-d85dbd70",
+      "day": 1,
+      "watch": 1,
+      "watch_label": "Dawn",
+      "hex_coord": "(0, 0)",
+      "terrain": "clear",
+      "event_type": "campaign_start",
+      "title": "Campaign Begun: The 2471 Apocalypse Signal",
+      "flavor": "Static crackles down the duralloy relay mast overlooking Haven Outpost as Kael Vance signs the frontier charter. Act I of The 2471 Apocalypse Signal begins.",
+      "mechanics": "Solo campaign initialized: Day 1 · Act I: Static on the Duralloy Line · Haven Outpost at Frontier Camp (Tier 0)."
+    }
+  ],
+  "expedition_state": null,
+  "faction_reputation": {
+    "brotherhood-of-thought": 8
+  },
+  "discovered_lore": [
+    "slate-created-infiltration",
+    "slate-mutation-awakening",
+    "slate-stage-id-protocol",
+    "slate-vault-echoes",
+    "slate-curiosity-value",
+    "slate-brotherhood-creed",
+    "slate-apocalypse-rumor"
+  ],
+  "explorer_titles": [
+    "Iron-Escorted Scout",
+    "Keeper of Ancient Slates",
+    "Vault Breacher",
+    "Seasoned Wastelander",
+    "Domar Baron"
+  ],
+  "completed_sectors": [
+    {
+      "sector_id": "sector-7-shattered-spire",
+      "sector_name": "Sector 7: The Shattered Spire",
+      "outcome": "vault_breached",
+      "days_elapsed": 3,
+      "steps_taken": 7,
+      "hexes_charted": 8,
+      "objective_completed": true
+    },
+    {
+      "sector_id": "bramble-verge",
+      "sector_name": "Bramble Verge",
+      "outcome": "vault_breached",
+      "days_elapsed": 3,
+      "steps_taken": 8,
+      "hexes_charted": 8,
+      "objective_completed": true
+    }
+  ],
+  "campaign_stats": {
+    "expeditions_completed": 2,
+    "vaults_breached": 2,
+    "combats_won": 2,
+    "relics_identified": 5,
+    "domars_earned": 1514,
+    "curiosities_sold": 5
+  },
+  "haven_state": {
+    "starter_kit_claimed": true,
+    "orla_lore_token": "0:1",
+    "claimed_combat_ids": [
+      "20dfc5eb0242497c",
+      "e5e483f77e744e37"
+    ],
+    "last_debrief": {
+      "sector_id": "bramble-verge",
+      "sector_name": "Bramble Verge",
+      "outcome": "vault_breached",
+      "had_field_progress": true,
+      "days_elapsed": 3,
+      "steps_taken": 8,
+      "hexes_charted": 8,
+      "total_hexes": 37,
+      "objective_completed": true,
+      "contracts_settled": [
+        {
+          "id": "contract-vault",
+          "title": "Breach the Sector Vault Spire",
+          "reward_domars": 138,
+          "base_reward_domars": 120,
+          "bonus_domars": 18,
+          "reward_xp": 200
+        },
+        {
+          "id": "contract-survey",
+          "title": "Frontier Cartographer Survey",
+          "reward_domars": 75,
+          "base_reward_domars": 65,
+          "bonus_domars": 10,
+          "reward_xp": 120
+        },
+        {
+          "id": "contract-diplomat",
+          "title": "Cryptic Alliance Envoy Contact",
+          "reward_domars": 92,
+          "base_reward_domars": 80,
+          "bonus_domars": 12,
+          "reward_xp": 150
+        }
+      ],
+      "contracts_domars": 305,
+      "contracts_xp": 470,
+      "unidentified_relics_count": 1,
+      "curiosities_count": 4,
+      "curiosities_value": 112,
+      "pending_milestones": 0,
+      "hp_current": 16,
+      "hp_max": 30,
+      "needs_healing": true,
+      "is_fallen": false,
+      "companion_needs_repair": true,
+      "companion_repair_cost": 16,
+      "companion_bond_update": {
+        "companion_name": "Aegis-4 Escort",
+        "xp_awarded": 25,
+        "old_xp": 110,
+        "new_xp": 135,
+        "old_rank": 3,
+        "new_rank": 3,
+        "rank_up": false,
+        "bond_title": "Trusted Escort",
+        "reason": "Returned from Bramble Verge"
+      },
+      "narrative": "Dust-caked and victorious after 3 days in Bramble Verge, Kael Vance stows the sector chart at Haven Outpost to rest, trade, and prepare for the next frontier. Power cells humming low, Aegis-4 Escort follows Kael Vance into shelter and enters standby maintenance mode.",
+      "completed_sectors_count": 2,
+      "acknowledged": false,
+      "frontier_update": {
+        "sector_memory": {
+          "sector_id": "bramble-verge",
+          "sector_name": "Bramble Verge",
+          "times_deployed": 1,
+          "last_visited_day": 7,
+          "vault_cleared": true,
+          "vault_installation_name": "Ancient Vault Spire",
+          "controlling_faction": "Haven Coalition",
+          "threat_level": "calm",
+          "remembered_landmarks": [
+            "Root-Split Boulevard",
+            "The Drowned Causeway",
+            "Duralloy Tower Plaza",
+            "Pre-Collapse Library Shell",
+            "Ancient Vault Spire",
+            "Rusted Cableway Crags"
+          ],
+          "boon_unlocked": true,
+          "sector_boon": {
+            "id": "bioluminescent-herb-trails",
+            "name": "Bioluminescent Herb Trails",
+            "summary": "-15% Field Antidote and Medi-Kit prices at Haven."
+          }
+        },
+        "boon_unlocked_now": true,
+        "clock_changes": [
+          {
+            "clock_id": "purist-genetic-sweep",
+            "label": "Purist Genetic Sweep",
+            "action": "advance",
+            "delta": 1,
+            "new_segments": 1,
+            "max_segments": 6,
+            "status": "active",
+            "completed_now": false
+          },
+          {
+            "clock_id": "brotherhood-relay-accord",
+            "label": "Brotherhood Relay Accord",
+            "action": "advance",
+            "delta": 1,
+            "new_segments": 3,
+            "max_segments": 6,
+            "status": "active",
+            "completed_now": false
+          }
+        ],
+        "new_world_events": [
+          {
+            "id": "wev-fc2938b8",
+            "day": 7,
+            "tag": "SECTOR BOON",
+            "headline": "Bramble Verge Secured: Bioluminescent Herb Trails!",
+            "detail": "-15% Field Antidote and Medi-Kit prices at Haven.",
+            "sector_id": "bramble-verge"
+          }
+        ],
+        "boon_rewards": []
+      },
+      "spine_update": {
+        "act": 2,
+        "act_title": "Act II: Triangulating 2322",
+        "fragments_count": 2,
+        "fragments_needed": 3,
+        "omega_clearance": false,
+        "finale_vault_cleared": false,
+        "act_advanced": false,
+        "new_act": null
+      }
+    }
+  },
+  "solo_campaign": {
+    "schema_version": 1,
+    "campaign_id": "cmp-0dc2958b09",
+    "preset_id": "apocalypse-signal-2471",
+    "title": "The 2471 Apocalypse Signal",
+    "status": "active",
+    "campaign_revision": 22,
+    "started_at": 1797948640,
+    "campaign_day": 7,
+    "factions": {
+      "reputation": {
+        "brotherhood-of-thought": 8
+      },
+      "patron_alliance_id": null,
+      "clocks": {
+        "restorationist-archive-dig": {
+          "id": "restorationist-archive-dig",
+          "label": "Restorationist Archive Dig",
+          "alliance_id": "restorationists",
+          "segments": 1,
+          "max_segments": 6,
+          "status": "active",
+          "alignment": "ambitious",
+          "target_sectors": [
+            "sector-7-shattered-spire",
+            "starport-omega-deadzone"
+          ],
+          "effect_summary": "When complete (6/6), Restorationist hoarding adds a +15% artifact buy cost surcharge at the Trading Post.",
+          "active_modifiers": {
+            "artifact_buy_surcharge_pct": 15
+          }
+        },
+        "iron-society-blockade": {
+          "id": "iron-society-blockade",
+          "label": "Iron Society Blockade",
+          "alliance_id": "the-iron-society",
+          "segments": 0,
+          "max_segments": 6,
+          "status": "dormant",
+          "alignment": "hostile",
+          "target_sectors": [
+            "rustbelt-deadlands",
+            "old-metro-floodplain"
+          ],
+          "effect_summary": "When complete (6/6), Iron Society raids impose a +20% Haven Med-Bay supply cost surcharge.",
+          "active_modifiers": {
+            "haven_supply_surcharge_pct": 20
+          }
+        },
+        "purist-genetic-sweep": {
+          "id": "purist-genetic-sweep",
+          "label": "Purist Genetic Sweep",
+          "alliance_id": "knights-of-genetic-purity",
+          "segments": 1,
+          "max_segments": 6,
+          "status": "active",
+          "alignment": "hostile",
+          "target_sectors": [
+            "bramble-verge",
+            "cinder-ridge-sector"
+          ],
+          "effect_summary": "When complete (6/6), Purist patrols raise threat level to hot in Bramble Verge and Cinder Ridge.",
+          "active_modifiers": {
+            "target_sector_threat": "hot"
+          }
+        },
+        "archivist-relic-monopoly": {
+          "id": "archivist-relic-monopoly",
+          "label": "Archivist Relic Monopoly",
+          "alliance_id": "the-archivists",
+          "segments": 0,
+          "max_segments": 6,
+          "status": "dormant",
+          "alignment": "ambitious",
+          "target_sectors": [
+            "glass-crater-basin",
+            "starport-omega-deadzone"
+          ],
+          "effect_summary": "When complete (6/6), Archivist price controls reduce curiosity sell payouts by -15%.",
+          "active_modifiers": {
+            "curiosity_payout_penalty_pct": 15
+          }
+        },
+        "brotherhood-relay-accord": {
+          "id": "brotherhood-relay-accord",
+          "label": "Brotherhood Relay Accord",
+          "alliance_id": "brotherhood-of-thought",
+          "segments": 3,
+          "max_segments": 6,
+          "status": "active",
+          "alignment": "cooperative",
+          "target_sectors": [
+            "bramble-verge",
+            "sector-7-shattered-spire"
+          ],
+          "effect_summary": "When complete (6/6), Brotherhood couriers grant +10% bonus Domars on all Sector Contracts.",
+          "active_modifiers": {
+            "contract_domars_bonus_pct": 10
+          }
+        },
+        "voice-machine-awakening": {
+          "id": "voice-machine-awakening",
+          "label": "Voice Machine Awakening",
+          "alliance_id": "the-followers-of-the-voice",
+          "segments": 0,
+          "max_segments": 6,
+          "status": "dormant",
+          "alignment": "ambitious",
+          "target_sectors": [
+            "mech-land-fringe-44",
+            "rustbelt-deadlands"
+          ],
+          "effect_summary": "When complete (6/6), awakened relay networks raise robotic threat alerts in Mech-Land Fringe 44 and Rustbelt Deadlands.",
+          "active_modifiers": {
+            "robotic_threat_boost": true
+          }
+        }
+      }
+    },
+    "haven_upgrades": {
+      "med_bay": 0,
+      "solar_bench": 0,
+      "robot_bay": 1,
+      "watchtower": 1,
+      "archive_hearth": 1
+    },
+    "haven_prosperity": {
+      "tier": 1,
+      "label": "Fortified Outpost",
+      "total_ranks": 3,
+      "max_ranks": 15
+    },
+    "frontier_memory": {
+      "sectors": {
+        "sector-7-shattered-spire": {
+          "sector_id": "sector-7-shattered-spire",
+          "sector_name": "Sector 7: The Shattered Spire",
+          "times_deployed": 1,
+          "last_visited_day": 4,
+          "vault_cleared": true,
+          "vault_installation_name": "Orbital Relay Command Bunker",
+          "controlling_faction": "Haven Coalition",
+          "threat_level": "calm",
+          "remembered_landmarks": [
+            "Shattered Geodesic Mall",
+            "The Broken Dome Exchange",
+            "Pre-Cataclysm Triage Clinic",
+            "Highway 94 Duralloy Overpass",
+            "Bramble-Tooth Ravine",
+            "Sealed Vault Complex"
+          ],
+          "boon_unlocked": true,
+          "sector_boon": {
+            "id": "orbital-relay-telemetry",
+            "name": "Orbital Relay Telemetry",
+            "summary": "+1 bonus revealed POI on future deployments."
+          }
+        },
+        "bramble-verge": {
+          "sector_id": "bramble-verge",
+          "sector_name": "Bramble Verge",
+          "times_deployed": 1,
+          "last_visited_day": 7,
+          "vault_cleared": true,
+          "vault_installation_name": "Ancient Vault Spire",
+          "controlling_faction": "Haven Coalition",
+          "threat_level": "calm",
+          "remembered_landmarks": [
+            "Root-Split Boulevard",
+            "The Drowned Causeway",
+            "Duralloy Tower Plaza",
+            "Pre-Collapse Library Shell",
+            "Ancient Vault Spire",
+            "Rusted Cableway Crags"
+          ],
+          "boon_unlocked": true,
+          "sector_boon": {
+            "id": "bioluminescent-herb-trails",
+            "name": "Bioluminescent Herb Trails",
+            "summary": "-15% Field Antidote and Medi-Kit prices at Haven."
+          }
+        }
+      },
+      "world_events": [
+        {
+          "id": "wev-2a7bc337",
+          "day": 1,
+          "tag": "SIGNAL FRAGMENT",
+          "headline": "Recovered SIG-2322-1 in Sector 7: The Shattered Spire!",
+          "detail": "Orbital Relay Burst — April 17 Vector (1/3 needed for Act II decryption).",
+          "sector_id": "sector-7-shattered-spire"
+        },
+        {
+          "id": "wev-190104aa",
+          "day": 4,
+          "tag": "SECTOR BOON",
+          "headline": "Sector 7: The Shattered Spire Secured: Orbital Relay Telemetry!",
+          "detail": "+1 bonus revealed POI on future deployments.",
+          "sector_id": "sector-7-shattered-spire"
+        },
+        {
+          "id": "wev-2b70ed8d",
+          "day": 4,
+          "tag": "ACT II UNLOCKED",
+          "headline": "Act II: Triangulating 2322",
+          "detail": "With Fragment #1 recovered and Haven strengthened, Shaman Orla isolates the carrier wave. Recover 3 distinct Signal Fragments to triangulate Starport Omega."
+        },
+        {
+          "id": "wev-f287c9f3",
+          "day": 4,
+          "tag": "HAVEN MILESTONE",
+          "headline": "Haven Outpost Rises to Fortified Outpost!",
+          "detail": "Upgrading Archive Hearth & Relay Dish to Rank 1 elevates Haven to Tier 1 (2/15 facility ranks)."
+        },
+        {
+          "id": "wev-43a0388f",
+          "day": 4,
+          "tag": "CLOCK OP",
+          "headline": "Supported: Brotherhood Relay Accord (2/6)",
+          "detail": "Supported Brotherhood Relay Accord (1 -> 2/6, active) for 45 Domars. Brotherhood of Thought standing +8 (+8).",
+          "clock_id": "brotherhood-relay-accord"
+        },
+        {
+          "id": "wev-cc5c2ede",
+          "day": 7,
+          "tag": "SIGNAL FRAGMENT",
+          "headline": "Recovered SIG-2322-2 in Bramble Verge!",
+          "detail": "Canopy Transponder — Bio-Vault Beacon (2/3 needed for Act II decryption).",
+          "sector_id": "bramble-verge"
+        },
+        {
+          "id": "wev-fc2938b8",
+          "day": 7,
+          "tag": "SECTOR BOON",
+          "headline": "Bramble Verge Secured: Bioluminescent Herb Trails!",
+          "detail": "-15% Field Antidote and Medi-Kit prices at Haven.",
+          "sector_id": "bramble-verge"
+        }
+      ]
+    },
+    "spine": {
+      "act": 2,
+      "act_title": "Act II: Triangulating 2322",
+      "signal_fragments": [
+        {
+          "id": "frag-sector-7-shattered-spire",
+          "sector_id": "sector-7-shattered-spire",
+          "sector_name": "Sector 7: The Shattered Spire",
+          "code": "SIG-2322-1",
+          "title": "Orbital Relay Burst — April 17 Vector",
+          "recovered_day": 1,
+          "decrypted": false
+        },
+        {
+          "id": "frag-bramble-verge",
+          "sector_id": "bramble-verge",
+          "sector_name": "Bramble Verge",
+          "code": "SIG-2322-2",
+          "title": "Canopy Transponder — Bio-Vault Beacon",
+          "recovered_day": 7,
+          "decrypted": false
+        }
+      ],
+      "completed_beats": [
+        "first_vault",
+        "first_upgrade",
+        "act1_complete"
+      ],
+      "active_quests": [],
+      "npc_quest_stages": {
+        "quest-tilda": 2,
+        "quest-orla": 2,
+        "quest-vex": 2,
+        "quest-rustjaw": 1
+      },
+      "coalition_path": null,
+      "omega_clearance": false,
+      "finale_vault_cleared": false,
+      "finale_choice": null,
+      "finale_completed": false,
+      "epilogue": null
+    }
+  },
+  "explorer_flags": {
+    "starter_kit_claimed": true
+  },
+  "notes": "",
+  "backstory": "Kael Vance moves through the crowded dirt markets of 2471 like a relic from before the fall. He is a Pure Strain Human with no physical mutations, no mental gifts, and no scars from the radiation storms. His slight, narrow-shouldered frame holds modest strength. He struggles with heavy loads and avoids brute brawls. A fragile constitution leaves him breathless on long marches and quick to sicken from foul water. Still, a stubborn grit keeps him upright through heavy blows in a real fight. He stands with agile grace and uses quick, steady hands when counting coins, mending leather, or drawing a blade. Plain cloth and scuffed boots offer almost no armor against claws or gunfire. A sewn inner pocket hides his modest stake of seventy domars. What strikes people first is his presence. Rare magnetism radiates from his calm smile and clear voice, turning wary strangers into eager listeners.\n\nBorn in a shrinking hamlet beside the vine-choked towers of an Ancient city, Kael grew up scavenging the broken bones of the Golden Age that ended with the Great Disaster of 2322. He lacks the brute might of mutant tribes and the effortless knack that unlocks ancient machines on sight. Even so, a sharp mind and steady mental resolve guided him safely where bolder scouts froze or broke under eerie ruin pressures. When he studies salvaged tech, he relies on careful patience and plain observation rather than lucky guesses. When talks grow tense across a tribal fire, he keeps his voice gentle and strikes ordinary blows only as a last resort. That balance earned him safe passage between suspicious mutant clans. It also drew the quiet stares of cryptic alliances that hunt unmutated wanderers as useful pawns.\n\nKael finally left home after crossing a collapsed transit gate guarded by a scarred Ancient security machine. While his mutant guides dove for cover, the turret swept a pale lens over Kael's unblemished face, chimed a flat greeting, and unlocked the blast door. Word traveled fast across the overgrown wastes that the charming human could walk past old robots and sealed installations untouched. Now he travels light and unarmored with sharp eyes on the road ahead. His voice can rally up to fifteen followers without shouting. His steady courage keeps shaken companions on the line when monsters burst from the rubble. Behind every polite deal lies a simple goal: gather a loyal band, avoid cryptic traps, and survive long enough to see what still sleeps inside the shining vaults of the Ancients.",
+  "portrait_url": "/assets/portraits/kael-vance-1797946635-676f22.png",
+  "generation_log": [
+    "Starting character generation for Pure Strain Human.",
+    "Rolled attributes (4d6_drop_lowest): MS=14, IN=14, DX=14, CH=17, CN=8, PS=9.",
+    "Applied Pure Strain Human bonus: CH 17 -> 18 (max 18), plus robot/security recognition.",
+    "Rolled Hit Points: 30 (8d6: [2, 5, 2, 5, 5, 2, 4, 5]).",
+    "Rolled starting wealth: 70 domars (3d6 x 10).",
+    "Pure Strain Humans do not roll mutations."
+  ],
+  "created_at": 1797946635,
+  "updated_at": 1797950759
+}

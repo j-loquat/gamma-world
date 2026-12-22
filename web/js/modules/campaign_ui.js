@@ -810,8 +810,12 @@ export async function runCampaignSpineAction(
       playSfx(ctx, "fanfare_milestone");
       const newAct = res?.new_act || res?.spine_status?.act || "";
       const actHeadline = res?.title || res?.spine_status?.act_title || "Campaign Advanced";
+      const hasActPrefix = /^act\s+[0-9ivx]+/i.test(String(actHeadline).trim());
+      const toastHeadline = hasActPrefix
+        ? `★ ${actHeadline} Unlocked`
+        : `★ Act ${newAct} Unlocked: ${actHeadline}`;
       showToast(
-        `★ Act ${newAct} Unlocked: ${actHeadline}${rewardSuffix}`,
+        `${toastHeadline}${rewardSuffix}`,
         "gold",
         4800
       );
@@ -1349,7 +1353,9 @@ export function renderCampaignSpinePanel({
         el(
           "strong",
           { className: "haven-upgrades-title" },
-          `Act ${act} · ${actTitle}`
+          /^act\s+[0-9ivx]+/i.test(String(actTitle || "").trim())
+            ? actTitle
+            : `Act ${act} · ${actTitle}`
         ),
         renderStatusPill(
           `Fragments ${fragmentsCount}/${fragmentsNeeded}`,
