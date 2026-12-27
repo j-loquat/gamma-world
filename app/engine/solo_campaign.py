@@ -43,6 +43,7 @@ HAVEN_FACILITY_SPECS: tuple[dict[str, Any], ...] = (
         "id": "med_bay",
         "name": "Med-Bay & Apothecary",
         "patron": "Doc Vex & Cog",
+        "image_url": "/assets/images/scenes/facility-med-bay.webp",
         "costs": (90, 180, 320),
         "rank_effects": (
             "R1: -20% Med-Bay supply prices; Rejuv-Chamber 40 Domars.",
@@ -54,6 +55,7 @@ HAVEN_FACILITY_SPECS: tuple[dict[str, Any], ...] = (
         "id": "solar_bench",
         "name": "Solar Charger & Salvage Bench",
         "patron": "Old Rustjaw",
+        "image_url": "/assets/images/scenes/facility-solar-bench.webp",
         "costs": (80, 170, 300),
         "rank_effects": (
             "R1: +10% curiosity payouts; -10% artifact repair cost.",
@@ -65,6 +67,7 @@ HAVEN_FACILITY_SPECS: tuple[dict[str, Any], ...] = (
         "id": "robot_bay",
         "name": "Robot Servicing Bay",
         "patron": "Cog",
+        "image_url": "/assets/images/scenes/facility-robot-bay.webp",
         "costs": (85, 175, 310),
         "rank_effects": (
             "R1: -25% companion robot repair cost; unlocks Tier 1 Modules.",
@@ -76,6 +79,7 @@ HAVEN_FACILITY_SPECS: tuple[dict[str, Any], ...] = (
         "id": "watchtower",
         "name": "Watchtower & Recon Network",
         "patron": "Caravan Master Tilda",
+        "image_url": "/assets/images/scenes/facility-watchtower.webp",
         "costs": (75, 160, 290),
         "rank_effects": (
             "R1: Rumors 50% off (8 Domars); +15% Sector Contract Domar payouts.",
@@ -87,6 +91,7 @@ HAVEN_FACILITY_SPECS: tuple[dict[str, Any], ...] = (
         "id": "archive_hearth",
         "name": "Archive Hearth & Relay Dish",
         "patron": "Shaman Orla",
+        "image_url": "/assets/images/scenes/poi-alliance-outpost.webp",
         "costs": (85, 175, 300),
         "rank_effects": (
             "R1: Exposes live Faction Clock threats & unlocks Faction Clock Disrupt/Support operations (55/45 Domars, ±1 segment).",
@@ -1296,6 +1301,7 @@ def get_haven_facility_catalog(character: CharacterSheet | None) -> list[dict[st
                 "id": fid,
                 "name": spec["name"],
                 "patron": spec["patron"],
+                "image_url": str(spec["image_url"]),
                 "rank": rank,
                 "max_rank": HAVEN_MAX_FACILITY_RANK,
                 "next_cost_domars": next_cost,

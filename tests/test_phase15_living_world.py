@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app.engine.characters import (
     Attributes,
@@ -24,16 +25,25 @@ from app.engine.characters import (
 )
 from app.engine.data_store import load_game_data
 from app.engine.expedition import generate_expedition_map
+from app.engine.solo_campaign import (
+    get_haven_facility_catalog,
+    start_solo_campaign,
+    upgrade_haven_facility,
+)
+from app.engine.vault_delve import _ROOM_BLUEPRINTS, APOCALYPSE_CORE_FINALE_ARCHETYPE
 from app.engine.workshop import roll_companion_robot
 from app.engine.world_lore import (
+    HAVEN_TIER_SCENE_IMAGES,
     LORE_CODEX,
     SCENE_IMAGE_BY_POI,
     SCENE_IMAGE_BY_TERRAIN,
+    SECTOR_ATLAS,
     WORLD_ATLAS_HERO_IMAGE,
     appraise_curiosity_item,
     evaluate_alliance_standing,
     get_signature_field_choices,
     parse_salvage_domar_pouch,
+    resolve_haven_scene_image,
 )
 from app.server.app import create_app
 from app.server.config import APP_ROOT, REPO_ROOT, Settings
@@ -119,6 +129,107 @@ def test_all_13_custom_scene_artworks_exist_and_serve(client: TestClient) -> Non
         assert resp.status_code == 200, f"Missing scene art: {url}"
         assert resp.headers["content-type"].startswith("image/")
         assert len(resp.content) > 10_000
+
+
+def test_all_26_scene_artworks_are_1120x630_webp_and_serve(client: TestClient) -> None:
+    scenes_dir = REPO_ROOT / "assets" / "images" / "scenes"
+    webp_files = sorted(scenes_dir.glob("*.webp"))
+    assert len(webp_files) == 26
+    for path in webp_files:
+        with Image.open(path) as img:
+            assert img.format == "WEBP", f"{path.name} is {img.format}, expected WEBP"
+            assert img.size == (1120, 630), f"{path.name} is {img.size}, expected (1120, 630)"
+            assert img.mode == "RGB", f"{path.name} mode is {img.mode}, expected RGB"
+        url = f"/assets/images/scenes/{path.name}"
+        resp = client.get(url)
+        assert resp.status_code == 200, f"Failed to serve {url}"
+        assert resp.headers["content-type"].startswith("image/")
+
+
+def test_haven_tier_banners_facility_images_sectors_and_vault_scenes(client: TestClient) -> None:
+    # 1. Prosperity tier banner helper clamps 0..3 and maps 4 distinct banners
+    assert resolve_haven_scene_image(None) == HAVEN_TIER_SCENE_IMAGES[0]
+    assert resolve_haven_scene_image(-2) == "/assets/images/scenes/poi-settlement.webp"
+    assert resolve_haven_scene_image(0) == "/assets/images/scenes/poi-settlement.webp"
+    assert resolve_haven_scene_image(1) == "/assets/images/scenes/haven-tier-1-outpost.webp"
+    assert resolve_haven_scene_image(2) == "/assets/images/scenes/haven-tier-2-beacon.webp"
+    assert resolve_haven_scene_image(3) == "/assets/images/scenes/haven-tier-3-bastion.webp"
+    assert resolve_haven_scene_image(99) == "/assets/images/scenes/haven-tier-3-bastion.webp"
+    assert len(set(HAVEN_TIER_SCENE_IMAGES.values())) == 4
+
+    # 2. Outside a campaign, Haven serves Tier 0 settlement banner; upgrading evolves it
+    hero = _make_hero(name="Vega Builder", domars=3000)
+    saved = _save_hero(client, hero)
+    char_id = saved["id"]
+
+    haven_no_cmp = client.get(f"/api/expedition/{char_id}/haven")
+    assert haven_no_cmp.status_code == 200
+    assert haven_no_cmp.json()["scene_image"] == "/assets/images/scenes/poi-settlement.webp"
+
+    # All 5 facility catalog entries include valid image_url values that serve HTTP 200
+    catalog = get_haven_facility_catalog(hero)
+    assert len(catalog) == 5
+    for entry in catalog:
+        img_url = entry["image_url"]
+        assert img_url.startswith("/assets/images/scenes/")
+        resp = client.get(img_url)
+        assert resp.status_code == 200, f"Facility {entry['id']} image missing: {img_url}"
+
+    sheet = CharacterSheet.model_validate(saved)
+    _, started = start_solo_campaign(sheet, title="Banner Evolution Test")
+    expected_by_tier = {
+        0: "/assets/images/scenes/poi-settlement.webp",
+        1: "/assets/images/scenes/haven-tier-1-outpost.webp",
+        2: "/assets/images/scenes/haven-tier-2-beacon.webp",
+        3: "/assets/images/scenes/haven-tier-3-bastion.webp",
+    }
+    upgrade_sequence = (
+        ("watchtower", 0),
+        ("solar_bench", 1),
+        ("med_bay", 1),
+        ("robot_bay", 1),
+        ("archive_hearth", 2),
+        ("watchtower", 2),
+        ("solar_bench", 2),
+        ("med_bay", 2),
+        ("robot_bay", 3),
+    )
+    seen_tiers: set[int] = {0}
+    cur = started
+    for fac_id, expected_tier in upgrade_sequence:
+        _, cur = upgrade_haven_facility(cur, fac_id)
+        tier = int(cur.solo_campaign["haven_prosperity"]["tier"])
+        assert tier == expected_tier
+        seen_tiers.add(tier)
+        put_resp = client.put(f"/api/characters/{char_id}", json=cur.model_dump(mode="json"))
+        assert put_resp.status_code == 200, put_resp.text
+        haven_resp = client.get(f"/api/expedition/{char_id}/haven")
+        assert haven_resp.status_code == 200
+        assert haven_resp.json()["scene_image"] == expected_by_tier[expected_tier]
+    assert seen_tiers == {0, 1, 2, 3}
+
+    # 3. SECTOR_ATLAS bespoke scenes for Sector 7, Rustbelt Deadlands, Starport Omega
+    by_id = {entry["id"]: entry for entry in SECTOR_ATLAS}
+    assert by_id["sector-7-shattered-spire"]["scene_image"] == "/assets/images/scenes/sector-7-shattered-spire.webp"
+    assert by_id["rustbelt-deadlands"]["scene_image"] == "/assets/images/scenes/sector-rustbelt-deadlands.webp"
+    assert by_id["starport-omega-deadzone"]["scene_image"] == "/assets/images/scenes/sector-starport-omega.webp"
+
+    # 4. Vault Delve depowered, active, manned, and Finale rooms use subterranean/bespoke art
+    all_vault_rooms: list[tuple[str, dict[str, str]]] = []
+    for state_name, rooms in _ROOM_BLUEPRINTS.items():
+        for room in rooms:
+            all_vault_rooms.append((state_name, room))
+    for room in APOCALYPSE_CORE_FINALE_ARCHETYPE["rooms"]:
+        all_vault_rooms.append(("finale", room))
+
+    assert len(all_vault_rooms) == 16
+    for state_name, room in all_vault_rooms:
+        img_url = room["scene_image"]
+        assert img_url != "/assets/images/scenes/terrain-ruins.webp", (
+            f"Vault room {state_name}/{room['code']} must not reuse outdoor terrain-ruins.webp"
+        )
+        resp = client.get(img_url)
+        assert resp.status_code == 200, f"Vault room {state_name}/{room['code']} art missing: {img_url}"
 
 
 def test_map_living_landmarks_weather_highway_and_contracts(game_data) -> None:

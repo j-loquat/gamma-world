@@ -57,6 +57,22 @@ SCENE_IMAGE_BY_POI: dict[str, str] = {
 
 WORLD_ATLAS_HERO_IMAGE = "/assets/images/scenes/world-atlas-hero.webp"
 
+HAVEN_TIER_SCENE_IMAGES: dict[int, str] = {
+    0: "/assets/images/scenes/poi-settlement.webp",
+    1: "/assets/images/scenes/haven-tier-1-outpost.webp",
+    2: "/assets/images/scenes/haven-tier-2-beacon.webp",
+    3: "/assets/images/scenes/haven-tier-3-bastion.webp",
+}
+
+
+def resolve_haven_scene_image(prosperity_tier: int | None = 0) -> str:
+    """Resolve the evolving Haven Outpost banner illustration for prosperity tier 0..3."""
+    try:
+        tier = int(prosperity_tier) if prosperity_tier is not None else 0
+    except (TypeError, ValueError):
+        tier = 0
+    return HAVEN_TIER_SCENE_IMAGES[max(0, min(3, tier))]
+
 
 def resolve_scene_image(
     terrain: str | None = None,
@@ -96,7 +112,7 @@ SECTOR_ATLAS: tuple[dict[str, Any], ...] = (
         "vibe": "Classic mixed ruins, amber prairie, and hidden subterranean vaults.",
         "difficulty": "Frontier",
         "primary_biome": "ruins",
-        "scene_image": "/assets/images/scenes/terrain-ruins.webp",
+        "scene_image": "/assets/images/scenes/sector-7-shattered-spire.webp",
         "rad_range": (6, 10),
         "terrain_weights": {
             "clear": 24,
@@ -153,7 +169,7 @@ SECTOR_ATLAS: tuple[dict[str, Any], ...] = (
         "vibe": "Heavy salvage yards, rogue robotic protocols, and Iron Society ambush lanes.",
         "difficulty": "Hazardous",
         "primary_biome": "ruins",
-        "scene_image": "/assets/images/scenes/terrain-ruins.webp",
+        "scene_image": "/assets/images/scenes/sector-rustbelt-deadlands.webp",
         "rad_range": (7, 12),
         "terrain_weights": {
             "clear": 16,
@@ -229,7 +245,7 @@ SECTOR_ATLAS: tuple[dict[str, Any], ...] = (
         "vibe": "Extreme Ancient relics, scorched shuttle pods, and fierce Archivist expeditions.",
         "difficulty": "Deadzone",
         "primary_biome": "desert",
-        "scene_image": "/assets/images/scenes/terrain-desert.webp",
+        "scene_image": "/assets/images/scenes/sector-starport-omega.webp",
         "rad_range": (8, 14),
         "terrain_weights": {
             "clear": 12,

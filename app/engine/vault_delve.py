@@ -81,7 +81,7 @@ APOCALYPSE_CORE_FINALE_ARCHETYPE: dict[str, Any] = {
                 "Scorched shuttle blast doors tower beneath fused launch concrete. Your forged Omega Clearance "
                 "transponder hums in sync with the Stage IV biometric lock."
             ),
-            "scene_image": "/assets/images/scenes/poi-vault.webp",
+            "scene_image": "/assets/images/scenes/sector-starport-omega.webp",
         },
         {
             "code": "R2",
@@ -91,7 +91,7 @@ APOCALYPSE_CORE_FINALE_ARCHETYPE: dict[str, Any] = {
                 "Ghostly phosphor holos replay the final telemetry of April 17, 2322: stalled orbital launches, "
                 "blinding fusion blooms, and emergency lockdown codes echoing through cold steel."
             ),
-            "scene_image": "/assets/images/scenes/terrain-ruins.webp",
+            "scene_image": "/assets/images/scenes/vault-laser-corridor.webp",
         },
         {
             "code": "R3",
@@ -101,7 +101,7 @@ APOCALYPSE_CORE_FINALE_ARCHETYPE: dict[str, Any] = {
                 "Suspended catwalks span humming plasma conduits beneath sweeping turret eyes. Disabling this "
                 "junction opens a safe extraction shaft — or a clear shot at the Apocalypse Core."
             ),
-            "scene_image": "/assets/images/scenes/poi-medical-bunker.webp",
+            "scene_image": "/assets/images/scenes/vault-reactor-core.webp",
         },
         {
             "code": "R4",
@@ -111,7 +111,7 @@ APOCALYPSE_CORE_FINALE_ARCHETYPE: dict[str, Any] = {
                 "Inside an armored containment cradle sleeps the intact 2322 master archive of The Apocalypse. "
                 "Conquer this chamber to decide the fate of 2471 AD."
             ),
-            "scene_image": "/assets/images/scenes/poi-vault.webp",
+            "scene_image": "/assets/images/scenes/vault-reactor-core.webp",
         },
     ),
 }
@@ -218,7 +218,7 @@ _ROOM_BLUEPRINTS: dict[str, tuple[dict[str, str], ...]] = {
                 "Sagging conduit trays frame a dark subterranean gallery littered with dead "
                 "power cells, snapped trip-wires, and scavenger bone heaps."
             ),
-            "scene_image": "/assets/images/scenes/terrain-ruins.webp",
+            "scene_image": "/assets/images/scenes/vault-corridor-depowered.webp",
         },
         {
             "code": "R3",
@@ -228,7 +228,7 @@ _ROOM_BLUEPRINTS: dict[str, tuple[dict[str, str], ...]] = {
                 "Cracked consoles surround a dry coolant basin and a sealed side escape hatch "
                 "leading back to the surface. Clearing this deck secures a safe exit."
             ),
-            "scene_image": "/assets/images/scenes/poi-medical-bunker.webp",
+            "scene_image": "/assets/images/scenes/vault-corridor-depowered.webp",
         },
         {
             "code": "R4",
@@ -238,7 +238,7 @@ _ROOM_BLUEPRINTS: dict[str, tuple[dict[str, str], ...]] = {
                 "Beyond a foot-thick pressure wheel sleeps the untouched heart of the Tomb: "
                 "an Ancient vault plinth gleaming faintly beneath centuries of fallout dust."
             ),
-            "scene_image": "/assets/images/scenes/poi-vault.webp",
+            "scene_image": "/assets/images/scenes/vault-reactor-core.webp",
         },
     ),
     "active": (
@@ -260,7 +260,7 @@ _ROOM_BLUEPRINTS: dict[str, tuple[dict[str, str], ...]] = {
                 "Mirror-slick ceramic walls reflect pulsing red aperture beams and ceiling "
                 "turret tracks. Somewhere ahead, servo feet click in a patrol loop."
             ),
-            "scene_image": "/assets/images/scenes/terrain-ruins.webp",
+            "scene_image": "/assets/images/scenes/vault-laser-corridor.webp",
         },
         {
             "code": "R3",
@@ -270,7 +270,7 @@ _ROOM_BLUEPRINTS: dict[str, tuple[dict[str, str], ...]] = {
                 "Thick insulated cables feed humming relay banks beside an auxiliary lift shaft "
                 "back to daylight. Disabling or clearing this hub unlocks safe extraction."
             ),
-            "scene_image": "/assets/images/scenes/poi-medical-bunker.webp",
+            "scene_image": "/assets/images/scenes/vault-reactor-core.webp",
         },
         {
             "code": "R4",
@@ -280,7 +280,7 @@ _ROOM_BLUEPRINTS: dict[str, tuple[dict[str, str], ...]] = {
                 "A hexagonal blast iris guards the preserved Core cradle. Inside sit untouched "
                 "high-complexity Ancient artifacts pulsing beneath active containment glass."
             ),
-            "scene_image": "/assets/images/scenes/poi-vault.webp",
+            "scene_image": "/assets/images/scenes/vault-reactor-core.webp",
         },
     ),
     "manned": (
@@ -302,7 +302,7 @@ _ROOM_BLUEPRINTS: dict[str, tuple[dict[str, str], ...]] = {
                 "Canvas tarps divide the Ancient hall into supply pens, rattle-wire alarms, and "
                 "watch posts rigged with salvaged lanterns and crossbow rests."
             ),
-            "scene_image": "/assets/images/scenes/terrain-ruins.webp",
+            "scene_image": "/assets/images/scenes/vault-corridor-depowered.webp",
         },
         {
             "code": "R3",
@@ -322,7 +322,7 @@ _ROOM_BLUEPRINTS: dict[str, tuple[dict[str, str], ...]] = {
                 "Flares hiss around the faction's prized prize: a still-cracked Pre-Cataclysm Core "
                 "strongbox defended by the expedition's fiercest champion."
             ),
-            "scene_image": "/assets/images/scenes/poi-vault.webp",
+            "scene_image": "/assets/images/scenes/vault-reactor-core.webp",
         },
     ),
 }

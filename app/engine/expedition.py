@@ -113,6 +113,7 @@ from app.engine.world_lore import (
     refresh_explorer_titles,
     resolve_curiosity_interaction,
     resolve_haven_npc,
+    resolve_haven_scene_image,
     resolve_scene_image,
     roll_sector_weather,
     sync_sector_contract_progress,
@@ -1283,12 +1284,20 @@ def start_expedition(
     )
 
     origin_hex = _find_hex(expedition, 0, 0)
+    origin_campaign = get_active_campaign(working_base)
+    origin_haven_tier = int(
+        ((origin_campaign or {}).get("haven_prosperity") or {}).get("tier", 0)
+    )
+    origin_haven_scene = resolve_haven_scene_image(origin_haven_tier)
+    if origin_hex is not None:
+        origin_hex["scene_image"] = origin_haven_scene
     event: dict[str, Any] = {
         "id": _event_id(generator),
         "event_type": "settlement",
         "title": f"Expedition Launched: {expedition['sector_name']}",
         "terrain": "clear",
         "terrain_label": _terrain_label("clear"),
+        "scene_image": origin_haven_scene,
         "hex_coord": format_hex_coord(0, 0),
         "day": 1,
         "watch": 1,
@@ -1618,12 +1627,17 @@ def travel_to_hex(
             robot_name=robot_name,
             rng=generator,
         )
+        haven_campaign = get_active_campaign(working_char)
+        haven_tier = int(
+            ((haven_campaign or {}).get("haven_prosperity") or {}).get("tier", 0)
+        )
         event = {
             "id": _event_id(generator),
             "event_type": "settlement",
             "title": poi_label or "Haven Outpost",
             "terrain": terrain,
             "terrain_label": terrain_lbl,
+            "scene_image": resolve_haven_scene_image(haven_tier),
             "hex_coord": hex_coord,
             "day": day,
             "watch": watch,
@@ -5213,7 +5227,7 @@ def get_haven_outpost_state(
         "at_haven": at_haven,
         "in_active_expedition": in_active_expedition,
         "can_enter_haven": at_haven,
-        "scene_image": resolve_scene_image("clear", poi="settlement"),
+        "scene_image": resolve_haven_scene_image(int(haven_prosperity.get("tier", 0))),
         "base_rumor_cost_domars": HAVEN_RUMOR_COST_DOMARS,
         "rumor_cost_domars": int(camp_mods["rumor_cost_domars"]),
         "unrevealed_rumors_available": unrevealed_pois,

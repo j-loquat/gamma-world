@@ -10,7 +10,7 @@
  * Strictly zero-CDN, zero-innerHTML, and never passes null to native append().
  */
 
-import { el, renderStatusPill, showToast } from "/web/js/ui_shared.js?v=20";
+import { buildItemIcon, el, renderStatusPill, showToast } from "/web/js/ui_shared.js?v=20";
 
 function playSfx(ctx, cue) {
   try {
@@ -247,13 +247,35 @@ export function renderLogisticsReloadPanel({
       ? Number(rawRev)
       : null;
 
+  const makeSupplyPill = (iconItem, fallbackKind, label, variant = "default") => {
+    const tone = String(variant || "default").trim().toLowerCase();
+    return el(
+      "span",
+      { className: `status-pill is-${tone} logistics-supply-pill` },
+      buildItemIcon(iconItem, fallbackKind, "logistics-pill-icon"),
+      el("span", { className: "logistics-pill-text" }, label)
+    );
+  };
+
   const supplyPills = [
-    renderStatusPill(`Trail Rations: ${rationsCount}`, rationsCount > 0 ? "ok" : "warn"),
-    renderStatusPill(
+    makeSupplyPill(
+      "Trail Rations",
+      "supply",
+      `Trail Rations: ${rationsCount}`,
+      rationsCount > 0 ? "ok" : "warn"
+    ),
+    makeSupplyPill(
+      firstCell || "Chemical Energy Cell",
+      "energy",
       `Energy Cells: ${totalCells}${firstCellReusable && totalCells > 0 ? " (Reusable)" : ""}`,
       totalCells > 0 ? "barrier" : "muted"
     ),
-    renderStatusPill(`Ammo Clips: ${totalClips}`, totalClips > 0 ? "default" : "muted"),
+    makeSupplyPill(
+      firstClip || "Ammo Clip",
+      "weapon",
+      `Ammo Clips: ${totalClips}`,
+      totalClips > 0 ? "default" : "muted"
+    ),
   ];
   if (atHaven) {
     supplyPills.push(
@@ -405,7 +427,16 @@ export function renderLogisticsReloadPanel({
         el(
           "div",
           { className: "logistics-weapon-meta" },
-          el("strong", { className: "logistics-weapon-name" }, w.name || "Weapon"),
+          el(
+            "div",
+            { className: "logistics-weapon-head" },
+            buildItemIcon(
+              w,
+              w.is_powered ? "energy" : "weapon",
+              "is-sm logistics-weapon-icon"
+            ),
+            el("strong", { className: "logistics-weapon-name" }, w.name || "Weapon")
+          ),
           el(
             "span",
             {
@@ -489,7 +520,16 @@ export function renderLogisticsReloadPanel({
         el(
           "div",
           { className: "logistics-weapon-meta" },
-          el("strong", { className: "logistics-weapon-name" }, "Companion Energy Screen"),
+          el(
+            "div",
+            { className: "logistics-weapon-head" },
+            buildItemIcon(
+              { id: "energy-cell-charger", name: "Companion Energy Screen" },
+              "energy",
+              "is-sm logistics-weapon-icon"
+            ),
+            el("strong", { className: "logistics-weapon-name" }, "Companion Energy Screen")
+          ),
           el(
             "span",
             {

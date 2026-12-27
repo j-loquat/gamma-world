@@ -432,12 +432,29 @@ export function renderHavenUpgradesDrawer({
     const currentPerk = String(f.current_effect || "").trim();
     const nextPerk = String(f.next_effect || "").trim();
 
+    const thumbNode = f.image_url
+      ? el(
+          "div",
+          { className: "facility-card-thumb" },
+          el("img", {
+            src: String(f.image_url),
+            alt: String(f.name || formatSlugLabel(facId)),
+            loading: "lazy",
+            onError: (ev) => {
+              const parent = ev.currentTarget?.parentElement;
+              if (parent) parent.hidden = true;
+            },
+          })
+        )
+      : null;
+
     return el(
       "article",
       {
         className: `facility-upgrade-card${rank > 0 ? " is-built" : ""}${isMax ? " is-max" : ""}`,
         "data-facility-id": facId,
       },
+      thumbNode,
       el(
         "div",
         { className: "facility-upgrade-head" },
