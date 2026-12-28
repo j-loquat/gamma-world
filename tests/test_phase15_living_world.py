@@ -26,6 +26,7 @@ from app.engine.characters import (
 from app.engine.data_store import load_game_data
 from app.engine.expedition import generate_expedition_map
 from app.engine.solo_campaign import (
+    EPILOGUE_SCENE_IMAGES,
     get_haven_facility_catalog,
     start_solo_campaign,
     upgrade_haven_facility,
@@ -131,10 +132,10 @@ def test_all_13_custom_scene_artworks_exist_and_serve(client: TestClient) -> Non
         assert len(resp.content) > 10_000
 
 
-def test_all_26_scene_artworks_are_1120x630_webp_and_serve(client: TestClient) -> None:
+def test_all_34_scene_artworks_are_1120x630_webp_and_serve(client: TestClient) -> None:
     scenes_dir = REPO_ROOT / "assets" / "images" / "scenes"
     webp_files = sorted(scenes_dir.glob("*.webp"))
-    assert len(webp_files) == 26
+    assert len(webp_files) == 34
     for path in webp_files:
         with Image.open(path) as img:
             assert img.format == "WEBP", f"{path.name} is {img.format}, expected WEBP"
@@ -166,14 +167,19 @@ def test_haven_tier_banners_facility_images_sectors_and_vault_scenes(client: Tes
     assert haven_no_cmp.status_code == 200
     assert haven_no_cmp.json()["scene_image"] == "/assets/images/scenes/poi-settlement.webp"
 
-    # All 5 facility catalog entries include valid image_url values that serve HTTP 200
+    # All 5 facility catalog entries include 5 distinct bespoke facility-*.webp URLs serving HTTP 200
     catalog = get_haven_facility_catalog(hero)
     assert len(catalog) == 5
+    fac_urls = [entry["image_url"] for entry in catalog]
+    assert len(set(fac_urls)) == 5
     for entry in catalog:
         img_url = entry["image_url"]
-        assert img_url.startswith("/assets/images/scenes/")
+        assert img_url.startswith("/assets/images/scenes/facility-")
+        assert img_url.endswith(".webp")
         resp = client.get(img_url)
         assert resp.status_code == 200, f"Facility {entry['id']} image missing: {img_url}"
+    archive_entry = next(entry for entry in catalog if entry["id"] == "archive_hearth")
+    assert archive_entry["image_url"] == "/assets/images/scenes/facility-archive-hearth.webp"
 
     sheet = CharacterSheet.model_validate(saved)
     _, started = start_solo_campaign(sheet, title="Banner Evolution Test")
@@ -219,7 +225,8 @@ def test_haven_tier_banners_facility_images_sectors_and_vault_scenes(client: Tes
     for state_name, rooms in _ROOM_BLUEPRINTS.items():
         for room in rooms:
             all_vault_rooms.append((state_name, room))
-    for room in APOCALYPSE_CORE_FINALE_ARCHETYPE["rooms"]:
+    finale_rooms = list(APOCALYPSE_CORE_FINALE_ARCHETYPE["rooms"])
+    for room in finale_rooms:
         all_vault_rooms.append(("finale", room))
 
     assert len(all_vault_rooms) == 16
@@ -230,6 +237,30 @@ def test_haven_tier_banners_facility_images_sectors_and_vault_scenes(client: Tes
         )
         resp = client.get(img_url)
         assert resp.status_code == 200, f"Vault room {state_name}/{room['code']} art missing: {img_url}"
+
+    # All 4 Starport Omega Finale rooms use 4 distinct bespoke finale-r1..r4-*.webp URLs
+    expected_finale_urls = {
+        "R1": "/assets/images/scenes/finale-r1-blast-apron.webp",
+        "R2": "/assets/images/scenes/finale-r2-telemetry-hall.webp",
+        "R3": "/assets/images/scenes/finale-r3-sentinel-gantry.webp",
+        "R4": "/assets/images/scenes/finale-r4-apocalypse-core.webp",
+    }
+    assert len(finale_rooms) == 4
+    assert len({room["scene_image"] for room in finale_rooms}) == 4
+    for room in finale_rooms:
+        assert room["scene_image"] == expected_finale_urls[room["code"]]
+
+    # 5. All 3 Campaign Epilogue key-art plates use distinct bespoke epilogue-*.webp URLs serving HTTP 200
+    expected_epilogue_urls = {
+        "seal_core": "/assets/images/scenes/epilogue-seal-core.webp",
+        "patron_handover": "/assets/images/scenes/epilogue-patron-handover.webp",
+        "haven_broadcast": "/assets/images/scenes/epilogue-haven-broadcast.webp",
+    }
+    assert EPILOGUE_SCENE_IMAGES == expected_epilogue_urls
+    assert len(set(EPILOGUE_SCENE_IMAGES.values())) == 3
+    for choice_key, img_url in EPILOGUE_SCENE_IMAGES.items():
+        resp = client.get(img_url)
+        assert resp.status_code == 200, f"Epilogue {choice_key} art missing: {img_url}"
 
 
 def test_map_living_landmarks_weather_highway_and_contracts(game_data) -> None:

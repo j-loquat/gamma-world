@@ -91,7 +91,7 @@ HAVEN_FACILITY_SPECS: tuple[dict[str, Any], ...] = (
         "id": "archive_hearth",
         "name": "Archive Hearth & Relay Dish",
         "patron": "Shaman Orla",
-        "image_url": "/assets/images/scenes/poi-alliance-outpost.webp",
+        "image_url": "/assets/images/scenes/facility-archive-hearth.webp",
         "costs": (85, 175, 300),
         "rank_effects": (
             "R1: Exposes live Faction Clock threats & unlocks Faction Clock Disrupt/Support operations (55/45 Domars, ±1 segment).",
@@ -480,6 +480,7 @@ _FINALE_CHOICE_SPECS: tuple[dict[str, str], ...] = (
         "choice": "seal_core",
         "label": "Seal the Apocalypse Core Forever",
         "victor_title": "Warden of the 2322 Seal",
+        "image_url": "/assets/images/scenes/epilogue-seal-core.webp",
         "summary": "+1,000 XP, +300 Domars, pulls back all active hostile Faction Clocks (-2 segments).",
         "domars": "300",
         "headline": "The Apocalypse Core Sleeps Forever",
@@ -493,6 +494,7 @@ _FINALE_CHOICE_SPECS: tuple[dict[str, str], ...] = (
         "choice": "patron_handover",
         "label": "Transfer the Archive to Your Patron Alliance",
         "victor_title": "Herald of the New Order",
+        "image_url": "/assets/images/scenes/epilogue-patron-handover.webp",
         "summary": "+1,000 XP, +400 Domars, +35 standing with your Patron Alliance.",
         "domars": "400",
         "headline": "A New Order Claims the 2322 Archive",
@@ -506,6 +508,7 @@ _FINALE_CHOICE_SPECS: tuple[dict[str, str], ...] = (
         "choice": "haven_broadcast",
         "label": "Broadcast Golden Age Schematics to Haven",
         "victor_title": "Architect of the Dawn",
+        "image_url": "/assets/images/scenes/epilogue-haven-broadcast.webp",
         "summary": "+1,000 XP, +250 Domars, upgrades Haven facilities toward Bastion of 2471.",
         "domars": "250",
         "headline": "Golden Age Schematics Flood the Frontier",
@@ -516,6 +519,9 @@ _FINALE_CHOICE_SPECS: tuple[dict[str, str], ...] = (
         ),
     },
 )
+EPILOGUE_SCENE_IMAGES: dict[str, str] = {
+    spec["choice"]: spec["image_url"] for spec in _FINALE_CHOICE_SPECS
+}
 _FINALE_CHOICE_BY_ID: dict[str, dict[str, str]] = {
     spec["choice"]: spec for spec in _FINALE_CHOICE_SPECS
 }
@@ -760,6 +766,13 @@ def get_active_campaign(character: CharacterSheet | None) -> dict[str, Any] | No
     raw_coalition = str(spine.get("coalition_path") or "").strip().lower()
     raw_finale = str(spine.get("finale_choice") or "").strip().lower()
     raw_epilogue = spine.get("epilogue")
+    epilogue_copy: dict[str, Any] | None = None
+    if isinstance(raw_epilogue, dict):
+        epilogue_copy = copy.deepcopy(raw_epilogue)
+        if not str(epilogue_copy.get("image_url") or "").strip():
+            ep_choice = str(epilogue_copy.get("choice") or "").strip().lower()
+            if ep_choice in EPILOGUE_SCENE_IMAGES:
+                epilogue_copy["image_url"] = EPILOGUE_SCENE_IMAGES[ep_choice]
     raw["spine"] = {
         "act": spine_act,
         "act_title": str(spine.get("act_title") or ACT_TITLES.get(spine_act, DEFAULT_ACT_TITLE)),
@@ -776,7 +789,7 @@ def get_active_campaign(character: CharacterSheet | None) -> dict[str, Any] | No
         "finale_vault_cleared": bool(spine.get("finale_vault_cleared", False)),
         "finale_choice": raw_finale if raw_finale in VALID_FINALE_CHOICES else None,
         "finale_completed": bool(spine.get("finale_completed", False)),
-        "epilogue": copy.deepcopy(raw_epilogue) if isinstance(raw_epilogue, dict) else None,
+        "epilogue": epilogue_copy,
     }
 
     return raw
@@ -2378,6 +2391,7 @@ def get_campaign_spine_status(character: CharacterSheet | None) -> dict[str, Any
                 "choice": spec["choice"],
                 "label": spec["label"],
                 "victor_title": spec["victor_title"],
+                "image_url": spec["image_url"],
                 "summary": spec["summary"],
             }
             for spec in _FINALE_CHOICE_SPECS
@@ -2732,6 +2746,7 @@ def perform_campaign_spine_action(
             "headline": spec["headline"],
             "narrative": spec["narrative"],
             "victor_title": victor_title,
+            "image_url": spec["image_url"],
             "completed_day": int(campaign["campaign_day"]),
         }
         title = f"Campaign Finale Complete: {spec['headline']}"

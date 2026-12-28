@@ -81,7 +81,7 @@ APOCALYPSE_CORE_FINALE_ARCHETYPE: dict[str, Any] = {
                 "Scorched shuttle blast doors tower beneath fused launch concrete. Your forged Omega Clearance "
                 "transponder hums in sync with the Stage IV biometric lock."
             ),
-            "scene_image": "/assets/images/scenes/sector-starport-omega.webp",
+            "scene_image": "/assets/images/scenes/finale-r1-blast-apron.webp",
         },
         {
             "code": "R2",
@@ -91,7 +91,7 @@ APOCALYPSE_CORE_FINALE_ARCHETYPE: dict[str, Any] = {
                 "Ghostly phosphor holos replay the final telemetry of April 17, 2322: stalled orbital launches, "
                 "blinding fusion blooms, and emergency lockdown codes echoing through cold steel."
             ),
-            "scene_image": "/assets/images/scenes/vault-laser-corridor.webp",
+            "scene_image": "/assets/images/scenes/finale-r2-telemetry-hall.webp",
         },
         {
             "code": "R3",
@@ -101,7 +101,7 @@ APOCALYPSE_CORE_FINALE_ARCHETYPE: dict[str, Any] = {
                 "Suspended catwalks span humming plasma conduits beneath sweeping turret eyes. Disabling this "
                 "junction opens a safe extraction shaft — or a clear shot at the Apocalypse Core."
             ),
-            "scene_image": "/assets/images/scenes/vault-reactor-core.webp",
+            "scene_image": "/assets/images/scenes/finale-r3-sentinel-gantry.webp",
         },
         {
             "code": "R4",
@@ -111,7 +111,7 @@ APOCALYPSE_CORE_FINALE_ARCHETYPE: dict[str, Any] = {
                 "Inside an armored containment cradle sleeps the intact 2322 master archive of The Apocalypse. "
                 "Conquer this chamber to decide the fate of 2471 AD."
             ),
-            "scene_image": "/assets/images/scenes/vault-reactor-core.webp",
+            "scene_image": "/assets/images/scenes/finale-r4-apocalypse-core.webp",
         },
     ),
 }

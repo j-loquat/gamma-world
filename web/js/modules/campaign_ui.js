@@ -875,6 +875,12 @@ const SPINE_ACT_STEPS = [
   { num: 4, roman: "IV", label: "Omega Core" },
 ];
 
+const EPILOGUE_SCENE_BY_CHOICE = {
+  seal_core: "/assets/images/scenes/epilogue-seal-core.webp",
+  patron_handover: "/assets/images/scenes/epilogue-patron-handover.webp",
+  haven_broadcast: "/assets/images/scenes/epilogue-haven-broadcast.webp",
+};
+
 export function renderCampaignSpinePanel({
   character = null,
   spineStatus = null,
@@ -1161,6 +1167,25 @@ export function renderCampaignSpinePanel({
   if (finaleReady) {
     const choiceCards = finaleChoices.map((fc) => {
       const choiceKey = String(fc?.choice || "");
+      const imageUrl =
+        String(fc?.image_url || "").trim() ||
+        EPILOGUE_SCENE_BY_CHOICE[choiceKey.toLowerCase()] ||
+        "";
+      const thumbNode = imageUrl
+        ? el(
+            "div",
+            { className: "spine-finale-choice-thumb" },
+            el("img", {
+              src: imageUrl,
+              alt: fc?.label || formatSlugLabel(choiceKey),
+              loading: "lazy",
+              onError: (ev) => {
+                const parent = ev.currentTarget?.parentElement;
+                if (parent) parent.hidden = true;
+              },
+            })
+          )
+        : null;
       const chooseBtn = el(
         "button",
         {
@@ -1186,6 +1211,7 @@ export function renderCampaignSpinePanel({
       return el(
         "article",
         { className: "spine-finale-choice-card" },
+        thumbNode,
         el(
           "div",
           { className: "spine-finale-choice-head" },
@@ -1215,6 +1241,25 @@ export function renderCampaignSpinePanel({
   // Epilogue Celebration Card
   let epilogueCard = null;
   if (finaleCompleted && epilogue) {
+    const epilogueImageUrl =
+      String(epilogue.image_url || "").trim() ||
+      EPILOGUE_SCENE_BY_CHOICE[String(epilogue.choice || "").toLowerCase()] ||
+      "";
+    const epilogueArtNode = epilogueImageUrl
+      ? el(
+          "div",
+          { className: "spine-epilogue-art" },
+          el("img", {
+            src: epilogueImageUrl,
+            alt: epilogue.headline || epilogue.title || "Campaign Epilogue",
+            loading: "lazy",
+            onError: (ev) => {
+              const parent = ev.currentTarget?.parentElement;
+              if (parent) parent.hidden = true;
+            },
+          })
+        )
+      : null;
     epilogueCard = el(
       "section",
       {
@@ -1222,6 +1267,7 @@ export function renderCampaignSpinePanel({
         className: "spine-epilogue-card",
         "aria-label": "Campaign Epilogue",
       },
+      epilogueArtNode,
       el(
         "div",
         { className: "spine-epilogue-head" },

@@ -9946,12 +9946,66 @@ body.is-combat-active .hud-title-badge {
   flex-shrink: 0;
 }
 
+/* Art Pack 3: Finale Choice Thumbnails & Epilogue Key-Art Plates */
+
+.spine-finale-choice-thumb {
+  margin: -10px -11px 2px;
+  aspect-ratio: 16 / 9;
+  border-radius: 7px 7px 0 0;
+  border-bottom: 1px solid rgba(215, 180, 120, 0.42);
+  background: #0c120e;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.spine-finale-choice-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.24s ease;
+}
+
+.spine-finale-choice-card:hover .spine-finale-choice-thumb img {
+  transform: scale(1.03);
+}
+
+.spine-epilogue-art {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 320px;
+  border-radius: 7px;
+  border: 1px solid rgba(215, 180, 120, 0.62);
+  background: #0c120e;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.spine-epilogue-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+}
+
+@media (max-width: 640px) {
+  .spine-epilogue-art {
+    max-height: 220px;
+  }
+}
+
 @media (max-width: 480px) {
   .logistics-supply-pill {
     white-space: normal;
   }
 
   .facility-card-thumb {
+    border-radius: 7px 7px 0 0;
+  }
+
+  .spine-finale-choice-thumb {
     border-radius: 7px 7px 0 0;
   }
 }

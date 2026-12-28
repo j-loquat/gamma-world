@@ -26,6 +26,7 @@ from app.engine.data_store import load_game_data
 from app.engine.expedition import start_expedition
 from app.engine.solo_campaign import (
     _SECTOR_ID_TO_NAME,
+    EPILOGUE_SCENE_IMAGES,
     get_active_campaign,
     get_campaign_spine_status,
 )
@@ -721,6 +722,11 @@ def test_all_three_finale_epilogues_and_end_campaign_title_survival(isolated_env
 
     # 1. seal_core -> "Warden of the 2322 Seal", rolls back hostile/ambitious clocks by -2
     s_id = _prepare_finale_ready_explorer(client, store, game_data, name="Seal Victor")
+    pre_choices = client.get(f"/api/campaign/{s_id}").json()["spine_status"]["finale_choices"]
+    assert len(pre_choices) == 3
+    for fc in pre_choices:
+        assert fc["image_url"] == EPILOGUE_SCENE_IMAGES[fc["choice"]]
+
     s_char = store.get_character(s_id)
     assert s_char is not None
     s_camp = get_active_campaign(s_char)
@@ -741,6 +747,7 @@ def test_all_three_finale_epilogues_and_end_campaign_title_survival(isolated_env
     seal_body = seal_resp.json()
     assert seal_body["xp_awarded"] == 1000
     assert seal_body["spine_status"]["epilogue"]["victor_title"] == "Warden of the 2322 Seal"
+    assert seal_body["spine_status"]["epilogue"]["image_url"] == "/assets/images/scenes/epilogue-seal-core.webp"
     assert "Warden of the 2322 Seal" in seal_body["character"]["explorer_titles"]
     clocks_after = seal_body["campaign"]["factions"]["clocks"]
     assert clocks_after["iron-society-blockade"]["segments"] == 2
@@ -768,6 +775,7 @@ def test_all_three_finale_epilogues_and_end_campaign_title_survival(isolated_env
     pat_body = pat_resp.json()
     assert pat_body["xp_awarded"] == 1000
     assert pat_body["spine_status"]["epilogue"]["victor_title"] == "Herald of the New Order"
+    assert pat_body["spine_status"]["epilogue"]["image_url"] == "/assets/images/scenes/epilogue-patron-handover.webp"
     assert "Herald of the New Order" in pat_body["character"]["explorer_titles"]
     assert pat_body["character"]["faction_reputation"]["the-archivists"] == 55
 
@@ -782,9 +790,27 @@ def test_all_three_finale_epilogues_and_end_campaign_title_survival(isolated_env
     hav_body = hav_resp.json()
     assert hav_body["xp_awarded"] == 1000
     assert hav_body["spine_status"]["epilogue"]["victor_title"] == "Architect of the Dawn"
+    assert hav_body["spine_status"]["epilogue"]["image_url"] == "/assets/images/scenes/epilogue-haven-broadcast.webp"
     assert "Architect of the Dawn" in hav_body["character"]["explorer_titles"]
     ranks_after = sum(hav_body["campaign"]["haven_upgrades"].values())
     assert ranks_after == ranks_before + 2
+
+    # Legacy saved spine["epilogue"] missing image_url backfills automatically
+    legacy_sheet = store.get_character(h_id)
+    assert legacy_sheet is not None
+    legacy_camp = dict(legacy_sheet.solo_campaign or {})
+    legacy_spine = dict(legacy_camp.get("spine") or {})
+    legacy_epilogue = dict(legacy_spine.get("epilogue") or {})
+    legacy_epilogue.pop("image_url", None)
+    legacy_spine["epilogue"] = legacy_epilogue
+    legacy_camp["spine"] = legacy_spine
+    legacy_sheet = legacy_sheet.model_copy(update={"solo_campaign": legacy_camp})
+    assert get_active_campaign(legacy_sheet)["spine"]["epilogue"]["image_url"] == (
+        "/assets/images/scenes/epilogue-haven-broadcast.webp"
+    )
+    assert get_campaign_spine_status(legacy_sheet)["epilogue"]["image_url"] == (
+        "/assets/images/scenes/epilogue-haven-broadcast.webp"
+    )
 
     # Repeat resolve_finale returns HTTP 400
     assert (
