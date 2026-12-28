@@ -9,9 +9,37 @@
  */
 
 import { clearPlayCombatSnapshotForChar } from "/web/js/combat_storage.js?v=20";
-import { el, renderStatusPill, showToast } from "/web/js/ui_shared.js?v=20";
+import {
+  buildNpcAvatar,
+  el,
+  renderStatusPill,
+  showToast,
+} from "/web/js/ui_shared.js?v=20";
 
 export const DEFAULT_CAMPAIGN_TITLE = "The 2471 Apocalypse Signal";
+
+const NPC_QUEST_AVATAR_META = {
+  "quest-tilda": {
+    name: "Caravan Master Tilda",
+    portrait_url: "/assets/images/npcs/tilda.png",
+    glyph: "⚑",
+  },
+  "quest-orla": {
+    name: "Shaman Orla",
+    portrait_url: "/assets/images/npcs/orla.png",
+    glyph: "✦",
+  },
+  "quest-vex": {
+    name: "Doc Vex",
+    portrait_url: "/assets/images/npcs/doc_vex.png",
+    glyph: "✚",
+  },
+  "quest-rustjaw": {
+    name: "Old Rustjaw",
+    portrait_url: "/assets/images/npcs/rustjaw.png",
+    glyph: "⚙",
+  },
+};
 
 const CLEARED_ITEMS = [
   "Campaign progress & Act spine",
@@ -1358,12 +1386,18 @@ export function renderCampaignSpinePanel({
             .filter(Boolean)
             .join(": ");
 
+      const avatarMeta = NPC_QUEST_AVATAR_META[qId] || null;
+      const avatarNode = avatarMeta
+        ? buildNpcAvatar(avatarMeta, "npc-quest-avatar")
+        : null;
+
       return el(
         "div",
         {
           className: rowCls.join(" "),
           "data-npc-quest-id": qId,
         },
+        avatarNode,
         el(
           "div",
           { className: "npc-quest-main" },

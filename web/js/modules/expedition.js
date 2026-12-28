@@ -3309,6 +3309,16 @@ export const expeditionModule = {
     function renderCampfireOverlay() {
       const ov = state.campfireOverlay;
       if (!ov) return null;
+      const artWrap = el("div", { className: "campfire-overlay-art" });
+      const artImg = el("img", {
+        src: ov.scene_image || "/assets/images/scenes/scene-wasteland-campfire.webp",
+        alt: ov.title || "Wasteland Night Camp",
+        loading: "lazy",
+        onError: () => {
+          artWrap.hidden = true;
+        },
+      });
+      artWrap.appendChild(artImg);
       return el(
         "section",
         { className: "panel expedition-campfire-overlay" },
@@ -3329,6 +3339,7 @@ export const expeditionModule = {
             "Close"
           )
         ),
+        artWrap,
         el("p", { className: "expedition-event-flavor" }, ov.reflection || ""),
         ov.companion_banter?.line
           ? el(

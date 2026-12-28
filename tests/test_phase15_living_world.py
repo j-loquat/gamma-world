@@ -34,17 +34,21 @@ from app.engine.solo_campaign import (
 from app.engine.vault_delve import _ROOM_BLUEPRINTS, APOCALYPSE_CORE_FINALE_ARCHETYPE
 from app.engine.workshop import roll_companion_robot
 from app.engine.world_lore import (
+    CAMPFIRE_SCENE_IMAGE,
     HAVEN_TIER_SCENE_IMAGES,
+    HOMECOMING_VICTORY_SCENE_IMAGE,
     LORE_CODEX,
     SCENE_IMAGE_BY_POI,
     SCENE_IMAGE_BY_TERRAIN,
     SECTOR_ATLAS,
+    WASTELAND_VIGNETTES,
     WORLD_ATLAS_HERO_IMAGE,
     appraise_curiosity_item,
     evaluate_alliance_standing,
     get_signature_field_choices,
     parse_salvage_domar_pouch,
     resolve_haven_scene_image,
+    resolve_scene_image,
 )
 from app.server.app import create_app
 from app.server.config import APP_ROOT, REPO_ROOT, Settings
@@ -132,10 +136,10 @@ def test_all_13_custom_scene_artworks_exist_and_serve(client: TestClient) -> Non
         assert len(resp.content) > 10_000
 
 
-def test_all_34_scene_artworks_are_1120x630_webp_and_serve(client: TestClient) -> None:
+def test_all_36_scene_artworks_are_1120x630_webp_and_serve(client: TestClient) -> None:
     scenes_dir = REPO_ROOT / "assets" / "images" / "scenes"
     webp_files = sorted(scenes_dir.glob("*.webp"))
-    assert len(webp_files) == 34
+    assert len(webp_files) == 36
     for path in webp_files:
         with Image.open(path) as img:
             assert img.format == "WEBP", f"{path.name} is {img.format}, expected WEBP"
@@ -145,6 +149,46 @@ def test_all_34_scene_artworks_are_1120x630_webp_and_serve(client: TestClient) -
         resp = client.get(url)
         assert resp.status_code == 200, f"Failed to serve {url}"
         assert resp.headers["content-type"].startswith("image/")
+
+
+def test_pack4a_campfire_homecoming_and_vignette_scenes(client: TestClient) -> None:
+    # 1. Campfire & Homecoming Victory constants serve HTTP 200
+    assert CAMPFIRE_SCENE_IMAGE == "/assets/images/scenes/scene-wasteland-campfire.webp"
+    assert HOMECOMING_VICTORY_SCENE_IMAGE == "/assets/images/scenes/scene-homecoming-victory.webp"
+    for url in (CAMPFIRE_SCENE_IMAGE, HOMECOMING_VICTORY_SCENE_IMAGE):
+        resp = client.get(url)
+        assert resp.status_code == 200, f"Missing Pack 4A scene art: {url}"
+
+    # 2. resolve_scene_image camp fallback vs Haven settlement override
+    assert resolve_scene_image("clear", event_type="camp") == CAMPFIRE_SCENE_IMAGE
+    assert (
+        resolve_scene_image("clear", poi="settlement", event_type="camp")
+        == "/assets/images/scenes/poi-settlement.webp"
+    )
+
+    # 3. Cross-wired WASTELAND_VIGNETTES entries map to Pack 2 sector scenes and serve HTTP 200
+    expected_vignette_scenes = {
+        "think_tank_kiosk": "/assets/images/scenes/sector-7-shattered-spire.webp",
+        "ancient_arcade": "/assets/images/scenes/sector-7-shattered-spire.webp",
+        "duralloy_convoy": "/assets/images/scenes/sector-rustbelt-deadlands.webp",
+        "shuttle_wreck": "/assets/images/scenes/sector-starport-omega.webp",
+    }
+    by_id = {v["id"]: v for v in WASTELAND_VIGNETTES}
+    for vig_id, expected_url in expected_vignette_scenes.items():
+        assert by_id[vig_id]["scene_image"] == expected_url
+        assert resolve_scene_image("clear", vignette_id=vig_id) == expected_url
+        resp = client.get(expected_url)
+        assert resp.status_code == 200, f"Vignette {vig_id} scene missing: {expected_url}"
+
+    # 4. Safe Haven camp uses Haven tier banner; wilderness camp uses campfire plate
+    hero = _make_hero(name="Ember Scout")
+    saved = _save_hero(client, hero)
+    char_id = saved["id"]
+    start = client.post("/api/expedition/start", json={"char_id": char_id, "seed": 414})
+    assert start.status_code == 200
+    haven_camp = client.post("/api/expedition/camp", json={"char_id": char_id, "seed": 11})
+    assert haven_camp.status_code == 200, haven_camp.text
+    assert haven_camp.json()["event"]["scene_image"] == "/assets/images/scenes/poi-settlement.webp"
 
 
 def test_haven_tier_banners_facility_images_sectors_and_vault_scenes(client: TestClient) -> None:
@@ -513,6 +557,7 @@ def test_haven_outpost_hub_full_loop_and_campfire_compass(client: TestClient, ga
     )
     assert compass.status_code == 200, compass.text
     assert compass.json()["compass"]["distance"] == 3
+    assert compass.json()["scene_image"] == "/assets/images/scenes/scene-wasteland-campfire.webp"
 
     reflect = client.post(
         "/api/expedition/campfire-moment",
@@ -520,6 +565,7 @@ def test_haven_outpost_hub_full_loop_and_campfire_compass(client: TestClient, ga
     )
     assert reflect.status_code == 200, reflect.text
     assert reflect.json()["reflection"]
+    assert reflect.json()["scene_image"] == "/assets/images/scenes/scene-wasteland-campfire.webp"
     assert reflect.json()["companion_banter"]["speaker"] == "Sentinel-12"
 
     # 6. Leave Haven Outpost -> Haven services must return 400 until returning to (0, 0)

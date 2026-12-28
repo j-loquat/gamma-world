@@ -90,6 +90,7 @@ from app.engine.workshop import (
 )
 from app.engine.workshop_store import assign_robot_to_character, repair_companion_on_character
 from app.engine.world_lore import (
+    CAMPFIRE_SCENE_IMAGE,
     HAVEN_NPCS,
     HAVEN_SUPPLIES,
     SECTOR_NAMES_ALL,
@@ -3022,12 +3023,22 @@ def camp_and_rest(
                 f"Rested until Day {day} Dawn ({heal_source}: rolled {heal_roll}{weather_camp_note}"
                 f"{ration_note}, restored {healed_hp} HP -> {new_hp}/{working_char.max_hp} HP)."
             )
+            camp_campaign = get_active_campaign(working_char) if safe_haven else None
+            camp_haven_tier = int(
+                ((camp_campaign or {}).get("haven_prosperity") or {}).get("tier", 0)
+            )
+            camp_scene_image = (
+                resolve_haven_scene_image(camp_haven_tier)
+                if safe_haven
+                else CAMPFIRE_SCENE_IMAGE
+            )
             event = {
                 "id": _event_id(generator),
                 "event_type": "camp",
                 "title": "Safe Haven Rest" if safe_haven else f"Camp Rest ({terrain_lbl})",
                 "terrain": terrain,
                 "terrain_label": terrain_lbl,
+                "scene_image": camp_scene_image,
                 "hex_coord": hex_coord,
                 "day": day,
                 "watch": watch,
@@ -5811,6 +5822,7 @@ def trigger_campfire_moment(
             {
                 "mode": "star_chart",
                 "title": f"Wasteland Star-Chart · {sector}",
+                "scene_image": CAMPFIRE_SCENE_IMAGE,
                 "reflection": bearing_text,
                 "compass": compass_meta,
                 "companion_banter": banter,
@@ -5835,6 +5847,7 @@ def trigger_campfire_moment(
     return (
         {
             "mode": "reflect",
+            "scene_image": CAMPFIRE_SCENE_IMAGE,
             **moment,
             "expedition": expedition,
         },

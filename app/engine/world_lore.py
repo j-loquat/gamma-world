@@ -57,6 +57,9 @@ SCENE_IMAGE_BY_POI: dict[str, str] = {
 
 WORLD_ATLAS_HERO_IMAGE = "/assets/images/scenes/world-atlas-hero.webp"
 
+CAMPFIRE_SCENE_IMAGE = "/assets/images/scenes/scene-wasteland-campfire.webp"
+HOMECOMING_VICTORY_SCENE_IMAGE = "/assets/images/scenes/scene-homecoming-victory.webp"
+
 HAVEN_TIER_SCENE_IMAGES: dict[int, str] = {
     0: "/assets/images/scenes/poi-settlement.webp",
     1: "/assets/images/scenes/haven-tier-1-outpost.webp",
@@ -82,8 +85,15 @@ def resolve_scene_image(
     vignette_id: str | None = None,
 ) -> str:
     """Resolve the atmospheric vintage 1978 scene illustration URL for a hex or event."""
-    if vignette_id == "mech_land_farm":
-        return SCENE_IMAGE_BY_POI["mech_land"]
+    if vignette_id:
+        vig = VIGNETTE_BY_ID.get(str(vignette_id).strip())
+        if vig and vig.get("scene_image"):
+            return str(vig["scene_image"])
+    if (
+        str(event_type or "").strip().lower() == "camp"
+        and str(poi or "").strip().lower() != "settlement"
+    ):
+        return CAMPFIRE_SCENE_IMAGE
     if event_type == "alliance" or poi == "alliance_outpost":
         return SCENE_IMAGE_BY_POI["alliance_outpost"]
     if event_type == "vault_objective" or poi == "vault_objective":
@@ -1580,7 +1590,7 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
         "id": "think_tank_kiosk",
         "title": "The Chattering Civic Think-Tank Kiosk",
         "terrains": ("ruins", "clear", "mountains"),
-        "scene_image": "/assets/images/scenes/terrain-ruins.webp",
+        "scene_image": "/assets/images/scenes/sector-7-shattered-spire.webp",
         "speaker": "MUNICIPAL-AI 'CIVIC-7'",
         "speaker_role": "Cracked 2321 Transit Terminal",
         "dialogue": (
@@ -1615,7 +1625,7 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
         "id": "duralloy_convoy",
         "title": "Frozen Duralloy Highway Convoy",
         "terrains": ("clear", "desert", "ruins"),
-        "scene_image": "/assets/images/scenes/terrain-desert.webp",
+        "scene_image": "/assets/images/scenes/sector-rustbelt-deadlands.webp",
         "speaker": "Convoy Beacon #44",
         "speaker_role": "Looping Shadow Years Distress Tape",
         "dialogue": (
@@ -1650,7 +1660,7 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
         "id": "shuttle_wreck",
         "title": "Downed Ancient Orbital Shuttle Pod",
         "terrains": ("desert", "mountains", "radioactive_zones"),
-        "scene_image": "/assets/images/scenes/terrain-mountains.webp",
+        "scene_image": "/assets/images/scenes/sector-starport-omega.webp",
         "speaker": "Flight Recorder",
         "speaker_role": "Cracked Titanium Cockpit",
         "dialogue": (
@@ -1825,7 +1835,7 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
         "id": "ancient_arcade",
         "title": "The Preserved Pre-Collapse Relic Kiosk",
         "terrains": ("ruins", "forest", "desert"),
-        "scene_image": "/assets/images/scenes/terrain-ruins.webp",
+        "scene_image": "/assets/images/scenes/sector-7-shattered-spire.webp",
         "speaker": "Faded Hologram Greeter",
         "speaker_role": "2319 Department Pavilion",
         "dialogue": (

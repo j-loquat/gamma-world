@@ -1138,9 +1138,27 @@ export async function mountHaven(container, ctx) {
           )
         : null;
 
+    const debriefArtWrap = el("div", {
+      className: isEvac ? "debrief-scene-art is-evac" : "debrief-scene-art",
+    });
+    const debriefArtImg = el("img", {
+      src: isEvac
+        ? "/assets/images/scenes/facility-med-bay.webp"
+        : "/assets/images/scenes/scene-homecoming-victory.webp",
+      alt: isEvac
+        ? "Haven Med-Bay triage bay during emergency extraction"
+        : `Triumphant return to Haven Outpost from ${debrief.sector_name || "the Frontier"}`,
+      loading: "lazy",
+      onError: () => {
+        debriefArtWrap.hidden = true;
+      },
+    });
+    debriefArtWrap.appendChild(debriefArtImg);
+
     return el(
       "section",
       { className: "debrief-card", "aria-label": "Homecoming Expedition Debrief" },
+      debriefArtWrap,
       el(
         "div",
         { className: "debrief-header" },
