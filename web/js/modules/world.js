@@ -8,6 +8,7 @@
  */
 
 import {
+  buildAllianceMedallion,
   buildNpcAvatar,
   clearEl,
   el,
@@ -885,7 +886,10 @@ export const worldModule = {
               el(
                 "div",
                 { className: "world-alliance-head" },
-                el("span", { className: "world-alliance-emblem" }, a.emblem || "⚑"),
+                buildAllianceMedallion(a, {
+                  className: "world-alliance-emblem",
+                  fallbackGlyph: a.emblem || "⚑",
+                }),
                 el(
                   "div",
                   { className: "world-alliance-title" },

@@ -441,6 +441,59 @@ export function buildNpcAvatar(npc, className = "haven-npc-avatar") {
   return el("div", { className }, imgEl, fallbackEl);
 }
 
+/**
+ * Builds a circular embossed Cryptic Alliance medallion with graceful glyph fallback.
+ * Never constructs a URL from an ID so unillustrated alliances trigger zero 404 requests.
+ */
+export function buildAllianceMedallion(
+  allianceOrId,
+  { className = "world-alliance-emblem", fallbackGlyph = "⚑" } = {}
+) {
+  const isObj = allianceOrId && typeof allianceOrId === "object";
+  const label = isObj
+    ? String(
+        allianceOrId.name ||
+          allianceOrId.alliance_label ||
+          allianceOrId.id ||
+          "Cryptic Alliance"
+      )
+    : String(allianceOrId || "Cryptic Alliance");
+  const rawSrc = isObj ? allianceOrId.emblem_url : null;
+  const src =
+    typeof rawSrc === "string" && rawSrc.trim().length > 0
+      ? rawSrc.trim()
+      : null;
+  const glyph =
+    (isObj && allianceOrId.emblem) || fallbackGlyph || "⚑";
+
+  const fallbackEl = el(
+    "span",
+    {
+      className: "alliance-medallion-fallback",
+      "aria-hidden": "true",
+      hidden: Boolean(src),
+    },
+    String(glyph)
+  );
+
+  if (!src) {
+    return el("span", { className, title: label }, fallbackEl);
+  }
+
+  const imgEl = el("img", {
+    className: "alliance-medallion-img",
+    src,
+    alt: label,
+    loading: "lazy",
+    onError: () => {
+      imgEl.hidden = true;
+      fallbackEl.hidden = false;
+    },
+  });
+
+  return el("span", { className, title: label }, imgEl, fallbackEl);
+}
+
 export async function copyTextToClipboard(text, triggerBtn = null) {
   const str = String(text ?? "");
   let copied = false;

@@ -8,6 +8,7 @@
 
 import {
   buildActiveGoalTracker,
+  buildAllianceMedallion,
   buildItemIcon,
   clearEl,
   countUnidentifiedRelics,
@@ -3114,7 +3115,21 @@ export const expeditionModule = {
             el(
               "div",
               { className: "expedition-dialogue-head" },
-              ev.emblem ? el("span", { className: "expedition-emblem-pill" }, ev.emblem) : null,
+              ev.emblem_url
+                ? buildAllianceMedallion(
+                    {
+                      name: ev.target_name || ev.speaker,
+                      emblem_url: ev.emblem_url,
+                      emblem: ev.emblem,
+                    },
+                    {
+                      className: "expedition-alliance-emblem",
+                      fallbackGlyph: ev.emblem || "⚑",
+                    }
+                  )
+                : ev.emblem
+                  ? el("span", { className: "expedition-emblem-pill" }, ev.emblem)
+                  : null,
               el("strong", {}, ev.speaker || "Wasteland Voice"),
               ev.speaker_role ? el("span", { className: "muted" }, ev.speaker_role) : null
             ),

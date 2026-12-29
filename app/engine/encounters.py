@@ -8,6 +8,16 @@ from typing import Any
 from app.engine.creatures import get_creature, roll_creature_encounter
 from app.engine.data_store import GameData
 from app.engine.dice import roll_dice, roll_individual
+from app.engine.solo_campaign import ALLIANCE_EMBLEM_GLYPHS, resolve_alliance_emblem_url
+
+
+def _enrich_alliance_dict(alliance: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of an alliance entry annotated with medallion emblem fields."""
+    item = dict(alliance)
+    aid = str(item.get("id") or "").strip().lower()
+    item["emblem"] = item.get("emblem") or ALLIANCE_EMBLEM_GLYPHS.get(aid, "⚑")
+    item["emblem_url"] = resolve_alliance_emblem_url(aid)
+    return item
 
 TERRAIN_LABELS: dict[str, str] = {
     "clear": "Clear",
@@ -69,7 +79,7 @@ def list_alliances(data: GameData, query: str | None = None) -> list[dict[str, A
     alliances = list(data.alliances.get("alliances", []))
     q = query.strip().lower() if query else ""
     if not q:
-        return [dict(a) for a in alliances]
+        return [_enrich_alliance_dict(a) for a in alliances]
 
     matched: list[dict[str, Any]] = []
     for alliance in alliances:
@@ -84,7 +94,7 @@ def list_alliances(data: GameData, query: str | None = None) -> list[dict[str, A
             str(alliance.get("attitude", "")),
         ]
         if q in " ".join(haystack_parts).lower():
-            matched.append(dict(alliance))
+            matched.append(_enrich_alliance_dict(alliance))
     return matched
 
 
@@ -104,7 +114,7 @@ def roll_alliance_encounter(
 
     roll = roll_dice(1, 100, rng=generator)
     encountered = roll <= chance_percent
-    picked = dict(generator.choice(alliances)) if (encountered and alliances) else None
+    picked = _enrich_alliance_dict(generator.choice(alliances)) if (encountered and alliances) else None
 
     return {
         "roll": roll,
@@ -182,7 +192,7 @@ def roll_terrain_encounter(
         result["note"] = str(notes_map.get("cryptic_alliance", ""))
         alliances = data.alliances.get("alliances", []) if isinstance(data.alliances, dict) else []
         if alliances:
-            picked = dict(generator.choice(alliances))
+            picked = _enrich_alliance_dict(generator.choice(alliances))
             result["alliance"] = picked
             result["name"] = f"Cryptic Alliance: {picked['name']}"
         return result

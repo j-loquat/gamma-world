@@ -12,6 +12,7 @@
  */
 
 import {
+  buildAllianceMedallion,
   buildItemIcon,
   clearEl,
   copyTextToClipboard,
@@ -199,7 +200,15 @@ function buildAllianceDetailBlock(alliance) {
   return el(
     "div",
     { className: "encounter-box" },
-    el("h4", {}, alliance.name),
+    el(
+      "div",
+      { className: "referee-alliance-head" },
+      buildAllianceMedallion(alliance, {
+        className: "referee-alliance-emblem",
+        fallbackGlyph: alliance.emblem || "⚑",
+      }),
+      el("h4", {}, alliance.name)
+    ),
     aliasesText ? el("p", { className: "muted" }, aliasesText) : null,
     el("p", {}, alliance.summary || ""),
     el(

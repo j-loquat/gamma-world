@@ -10,6 +10,7 @@
 
 import { clearPlayCombatSnapshotForChar } from "/web/js/combat_storage.js?v=20";
 import {
+  buildAllianceMedallion,
   buildNpcAvatar,
   el,
   renderStatusPill,
@@ -718,26 +719,46 @@ export function renderFactionClocksPanel({
       el(
         "div",
         { className: "faction-clock-head" },
-        el("strong", { className: "faction-clock-label" }, clk.label || formatSlugLabel(clockId)),
         el(
           "div",
-          { className: "faction-clock-badges" },
-          el("span", { className: "badge" }, allianceLabel),
-          el(
-            "span",
+          { className: "faction-clock-head-row" },
+          buildAllianceMedallion(
             {
-              className:
-                alignmentTone === "ok"
-                  ? "badge badge-ok"
-                  : alignmentTone === "danger"
-                    ? "badge badge-danger"
-                    : alignmentTone === "warn"
-                      ? "badge badge-warn"
-                      : "badge",
+              id: clk.alliance_id,
+              name: allianceLabel,
+              emblem_url: clk.emblem_url,
+              emblem: clk.emblem,
             },
-            formatSlugLabel(alignmentRaw)
+            {
+              className: "faction-clock-emblem",
+              fallbackGlyph: clk.emblem || "⚑",
+            }
           ),
-          renderStatusPill(statusInfo.label, statusInfo.tone)
+          el(
+            "div",
+            { className: "faction-clock-head-copy" },
+            el("strong", { className: "faction-clock-label" }, clk.label || formatSlugLabel(clockId)),
+            el(
+              "div",
+              { className: "faction-clock-badges" },
+              el("span", { className: "badge" }, allianceLabel),
+              el(
+                "span",
+                {
+                  className:
+                    alignmentTone === "ok"
+                      ? "badge badge-ok"
+                      : alignmentTone === "danger"
+                        ? "badge badge-danger"
+                        : alignmentTone === "warn"
+                          ? "badge badge-warn"
+                          : "badge",
+                },
+                formatSlugLabel(alignmentRaw)
+              ),
+              renderStatusPill(statusInfo.label, statusInfo.tone)
+            )
+          )
         )
       ),
       el(

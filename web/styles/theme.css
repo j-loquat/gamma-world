@@ -5458,17 +5458,21 @@ body.is-combat-active main.wrap {
 }
 
 .world-alliance-emblem {
-  width: 34px;
-  height: 34px;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
-  border: 1px solid rgba(215, 180, 120, 0.62);
-  background: var(--bg);
+  border: 1.5px solid rgba(215, 180, 120, 0.72);
+  background: radial-gradient(circle at 32% 28%, rgba(44, 58, 46, 0.96), var(--bg));
   color: var(--gold);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.05rem;
+  font-size: 1.2rem;
   flex-shrink: 0;
+  overflow: hidden;
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.45),
+    inset 0 0 0 1px rgba(240, 206, 132, 0.22);
 }
 
 .world-alliance-title {
@@ -10112,6 +10116,107 @@ body.is-combat-active .hud-title-badge {
   gap: 12px;
   min-width: 0;
   flex: 1 1 auto;
+}
+
+/* Cryptic Alliance Medallion Seals */
+
+.alliance-medallion-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: 50%;
+}
+
+.alliance-medallion-fallback {
+  font-family: Georgia, "Times New Roman", serif;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.faction-clock-head-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.faction-clock-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.faction-clock-emblem {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(215, 180, 120, 0.72);
+  background: radial-gradient(circle at 32% 28%, rgba(44, 58, 46, 0.96), var(--bg));
+  color: var(--gold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.05rem;
+  flex-shrink: 0;
+  overflow: hidden;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.42),
+    inset 0 0 0 1px rgba(240, 206, 132, 0.2);
+}
+
+.expedition-alliance-emblem {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(215, 180, 120, 0.72);
+  background: radial-gradient(circle at 32% 28%, rgba(44, 58, 46, 0.96), var(--bg));
+  color: var(--gold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.95rem;
+  flex-shrink: 0;
+  overflow: hidden;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.42),
+    inset 0 0 0 1px rgba(240, 206, 132, 0.2);
+}
+
+.referee-alliance-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin-bottom: 6px;
+}
+
+.referee-alliance-head h4 {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.referee-alliance-emblem {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(215, 180, 120, 0.72);
+  background: radial-gradient(circle at 32% 28%, rgba(44, 58, 46, 0.96), var(--bg));
+  color: var(--gold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.05rem;
+  flex-shrink: 0;
+  overflow: hidden;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.42),
+    inset 0 0 0 1px rgba(240, 206, 132, 0.2);
 }
 
 @media print {

@@ -18,6 +18,8 @@ from app.engine.data_store import GameData
 from app.engine.dice import roll_dice
 from app.engine.experience import award_experience
 from app.engine.solo_campaign import (
+    ALLIANCE_EMBLEM_GLYPHS as ALLIANCE_EMBLEM_GLYPHS,
+    ALLIANCE_EMBLEM_URLS as ALLIANCE_EMBLEM_URLS,
     CampaignConflictError,
     compute_haven_prosperity,
     extract_permanent_explorer_flags,
@@ -28,6 +30,7 @@ from app.engine.solo_campaign import (
     get_faction_clocks_view,
     get_frontier_memory_view,
     has_active_campaign,
+    resolve_alliance_emblem_url as resolve_alliance_emblem_url,
 )
 from app.engine.workshop import get_active_companion_robot
 
@@ -1241,6 +1244,7 @@ def evaluate_alliance_standing(
     return {
         "alliance_id": alliance_id,
         "emblem": profile.get("emblem", "⚑"),
+        "emblem_url": resolve_alliance_emblem_url(alliance_id),
         "in_campaign": in_campaign,
         "reputation": rep if in_campaign else None,
         "standing": standing_label_for_score(rep) if in_campaign else "No Campaign",
@@ -3478,6 +3482,7 @@ def build_world_codex_payload(
                 "secret_sign": alliance.get("secret_sign", "None specified."),
                 "attitude": alliance.get("attitude", ""),
                 "emblem": standing["emblem"],
+                "emblem_url": standing["emblem_url"],
                 "in_campaign": standing["in_campaign"],
                 "reputation": standing["reputation"],
                 "standing": standing["standing"],

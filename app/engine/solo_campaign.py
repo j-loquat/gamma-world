@@ -193,6 +193,45 @@ _ALLIANCE_DISPLAY_NAMES: dict[str, str] = {
     "the-followers-of-the-voice": "Followers of the Voice",
 }
 
+ALLIANCE_EMBLEM_URLS: dict[str, str] = {
+    "brotherhood-of-thought": "/assets/images/alliances/brotherhood-of-thought.webp",
+    "seekers": "/assets/images/alliances/seekers.webp",
+    "knights-of-genetic-purity": "/assets/images/alliances/knights-of-genetic-purity.webp",
+    "friends-of-entropy": "/assets/images/alliances/friends-of-entropy.webp",
+    "the-iron-society": "/assets/images/alliances/the-iron-society.webp",
+    "zoopremisists": "/assets/images/alliances/zoopremisists.webp",
+    "healers": "/assets/images/alliances/healers.webp",
+    "restorationists": "/assets/images/alliances/restorationists.webp",
+    "the-followers-of-the-voice": "/assets/images/alliances/the-followers-of-the-voice.webp",
+    "the-ranks-of-the-fit": "/assets/images/alliances/the-ranks-of-the-fit.webp",
+    "the-archivists": "/assets/images/alliances/the-archivists.webp",
+    "the-radioactivists": "/assets/images/alliances/the-radioactivists.webp",
+}
+
+ALLIANCE_EMBLEM_GLYPHS: dict[str, str] = {
+    "brotherhood-of-thought": "∞",
+    "seekers": "☉",
+    "knights-of-genetic-purity": "■",
+    "friends-of-entropy": "†",
+    "the-iron-society": "⚒",
+    "zoopremisists": "🐾",
+    "healers": "✚",
+    "restorationists": "⚙",
+    "the-followers-of-the-voice": "◈",
+    "the-ranks-of-the-fit": "♛",
+    "the-archivists": "❖",
+    "the-radioactivists": "☢",
+    "the-created": "⬡",
+}
+
+
+def resolve_alliance_emblem_url(alliance_id: str | None) -> str | None:
+    """Return the static medallion WebP URL for an alliance ID, or None if unillustrated."""
+    key = str(alliance_id or "").strip().lower()
+    if not key:
+        return None
+    return ALLIANCE_EMBLEM_URLS.get(key)
+
 _ARCHIVE_CLOCK_COSTS: dict[int, tuple[int, int, int]] = {
     # rank -> (disrupt_cost, support_cost, operation_power)
     0: (55, 45, 1),
@@ -1458,11 +1497,14 @@ def get_faction_clocks_view(character: CharacterSheet | None) -> list[dict[str, 
         max_seg = max(1, int(c_state.get("max_segments") or 6))
         segments = max(0, min(max_seg, int(c_state.get("segments") or 0)))
         status = _clock_status_for_segments(segments, max_seg)
+        aid = spec["alliance_id"]
         view.append(
             {
                 "id": cid,
                 "label": spec["label"],
-                "alliance_id": spec["alliance_id"],
+                "alliance_id": aid,
+                "emblem": ALLIANCE_EMBLEM_GLYPHS.get(aid, "⚑"),
+                "emblem_url": resolve_alliance_emblem_url(aid),
                 "segments": segments,
                 "max_segments": max_seg,
                 "status": status,
