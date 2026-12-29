@@ -59,6 +59,7 @@ WORLD_ATLAS_HERO_IMAGE = "/assets/images/scenes/world-atlas-hero.webp"
 
 CAMPFIRE_SCENE_IMAGE = "/assets/images/scenes/scene-wasteland-campfire.webp"
 HOMECOMING_VICTORY_SCENE_IMAGE = "/assets/images/scenes/scene-homecoming-victory.webp"
+HOMECOMING_EVAC_SCENE_IMAGE = "/assets/images/scenes/scene-homecoming-evac.webp"
 
 HAVEN_TIER_SCENE_IMAGES: dict[int, str] = {
     0: "/assets/images/scenes/poi-settlement.webp",
@@ -141,7 +142,7 @@ SECTOR_ATLAS: tuple[dict[str, Any], ...] = (
         "vibe": "High-stakes isotope craters, desert vitrification, and Radioactivist shrines.",
         "difficulty": "Deadzone",
         "primary_biome": "radioactive_zones",
-        "scene_image": "/assets/images/scenes/terrain-radioactive_zones.webp",
+        "scene_image": "/assets/images/scenes/sector-glass-crater-basin.webp",
         "rad_range": (8, 14),
         "terrain_weights": {
             "clear": 10,
@@ -160,7 +161,7 @@ SECTOR_ATLAS: tuple[dict[str, Any], ...] = (
         "vibe": "Mutant flora, dense timber shadows, and Brotherhood of Thought safe trails.",
         "difficulty": "Frontier",
         "primary_biome": "forest",
-        "scene_image": "/assets/images/scenes/terrain-forest.webp",
+        "scene_image": "/assets/images/scenes/sector-bramble-verge.webp",
         "rad_range": (6, 9),
         "terrain_weights": {
             "clear": 18,
@@ -198,7 +199,7 @@ SECTOR_ATLAS: tuple[dict[str, Any], ...] = (
         "vibe": "Brackish causeways, sunken transit caches, and amphibious predators.",
         "difficulty": "Hazardous",
         "primary_biome": "water_areas",
-        "scene_image": "/assets/images/scenes/terrain-water_areas.webp",
+        "scene_image": "/assets/images/scenes/sector-old-metro-floodplain.webp",
         "rad_range": (6, 11),
         "terrain_weights": {
             "clear": 12,
@@ -217,7 +218,7 @@ SECTOR_ATLAS: tuple[dict[str, Any], ...] = (
         "vibe": "Highland switchbacks, buried triage clinics, and steep ambush crags.",
         "difficulty": "Hazardous",
         "primary_biome": "mountains",
-        "scene_image": "/assets/images/scenes/terrain-mountains.webp",
+        "scene_image": "/assets/images/scenes/sector-cinder-ridge.webp",
         "rad_range": (7, 12),
         "terrain_weights": {
             "clear": 14,
@@ -1730,7 +1731,7 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
         "id": "singing_crystals",
         "title": "The Singing Crystal Gorge",
         "terrains": ("mountains", "radioactive_zones", "desert"),
-        "scene_image": "/assets/images/scenes/terrain-radioactive_zones.webp",
+        "scene_image": "/assets/images/scenes/sector-glass-crater-basin.webp",
         "speaker": "Resonant Harmonic Echo",
         "speaker_role": "Psychic Mineral Formation",
         "dialogue": (
@@ -1870,7 +1871,7 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
         "id": "spore_shrine",
         "title": "The Bioluminescent Mushroom Shrine",
         "terrains": ("forest", "water_areas"),
-        "scene_image": "/assets/images/scenes/terrain-water_areas.webp",
+        "scene_image": "/assets/images/scenes/sector-bramble-verge.webp",
         "speaker": "Spore-Keeper Mallow",
         "speaker_role": "Plant-Touched Hermit",
         "dialogue": (
@@ -1905,7 +1906,7 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
         "id": "submerged_subway_car",
         "title": "The Drowned Air-Train Car",
         "terrains": ("water_areas", "ruins"),
-        "scene_image": "/assets/images/scenes/terrain-water_areas.webp",
+        "scene_image": "/assets/images/scenes/sector-old-metro-floodplain.webp",
         "speaker": "Conductor Loop #12",
         "speaker_role": "Half-Sunken Mag-Rail Commuter Car",
         "dialogue": (
@@ -1940,7 +1941,7 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
         "id": "radioactivist_procession",
         "title": "Pilgrims of the Radiant Cairn",
         "terrains": ("radioactive_zones", "desert"),
-        "scene_image": "/assets/images/scenes/terrain-radioactive_zones.webp",
+        "scene_image": "/assets/images/scenes/sector-glass-crater-basin.webp",
         "speaker": "Cantor Radia",
         "speaker_role": "Ash-Robed Fallout Pilgrim",
         "dialogue": (
@@ -2045,7 +2046,7 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
         "id": "ancient_weather_tower",
         "title": "Shattered Ion Weather Spire",
         "terrains": ("mountains", "radioactive_zones"),
-        "scene_image": "/assets/images/scenes/terrain-mountains.webp",
+        "scene_image": "/assets/images/scenes/sector-cinder-ridge.webp",
         "speaker": "METEO-RELAY 08",
         "speaker_role": "Crackling Alpine Antenna Mast",
         "dialogue": (
@@ -2080,7 +2081,7 @@ WASTELAND_VIGNETTES: tuple[dict[str, Any], ...] = (
         "id": "ironbark_signal_tree",
         "title": "The Iron-Bark Signal Canopy",
         "terrains": ("forest", "clear"),
-        "scene_image": "/assets/images/scenes/terrain-forest.webp",
+        "scene_image": "/assets/images/scenes/sector-bramble-verge.webp",
         "speaker": "Brotherhood Trail Cache",
         "speaker_role": "Carved Infinity Mark in Mutant Oak",
         "dialogue": (

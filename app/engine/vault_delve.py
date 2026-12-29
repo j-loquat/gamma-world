@@ -228,7 +228,7 @@ _ROOM_BLUEPRINTS: dict[str, tuple[dict[str, str], ...]] = {
                 "Cracked consoles surround a dry coolant basin and a sealed side escape hatch "
                 "leading back to the surface. Clearing this deck secures a safe exit."
             ),
-            "scene_image": "/assets/images/scenes/vault-corridor-depowered.webp",
+            "scene_image": "/assets/images/scenes/vault-command-annex.webp",
         },
         {
             "code": "R4",
@@ -270,7 +270,7 @@ _ROOM_BLUEPRINTS: dict[str, tuple[dict[str, str], ...]] = {
                 "Thick insulated cables feed humming relay banks beside an auxiliary lift shaft "
                 "back to daylight. Disabling or clearing this hub unlocks safe extraction."
             ),
-            "scene_image": "/assets/images/scenes/vault-reactor-core.webp",
+            "scene_image": "/assets/images/scenes/vault-command-annex.webp",
         },
         {
             "code": "R4",
@@ -312,7 +312,7 @@ _ROOM_BLUEPRINTS: dict[str, tuple[dict[str, str], ...]] = {
                 "Officers huddle over glowing acetate maps while a side ventilation shaft offers "
                 "a clean rope route to the surface. Securing this room completes the main objective."
             ),
-            "scene_image": "/assets/images/scenes/poi-alliance-outpost.webp",
+            "scene_image": "/assets/images/scenes/vault-command-annex.webp",
         },
         {
             "code": "R4",

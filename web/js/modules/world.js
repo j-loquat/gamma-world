@@ -24,6 +24,13 @@ import {
 
 const SELECTED_SECTOR_STORAGE_KEY = "gw_selected_sector_v1";
 
+const COG_NPC_PROFILE = {
+  name: "Cog",
+  role: "Robot Bay Tinker",
+  portrait_url: "/assets/images/npcs/cog.webp",
+  glyph: "⚙",
+};
+
 let activeWorldSession = null;
 
 function reputationPercent(score) {
@@ -746,7 +753,14 @@ export const worldModule = {
                     el(
                       "div",
                       { className: "haven-npc-head" },
-                      buildNpcAvatar(npc, "haven-npc-avatar"),
+                      npc.short_id === "doc_vex"
+                        ? el(
+                            "div",
+                            { className: "haven-npc-avatar-pair", "aria-label": "Doc Vex and Cog" },
+                            buildNpcAvatar(npc, "haven-npc-avatar"),
+                            buildNpcAvatar(COG_NPC_PROFILE, "haven-npc-avatar haven-npc-avatar-cohost")
+                          )
+                        : buildNpcAvatar(npc, "haven-npc-avatar"),
                       el(
                         "div",
                         {},

@@ -36,6 +36,7 @@ from app.engine.workshop import roll_companion_robot
 from app.engine.world_lore import (
     CAMPFIRE_SCENE_IMAGE,
     HAVEN_TIER_SCENE_IMAGES,
+    HOMECOMING_EVAC_SCENE_IMAGE,
     HOMECOMING_VICTORY_SCENE_IMAGE,
     LORE_CODEX,
     SCENE_IMAGE_BY_POI,
@@ -136,10 +137,10 @@ def test_all_13_custom_scene_artworks_exist_and_serve(client: TestClient) -> Non
         assert len(resp.content) > 10_000
 
 
-def test_all_36_scene_artworks_are_1120x630_webp_and_serve(client: TestClient) -> None:
+def test_all_42_scene_artworks_are_1120x630_webp_and_serve(client: TestClient) -> None:
     scenes_dir = REPO_ROOT / "assets" / "images" / "scenes"
     webp_files = sorted(scenes_dir.glob("*.webp"))
-    assert len(webp_files) == 36
+    assert len(webp_files) == 42
     for path in webp_files:
         with Image.open(path) as img:
             assert img.format == "WEBP", f"{path.name} is {img.format}, expected WEBP"
@@ -152,12 +153,28 @@ def test_all_36_scene_artworks_are_1120x630_webp_and_serve(client: TestClient) -
 
 
 def test_pack4a_campfire_homecoming_and_vignette_scenes(client: TestClient) -> None:
-    # 1. Campfire & Homecoming Victory constants serve HTTP 200
+    # 1. Campfire, Homecoming Victory, and Homecoming Evac constants serve HTTP 200
     assert CAMPFIRE_SCENE_IMAGE == "/assets/images/scenes/scene-wasteland-campfire.webp"
     assert HOMECOMING_VICTORY_SCENE_IMAGE == "/assets/images/scenes/scene-homecoming-victory.webp"
-    for url in (CAMPFIRE_SCENE_IMAGE, HOMECOMING_VICTORY_SCENE_IMAGE):
+    assert HOMECOMING_EVAC_SCENE_IMAGE == "/assets/images/scenes/scene-homecoming-evac.webp"
+    for url in (
+        CAMPFIRE_SCENE_IMAGE,
+        HOMECOMING_VICTORY_SCENE_IMAGE,
+        HOMECOMING_EVAC_SCENE_IMAGE,
+    ):
         resp = client.get(url)
         assert resp.status_code == 200, f"Missing Pack 4A scene art: {url}"
+
+    # 1b. Standalone Cog portrait (512x512 RGB WebP) exists and serves HTTP 200
+    cog_path = REPO_ROOT / "assets" / "images" / "npcs" / "cog.webp"
+    assert cog_path.is_file(), "Missing Cog portrait assets/images/npcs/cog.webp"
+    with Image.open(cog_path) as cog_img:
+        assert cog_img.format == "WEBP"
+        assert cog_img.size == (512, 512)
+        assert cog_img.mode == "RGB"
+    cog_resp = client.get("/assets/images/npcs/cog.webp")
+    assert cog_resp.status_code == 200
+    assert cog_resp.headers["content-type"].startswith("image/")
 
     # 2. resolve_scene_image camp fallback vs Haven settlement override
     assert resolve_scene_image("clear", event_type="camp") == CAMPFIRE_SCENE_IMAGE
@@ -166,12 +183,18 @@ def test_pack4a_campfire_homecoming_and_vignette_scenes(client: TestClient) -> N
         == "/assets/images/scenes/poi-settlement.webp"
     )
 
-    # 3. Cross-wired WASTELAND_VIGNETTES entries map to Pack 2 sector scenes and serve HTTP 200
+    # 3. Cross-wired WASTELAND_VIGNETTES entries map to Pack 2 & Pack 4B sector scenes and serve HTTP 200
     expected_vignette_scenes = {
         "think_tank_kiosk": "/assets/images/scenes/sector-7-shattered-spire.webp",
         "ancient_arcade": "/assets/images/scenes/sector-7-shattered-spire.webp",
         "duralloy_convoy": "/assets/images/scenes/sector-rustbelt-deadlands.webp",
         "shuttle_wreck": "/assets/images/scenes/sector-starport-omega.webp",
+        "singing_crystals": "/assets/images/scenes/sector-glass-crater-basin.webp",
+        "radioactivist_procession": "/assets/images/scenes/sector-glass-crater-basin.webp",
+        "ironbark_signal_tree": "/assets/images/scenes/sector-bramble-verge.webp",
+        "spore_shrine": "/assets/images/scenes/sector-bramble-verge.webp",
+        "submerged_subway_car": "/assets/images/scenes/sector-old-metro-floodplain.webp",
+        "ancient_weather_tower": "/assets/images/scenes/sector-cinder-ridge.webp",
     }
     by_id = {v["id"]: v for v in WASTELAND_VIGNETTES}
     for vig_id, expected_url in expected_vignette_scenes.items():
@@ -258,15 +281,36 @@ def test_haven_tier_banners_facility_images_sectors_and_vault_scenes(client: Tes
         assert haven_resp.json()["scene_image"] == expected_by_tier[expected_tier]
     assert seen_tiers == {0, 1, 2, 3}
 
-    # 3. SECTOR_ATLAS bespoke scenes for Sector 7, Rustbelt Deadlands, Starport Omega
+    # 3. All 8 SECTOR_ATLAS entries use unique non-generic bespoke scenes serving HTTP 200
+    assert len(SECTOR_ATLAS) == 8
+    sector_urls = [entry["scene_image"] for entry in SECTOR_ATLAS]
+    assert len(set(sector_urls)) == 8
+    for entry in SECTOR_ATLAS:
+        sec_url = entry["scene_image"]
+        assert not sec_url.startswith("/assets/images/scenes/terrain-"), (
+            f"Sector {entry['id']} must not use generic terrain art: {sec_url}"
+        )
+        resp = client.get(sec_url)
+        assert resp.status_code == 200, f"Sector {entry['id']} art missing: {sec_url}"
     by_id = {entry["id"]: entry for entry in SECTOR_ATLAS}
     assert by_id["sector-7-shattered-spire"]["scene_image"] == "/assets/images/scenes/sector-7-shattered-spire.webp"
     assert by_id["rustbelt-deadlands"]["scene_image"] == "/assets/images/scenes/sector-rustbelt-deadlands.webp"
     assert by_id["starport-omega-deadzone"]["scene_image"] == "/assets/images/scenes/sector-starport-omega.webp"
+    assert by_id["glass-crater-basin"]["scene_image"] == "/assets/images/scenes/sector-glass-crater-basin.webp"
+    assert by_id["bramble-verge"]["scene_image"] == "/assets/images/scenes/sector-bramble-verge.webp"
+    assert by_id["old-metro-floodplain"]["scene_image"] == "/assets/images/scenes/sector-old-metro-floodplain.webp"
+    assert by_id["cinder-ridge-sector"]["scene_image"] == "/assets/images/scenes/sector-cinder-ridge.webp"
 
     # 4. Vault Delve depowered, active, manned, and Finale rooms use subterranean/bespoke art
+    # and every 4-room archetype has 4 unique chamber scenes (R3 uses vault-command-annex.webp)
     all_vault_rooms: list[tuple[str, dict[str, str]]] = []
     for state_name, rooms in _ROOM_BLUEPRINTS.items():
+        assert len(rooms) == 4
+        assert len({room["scene_image"] for room in rooms}) == 4, (
+            f"Vault archetype {state_name} must have 4 unique room scene_image URLs"
+        )
+        r3_room = next(room for room in rooms if room["code"] == "R3")
+        assert r3_room["scene_image"] == "/assets/images/scenes/vault-command-annex.webp"
         for room in rooms:
             all_vault_rooms.append((state_name, room))
     finale_rooms = list(APOCALYPSE_CORE_FINALE_ARCHETYPE["rooms"])

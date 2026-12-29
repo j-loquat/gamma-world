@@ -53,6 +53,13 @@ import {
 const VALID_TABS = new Set(["cantina", "market", "bench", "bays", "gate"]);
 const SELECTED_SECTOR_STORAGE_KEY = "gw_selected_sector_v1";
 
+const COG_NPC_PROFILE = {
+  name: "Cog",
+  role: "Robot Bay Tinker",
+  portrait_url: "/assets/images/npcs/cog.webp",
+  glyph: "⚙",
+};
+
 const COMPANION_TIER_META = [
   {
     id: "utility",
@@ -1143,10 +1150,10 @@ export async function mountHaven(container, ctx) {
     });
     const debriefArtImg = el("img", {
       src: isEvac
-        ? "/assets/images/scenes/facility-med-bay.webp"
+        ? "/assets/images/scenes/scene-homecoming-evac.webp"
         : "/assets/images/scenes/scene-homecoming-victory.webp",
       alt: isEvac
-        ? "Haven Med-Bay triage bay during emergency extraction"
+        ? `Emergency evacuation return to Haven Outpost from ${debrief.sector_name || "the Frontier"}`
         : `Triumphant return to Haven Outpost from ${debrief.sector_name || "the Frontier"}`,
       loading: "lazy",
       onError: () => {
@@ -1490,7 +1497,14 @@ export async function mountHaven(container, ctx) {
           el(
             "div",
             { style: "display: flex; align-items: center; gap: 12px;" },
-            buildNpcAvatar(npc, "haven-npc-avatar"),
+            npc.short_id === "doc_vex"
+              ? el(
+                  "div",
+                  { className: "haven-npc-avatar-pair", "aria-label": "Doc Vex and Cog" },
+                  buildNpcAvatar(npc, "haven-npc-avatar"),
+                  buildNpcAvatar(COG_NPC_PROFILE, "haven-npc-avatar haven-npc-avatar-cohost")
+                )
+              : buildNpcAvatar(npc, "haven-npc-avatar"),
             el(
               "div",
               { style: "min-width: 0;" },
@@ -3172,7 +3186,7 @@ export async function mountHaven(container, ctx) {
                   onClick: () =>
                     runHavenAction(
                       { action: "repair_companion" },
-                      { sfx: "heal_chime", toastVariant: "ok", showDialogue: true, npcHint: docVex }
+                      { sfx: "heal_chime", toastVariant: "ok", showDialogue: true, npcHint: COG_NPC_PROFILE }
                     ),
                 },
                 `⚙ Repair Robot (${repPrice.text})`
@@ -3342,7 +3356,7 @@ export async function mountHaven(container, ctx) {
                 sfx: "companion_chirp",
                 toastVariant: "barrier",
                 showDialogue: true,
-                npcHint: docVex,
+                npcHint: COG_NPC_PROFILE,
               });
             },
           },
@@ -3382,9 +3396,14 @@ export async function mountHaven(container, ctx) {
         { className: "char-sheet-header", style: "margin-bottom: 12px;" },
         el(
           "div",
-          {},
-          el("p", { className: "eyebrow", style: "margin: 0;" }, "Cog's Diagnostic Bay"),
-          el("h2", { style: "margin: 2px 0 0; font-size: 1.15rem;" }, "Companion Robot Bay")
+          { className: "robot-bay-header-main" },
+          buildNpcAvatar(COG_NPC_PROFILE, "haven-npc-avatar"),
+          el(
+            "div",
+            {},
+            el("p", { className: "eyebrow", style: "margin: 0;" }, "Cog's Diagnostic Bay"),
+            el("h2", { style: "margin: 2px 0 0; font-size: 1.15rem;" }, "Companion Robot Bay")
+          )
         ),
         activeComp
           ? el("span", { className: "badge badge-barrier" }, "Active Escort")
