@@ -630,12 +630,13 @@ def test_haven_outpost_hub_full_loop_and_campfire_compass(client: TestClient, ga
 
 
 def test_cryptic_alliance_medallions_are_256x256_webp_and_wired(client: TestClient) -> None:
-    # 1. All 12 WebP medallions in assets/images/alliances/ are 256x256 RGB WebP and serve HTTP 200
+    # 1. All 13 WebP medallions in assets/images/alliances/ are 256x256 RGB WebP and serve HTTP 200
     alliances_dir = REPO_ROOT / "assets" / "images" / "alliances"
     webp_files = sorted(alliances_dir.glob("*.webp"))
-    assert len(webp_files) == 12
-    assert len(ALLIANCE_EMBLEM_URLS) == 12
-    assert resolve_alliance_emblem_url("the-created") is None
+    assert len(webp_files) == 13
+    assert len(ALLIANCE_EMBLEM_URLS) == 13
+    assert resolve_alliance_emblem_url("the-created") == "/assets/images/alliances/the-created.webp"
+    assert resolve_alliance_emblem_url("unknown-alliance") is None
 
     for path in webp_files:
         with Image.open(path) as img:
@@ -660,28 +661,22 @@ def test_cryptic_alliance_medallions_are_256x256_webp_and_wired(client: TestClie
         resp = client.get(clk["emblem_url"])
         assert resp.status_code == 200, f"Missing clock medallion: {clk['emblem_url']}"
 
-    # 3. GET /api/world/codex returns HTTP 200 emblem_url on 12 alliances and None on the-created
+    # 3. GET /api/world/codex returns HTTP 200 emblem_url on all 13 Cryptic Alliances
     codex_resp = client.get("/api/world/codex")
     assert codex_resp.status_code == 200, codex_resp.text
     codex_alliances = codex_resp.json()["alliances"]
     assert len(codex_alliances) == 13
     for entry in codex_alliances:
-        if entry["id"] == "the-created":
-            assert entry["emblem_url"] is None
-            assert entry["emblem"] == "⬡"
-        else:
-            assert entry["emblem_url"] == ALLIANCE_EMBLEM_URLS[entry["id"]]
-            assert client.get(entry["emblem_url"]).status_code == 200
+        assert entry["emblem"]
+        assert entry["emblem_url"] == ALLIANCE_EMBLEM_URLS[entry["id"]]
+        assert client.get(entry["emblem_url"]).status_code == 200
 
-    # 4. GET /api/referee/reference returns valid emblem_url on 12 alliances and None on the-created
+    # 4. GET /api/referee/reference returns valid HTTP 200 emblem_url on all 13 Cryptic Alliances
     ref_resp = client.get("/api/referee/reference")
     assert ref_resp.status_code == 200, ref_resp.text
     ref_alliances = ref_resp.json()["alliances"]
     assert len(ref_alliances) == 13
     for entry in ref_alliances:
-        if entry["id"] == "the-created":
-            assert entry["emblem_url"] is None
-            assert entry["emblem"] == "⬡"
-        else:
-            assert entry["emblem_url"] == ALLIANCE_EMBLEM_URLS[entry["id"]]
-            assert client.get(entry["emblem_url"]).status_code == 200
+        assert entry["emblem"]
+        assert entry["emblem_url"] == ALLIANCE_EMBLEM_URLS[entry["id"]]
+        assert client.get(entry["emblem_url"]).status_code == 200

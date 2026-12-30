@@ -206,6 +206,7 @@ ALLIANCE_EMBLEM_URLS: dict[str, str] = {
     "the-ranks-of-the-fit": "/assets/images/alliances/the-ranks-of-the-fit.webp",
     "the-archivists": "/assets/images/alliances/the-archivists.webp",
     "the-radioactivists": "/assets/images/alliances/the-radioactivists.webp",
+    "the-created": "/assets/images/alliances/the-created.webp",
 }
 
 ALLIANCE_EMBLEM_GLYPHS: dict[str, str] = {
