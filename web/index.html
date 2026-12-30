@@ -6,6 +6,9 @@
   <meta name="color-scheme" content="dark">
   <title>Gamma World · First Edition Companion</title>
   <link rel="stylesheet" href="/web/styles/theme.css?v=20">
+  <link rel="stylesheet" href="/web/styles/expedition_haven.css?v=20">
+  <link rel="stylesheet" href="/web/styles/campaigns_tactics.css?v=20">
+  <link rel="stylesheet" href="/web/styles/print.css?v=20">
 </head>
 <body data-mode="play" data-location="haven" data-watch="day">
   <header class="site-header topbar">
@@ -33,6 +36,14 @@
       </nav>
 
       <div class="header-actions">
+        <button
+          id="command-palette-btn"
+          class="btn btn-secondary btn-command-palette"
+          type="button"
+          title="Open 2471 Amber Command Palette (Ctrl+K)"
+        >
+          ⌘K Search
+        </button>
         <button
           id="sound-toggle-btn"
           class="btn btn-secondary btn-sound"
@@ -127,6 +138,8 @@
   </dialog>
 
   <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
+
+  <nav id="mobile-thumb-dock" class="mobile-thumb-dock" aria-label="Quick Mobile Actions"></nav>
 
   <script type="module" src="/web/js/app.js?v=20"></script>
 </body>

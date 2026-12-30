@@ -1,4 +1,5 @@
 import { wastelandAudio } from "/web/js/audio.js?v=20";
+import { initCommandPaletteAndHotkeys } from "/web/js/command_palette.js?v=20";
 import {
   clearEl,
   computePendingMilestoneCount,
@@ -72,7 +73,17 @@ const dialogCloseEl = document.getElementById("dialog-close");
 let lastDialogTrigger = null;
 
 export function openDialog({ title, subtitle = "", content, trigger = null }) {
-  lastDialogTrigger = trigger || document.activeElement;
+  const nextTrigger = trigger || document.activeElement;
+  const triggerInsideDialog = Boolean(
+    nextTrigger && typeof dialogEl.contains === "function" && dialogEl.contains(nextTrigger)
+  );
+  if (!dialogEl.open || !lastDialogTrigger) {
+    if (!triggerInsideDialog) {
+      lastDialogTrigger = nextTrigger;
+    }
+  } else if (nextTrigger && !triggerInsideDialog) {
+    lastDialogTrigger = nextTrigger;
+  }
   dialogTitleEl.textContent = title || "";
   dialogSubtitleEl.textContent = subtitle || "";
   clearEl(dialogBodyEl);
@@ -90,7 +101,14 @@ export function openDialog({ title, subtitle = "", content, trigger = null }) {
   if (!dialogEl.open) {
     dialogEl.showModal();
   }
-  dialogCloseEl.focus();
+  if (dialogTitleEl) {
+    if (!dialogTitleEl.hasAttribute("tabindex")) {
+      dialogTitleEl.setAttribute("tabindex", "-1");
+    }
+    dialogTitleEl.focus();
+  } else {
+    dialogCloseEl.focus();
+  }
 }
 
 export function closeDialog() {
@@ -110,10 +128,23 @@ dialogEl.addEventListener("click", (event) => {
 });
 dialogEl.addEventListener("close", () => {
   document.documentElement.classList.remove("modal-open");
-  if (lastDialogTrigger && typeof lastDialogTrigger.focus === "function") {
-    lastDialogTrigger.focus();
-  }
+  const triggerToRestore = lastDialogTrigger;
   lastDialogTrigger = null;
+  const restoreFocus = () => {
+    if (
+      !dialogEl.open &&
+      triggerToRestore &&
+      triggerToRestore.isConnected !== false &&
+      typeof triggerToRestore.focus === "function"
+    ) {
+      triggerToRestore.focus();
+    }
+  };
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(restoreFocus);
+  } else {
+    restoreFocus();
+  }
 });
 
 /* Dynamic Haven Outpost loader (graceful fallback until Wave 2 haven.js lands) */
@@ -209,7 +240,10 @@ const playNavGroupEl = mainNavEl?.querySelector('[data-nav-mode="play"]') || nul
 const refereeNavGroupEl = mainNavEl?.querySelector('[data-nav-mode="referee"]') || null;
 const navExpeditionDotEl = document.getElementById("nav-expedition-dot");
 const modeToggleBtnEl = document.getElementById("mode-toggle-btn");
+const commandPaletteBtnEl = document.getElementById("command-palette-btn");
+const mobileThumbDockEl = document.getElementById("mobile-thumb-dock");
 const explorerHudEl = document.getElementById("explorer-hud");
+let commandPalette = null;
 const soundToggleBtn = document.getElementById("sound-toggle-btn");
 const moduleRoot = document.getElementById("module-root");
 
@@ -231,6 +265,129 @@ try {
 
 export function getAppMode() {
   return appMode;
+}
+
+function syncMobileThumbDock() {
+  if (!mobileThumbDockEl) return;
+  clearEl(mobileThumbDockEl);
+
+  const isRef = appMode === "referee";
+  const char = activeCharacterSheet;
+  const activeCombatSnap =
+    !isRef && char?.id
+      ? getActivePlayCombatSnapshot({ charId: char.id })
+      : null;
+
+  let explorerTop = "Camp";
+  let explorerSub = "Roster";
+  let explorerHref = "#explorer/roster";
+  let explorerTone = "";
+  if (char && char.id) {
+    const hasLiveCombatHp = Boolean(
+      activeCombatSnap &&
+        activeCombatSnap.explorer &&
+        activeCombatSnap.explorer.current_hp !== undefined &&
+        activeCombatSnap.explorer.current_hp !== null
+    );
+    const maxHp = Math.max(1, Number(char.max_hp ?? 1));
+    const curHp = hasLiveCombatHp
+      ? Math.max(0, Number(activeCombatSnap.explorer.current_hp))
+      : Math.max(0, Number(char.current_hp ?? 0));
+    const combatDefeated = Boolean(
+      activeCombatSnap && isPlayCombatDefeatPendingSync(activeCombatSnap)
+    );
+    const fallen = (hasLiveCombatHp && curHp <= 0) || combatDefeated || isExplorerFallen(char);
+    explorerTop = fallen ? "FALLEN" : `HP ${curHp}/${maxHp}`;
+    explorerSub = String(char.name || "Explorer").split(/\s+/)[0].slice(0, 10);
+    explorerHref = "#explorer/sheet";
+    explorerTone = fallen || curHp / maxHp <= 0.25 ? " is-danger" : curHp / maxHp <= 0.5 ? " is-warn" : "";
+  }
+
+  let contextLabel = "Wasteland";
+  let contextGlyph = "⚑";
+  let contextHref = "#wasteland";
+  let contextCurrent = false;
+  if (isRef) {
+    const onPrep =
+      activeRoute === "referee" &&
+      (activeSubroute === "prep" ||
+        activeSubroute === "workshop" ||
+        activeSubroute === "artifacts" ||
+        activeSubroute === "bestiary");
+    contextLabel = onPrep ? "Live" : "Prep";
+    contextGlyph = onPrep ? "▣" : "✦";
+    contextHref = onPrep ? "#referee/live" : "#referee/prep";
+    contextCurrent = activeRoute === "referee";
+  } else if (activeCombatSnap && activeRoute !== "combat") {
+    contextLabel = "Combat";
+    contextGlyph = "⚔";
+    contextHref = "#combat";
+  } else if (activeRoute === "wasteland") {
+    contextLabel = "Haven";
+    contextGlyph = "⌂";
+    contextHref = "#haven";
+    contextCurrent = true;
+  } else {
+    contextLabel = "Wasteland";
+    contextGlyph = "⚑";
+    contextHref = "#wasteland";
+    contextCurrent = activeRoute === "haven";
+  }
+
+  const explorerBtn = el(
+    "button",
+    {
+      type: "button",
+      className: `mobile-thumb-btn${explorerTone}${activeRoute === "explorer" ? " is-active" : ""}`,
+      dataset: { dockAction: "explorer" },
+      "aria-current": activeRoute === "explorer" ? "page" : null,
+      "aria-label": `Explorer ${explorerTop}`,
+      onClick: () => navigate(explorerHref),
+    },
+    el("span", { className: "mobile-thumb-top" }, explorerTop),
+    el("span", { className: "mobile-thumb-sub" }, explorerSub)
+  );
+
+  const paletteBtn = el(
+    "button",
+    {
+      type: "button",
+      className: "mobile-thumb-btn",
+      dataset: { dockAction: "palette" },
+      "aria-label": "Open Command Palette",
+      onClick: () => commandPalette?.openCommandPalette?.(),
+    },
+    el("span", { className: "mobile-thumb-top" }, "⌘K"),
+    el("span", { className: "mobile-thumb-sub" }, "Find")
+  );
+
+  const diceBtn = el(
+    "button",
+    {
+      type: "button",
+      className: "mobile-thumb-btn",
+      dataset: { dockAction: "dice" },
+      "aria-label": "Toggle Dice Tray",
+      onClick: () => openDiceTray(diceTrayEl ? diceTrayEl.hidden : true),
+    },
+    el("span", { className: "mobile-thumb-top", "aria-hidden": "true" }, "🎲"),
+    el("span", { className: "mobile-thumb-sub" }, "Dice")
+  );
+
+  const contextBtn = el(
+    "button",
+    {
+      type: "button",
+      className: `mobile-thumb-btn${contextCurrent ? " is-active" : ""}`,
+      dataset: { dockAction: "context" },
+      "aria-label": `Go to ${contextLabel}`,
+      onClick: () => navigate(contextHref),
+    },
+    el("span", { className: "mobile-thumb-top", "aria-hidden": "true" }, contextGlyph),
+    el("span", { className: "mobile-thumb-sub" }, contextLabel)
+  );
+
+  mobileThumbDockEl.append(explorerBtn, paletteBtn, diceBtn, contextBtn);
 }
 
 function syncModeChrome() {
@@ -255,6 +412,7 @@ function syncModeChrome() {
   }
 
   refreshActiveExplorerHud();
+  syncMobileThumbDock();
 }
 
 export function setAppMode(nextMode, { navigateToDefault = false } = {}) {
@@ -582,10 +740,14 @@ export function refreshActiveExplorerHud(updatedSheet = null) {
     brandHomeLinkEl.setAttribute("href", hasActiveExp ? "#wasteland" : "#haven");
   }
 
-  if (!explorerHudEl) return;
+  if (!explorerHudEl) {
+    syncMobileThumbDock();
+    return;
+  }
 
   if (appMode === "referee") {
     explorerHudEl.hidden = true;
+    syncMobileThumbDock();
     return;
   }
 
@@ -634,6 +796,7 @@ export function refreshActiveExplorerHud(updatedSheet = null) {
       )
     );
     explorerHudEl.append(emptyBar);
+    syncMobileThumbDock();
     return;
   }
 
@@ -850,6 +1013,7 @@ export function refreshActiveExplorerHud(updatedSheet = null) {
   );
 
   explorerHudEl.append(hudInner);
+  syncMobileThumbDock();
 }
 
 export const refreshCharacterSelect = refreshActiveExplorerHud;
@@ -1202,6 +1366,9 @@ const appContext = {
   closeDialog,
   closeModal: closeDialog,
   openDiceTray,
+  runDiceRoll,
+  openCommandPalette: () => commandPalette?.openCommandPalette?.(),
+  openHotkeysCheatSheet: () => commandPalette?.openHotkeysCheatSheet?.(),
   navigate,
   getAppMode,
   setAppMode,
@@ -1239,6 +1406,14 @@ const appContext = {
     referee: refereeModule,
   },
 };
+
+commandPalette = initCommandPaletteAndHotkeys(appContext);
+
+if (commandPaletteBtnEl) {
+  commandPaletteBtnEl.addEventListener("click", () => {
+    commandPalette.openCommandPalette();
+  });
+}
 
 /* Legacy Module Hero Decoration (preserves art on existing modules) */
 const MODULE_HERO_ART = {

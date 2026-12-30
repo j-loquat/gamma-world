@@ -2,19 +2,12 @@ import {
   buildItemIcon as buildSharedItemIcon,
   clearEl,
   el,
-  getCompanionCurrentHp,
-  getCompanionDegradationTier,
   getCompanionMaxHp,
   getInitials,
   isCompanionDestroyed,
-  isUnidentifiedRelicName,
   renderSceneBanner,
-  renderStatusPill,
-  resolveCompanionPortraitUrl,
   showToast,
 } from "/web/js/ui_shared.js?v=20";
-import { openFieldArtifactExaminerModal } from "/web/js/modules/artifact_lab.js?v=20";
-import { formatBondUpdateText } from "/web/js/modules/logistics_ui.js?v=20";
 import {
   normalizeTacticalState,
   renderTacticalArenaStage,
@@ -22,7 +15,51 @@ import {
   spawnFloatingCombatChip,
 } from "/web/js/modules/combat_arena_ui.js?v=20";
 import {
-  COMBAT_EXPEDITION_CTX_KEY,
+  FALLBACK_WEAPON,
+  UNARMED_FALLBACK_WEAPON,
+  badgeClassFromTone,
+  buildAbsorptionBar,
+  buildCombatSnapshot,
+  buildCompanionCombatStrip,
+  buildEndCombatRevertPatch,
+  buildEnemyEnergyScreenBar,
+  buildExpeditionContextFromSheet,
+  buildForceFieldBar,
+  buildHpBar,
+  buildLeechedBar,
+  buildResetCombatFields,
+  cloneExplorerSheet,
+  collectMonsterTraits,
+  computeWeaponFatiguePenalty,
+  consumeStoredExpeditionContext,
+  countStimDosesInInventory,
+  deepClone,
+  extractRestoredCombatFields,
+  formatAttackRoutineSummary,
+  formatStageRoman,
+  getMentalButtonLabel,
+  getPackActionLabel,
+  getPackActionType,
+  hasMediKitInInventory,
+  inferToneFromText,
+  isEscalatingMentalPower,
+  isRangedWeaponClient,
+  isSelfTargetedMentalPower,
+  makeStatPill,
+  resolvePackFallbackKind,
+  resolveWeaponIconUrl,
+  syncUsableInventoryWithPack,
+} from "/web/js/modules/combat_helpers.js?v=20";
+import {
+  openAftermathRelicExaminerModal,
+  renderCombatBanner,
+  renderCombatLogPanel,
+  renderLastExchangeStrip,
+  rollCombatAftermathBonus,
+  submitCombatAftermath,
+  syncExpeditionCombatReturn,
+} from "/web/js/modules/combat_aftermath_ui.js?v=20";
+import {
   buildCombatEncounterKey,
   clearFinishedPlayCombatSnapshotForChar,
   clearPlayCombatSnapshotForChar,
@@ -48,922 +85,6 @@ export {
 
 let cachedCreatures = null;
 
-const STAGE_ROMAN = { 1: "I", 2: "II", 3: "III", 4: "IV", 5: "V" };
-
-const TERRAIN_SCENE_FALLBACK = {
-  clear: "/assets/images/scenes/terrain-clear.webp",
-  forest: "/assets/images/scenes/terrain-forest.webp",
-  mountains: "/assets/images/scenes/terrain-mountains.webp",
-  desert: "/assets/images/scenes/terrain-desert.webp",
-  water_areas: "/assets/images/scenes/terrain-water_areas.webp",
-  ruins: "/assets/images/scenes/terrain-ruins.webp",
-  radioactive_zones: "/assets/images/scenes/terrain-radioactive_zones.webp",
-};
-
-const RANGED_WEAPON_CATS = new Set([
-  "bows",
-  "crossbows",
-  "grenades",
-  "bombs_and_missiles",
-  "guns",
-  "pistols",
-  "rifles",
-  "energy_weapons",
-  "firearms",
-  "ranged",
-  "thrown",
-]);
-
-function isRangedWeaponClient(weapon) {
-  if (!weapon || typeof weapon !== "object") return false;
-  if (weapon.is_ranged) return true;
-  const cat = String(weapon.category || weapon.weapon_category || "").trim().toLowerCase();
-  if (RANGED_WEAPON_CATS.has(cat)) return true;
-  const name = String(weapon.name || "").trim().toLowerCase();
-  return ["bow", "crossbow", "pistol", "rifle", "blaster", "grenade", "gun", "laser", "sling", "dart"].some(
-    (tok) => name.includes(tok)
-  );
-}
-
-function formatCombatWeatherBadge(weather) {
-  if (!weather) return null;
-  const mods = weather.modifiers || {};
-  const glyph = weather.glyph || "☀";
-  const label = weather.label || "Clear Sky";
-  const parts = [];
-  let tone = "default";
-  if (Number(mods.evade_mod || 0) > 0) {
-    parts.push(`+${mods.evade_mod} Evade`);
-    tone = "ok";
-  }
-  if (Number(mods.stage_override_mod || 0) > 0) {
-    parts.push(`+${mods.stage_override_mod} Stage ID`);
-    tone = "barrier";
-  }
-  if (Number(mods.ambush_delta || 0) >= 0.05) {
-    parts.push(`+${Math.round(Number(mods.ambush_delta) * 100)}% Ambush`);
-    tone = "danger";
-  }
-  if (Number(mods.camp_heal_mod || 0) < 0 || mods.shelter_advised) {
-    parts.push("-1 Wild Camp");
-    tone = "warn";
-  }
-  return {
-    label: parts.length > 0 ? `${glyph} ${label} · ${parts.join(", ")}` : `${glyph} ${label}`,
-    tone,
-  };
-}
-
-function consumeStoredExpeditionContext() {
-  try {
-    const raw = window.sessionStorage.getItem(COMBAT_EXPEDITION_CTX_KEY);
-    if (!raw) return null;
-    window.sessionStorage.removeItem(COMBAT_EXPEDITION_CTX_KEY);
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function buildExpeditionContextFromSheet(sheet, fallbackSector = null) {
-  const exp = sheet?.expedition_state;
-  if (!exp || typeof exp !== "object") {
-    if (!fallbackSector) return null;
-    return {
-      sector_name: String(fallbackSector),
-      terrain: "clear",
-      terrain_label: "Wasteland",
-      landmark: String(fallbackSector),
-      scene_image: "/assets/images/scenes/terrain-clear.webp",
-      weather: null,
-      watch_label: "Day",
-      q: 0,
-      r: 0,
-    };
-  }
-  const q = Number(exp.current_q ?? 0);
-  const r = Number(exp.current_r ?? 0);
-  const hexes = Array.isArray(exp.hexes) ? exp.hexes : [];
-  const curHex = hexes.find((h) => Number(h.q) === q && Number(h.r) === r) || null;
-  const ev = exp.pending_event || null;
-  const terrain = ev?.terrain || curHex?.terrain || "clear";
-  const sceneImage =
-    ev?.scene_image ||
-    curHex?.scene_image ||
-    TERRAIN_SCENE_FALLBACK[terrain] ||
-    "/assets/images/scenes/terrain-clear.webp";
-  return {
-    expedition_id: exp.expedition_id || null,
-    encounter_id: ev?.id || null,
-    sector_name: exp.sector_name || fallbackSector || "Wasteland Sector",
-    sector_id: exp.sector_id || null,
-    difficulty: exp.difficulty || null,
-    terrain,
-    terrain_label:
-      ev?.terrain_label ||
-      String(terrain).replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-    landmark: ev?.landmark_name || curHex?.landmark_name || exp.sector_name || "Wasteland Hex",
-    scene_image: sceneImage,
-    weather: exp.weather ? { ...exp.weather } : null,
-    watch: exp.watch ?? 2,
-    watch_label: exp.watch_label || "Day",
-    encounter_type: ev?.event_type || "encounter",
-    q,
-    r,
-  };
-}
-
-function resolvePackFallbackKind(item) {
-  const actionType = getPackActionType(item);
-  if (actionType === "heal" || actionType === "cure" || actionType === "buff") return "medical";
-  if (actionType === "equip_armor" || actionType === "defensive") return "armor";
-  if (actionType === "reload") return "energy";
-  if (actionType === "equip_weapon" || actionType === "throw" || actionType === "throw_aoe") return "weapon";
-  return "gear";
-}
-
-function formatStageRoman(stage) {
-  const num = Number(stage);
-  return STAGE_ROMAN[num] || String(stage || "I");
-}
-
-const FALLBACK_WEAPON = {
-  id: "improvised-club",
-  name: "Improvised Club",
-  weapon_class: 1,
-  damage_dice: "1d6",
-  damage_large: null,
-  range_m: null,
-  is_ranged: false,
-  is_powered: false,
-  shots_remaining: null,
-  max_shots: null,
-  fatigue_key: null,
-  notes: "Fallback improvised weapon (WC 1, 1-6 damage).",
-  image_url: "/assets/images/items/club.webp",
-};
-
-const UNARMED_FALLBACK_WEAPON = {
-  id: "unarmed-strike",
-  name: "Unarmed Strike",
-  weapon_class: 1,
-  damage_dice: "1d4",
-  damage_large: null,
-  range_m: null,
-  is_ranged: false,
-  is_powered: false,
-  shots_remaining: null,
-  max_shots: null,
-  fatigue_key: null,
-  notes: "Emergency bare-handed or improvised strike (WC 1, 1-4 damage, no weapon fatigue).",
-  image_url: "/assets/images/items/club.webp",
-};
-
-const WEAPON_FATIGUE_START_ROUND = {
-  "Any Axe": 14,
-  "Any Bow": 15,
-  Club: 15,
-  Dagger: 18,
-  Flail: 12,
-  Javelin: 16,
-  "Lance, Mounted": 14,
-  Mace: 14,
-  "Morning Star": 13,
-  "Pole Arms": 12,
-  Sling: 18,
-  Spear: 16,
-  "Sword, Long or Short": 14,
-  "Sword, Two-handed": 11,
-};
-
-function deepClone(value) {
-  if (typeof structuredClone === "function") {
-    return structuredClone(value);
-  }
-  return JSON.parse(JSON.stringify(value));
-}
-
-function computeWeaponFatiguePenalty(weapon, fatigueRound, effectivePs, ignoreFatigue = false) {
-  if (ignoreFatigue || !weapon || weapon.is_powered || !weapon.fatigue_key || fatigueRound < 1) {
-    return 0;
-  }
-  const startRound = WEAPON_FATIGUE_START_ROUND[weapon.fatigue_key];
-  if (!startRound || fatigueRound < startRound) {
-    return 0;
-  }
-  const rawPenalty = fatigueRound - startRound + 1;
-  const psRelief = Math.max(0, Number(effectivePs ?? 10) - 15);
-  return Math.max(0, rawPenalty - psRelief);
-}
-
-function resolveWeaponIconUrl(weapon) {
-  if (!weapon) return "/assets/images/items/club.webp";
-  if (weapon.image_url) return weapon.image_url;
-  if (weapon.id === "improvised-club") return "/assets/images/items/club.webp";
-  return `/assets/images/items/${weapon.id}.webp`;
-}
-
-function resolvePackIconUrl(item) {
-  if (item && item.image_url) return item.image_url;
-  if (item && item.weapon && item.weapon.image_url) return item.weapon.image_url;
-  if (item && item.catalog_id) return `/assets/images/items/${item.catalog_id}.webp`;
-  return "/assets/images/items/club.webp";
-}
-
-function buildItemIcon(elFn, src, alt, className = "item-icon item-icon-sm") {
-  return elFn("img", {
-    className,
-    src,
-    alt: alt || "",
-    loading: "lazy",
-    onError: (event) => {
-      event.currentTarget.hidden = true;
-    },
-  });
-}
-
-function createManualExplorer() {
-  return {
-    id: null,
-    name: "Manual Explorer",
-    character_type: "Pure Strain Human",
-    base_animal_species: null,
-    attributes: {
-      mental_strength: 10,
-      intelligence: 10,
-      dexterity: 10,
-      charisma: 10,
-      constitution: 10,
-      physical_strength: 10,
-    },
-    modifiers: {
-      in_artifact_mod: 0,
-      dx_to_hit_mod: 0,
-      ps_damage_mod: 0,
-      ch_reaction_mod: 0,
-      ch_max_followers: 4,
-      ch_morale_mod: 0,
-      psh_robot_recognition: true,
-    },
-    max_hp: 35,
-    current_hp: 35,
-    armor_class: 10,
-    xp: 0,
-    domars: 0,
-    gold: 0,
-    physical_mutations: [],
-    mental_mutations: [],
-    inventory: [],
-    equipped_weapons: [],
-    equipped_armor: null,
-    equipped_shield: false,
-    portrait_url: null,
-  };
-}
-
-function cloneExplorerSheet(sheet) {
-  if (!sheet || !sheet.attributes) {
-    return createManualExplorer();
-  }
-  return {
-    ...sheet,
-    attributes: { ...sheet.attributes },
-    modifiers: sheet.modifiers ? { ...sheet.modifiers } : createManualExplorer().modifiers,
-    inventory: Array.isArray(sheet.inventory)
-      ? sheet.inventory.map((item) => ({ ...item }))
-      : [],
-    equipped_weapons: Array.isArray(sheet.equipped_weapons)
-      ? sheet.equipped_weapons.map((w) => ({ ...w }))
-      : [],
-    equipped_armor: sheet.equipped_armor ? { ...sheet.equipped_armor } : null,
-    mental_mutations: Array.isArray(sheet.mental_mutations)
-      ? sheet.mental_mutations.map((m) => ({ ...m }))
-      : [],
-    physical_mutations: Array.isArray(sheet.physical_mutations)
-      ? sheet.physical_mutations.map((m) => ({ ...m }))
-      : [],
-    companions: Array.isArray(sheet.companions) ? deepClone(sheet.companions) : [],
-  };
-}
-
-function buildHpBar(el, current, max) {
-  const safeMax = Math.max(1, Number(max || 1));
-  const safeCurrent = Number(current ?? 0);
-  const pct = Math.max(0, Math.min(100, Math.round((safeCurrent / safeMax) * 100)));
-  let tone = "hp-ok";
-  if (safeCurrent <= 0 || pct <= 25) {
-    tone = "hp-danger";
-  } else if (pct <= 50) {
-    tone = "hp-warn";
-  }
-
-  return el(
-    "div",
-    { className: "combat-hp-block" },
-    el(
-      "div",
-      { className: "combat-hp-header" },
-      el("span", { className: "combat-hp-label" }, "HP"),
-      el("strong", { className: `combat-hp-text ${tone}` }, `${safeCurrent} / ${safeMax}`)
-    ),
-    el(
-      "div",
-      {
-        className: "combat-hp-track",
-        role: "progressbar",
-        "aria-valuenow": String(Math.max(0, safeCurrent)),
-        "aria-valuemin": "0",
-        "aria-valuemax": String(safeMax),
-      },
-      el("div", {
-        className: `combat-hp-fill ${tone}`,
-        style: `width: ${pct}%;`,
-      })
-    )
-  );
-}
-
-function buildShieldBar(
-  el,
-  {
-    label,
-    valueText,
-    currentHp,
-    maxHp,
-    blockClass = "combat-barrier-block",
-    labelClass = "combat-barrier-label",
-    textClass = "combat-barrier-text",
-    trackClass = "combat-barrier-track",
-    fillClass = "combat-barrier-fill",
-    ariaLabel = "Shield hit points",
-  }
-) {
-  const safeCurrent = Math.max(0, Number(currentHp || 0));
-  const safeMax = Math.max(safeCurrent, Number(maxHp || safeCurrent || 1));
-  const pct = Math.max(0, Math.min(100, Math.round((safeCurrent / safeMax) * 100)));
-
-  return el(
-    "div",
-    { className: blockClass },
-    el(
-      "div",
-      { className: "combat-hp-header" },
-      el("span", { className: labelClass }, label),
-      el("strong", { className: textClass }, valueText || `${safeCurrent} HP`)
-    ),
-    el(
-      "div",
-      {
-        className: `combat-hp-track combat-shield-track ${trackClass}`,
-        role: "progressbar",
-        "aria-label": ariaLabel,
-        "aria-valuenow": String(safeCurrent),
-        "aria-valuemin": "0",
-        "aria-valuemax": String(safeMax),
-      },
-      el("div", {
-        className: `combat-hp-fill ${fillClass}`,
-        style: `width: ${pct}%;`,
-      })
-    )
-  );
-}
-
-function buildForceFieldBar(el, currentHp, maxHp) {
-  return buildShieldBar(el, {
-    label: "Force Field Barrier",
-    valueText: `${Math.max(0, Number(currentHp || 0))} HP`,
-    currentHp,
-    maxHp: Math.max(Number(currentHp || 0), Number(maxHp || 30)),
-    blockClass: "combat-barrier-block",
-    labelClass: "combat-barrier-label",
-    textClass: "combat-barrier-text",
-    trackClass: "combat-barrier-track",
-    fillClass: "combat-barrier-fill",
-    ariaLabel: "Force Field barrier hit points",
-  });
-}
-
-function buildAbsorptionBar(el, currentHp, maxHp) {
-  return buildShieldBar(el, {
-    label: "Absorption Shield",
-    valueText: `${Math.max(0, Number(currentHp || 0))} HP`,
-    currentHp,
-    maxHp: Math.max(Number(currentHp || 0), Number(maxHp || 1)),
-    blockClass: "combat-barrier-block combat-absorption-block",
-    labelClass: "combat-absorption-label",
-    textClass: "combat-absorption-text",
-    trackClass: "combat-absorption-track",
-    fillClass: "combat-absorption-fill",
-    ariaLabel: "Absorption shield hit points",
-  });
-}
-
-function buildLeechedBar(el, currentHp, maxHp) {
-  return buildShieldBar(el, {
-    label: "Leeched Temp HP",
-    valueText: `+${Math.max(0, Number(currentHp || 0))} HP`,
-    currentHp,
-    maxHp: Math.max(Number(currentHp || 0), Number(maxHp || 1)),
-    blockClass: "combat-barrier-block combat-leeched-block",
-    labelClass: "combat-leeched-label",
-    textClass: "combat-leeched-text",
-    trackClass: "combat-leeched-track",
-    fillClass: "combat-leeched-fill",
-    ariaLabel: "Leeched temporary hit points",
-  });
-}
-
-function buildEnemyEnergyScreenBar(el, currentHp, maxHp) {
-  const safeCur = Math.max(0, Number(currentHp || 0));
-  const safeMax = Math.max(safeCur, Number(maxHp || 0));
-  return buildShieldBar(el, {
-    label: "Energy Screen",
-    valueText: `${safeCur} / ${safeMax} HP`,
-    currentHp: safeCur,
-    maxHp: Math.max(1, safeMax),
-    blockClass: "combat-barrier-block",
-    labelClass: "combat-barrier-label",
-    textClass: "combat-barrier-text",
-    trackClass: "combat-barrier-track",
-    fillClass: "combat-barrier-fill",
-    ariaLabel: "Enemy robot energy screen hit points",
-  });
-}
-
-function hasMediKitInInventory(explorer) {
-  const inv = explorer?.inventory;
-  if (!Array.isArray(inv)) return false;
-  return inv.some((item) => {
-    if (!item || Number(item.quantity || 0) <= 0) return false;
-    const lower = String(item.name || "").toLowerCase();
-    return (
-      lower.includes("medi-kit") ||
-      lower.includes("medikit") ||
-      lower.includes("medical kit")
-    );
-  });
-}
-
-function countStimDosesInInventory(explorer) {
-  const inv = explorer?.inventory;
-  if (!Array.isArray(inv)) return 0;
-  let total = 0;
-  for (const item of inv) {
-    if (!item || typeof item !== "object") continue;
-    const qty = Number(item.quantity ?? 1);
-    if (!Number.isFinite(qty) || qty <= 0) continue;
-    const lower = String(item.name || "").trim().toLowerCase();
-    if (lower === "stim dose" || lower.includes("stim dose")) {
-      total += qty;
-    }
-  }
-  return total;
-}
-
-function syncUsableInventoryWithPack(usableList, packInventory) {
-  if (!Array.isArray(usableList) || !Array.isArray(packInventory)) {
-    return Array.isArray(usableList) ? usableList : [];
-  }
-  const usedIndices = new Set();
-  const nextUsable = [];
-  for (const entry of usableList) {
-    if (!entry || typeof entry !== "object") continue;
-    const targetNames = [entry.inventory_name, entry.display_name]
-      .map((n) => String(n || "").trim().toLowerCase())
-      .filter(Boolean);
-    let matchedIdx = -1;
-    // Prefer exact item_uid match when present
-    if (entry.item_uid) {
-      for (let i = 0; i < packInventory.length; i += 1) {
-        if (usedIndices.has(i)) continue;
-        const slot = packInventory[i];
-        if (slot && Number(slot.quantity ?? 0) > 0 && slot.item_uid === entry.item_uid) {
-          matchedIdx = i;
-          break;
-        }
-      }
-    }
-    // Prefer exact same index if name still matches
-    const curIdx = Number(entry.inventory_index);
-    if (
-      matchedIdx === -1 &&
-      Number.isInteger(curIdx) &&
-      curIdx >= 0 &&
-      curIdx < packInventory.length &&
-      !usedIndices.has(curIdx)
-    ) {
-      const slot = packInventory[curIdx];
-      const slotName = String(slot?.name || "").trim().toLowerCase();
-      if (slot && Number(slot.quantity ?? 0) > 0 && targetNames.includes(slotName)) {
-        matchedIdx = curIdx;
-      }
-    }
-    if (matchedIdx === -1) {
-      for (let i = 0; i < packInventory.length; i += 1) {
-        if (usedIndices.has(i)) continue;
-        const slot = packInventory[i];
-        const slotName = String(slot?.name || "").trim().toLowerCase();
-        if (slot && Number(slot.quantity ?? 0) > 0 && targetNames.includes(slotName)) {
-          matchedIdx = i;
-          break;
-        }
-      }
-    }
-    if (matchedIdx >= 0) {
-      usedIndices.add(matchedIdx);
-      const matchedSlot = packInventory[matchedIdx];
-      const nextEntry = {
-        ...entry,
-        inventory_index: matchedIdx,
-        quantity: Number(matchedSlot.quantity ?? 1),
-      };
-      if (matchedSlot.item_uid) {
-        nextEntry.item_uid = matchedSlot.item_uid;
-      }
-      if ("shots_remaining" in matchedSlot) {
-        nextEntry.shots_remaining = matchedSlot.shots_remaining;
-      }
-      if ("max_shots" in matchedSlot) {
-        nextEntry.max_shots = matchedSlot.max_shots;
-      }
-      nextUsable.push(nextEntry);
-    }
-  }
-  return nextUsable;
-}
-
-function buildCompanionCombatStrip(el, comp) {
-  const destroyed = isCompanionDestroyed(comp);
-  const curHp = getCompanionCurrentHp(comp);
-  const maxHp = getCompanionMaxHp(comp);
-  const hpPct = Math.max(0, Math.min(100, Math.round((curHp / maxHp) * 100)));
-  const screenHp = Math.max(0, Number(comp?.energy_screen_hp || 0));
-  const screenMax = Math.max(screenHp, Number(comp?.energy_screen_max_hp || 0));
-  const screenPct = screenMax > 0 ? Math.max(0, Math.min(100, Math.round((screenHp / screenMax) * 100))) : 0;
-  const degTier = getCompanionDegradationTier(comp);
-
-  const weaponsText =
-    Array.isArray(comp?.weapons) && comp.weapons.length > 0
-      ? comp.weapons.join(", ")
-      : "Standard manipulators";
-  const featureList =
-    Array.isArray(comp?.feature_labels) && comp.feature_labels.length > 0
-      ? comp.feature_labels
-      : Array.isArray(comp?.features)
-        ? comp.features
-        : [];
-  const tooltipParts = [`Weapons: ${weaponsText}`];
-  if (featureList.length > 0) {
-    tooltipParts.push(`Features: ${featureList.join(", ")}`);
-  }
-  if (Number(comp?.kills || 0) > 0) {
-    tooltipParts.push(`Kills: ${comp.kills}`);
-  }
-  const tooltip = tooltipParts.join(" · ");
-
-  let hpTone = "is-chassis";
-  if (destroyed || hpPct <= 25) {
-    hpTone = "hp-danger";
-  } else if (hpPct <= 50) {
-    hpTone = "hp-warn";
-  }
-
-  const statusBadge = destroyed
-    ? el("span", { className: "badge badge-danger" }, "DESTROYED")
-    : degTier > 0
-      ? el(
-          "span",
-          { className: "badge badge-warn", title: "1978 1E Robot Degradation (-1 per 1/4 HP lost)" },
-          `Degraded -${degTier}`
-        )
-      : el("span", { className: "badge badge-barrier" }, "Auto-Assist");
-
-  const screenPill =
-    !destroyed && screenHp > 0
-      ? el(
-          "span",
-          {
-            className: "badge badge-barrier companion-screen-pill",
-            title: `Energy Screen absorbs damage first (${screenHp}/${screenMax} HP)`,
-          },
-          `Screen ${screenHp}/${screenMax}`
-        )
-      : null;
-
-  const screenBarNode =
-    !destroyed && screenHp > 0 && screenMax > 0
-      ? el(
-          "div",
-          { className: "companion-bar-group companion-bar-screen" },
-          el(
-            "div",
-            {
-              className: "companion-hp-track companion-screen-track",
-              role: "progressbar",
-              "aria-label": "Companion energy screen hit points",
-              "aria-valuenow": String(screenHp),
-              "aria-valuemin": "0",
-              "aria-valuemax": String(screenMax),
-            },
-            el("div", {
-              className: "companion-hp-fill is-screen",
-              style: `width: ${screenPct}%;`,
-            })
-          )
-        )
-      : null;
-
-  return el(
-    "div",
-    {
-      className: `companion-combat-strip${destroyed ? " companion-destroyed" : ""}`,
-      title: tooltip,
-    },
-    buildItemIcon(
-      el,
-      resolveCompanionPortraitUrl(comp),
-      comp.name || "Companion Robot",
-      "companion-portrait-strip"
-    ),
-    el(
-      "div",
-      { className: "companion-strip-main" },
-      el(
-        "div",
-        { className: "companion-strip-head" },
-        el(
-          "div",
-          { className: "companion-strip-id" },
-          el("span", { className: "companion-strip-tag" }, "Ally"),
-          el("strong", { className: "companion-strip-name" }, comp.name || "Companion Robot"),
-          el("span", { className: "badge badge-gold" }, `AC ${comp.armor_class ?? "—"}`),
-          screenPill
-        ),
-        statusBadge
-      ),
-      el(
-        "div",
-        { className: "companion-strip-bars" },
-        el(
-          "div",
-          { className: "companion-bar-group companion-bar-chassis" },
-          el(
-            "div",
-            {
-              className: "companion-hp-track",
-              role: "progressbar",
-              "aria-label": "Companion chassis hit points",
-              "aria-valuenow": String(curHp),
-              "aria-valuemin": "0",
-              "aria-valuemax": String(maxHp),
-            },
-            el("div", {
-              className: `companion-hp-fill ${hpTone}`,
-              style: `width: ${hpPct}%;`,
-            })
-          ),
-          el("span", { className: `companion-hp-num ${hpTone}` }, `${curHp}/${maxHp}`)
-        ),
-        screenBarNode
-      )
-    )
-  );
-}
-
-function makeStatPill(el, label, value) {
-  return el(
-    "span",
-    { className: "char-mod-pill" },
-    el("span", { className: "char-mod-label" }, label),
-    el("strong", { className: "char-mod-val" }, String(value))
-  );
-}
-
-function getPackActionType(item) {
-  const raw = String(item?.action_type || item?.usable_type || "").trim().toLowerCase();
-  if (raw === "throwable_aoe" || raw === "throw_aoe") return "throw_aoe";
-  if (raw === "throwable" || raw === "throw") return "throw";
-  if (raw === "medical_heal" || raw === "medi_kit" || raw === "heal") return "heal";
-  if (raw === "medical_cure" || raw === "cure") return "cure";
-  if (raw === "medical_buff" || raw === "stim_dose" || raw === "buff") return "buff";
-  if (raw === "defensive_device" || raw === "defensive") return "defensive";
-  if (raw === "equip_weapon") return "equip_weapon";
-  if (raw === "equip_armor") return "equip_armor";
-  if (
-    raw === "reload" ||
-    raw === "reload_weapon" ||
-    raw === "recharge" ||
-    raw === "energy_cell" ||
-    raw === "ammo_clip"
-  ) {
-    return "reload";
-  }
-  return raw || "use";
-}
-
-function getPackActionLabel(actionType) {
-  switch (actionType) {
-    case "throw_aoe":
-      return "Throw AoE";
-    case "throw":
-      return "Throw";
-    case "heal":
-      return "Heal";
-    case "cure":
-      return "Cure";
-    case "buff":
-      return "Use Buff";
-    case "defensive":
-      return "Activate";
-    case "equip_weapon":
-      return "Equip";
-    case "equip_armor":
-      return "Wear";
-    case "reload":
-      return "Reload";
-    default:
-      return "Use";
-  }
-}
-
-function isSelfTargetedMentalPower(power) {
-  if (!power) return false;
-  const kind = String(power.kind || "").toLowerCase();
-  if (kind === "active_defense" || kind === "active_heal" || kind === "active_buff") {
-    return true;
-  }
-  const lower = String(power.name || "").toLowerCase();
-  return (
-    lower.includes("force field") ||
-    lower.includes("absorption") ||
-    lower.includes("total healing") ||
-    lower.includes("will force") ||
-    lower.includes("mental control over physical") ||
-    lower.includes("light wave") ||
-    lower.includes("teleport")
-  );
-}
-
-function isEscalatingMentalPower(power) {
-  if (!power) return false;
-  if (Number(power.rule?.escalating_max_dice || 0) > 1) return true;
-  const lower = String(power.name || "").toLowerCase();
-  return lower.includes("cryokinesis") || lower.includes("pyrokinesis");
-}
-
-function getMentalButtonLabel(power, { paralyzed, incapacitated, used, blastRecharging }) {
-  if (paralyzed) return "Paralyzed";
-  if (incapacitated) return "Incapacitated";
-  if (used) return "Used";
-  if (blastRecharging) return "Mental Blast (Recharging)";
-  if (!power) return "Mental Attack";
-  const lower = String(power.name || "").toLowerCase();
-  const kind = String(power.kind || "").toLowerCase();
-  if (lower.includes("force field")) return "Raise Force Field";
-  if (lower.includes("absorption")) return "Activate Absorption";
-  if (lower.includes("total healing") || kind === "active_heal") return "Total Healing";
-  if (kind === "active_buff" || kind === "active_defense") return "Activate Buff";
-  return "Mental Attack";
-}
-
-function badgeClassFromTone(tone) {
-  const t = String(tone || "").toLowerCase();
-  if (t === "danger") return "badge badge-danger";
-  if (t === "warn") return "badge badge-warn";
-  if (t === "ok" || t === "heal") return "badge badge-ok";
-  if (t === "barrier" || t === "info") return "badge badge-barrier";
-  if (t === "muted") return "badge badge-muted";
-  return "badge badge-gold";
-}
-
-function inferToneFromText(line) {
-  const text = String(line || "");
-  if (text.includes("RETREATS") || text.includes("HOLDS") || text.includes("morale")) {
-    return "morale";
-  }
-  if (
-    text.includes("Force Field") ||
-    text.includes("force field") ||
-    text.includes("barrier") ||
-    text.includes("Absorption") ||
-    text.includes("absorption") ||
-    text.includes("Light Wave") ||
-    text.includes("Energy Cloak") ||
-    text.includes("reflected")
-  ) {
-    return "barrier";
-  }
-  if (
-    text.includes("regenerat") ||
-    text.includes("Regenerat") ||
-    text.includes("healed") ||
-    text.includes("recovered") ||
-    text.includes("cured")
-  ) {
-    return "heal";
-  }
-  if (
-    text.includes("Poison") ||
-    text.includes("Radiation") ||
-    text.includes("PARALYZED") ||
-    text.includes("paralytic") ||
-    text.includes("Incapacitated") ||
-    text.includes("incapacitated") ||
-    text.includes("bleed") ||
-    text.includes("Bleed") ||
-    text.includes("stunned") ||
-    text.includes("Stunned") ||
-    text.includes("Tear Gas") ||
-    text.includes("backfire") ||
-    text.includes("Ambush")
-  ) {
-    return "hazard";
-  }
-  if (text.includes("HITS") || text.includes("hits") || text.includes("fallen")) {
-    return "danger";
-  }
-  if (text.includes("MISSES") || text.includes("misses")) {
-    return "miss";
-  }
-  return "info";
-}
-
-function formatSingleAttackLabel(attack, fallbackMs) {
-  const count = Number(attack.count || 1);
-  const countPrefix = count > 1 ? `${count}x ` : "";
-  const name = attack.name || "Attack";
-  const dice = attack.damage_dice && String(attack.damage_dice) !== "0" ? String(attack.damage_dice) : "";
-  const isMental = String(attack.attack_type || "").toLowerCase() === "mental";
-  let detail = "";
-  if (dice && isMental) {
-    detail = ` (${dice}, MS ${attack.mental_attack_ms || fallbackMs || 10})`;
-  } else if (dice) {
-    detail = ` (${dice})`;
-  } else if (isMental) {
-    detail = ` (Mental MS ${attack.mental_attack_ms || fallbackMs || 10})`;
-  } else if (attack.special_note) {
-    detail = ` (${attack.special_note})`;
-  }
-  return `${countPrefix}${name}${detail}`;
-}
-
-function formatAttackRoutineSummary(profile) {
-  const attacks = Array.isArray(profile?.attacks) ? profile.attacks : [];
-  if (attacks.length === 0) {
-    return profile?.attacks_summary || `HD ${profile?.hit_dice ?? 1}, ${profile?.damage_dice || "1d6"} damage`;
-  }
-  const parts = attacks.map((atk) => formatSingleAttackLabel(atk, profile.mental_strength));
-  if (profile.attack_mode === "choose" && parts.length > 1) {
-    return `Choice: ${parts.join(" / ")}`;
-  }
-  return parts.join(", ");
-}
-
-function formatImmunityLabel(tag) {
-  const cleaned = String(tag || "").trim();
-  if (!cleaned) return "";
-  return `Immune: ${cleaned.charAt(0).toUpperCase()}${cleaned.slice(1)}`;
-}
-
-function collectMonsterTraits(profile) {
-  const items = [];
-  const seenLower = new Set();
-
-  const resistances = Array.isArray(profile?.resistances) ? profile.resistances : [];
-  for (const raw of resistances) {
-    const label = String(raw || "").trim();
-    if (!label) continue;
-    const key = label.toLowerCase();
-    if (seenLower.has(key)) continue;
-    seenLower.add(key);
-    const isImmune = key.includes("immun");
-    items.push({ label, kind: isImmune ? "immune" : "resist" });
-  }
-
-  const immunities = Array.isArray(profile?.immunities) ? profile.immunities : [];
-  for (const rawTag of immunities) {
-    const tag = String(rawTag || "").trim().toLowerCase();
-    if (!tag) continue;
-    const alreadyCovered = Array.from(seenLower).some((existing) => existing.includes(tag));
-    if (alreadyCovered) continue;
-    seenLower.add(tag);
-    items.push({ label: formatImmunityLabel(tag), kind: "immune" });
-  }
-
-  const hazards = Array.isArray(profile?.hazards) ? profile.hazards : [];
-  for (const rawHaz of hazards) {
-    const label = String(rawHaz || "").trim();
-    if (!label) continue;
-    const key = label.toLowerCase();
-    if (seenLower.has(key)) continue;
-    seenLower.add(key);
-    items.push({ label, kind: "hazard" });
-  }
-
-  return items;
-}
 
 let activeUnsubscribe = null;
 
@@ -1145,122 +266,18 @@ export const combatModule = {
       }, 460);
     }
 
-    function findAftermathRelicIndex(af) {
-      const inv = Array.isArray(state.explorer?.inventory) ? state.explorer.inventory : [];
-      if (
-        Number.isInteger(af?.inventory_index) &&
-        af.inventory_index >= 0 &&
-        af.inventory_index < inv.length &&
-        isUnidentifiedRelicName(inv[af.inventory_index]?.name)
-      ) {
-        return af.inventory_index;
-      }
-      const relicName = String(af?.relic_name || "").trim().toLowerCase();
-      if (relicName) {
-        const matchIdx = inv.findIndex(
-          (it) => it && Number(it.quantity ?? 1) > 0 && String(it.name || "").trim().toLowerCase() === relicName
-        );
-        if (matchIdx >= 0) return matchIdx;
-      }
-      if (af?.salvage?.matched_item) {
-        for (let i = inv.length - 1; i >= 0; i -= 1) {
-          if (inv[i] && Number(inv[i].quantity ?? 1) > 0 && isUnidentifiedRelicName(inv[i].name)) {
-            return i;
-          }
-        }
-      }
-      return null;
-    }
-
     function openAftermathRelicExaminer(af, triggerEl = null) {
-      const idx = findAftermathRelicIndex(af);
-      const salvage = af?.salvage || null;
-      ctx.audio?.playSfx("artifact_ping");
-      openFieldArtifactExaminerModal(ctx, {
-        character: state.explorer,
-        inventoryIndex: idx,
-        expectedRelicName: af?.relic_name || state.explorer?.inventory?.[idx]?.name || null,
-        item: idx === null ? salvage?.matched_item || null : null,
-        salvage: idx === null ? salvage : null,
-        condition: salvage?.condition || null,
-        locationLabel: "Field Inspection",
-        allowSell: false,
-        trigger: triggerEl,
-        onComplete: async (res) => {
-          state.aftermathRelicExamined = true;
-          state.aftermathExaminedName = res?.artifact_name || "Ancient Artifact";
-          if (res?.character) {
-            state.explorer = cloneExplorerSheet(res.character);
-            if (typeof ctx.refreshActiveExplorerHud === "function") {
-              ctx.refreshActiveExplorerHud(res.character);
-            }
-          }
-          if (res?.experience_status && state.aftermath) {
-            state.aftermath = {
-              ...state.aftermath,
-              experience_status: res.experience_status,
-            };
-          }
-          renderAll();
-        },
+      openAftermathRelicExaminerModal({
+        ctx,
+        state,
+        aftermath: af,
+        triggerEl,
+        onAfterExamine: () => renderAll(),
       });
     }
 
     function resetCombatState() {
-      state.robotClearance = null;
-      state.stoodDownByClearance = false;
-      state.openingAmbushPending = false;
-      state.outcome = null;
-      state.explorerDefeated = false;
-      state.explorerParalyzed = false;
-      state.paralysisTurnsRemaining = 0;
-      state.stimDoseActive = false;
-      state.forceFieldHp = 0;
-      state.forceFieldMaxHp = 0;
-      state.lastMentalBlastRound = null;
-      state.combatModifiers = null;
-      state.usedPowers = [];
-      state.absorptionHp = 0;
-      state.absorptionMaxHp = 0;
-      state.leechedHp = 0;
-      state.leechedMaxHp = 0;
-      state.incapacitatedTurns = 0;
-      state.bleeding = false;
-      state.cryoPyroStreak = 1;
-      state.lastStreakPower = null;
-      state.mindBoosterActive = false;
-      state.mindBoosterBonus = 0;
-      state.painReducerActive = false;
-      state.antiRadActive = false;
-      state.energyCloakActive = false;
-      state.evasionTurns = 0;
-      state.evasionPenalty = 0;
-      state.evasionSource = "";
-      state.acBuffBonus = 0;
-      state.acBuffTurns = 0;
-      state.lightWaveActive = false;
-      state.willForceActive = false;
-      state.mentalPhysicalDoubleActive = false;
-      state.switchedExplorerWarning = "";
-      state.fatigueRound = 1;
-      state.selectedPhysicalPowerName = "";
-      state.selectedMutationName = "";
-      state.companionRobot = null;
-      state.companionMedicalPatchUsed = false;
-      state.aftermath = null;
-      state.combatId = null;
-      state.encounterKey = "";
-      state.claimingAftermath = false;
-      state.aftermathClaimed = false;
-      state.aftermathBonusBusy = false;
-      state.aftermathRolledBonuses = [];
-      state.aftermathRelicExamined = false;
-      state.aftermathExaminedName = "";
-      state.flashExplorer = false;
-      state.flashMonsterIndices = new Set();
-      state.sceneBannerSignature = "";
-      state.tactical = normalizeTacticalState(null, null);
-      state.pendingFloatChips = [];
+      Object.assign(state, buildResetCombatFields());
     }
 
     function explorerHasTotalCarapace() {
@@ -1586,90 +603,7 @@ export const combatModule = {
           });
         state.encounterKey = computedEncounterKey;
 
-        const snapshot = {
-          active: true,
-          combatMode: targetMode,
-          combatId: state.combatId || null,
-          encounterKey: computedEncounterKey,
-          selectedCreatureSlug: state.selectedCreatureSlug,
-          wild: Boolean(state.wild),
-          autoCounterAttack: Boolean(state.autoCounterAttack),
-          checkArtifactCondition: Boolean(state.checkArtifactCondition),
-          robotClearance: state.robotClearance,
-          stoodDownByClearance: Boolean(state.stoodDownByClearance),
-          openingAmbushPending: Boolean(state.openingAmbushPending),
-          outcome: state.outcome,
-          explorerDefeated: Boolean(state.explorerDefeated),
-          explorerParalyzed: Boolean(state.explorerParalyzed),
-          paralysisTurnsRemaining: Number(state.paralysisTurnsRemaining || 0),
-          stimDoseActive: Boolean(state.stimDoseActive),
-          forceFieldHp: Number(state.forceFieldHp || 0),
-          forceFieldMaxHp: Number(state.forceFieldMaxHp || 0),
-          lastMentalBlastRound: state.lastMentalBlastRound,
-          combatModifiers: state.combatModifiers,
-          usedPowers: Array.isArray(state.usedPowers) ? state.usedPowers : [],
-          absorptionHp: Number(state.absorptionHp || 0),
-          absorptionMaxHp: Number(state.absorptionMaxHp || 0),
-          leechedHp: Number(state.leechedHp || 0),
-          leechedMaxHp: Number(state.leechedMaxHp || 0),
-          incapacitatedTurns: Number(state.incapacitatedTurns || 0),
-          bleeding: Boolean(state.bleeding),
-          cryoPyroStreak: Number(state.cryoPyroStreak || 1),
-          lastStreakPower: state.lastStreakPower,
-          mindBoosterActive: Boolean(state.mindBoosterActive),
-          mindBoosterBonus: Number(state.mindBoosterBonus || 0),
-          painReducerActive: Boolean(state.painReducerActive),
-          antiRadActive: Boolean(state.antiRadActive),
-          energyCloakActive: Boolean(state.energyCloakActive),
-          evasionTurns: Number(state.evasionTurns || 0),
-          evasionPenalty: Number(state.evasionPenalty || 0),
-          evasionSource: String(state.evasionSource || ""),
-          acBuffBonus: Number(state.acBuffBonus || 0),
-          acBuffTurns: Number(state.acBuffTurns || 0),
-          lightWaveActive: Boolean(state.lightWaveActive),
-          willForceActive: Boolean(state.willForceActive),
-          mentalPhysicalDoubleActive: Boolean(state.mentalPhysicalDoubleActive),
-          initialCharId: state.initialCharId || null,
-          initialExplorerHp: state.initialExplorerHp,
-          initialWeaponSnapshot: state.initialWeaponSnapshot,
-          initialInventorySnapshot: state.initialInventorySnapshot,
-          initialArmorSnapshot:
-            state.initialArmorSnapshot === undefined ? null : state.initialArmorSnapshot,
-          initialArmorClass: state.initialArmorClass,
-          meleeRound: Number(state.meleeRound || 1),
-          fatigueRound: Number(state.fatigueRound || 1),
-          exchangeSeq: Number(state.exchangeSeq || 0),
-          creature: state.creature,
-          profile: state.profile,
-          encounter: state.encounter,
-          totalInitialCount: Number(state.totalInitialCount || 0),
-          initiative: state.initiative,
-          monsters: state.monsters,
-          targetIndex: state.targetIndex,
-          explorer: state.explorer,
-          companionRobot: state.companionRobot,
-          companionMedicalPatchUsed: Boolean(state.companionMedicalPatchUsed),
-          usableInventory: Array.isArray(state.usableInventory) ? state.usableInventory : [],
-          selectedWeaponId: state.selectedWeaponId,
-          selectedPhysicalPowerName: state.selectedPhysicalPowerName,
-          selectedMutationName: state.selectedMutationName,
-          abilitiesOpen: Boolean(state.abilitiesOpen),
-          aftermath: state.aftermath,
-          aftermathClaimed: Boolean(state.aftermathClaimed || state.aftermath),
-          aftermathRolledBonuses: Array.isArray(state.aftermathRolledBonuses)
-            ? state.aftermathRolledBonuses
-            : [],
-          aftermathRelicExamined: Boolean(state.aftermathRelicExamined),
-          aftermathExaminedName: String(state.aftermathExaminedName || ""),
-          fromExpedition: Boolean(state.fromExpedition),
-          expeditionSector: state.expeditionSector || null,
-          expeditionContext: state.expeditionContext || null,
-          returnRoute: state.returnRoute || null,
-          returnLabel: state.returnLabel || null,
-          expeditionReturnSynced: Boolean(state.expeditionReturnSynced),
-          tactical: deepClone(state.tactical),
-          log: Array.isArray(state.log) ? state.log : [],
-        };
+        const snapshot = buildCombatSnapshot(state, targetMode, computedEncounterKey);
         if (targetMode === "referee") {
           writeRefereeCombatSnapshot(snapshot);
         } else {
@@ -1700,120 +634,7 @@ export const combatModule = {
       if (!snap) return false;
 
       resetCombatState();
-      state.active = true;
-      state.combatMode = targetMode;
-      state.combatId = snap.combatId || null;
-      state.encounterKey = String(snap.encounterKey || "");
-      state.selectedCreatureSlug = snap.selectedCreatureSlug || snap.creature.slug || "";
-      state.wild = Boolean(snap.wild);
-      state.autoCounterAttack =
-        snap.autoCounterAttack !== undefined ? Boolean(snap.autoCounterAttack) : true;
-      state.checkArtifactCondition = Boolean(snap.checkArtifactCondition);
-      state.robotClearance = snap.robotClearance || null;
-      state.stoodDownByClearance = Boolean(snap.stoodDownByClearance);
-      state.openingAmbushPending = Boolean(snap.openingAmbushPending);
-      state.outcome = snap.outcome || null;
-      state.explorerDefeated = Boolean(snap.explorerDefeated);
-      state.explorerParalyzed = Boolean(snap.explorerParalyzed);
-      state.paralysisTurnsRemaining = Number(snap.paralysisTurnsRemaining || 0);
-      state.stimDoseActive = Boolean(snap.stimDoseActive);
-      state.forceFieldHp = Number(snap.forceFieldHp || 0);
-      state.forceFieldMaxHp = Number(snap.forceFieldMaxHp || 0);
-      state.lastMentalBlastRound =
-        snap.lastMentalBlastRound !== undefined ? snap.lastMentalBlastRound : null;
-      state.combatModifiers = snap.combatModifiers || null;
-      state.usedPowers = Array.isArray(snap.usedPowers) ? [...snap.usedPowers] : [];
-      state.absorptionHp = Number(snap.absorptionHp || 0);
-      state.absorptionMaxHp = Number(snap.absorptionMaxHp || 0);
-      state.leechedHp = Number(snap.leechedHp || 0);
-      state.leechedMaxHp = Number(snap.leechedMaxHp || 0);
-      state.incapacitatedTurns = Number(snap.incapacitatedTurns || 0);
-      state.bleeding = Boolean(snap.bleeding);
-      state.cryoPyroStreak = Math.max(1, Number(snap.cryoPyroStreak || 1));
-      state.lastStreakPower = snap.lastStreakPower || null;
-      state.mindBoosterActive = Boolean(snap.mindBoosterActive);
-      state.mindBoosterBonus = Number(snap.mindBoosterBonus || 0);
-      state.painReducerActive = Boolean(snap.painReducerActive);
-      state.antiRadActive = Boolean(snap.antiRadActive);
-      state.energyCloakActive = Boolean(snap.energyCloakActive);
-      state.evasionTurns = Number(snap.evasionTurns || 0);
-      state.evasionPenalty = Number(snap.evasionPenalty || 0);
-      state.evasionSource = String(snap.evasionSource || "");
-      state.acBuffBonus = Number(snap.acBuffBonus || 0);
-      state.acBuffTurns = Number(snap.acBuffTurns || 0);
-      state.lightWaveActive = Boolean(snap.lightWaveActive);
-      state.willForceActive = Boolean(snap.willForceActive);
-      state.mentalPhysicalDoubleActive = Boolean(snap.mentalPhysicalDoubleActive);
-      state.initialCharId = snap.initialCharId || snap.explorer?.id || null;
-      state.initialExplorerHp =
-        snap.initialExplorerHp !== undefined ? snap.initialExplorerHp : null;
-      state.initialWeaponSnapshot = Array.isArray(snap.initialWeaponSnapshot)
-        ? snap.initialWeaponSnapshot
-        : null;
-      state.initialInventorySnapshot = Array.isArray(snap.initialInventorySnapshot)
-        ? snap.initialInventorySnapshot
-        : null;
-      state.initialArmorSnapshot =
-        "initialArmorSnapshot" in snap ? snap.initialArmorSnapshot : undefined;
-      state.initialArmorClass =
-        snap.initialArmorClass !== undefined ? snap.initialArmorClass : null;
-      state.meleeRound = Math.max(1, Number(snap.meleeRound || 1));
-      state.fatigueRound = Math.max(1, Number(snap.fatigueRound || 1));
-      state.exchangeSeq = Number(snap.exchangeSeq || 0);
-      state.creature = snap.creature;
-      state.profile = snap.profile;
-      state.encounter = snap.encounter || null;
-      state.totalInitialCount = Number(snap.totalInitialCount || snap.monsters.length || 0);
-      state.initiative = snap.initiative || null;
-      state.monsters = snap.monsters.map((m) => ({
-        ...m,
-        stunned_turns: Number(m.stunned_turns || 0),
-        tear_gas_turns: Number(m.tear_gas_turns || 0),
-        energy_screen_hp: Number(m.energy_screen_hp || 0),
-        energy_screen_max_hp: Number(m.energy_screen_max_hp || 0),
-      }));
-      state.targetIndex = snap.targetIndex !== undefined ? snap.targetIndex : null;
-      state.explorer = cloneExplorerSheet(snap.explorer);
-      state.companionRobot = snap.companionRobot ? deepClone(snap.companionRobot) : null;
-      state.companionMedicalPatchUsed = Boolean(snap.companionMedicalPatchUsed);
-      state.usableInventory = Array.isArray(snap.usableInventory) ? snap.usableInventory : [];
-      state.selectedWeaponId = snap.selectedWeaponId || null;
-      state.selectedPhysicalPowerName = snap.selectedPhysicalPowerName || "";
-      state.selectedMutationName = snap.selectedMutationName || "";
-      state.abilitiesOpen = Boolean(snap.abilitiesOpen);
-      state.aftermath = snap.aftermath || null;
-      state.aftermathClaimed = Boolean(snap.aftermathClaimed || snap.aftermath);
-      state.claimingAftermath = false;
-      state.aftermathRolledBonuses = Array.isArray(snap.aftermathRolledBonuses)
-        ? [...snap.aftermathRolledBonuses]
-        : [];
-      state.aftermathRelicExamined = Boolean(snap.aftermathRelicExamined);
-      state.aftermathExaminedName = String(snap.aftermathExaminedName || "");
-      state.fromExpedition = Boolean(snap.fromExpedition);
-      state.expeditionSector = snap.expeditionSector ? String(snap.expeditionSector) : null;
-      state.expeditionContext =
-        snap.expeditionContext && typeof snap.expeditionContext === "object"
-          ? { ...snap.expeditionContext }
-          : state.fromExpedition
-            ? buildExpeditionContextFromSheet(snap.explorer, snap.expeditionSector)
-            : null;
-      state.returnRoute = snap.returnRoute || (state.fromExpedition ? "#wasteland" : null);
-      state.returnLabel = snap.returnLabel || (state.fromExpedition ? "Return to Wasteland" : null);
-      state.expeditionReturnSynced = Boolean(snap.expeditionReturnSynced);
-      state.tactical = normalizeTacticalState(snap.tactical || null, state.expeditionContext);
-      state.log = Array.isArray(snap.log) ? [...snap.log] : [];
-      if (!state.encounterKey) {
-        state.encounterKey = buildCombatEncounterKey({
-          charId: state.initialCharId || state.explorer?.id || "",
-          expeditionId: state.expeditionContext?.expedition_id || "",
-          encounterId: state.expeditionContext?.encounter_id || "",
-          sectorName: state.expeditionContext?.sector_name || state.expeditionSector || "",
-          q: state.expeditionContext?.q,
-          r: state.expeditionContext?.r,
-          creatureSlug: state.selectedCreatureSlug || state.creature?.slug || "",
-          encounterType: state.expeditionContext?.encounter_type || "",
-        });
-      }
+      Object.assign(state, extractRestoredCombatFields(snap, targetMode));
 
       ensureSelectedWeapon();
       ensureSelectedPhysicalPower();
@@ -2235,556 +1056,35 @@ export const combatModule = {
     }
 
     function renderBanner() {
-      clearEl(bannerHostEl);
-      if (!state.active) {
-        return;
-      }
-
-      const playMode = isPlayMode();
-
-      if (state.switchedExplorerWarning) {
-        bannerHostEl.append(
-          el(
-            "div",
-            {
-              className: "char-banner combat-banner-warn combat-status-banner",
-              role: "alert",
-            },
-            state.switchedExplorerWarning
-          )
-        );
-      }
-
-      if (state.outcome === "victory" || state.outcome === "retreated") {
-        const isVictory = state.outcome === "victory";
-        const isStandDown = isVictory && Boolean(state.stoodDownByClearance);
-        const defeatedCount = state.monsters.filter((m) => !m.alive || m.current_hp <= 0).length;
-        const stageNum =
-          state.robotClearance?.explorer_stage_id || state.robotClearance?.robot_stage || 1;
-        const heading = isStandDown
-          ? "Robot Stood Down!"
-          : isVictory
-            ? "Victory!"
-            : "Foes Retreated!";
-        const summary = isStandDown
-          ? `Stage ${stageNum} I.D. verified — ${state.creature.name} obeyed stand-down order without bloodshed.`
-          : isVictory
-            ? `All ${state.totalInitialCount} ${state.creature.name} defeated in ${state.meleeRound} round(s).`
-            : `Remaining ${state.creature.name} broke morale and fled (${defeatedCount} defeated).`;
-
-        const returnDestHash = state.fromExpedition
-          ? "#wasteland"
-          : state.returnRoute || "#haven";
-        const returnDestLabel = state.fromExpedition
-          ? "Return to Wasteland →"
-          : state.returnLabel || "Return to Haven Outpost →";
-
-        const headerActionNodes = [];
-        const aftermathDone = Boolean(state.aftermath || state.aftermathClaimed);
-        if (playMode) {
-          if (!aftermathDone && state.explorer?.id) {
-            headerActionNodes.push(
-              el(
-                "button",
-                {
-                  type: "button",
-                  className: "btn btn-primary",
-                  disabled: state.busy || state.claimingAftermath,
-                  onClick: handleClaimAftermath,
-                },
-                state.busy || state.claimingAftermath
-                  ? "Claiming Spoils…"
-                  : "Claim XP & Roll Salvage"
-              )
-            );
-          } else {
-            headerActionNodes.push(
-              el(
-                "button",
-                {
-                  type: "button",
-                  className: "btn btn-primary",
-                  disabled: state.busy || state.claimingAftermath,
-                  onClick: () =>
-                    handleEndCombat({
-                      saveWounds: false,
-                      returnToExpedition: Boolean(state.fromExpedition),
-                      victoryReturn: Boolean(state.fromExpedition),
-                      targetRoute: returnDestHash,
-                    }),
-                },
-                returnDestLabel
-              )
-            );
+      renderCombatBanner({
+        bannerHostEl,
+        state,
+        playMode: isPlayMode(),
+        isExplorerIncapacitated,
+        onClaimAftermath: handleClaimAftermath,
+        onRollAftermathBonus: handleRollAftermathBonus,
+        onEndCombat: handleEndCombat,
+        onOpenRelicExaminer: openAftermathRelicExaminer,
+        onClearParalysis: () => {
+          state.explorerParalyzed = false;
+          state.paralysisTurnsRemaining = 0;
+          state.exchangeSeq += 1;
+          pushLog(`R${state.meleeRound}`, "Referee cleared paralysis status.", "info");
+          renderAll();
+        },
+        onToggleSetupDrawer: () => {
+          state.setupDrawerOpen = !state.setupDrawerOpen;
+          renderSetupState();
+          renderBanner();
+          if (state.setupDrawerOpen) {
+            refreshWorkshopCreations().then(renderCreatureSelect);
           }
-        } else {
-          headerActionNodes.push(
-            el(
-              "button",
-              {
-                type: "button",
-                className: "btn btn-primary",
-                disabled: state.busy || state.claimingAftermath || aftermathDone,
-                onClick: handleClaimAftermath,
-              },
-              aftermathDone
-                ? "Rewards Claimed"
-                : state.claimingAftermath
-                  ? "Claiming Spoils…"
-                  : "Claim XP, Save HP & Roll Salvage"
-            )
-          );
-          if (aftermathDone) {
-            headerActionNodes.push(
-              el(
-                "button",
-                {
-                  type: "button",
-                  className: "btn btn-secondary",
-                  disabled: state.busy || state.claimingAftermath,
-                  onClick: () =>
-                    handleEndCombat({
-                      saveWounds: false,
-                      returnToExpedition: Boolean(state.fromExpedition),
-                      victoryReturn: Boolean(state.fromExpedition),
-                    }),
-                },
-                state.fromExpedition ? "Return to Wasteland →" : "Close Encounter"
-              )
-            );
-          }
-        }
-
-        const bannerChildren = [
-          el(
-            "div",
-            { className: "combat-aftermath-header" },
-            el(
-              "div",
-              {},
-              el(
-                "p",
-                { className: "eyebrow" },
-                isStandDown ? "Security Override" : isVictory ? "Encounter Cleared" : "Morale Broken"
-              ),
-              el("h2", { className: "combat-aftermath-title" }, heading),
-              el("p", { className: "muted" }, summary)
-            ),
-            el("div", { className: "combat-aftermath-actions" }, ...headerActionNodes)
-          ),
-        ];
-
-        if (state.aftermath) {
-          const af = state.aftermath;
-          const salvage = af.salvage;
-          const domarsFound = Number(af.domars_found || 0);
-          const rewardPills = el(
-            "div",
-            { className: "char-mod-grid combat-aftermath-pills" },
-            makeStatPill(el, "1E XP Awarded", `+${af.xp_awarded} XP`),
-            domarsFound > 0 ? makeStatPill(el, "Domars Stash", `+${domarsFound} Domars`) : null,
-            makeStatPill(el, "Defeated Foes", af.defeated_count),
-            makeStatPill(
-              el,
-              "Explorer HP",
-              af.saved
-                ? `${state.explorer.current_hp}/${state.explorer.max_hp} (Saved)`
-                : `${state.explorer.current_hp}/${state.explorer.max_hp} (Unsaved)`
-            ),
-            state.companionRobot
-              ? makeStatPill(
-                  el,
-                  "Companion",
-                  isCompanionDestroyed(state.companionRobot)
-                    ? `${state.companionRobot.name} (DESTROYED)`
-                    : `${state.companionRobot.name} (${getCompanionCurrentHp(state.companionRobot)}/${getCompanionMaxHp(state.companionRobot)} HP)`
-                )
-              : null,
-            af.companion_bond_update
-              ? makeStatPill(
-                  el,
-                  "Bond XP",
-                  af.companion_bond_update.rank_up
-                    ? `+${af.companion_bond_update.xp_awarded ?? 0} · Rank Up!`
-                    : `+${af.companion_bond_update.xp_awarded ?? 0} XP`
-                )
-              : null
-          );
-          bannerChildren.push(rewardPills);
-
-          const xpStatus = af.experience_status || null;
-          const pendingBonusCount = Number(xpStatus?.pending_count || 0);
-          if (xpStatus && pendingBonusCount > 0 && state.explorer?.id) {
-            bannerChildren.push(
-              el(
-                "div",
-                { className: "xp-milestone-alert", role: "status" },
-                el(
-                  "div",
-                  { className: "xp-milestone-copy" },
-                  el(
-                    "strong",
-                    {},
-                    `Experience Milestone Reached! (${pendingBonusCount} Bonus Roll${pendingBonusCount === 1 ? "" : "s"} Pending)`
-                  ),
-                  el(
-                    "span",
-                    { className: "muted" },
-                    `${state.explorer.name} reached ${Number(xpStatus.xp || 0).toLocaleString("en-US")} XP.`
-                  )
-                ),
-                el(
-                  "button",
-                  {
-                    type: "button",
-                    className: "btn btn-primary",
-                    disabled: state.busy || state.aftermathBonusBusy,
-                    onClick: handleRollAftermathBonus,
-                  },
-                  "Roll 1978 Experience Bonus (1d10)"
-                )
-              )
-            );
-          }
-
-          if (state.aftermathRolledBonuses.length > 0) {
-            for (const b of state.aftermathRolledBonuses) {
-              bannerChildren.push(
-                el(
-                  "div",
-                  { className: "xp-bonus-result", role: "status" },
-                  el("span", { className: "badge badge-gold" }, `1d10 = ${b.roll}`),
-                  el(
-                    "span",
-                    { className: "badge" },
-                    `${Number(b.milestone || 0).toLocaleString("en-US")} XP Milestone`
-                  ),
-                  el("strong", {}, b.summary || b.effect || "Experience bonus applied.")
-                )
-              );
-            }
-          }
-
-          if (salvage) {
-            const matched = salvage.matched_item;
-            const relicIdx = findAftermathRelicIndex(af);
-            const hasRelicDrop = Boolean(matched || af.relic_name || relicIdx !== null);
-            const condLabel = salvage.condition ? salvage.condition.condition : "Unknown";
-            const condPct = salvage.condition?.chance_of_functioning;
-            const condText =
-              condPct !== undefined && condPct !== null
-                ? `Condition: ${condLabel} (${condPct}% works)`
-                : `Condition: ${condLabel}`;
-
-            let salvageTitle = salvage.description;
-            let salvageNote = condText;
-            let salvageIconTarget = salvage.description || "Salvage";
-            let salvageIconKind = "curiosity";
-
-            if (domarsFound > 0) {
-              salvageTitle = `Coin Pouch Converted (+${domarsFound} Domars)`;
-              salvageNote = `${salvage.description} · Added directly to your explorer's purse.`;
-              salvageIconKind = "supply";
-            } else if (hasRelicDrop) {
-              salvageTitle = state.aftermathRelicExamined
-                ? `Identified Relic: ${state.aftermathExaminedName || "Ancient Artifact"}`
-                : `Unidentified Ancient Relic (Chart ${matched?.chart || "A"})`;
-              salvageNote = state.aftermathRelicExamined
-                ? "Examined in field and added to your loadout."
-                : `${condText} · Cloaked until examined via Charts A/B/C`;
-              salvageIconTarget = state.aftermathRelicExamined
-                ? state.aftermathExaminedName || "Artifact"
-                : "Unidentified Ancient Relic";
-              salvageIconKind = "relic";
-            }
-
-            let salvageActionNode = null;
-            if (hasRelicDrop && !state.aftermathRelicExamined && domarsFound === 0) {
-              salvageActionNode = el(
-                "button",
-                {
-                  type: "button",
-                  className: "btn btn-primary btn-sm",
-                  onClick: (e) => openAftermathRelicExaminer(af, e.currentTarget),
-                },
-                "❖ Examine Dropped Relic Now"
-              );
-            } else if (state.aftermathRelicExamined) {
-              salvageActionNode = renderStatusPill("✓ Identified in Field", "ok");
-            } else if (!playMode && !domarsFound) {
-              salvageActionNode = el(
-                "button",
-                {
-                  type: "button",
-                  className: "btn btn-secondary btn-chip",
-                  onClick: (e) => openAftermathRelicExaminer(af, e.currentTarget),
-                },
-                "Inspect Relic"
-              );
-            }
-
-            bannerChildren.push(
-              el(
-                "div",
-                { className: "combat-salvage-card" },
-                el(
-                  "div",
-                  { className: "item-with-icon", style: "flex: 1 1 240px; min-width: 0;" },
-                  buildSharedItemIcon(salvageIconTarget, salvageIconKind, ""),
-                  el(
-                    "div",
-                    { className: "combat-salvage-copy" },
-                    el("span", { className: "badge badge-gold" }, `Salvage · d100 = ${salvage.roll}`),
-                    el("strong", {}, salvageTitle),
-                    el("span", { className: "muted" }, salvageNote)
-                  )
-                ),
-                salvageActionNode
-              )
-            );
-          }
-        }
-
-        bannerHostEl.append(
-          el("section", { className: "panel combat-aftermath-banner" }, ...bannerChildren)
-        );
-        return;
-      }
-
-      if (state.outcome === "defeat" || state.explorerDefeated) {
-        const defeatActions = playMode
-          ? [
-              el(
-                "button",
-                {
-                  type: "button",
-                  className: "btn btn-primary",
-                  disabled: state.busy,
-                  onClick: () =>
-                    handleEndCombat({
-                      saveWounds: true,
-                      defeatEndedExpedition: Boolean(state.fromExpedition),
-                      targetRoute: "#haven/bays",
-                    }),
-                },
-                "Evacuate to Haven Med-Bay →"
-              ),
-            ]
-          : [
-              el(
-                "button",
-                {
-                  type: "button",
-                  className: "btn btn-primary",
-                  disabled: state.busy,
-                  onClick: () => handleEndCombat({ saveWounds: true }),
-                },
-                state.explorer.id ? "End Combat & Save Wounds" : "End Combat"
-              ),
-              el(
-                "button",
-                {
-                  type: "button",
-                  className: "btn btn-secondary",
-                  disabled: state.busy,
-                  onClick: () => handleEndCombat({ saveWounds: false, discardChanges: true }),
-                },
-                "Discard Encounter (Referee)"
-              ),
-            ];
-        bannerHostEl.append(
-          el(
-            "section",
-            { className: "panel combat-aftermath-banner combat-defeat-banner" },
-            el(
-              "div",
-              { className: "combat-aftermath-header" },
-              el(
-                "div",
-                {},
-                el("p", { className: "eyebrow" }, "Explorer Fallen"),
-                el("h2", { className: "combat-aftermath-title" }, `${state.explorer.name} has fallen!`),
-                el(
-                  "p",
-                  { className: "muted" },
-                  playMode
-                    ? "Attacks are locked while fallen. Stabilize with a Medi-Kit in your pack, or evacuate back to Doc Vex's Med-Bay in Haven Outpost."
-                    : "Attacks are locked while fallen. Save wounds to the sheet, use a Medi-Kit to stabilize, or discard the encounter."
-                )
-              ),
-              el("div", { className: "combat-aftermath-actions" }, ...defeatActions)
-            )
-          )
-        );
-        return;
-      }
-
-      if (state.explorerParalyzed) {
-        const turnsText =
-          state.paralysisTurnsRemaining > 0
-            ? `${state.paralysisTurnsRemaining} turn(s) left`
-            : "active";
-        bannerHostEl.append(
-          el(
-            "div",
-            { className: "char-banner char-banner-error combat-status-banner" },
-            el("strong", {}, `${state.explorer.name} is paralyzed (${turnsText})! `),
-            el(
-              "span",
-              {},
-              "Attacks are locked while immobilized. Use Struggle Against Paralysis below to roll a CN recovery check each round while foes press their attack."
-            ),
-            !playMode
-              ? el(
-                  "button",
-                  {
-                    type: "button",
-                    className: "btn btn-chip",
-                    style: "margin-left: 8px;",
-                    onClick: () => {
-                      state.explorerParalyzed = false;
-                      state.paralysisTurnsRemaining = 0;
-                      state.exchangeSeq += 1;
-                      pushLog(`R${state.meleeRound}`, "Referee cleared paralysis status.", "info");
-                      renderAll();
-                    },
-                  },
-                  "Clear Paralysis (Referee)"
-                )
-              : null
-          )
-        );
-      } else if (isExplorerIncapacitated()) {
-        bannerHostEl.append(
-          el(
-            "div",
-            { className: "char-banner combat-banner-warn combat-status-banner" },
-            el(
-              "strong",
-              {},
-              `${state.explorer.name} is incapacitated (${state.incapacitatedTurns}t left)! `
-            ),
-            el(
-              "span",
-              {},
-              "Offensive actions are locked. Endure each turn below while foes act."
-            )
-          )
-        );
-      }
-
-      if (state.error && !state.setupDrawerOpen) {
-        bannerHostEl.append(
-          el("div", { className: "char-banner char-banner-error combat-status-banner" }, state.error)
-        );
-      }
-
-      if (state.initiative) {
-        const firstLabel =
-          state.initiative.first_actor === "player"
-            ? "Explorer First"
-            : "Foes First";
-        const setupToggleBtn = !playMode
-          ? el(
-              "button",
-              {
-                type: "button",
-                className: "btn btn-chip combat-setup-toggle-btn",
-                onClick: () => {
-                  state.setupDrawerOpen = !state.setupDrawerOpen;
-                  renderSetupState();
-                  renderBanner();
-                  if (state.setupDrawerOpen) {
-                    refreshWorkshopCreations().then(renderCreatureSelect);
-                  }
-                },
-              },
-              state.setupDrawerOpen ? "Hide Setup ▴" : "Setup / Switch ▾"
-            )
-          : null;
-        bannerHostEl.append(
-          el(
-            "div",
-            { className: "combat-init-strip" },
-            el("span", { className: "badge badge-gold" }, `Round ${state.meleeRound}`),
-            el(
-              "span",
-              {
-                className: `badge${state.openingAmbushPending ? " badge-danger" : ""}`,
-              },
-              state.openingAmbushPending ? "Ambush Ready" : firstLabel
-            ),
-            el("span", { className: "muted combat-init-note" }, state.initiative.note),
-            setupToggleBtn
-          )
-        );
-      }
+        },
+      });
     }
 
     function renderLastExchange() {
-      clearEl(lastExchangeEl);
-      if (!state.active || state.log.length === 0) {
-        lastExchangeEl.hidden = true;
-        return;
-      }
-
-      const latestEntries = state.log.filter((entry) => entry.exchangeId === state.exchangeSeq);
-      const displaySource = latestEntries.length > 0 ? latestEntries : [state.log[state.log.length - 1]];
-      const maxVisible = state.companionRobot && displaySource.length >= 3 ? 3 : 2;
-      const visibleItems = displaySource.slice(-maxVisible).reverse();
-      const hiddenCount = Math.max(0, displaySource.length - visibleItems.length);
-      const roundBadge = visibleItems[0]?.roundLabel || `R${state.meleeRound}`;
-
-      const itemNodes = visibleItems.map((entry) => {
-        const primaryText = entry.flavor || entry.text;
-        const secondaryText = entry.flavor
-          ? entry.mechanics
-          : entry.mechanics && entry.mechanics !== entry.text
-            ? entry.mechanics
-            : "";
-        return el(
-          "div",
-          { className: `combat-exchange-item combat-log-${entry.tone}` },
-          el("span", { className: "combat-exchange-flavor" }, primaryText),
-          secondaryText
-            ? el("span", { className: "combat-exchange-mechanics" }, secondaryText)
-            : null
-        );
-      });
-
-      const logJumpBtn = el(
-        "button",
-        {
-          type: "button",
-          className: "btn btn-chip combat-log-jump-btn",
-          onClick: () => {
-            logPanelEl.scrollIntoView({ behavior: "smooth", block: "start" });
-          },
-        },
-        hiddenCount > 0
-          ? `+${hiddenCount} more · Full Log ↓ (${state.log.length})`
-          : `Full Log ↓ (${state.log.length})`
-      );
-
-      lastExchangeEl.hidden = false;
-      lastExchangeEl.append(
-        el(
-          "div",
-          { className: "combat-exchange-head" },
-          el("span", { className: "combat-exchange-eyebrow" }, "Last Exchange"),
-          el("span", { className: "badge badge-gold" }, roundBadge),
-          logJumpBtn
-        ),
-        el(
-          "div",
-          {
-            className: `combat-exchange-list${
-              itemNodes.length >= 3 ? " is-trio" : itemNodes.length === 2 ? " is-pair" : ""
-            }`,
-          },
-          ...itemNodes
-        )
-      );
+      renderLastExchangeStrip({ lastExchangeEl, logPanelEl, state });
     }
 
     function renderExplorerPanel() {
@@ -4247,51 +2547,7 @@ export const combatModule = {
     }
 
     function renderLog() {
-      clearEl(logPanelEl);
-      if (!state.active) {
-        return;
-      }
-
-      const list = el("ol", { className: "combat-log-list", "aria-live": "polite" });
-      const reversedEntries = [...state.log].reverse();
-
-      for (const entry of reversedEntries) {
-        const isLatest =
-          state.exchangeSeq > 0 && Number(entry.exchangeId) === Number(state.exchangeSeq);
-        const bodyChildren = [];
-        if (entry.flavor) {
-          bodyChildren.push(el("div", { className: "combat-log-flavor" }, entry.flavor));
-          if (entry.mechanics) {
-            bodyChildren.push(el("div", { className: "combat-log-mechanics" }, entry.mechanics));
-          }
-        } else {
-          bodyChildren.push(el("div", { className: "combat-log-text" }, entry.text));
-          if (entry.mechanics && entry.mechanics !== entry.text) {
-            bodyChildren.push(el("div", { className: "combat-log-mechanics" }, entry.mechanics));
-          }
-        }
-
-        list.append(
-          el(
-            "li",
-            {
-              className: `combat-log-entry combat-log-${entry.tone}${isLatest ? " is-latest" : ""}`,
-            },
-            el("span", { className: "combat-log-round" }, entry.roundLabel),
-            el("div", { className: "combat-log-body" }, ...bodyChildren)
-          )
-        );
-      }
-
-      logPanelEl.append(
-        el(
-          "div",
-          { className: "combat-log-header" },
-          el("h3", { className: "combat-subhead" }, "Combat Log"),
-          el("span", { className: "muted" }, `Newest first · ${state.log.length} entries`)
-        ),
-        el("div", { className: "combat-log-scroll" }, list)
-      );
+      renderCombatLogPanel({ logPanelEl, state });
     }
 
     function renderAll() {
@@ -6788,132 +5044,13 @@ export const combatModule = {
     }
 
     async function performClaimAftermath() {
-      if (!state.active || state.aftermath || state.aftermathClaimed || state.claimingAftermath) {
-        return;
-      }
-      state.claimingAftermath = true;
-      const exchangeId = ++state.exchangeSeq;
-      const defeatedMaxHps = state.monsters
-        .filter((m) => !m.alive || m.current_hp <= 0)
-        .map((m) => m.max_hp);
-
-      const payload = {
-        defeated_max_hps: defeatedMaxHps,
-        roll_salvage: true,
-        save_to_character: Boolean(state.explorer.id),
-      };
-      if (state.combatId) {
-        payload.combat_id = state.combatId;
-      }
-      if (state.explorer.id) {
-        payload.char_id = state.explorer.id;
-        payload.remaining_hp = state.explorer.current_hp;
-        if (state.companionRobot) {
-          payload.companion_robot_state = state.companionRobot;
-        }
-      }
-      if (state.fromExpedition && state.explorer?.id && !state.expeditionReturnSynced) {
-        payload.sync_expedition_outcome = "victory";
-        payload.creature_name = state.creature?.name || "wasteland foe";
-        if (state.expeditionContext?.expedition_id) {
-          payload.expedition_id = state.expeditionContext.expedition_id;
-        }
-        if (state.expeditionContext?.encounter_id) {
-          payload.encounter_id = state.expeditionContext.encounter_id;
-        }
-      }
-
-      try {
-        const res = await apiJson("/api/combat/aftermath", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-
-        state.aftermath = res;
-        state.aftermathClaimed = true;
-        if (res.expedition_return_synced === true) {
-          state.expeditionReturnSynced = true;
-        }
-        persistCombatState();
-        if (Number(res.experience_status?.pending_count || 0) > 0) {
-          ctx.audio?.playSfx("fanfare_milestone");
-        } else if (res.relic_name || res.salvage?.matched_item) {
-          ctx.audio?.playSfx("artifact_ping");
-        } else if (Number(res.domars_found || 0) > 0) {
-          ctx.audio?.playSfx("coin_clink");
-        } else {
-          ctx.audio?.playSfx("victory");
-        }
-
-        if (state.fromExpedition && state.explorer?.id && !state.expeditionReturnSynced) {
-          try {
-            await apiJson("/api/expedition/combat-return", {
-              method: "POST",
-              body: JSON.stringify({
-                char_id: state.explorer.id,
-                outcome: "victory",
-                creature_name: state.creature?.name || "wasteland foe",
-                xp_awarded: Number(res.xp_awarded || 0),
-                expedition_id: state.expeditionContext?.expedition_id || null,
-                encounter_id: state.expeditionContext?.encounter_id || null,
-                combat_id: state.combatId || null,
-              }),
-            });
-            state.expeditionReturnSynced = true;
-          } catch (syncErr) {
-            if (syncErr?.status === 409) {
-              state.expeditionReturnSynced = true;
-            }
-          }
-        }
-        if (res.character) {
-          state.explorer.xp = res.character.xp;
-          state.explorer.domars = res.character.domars;
-          state.explorer.current_hp = res.character.current_hp;
-          if (Array.isArray(res.character.inventory)) {
-            state.explorer.inventory = deepClone(res.character.inventory);
-          }
-          if (typeof ctx.refreshActiveExplorerHud === "function") {
-            ctx.refreshActiveExplorerHud(res.character);
-          }
-          if (ctx.refreshRoster) {
-            await ctx.refreshRoster();
-          }
-          if (ctx.setActiveCharacter && res.character.id) {
-            await ctx.setActiveCharacter(res.character.id);
-          }
-        }
-
-        pushLogEntry({
-          roundLabel: "End",
-          tone: "victory",
-          text: res.log_line,
-          exchangeId,
-        });
-        if (res.companion_bond_update && typeof res.companion_bond_update === "object") {
-          const bondText = formatBondUpdateText(res.companion_bond_update);
-          if (bondText) {
-            showToast(bondText, res.companion_bond_update.rank_up ? "gold" : "ok", 3600);
-            pushLogEntry({
-              roundLabel: "Bond",
-              tone: "barrier",
-              text: bondText,
-              exchangeId,
-            });
-          }
-        }
-        persistCombatState();
-      } catch (err) {
-        if (err?.status === 409 || /already.*claimed/i.test(String(err?.message || ""))) {
-          state.aftermathClaimed = true;
-          persistCombatState();
-          showToast("Combat rewards were already claimed for this encounter.", "gold", 3000);
-          return;
-        }
-        throw err;
-      } finally {
-        state.claimingAftermath = false;
-      }
+      await submitCombatAftermath({
+        state,
+        ctx,
+        apiJson,
+        persistCombatState,
+        pushLogEntry,
+      });
     }
 
     async function maybeAutoClaimVictoryAftermath() {
@@ -6966,51 +5103,12 @@ export const combatModule = {
       renderBanner();
 
       try {
-        const res = await apiJson(
-          `/api/characters/${encodeURIComponent(state.explorer.id)}/experience/roll-bonus`,
-          {
-            method: "POST",
-            body: JSON.stringify({}),
-          }
-        );
-        ctx.audio?.playSfx("fanfare_milestone");
-        if (res.experience_status) {
-          state.aftermath = {
-            ...state.aftermath,
-            experience_status: res.experience_status,
-          };
-        }
-        if (res.bonus) {
-          state.aftermathRolledBonuses.push(res.bonus);
-          showToast(
-            `1978 XP Milestone (1d10 = ${res.bonus.roll}): ${res.bonus.summary || res.bonus.effect || "Bonus applied!"}`,
-            "gold",
-            4200
-          );
-        }
-        if (res.character) {
-          state.explorer = cloneExplorerSheet(res.character);
-          if (typeof ctx.refreshActiveExplorerHud === "function") {
-            ctx.refreshActiveExplorerHud(res.character);
-          }
-          if (ctx.refreshRoster) {
-            await ctx.refreshRoster();
-          }
-          if (ctx.setActiveCharacter && res.character.id) {
-            await ctx.setActiveCharacter(res.character.id);
-          }
-        }
-        if (res.bonus) {
-          const exchangeId = ++state.exchangeSeq;
-          pushLogEntry({
-            roundLabel: "XP",
-            tone: "victory",
-            flavor: `1978 Experience Bonus Matrix (1d10 = ${res.bonus.roll}): ${res.bonus.summary}`,
-            mechanics: `${Number(res.bonus.milestone || 0).toLocaleString("en-US")} XP Milestone claimed`,
-            text: `Experience Bonus (d10=${res.bonus.roll}): ${res.bonus.summary}`,
-            exchangeId,
-          });
-        }
+        await rollCombatAftermathBonus({
+          state,
+          ctx,
+          apiJson,
+          pushLogEntry,
+        });
       } catch (err) {
         state.error = err.message || "Failed to roll experience bonus.";
       } finally {
@@ -7052,22 +5150,7 @@ export const combatModule = {
       try {
         if (canPersistTarget && !state.aftermath && !state.aftermathClaimed) {
           if (discardChanges) {
-            const revertPatch = {};
-            if (state.initialExplorerHp !== null && state.initialExplorerHp !== undefined) {
-              revertPatch.current_hp = Number(state.initialExplorerHp);
-            }
-            if (Array.isArray(state.initialWeaponSnapshot)) {
-              revertPatch.equipped_weapons = state.initialWeaponSnapshot;
-            }
-            if (Array.isArray(state.initialInventorySnapshot)) {
-              revertPatch.inventory = state.initialInventorySnapshot;
-            }
-            if (state.initialArmorSnapshot !== undefined) {
-              revertPatch.equipped_armor = state.initialArmorSnapshot;
-            }
-            if (state.initialArmorClass !== null && state.initialArmorClass !== undefined) {
-              revertPatch.armor_class = Number(state.initialArmorClass);
-            }
+            const revertPatch = buildEndCombatRevertPatch(state);
             if (Object.keys(revertPatch).length > 0) {
               if (ctx.updateCharacterById) {
                 await ctx.updateCharacterById(targetId, revertPatch);
@@ -7114,46 +5197,32 @@ export const combatModule = {
               // Ignore if expedition was already ended
             }
           } else if (defeatEndedExpedition && !state.expeditionReturnSynced) {
-            try {
-              await apiJson("/api/expedition/combat-return", {
-                method: "POST",
-                body: JSON.stringify({
-                  char_id: targetId,
-                  outcome: "defeat",
-                  creature_name: creatureName,
-                  expedition_id: state.expeditionContext?.expedition_id || null,
-                  encounter_id: state.expeditionContext?.encounter_id || null,
-                  combat_id: state.combatId || null,
-                }),
-              });
+            const synced = await syncExpeditionCombatReturn({
+              apiJson,
+              charId: targetId,
+              outcome: "defeat",
+              creatureName,
+              expeditionContext: state.expeditionContext,
+              combatId: state.combatId,
+            });
+            if (synced) {
               state.expeditionReturnSynced = true;
-            } catch (syncErr) {
-              if (syncErr?.status === 409) {
-                state.expeditionReturnSynced = true;
-              }
             }
           } else if (
             (victoryReturn || state.outcome === "victory" || state.outcome === "retreated") &&
             !state.expeditionReturnSynced
           ) {
-            try {
-              await apiJson("/api/expedition/combat-return", {
-                method: "POST",
-                body: JSON.stringify({
-                  char_id: targetId,
-                  outcome: "victory",
-                  creature_name: creatureName,
-                  xp_awarded: xpAwardedVal,
-                  expedition_id: state.expeditionContext?.expedition_id || null,
-                  encounter_id: state.expeditionContext?.encounter_id || null,
-                  combat_id: state.combatId || null,
-                }),
-              });
+            const synced = await syncExpeditionCombatReturn({
+              apiJson,
+              charId: targetId,
+              outcome: "victory",
+              creatureName,
+              xpAwarded: xpAwardedVal,
+              expeditionContext: state.expeditionContext,
+              combatId: state.combatId,
+            });
+            if (synced) {
               state.expeditionReturnSynced = true;
-            } catch (syncErr) {
-              if (syncErr?.status === 409) {
-                state.expeditionReturnSynced = true;
-              }
             }
           } else if (
             returnToExpedition &&
@@ -7161,23 +5230,16 @@ export const combatModule = {
             !state.aftermathClaimed &&
             !state.expeditionReturnSynced
           ) {
-            try {
-              await apiJson("/api/expedition/combat-return", {
-                method: "POST",
-                body: JSON.stringify({
-                  char_id: targetId,
-                  outcome: "fled",
-                  creature_name: creatureName,
-                  expedition_id: state.expeditionContext?.expedition_id || null,
-                  encounter_id: state.expeditionContext?.encounter_id || null,
-                  combat_id: state.combatId || null,
-                }),
-              });
+            const synced = await syncExpeditionCombatReturn({
+              apiJson,
+              charId: targetId,
+              outcome: "fled",
+              creatureName,
+              expeditionContext: state.expeditionContext,
+              combatId: state.combatId,
+            });
+            if (synced) {
               state.expeditionReturnSynced = true;
-            } catch (syncErr) {
-              if (syncErr?.status === 409) {
-                state.expeditionReturnSynced = true;
-              }
             }
           }
         }

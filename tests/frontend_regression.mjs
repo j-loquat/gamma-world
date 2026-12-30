@@ -1013,6 +1013,7 @@ const {
 const { refereeModule } = await import("/web/js/modules/referee.js?v=20");
 const { workshopModule } = await import("/web/js/modules/workshop.js?v=20");
 const { worldModule } = await import("/web/js/modules/world.js?v=20");
+const { initCommandPaletteAndHotkeys } = await import("/web/js/command_palette.js?v=20");
 
 /* ============================================================================
  * 5. Execute All 17 Critical Browser / Cross-Module Workflows
@@ -3327,8 +3328,12 @@ await runWorkflow(
       "All linked Saved PC name inputs must have readonly attribute"
     );
 
-    // Click Unlink on row 0 -> badge becomes Ad-Hoc and input is no longer readonly
-    const row0 = linkedInputs1[0].parentNode;
+    // Click Unlink on a non-Scout-12 row -> badge becomes Ad-Hoc and input is no longer readonly
+    const unlinkTargetInput =
+      linkedInputs1.find(
+        (inp) => inp.getAttribute("aria-label") !== "Linked saved explorer Scout 12"
+      ) || linkedInputs1[0];
+    const row0 = unlinkTargetInput.parentNode;
     const unlinkBtn = findButton(row0, "Unlink");
     assert.ok(unlinkBtn, "Linked saved PC row 0 must render Unlink button");
     unlinkBtn.click();
@@ -5751,4 +5756,182 @@ await runWorkflow(
   }
 );
 
-console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/22)`);
+// ----------------------------------------------------------------------------
+// WORKFLOW 23: 2471 Amber Command Palette, Hotkeys Cheat-Sheet & Mobile Thumb Dock
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "23. 2471 Amber Command Palette, Hotkeys Cheat-Sheet & Mobile Thumb Dock",
+  async () => {
+    const fs = await import("node:fs");
+    const indexHtml = fs.readFileSync(path.join(REPO_ROOT, "web", "index.html"), "utf8");
+    assert.ok(
+      indexHtml.includes('id="mobile-thumb-dock"'),
+      "web/index.html must include #mobile-thumb-dock"
+    );
+    assert.ok(
+      indexHtml.includes('id="command-palette-btn"'),
+      "web/index.html must include #command-palette-btn"
+    );
+
+    const cpSource = fs.readFileSync(
+      path.join(REPO_ROOT, "web", "js", "command_palette.js"),
+      "utf8"
+    );
+    assert.equal(
+      /\.innerHTML\s*[\+=]|\.outerHTML\s*[\+=]/i.test(cpSource),
+      false,
+      "command_palette.js must never assign innerHTML or outerHTML"
+    );
+
+    const saved = await createSavedExplorer({ name: "Paloma Finder", max_hp: 30, current_hp: 26 });
+    makeFreshContainer();
+    const rolledExpressions = [];
+    const cpCtx = createHarnessContext({
+      activeCharacter: saved,
+      mode: "play",
+    });
+    const baseOpenDialog = cpCtx.openDialog;
+    cpCtx.openDialog = (opts) => {
+      document.getElementById("test-modal-dialog")?.remove();
+      return baseOpenDialog(opts);
+    };
+    cpCtx.getRoster = () => [saved];
+    cpCtx.runDiceRoll = async (expr) => {
+      rolledExpressions.push(expr);
+      return { total: 14, detail: `rolled ${expr}` };
+    };
+    cpCtx.openDiceTray = () => {};
+
+    const handle = initCommandPaletteAndHotkeys(cpCtx);
+    assert.equal(typeof handle.openCommandPalette, "function");
+    assert.equal(typeof handle.openHotkeysCheatSheet, "function");
+    assert.equal(typeof handle.destroy, "function");
+
+    try {
+      // 1. Open palette and wait for lazy dataset cache (/api/creatures, /api/artifacts, /api/world/codex)
+      await handle.openCommandPalette();
+      const input = document.getElementById("command-palette-input");
+      assert.ok(input, "#command-palette-input must render inside dialog");
+
+      // Search "Badder" -> Bestiary creature + Quick-View modal via Enter key
+      input.value = "Badder";
+      input.dispatchEvent(new Event("input"));
+      const badderBtn = document
+        .querySelectorAll(".command-palette-item")
+        .find((b) => b.textContent.includes("Badder"));
+      assert.ok(badderBtn, "Typing 'Badder' must return the Badder Bestiary entry");
+      const root1 = document.getElementById("command-palette-root");
+      const badderEnterEv = new Event("keydown");
+      badderEnterEv.key = "Enter";
+      root1.dispatchEvent(badderEnterEv);
+      await flushAsync(2);
+      const creatureDlg = document.getElementById("test-modal-dialog");
+      assert.ok(creatureDlg, "Pressing Enter on Badder must keep Creature Quick-View dialog open");
+      assert.equal(
+        document.getElementById("command-palette-input"),
+        null,
+        "Creature Quick-View must replace the palette search input inside the open modal"
+      );
+      assert.match(creatureDlg.textContent, /Armor Class/i);
+      assert.match(creatureDlg.textContent, /Hit Dice/i);
+      cpCtx.closeDialog();
+
+      // 2. Search "Laser Pistol" -> Artifact + Quick-View modal with icon & Chart A
+      await handle.openCommandPalette();
+      const input2 = document.getElementById("command-palette-input");
+      input2.value = "Laser Pistol";
+      input2.dispatchEvent(new Event("input"));
+      const laserBtn = document
+        .querySelectorAll(".command-palette-item")
+        .find((b) => b.textContent.includes("Laser Pistol"));
+      assert.ok(laserBtn, "Typing 'Laser Pistol' must return the Artifact entry");
+      laserBtn.click();
+      await flushAsync(2);
+      const artDlg = document.getElementById("test-modal-dialog");
+      assert.ok(artDlg, "Clicking Laser Pistol must open Artifact Quick-View dialog");
+      assert.match(artDlg.textContent, /Chart A/i);
+      assert.ok(
+        artDlg.querySelector(".ui-item-icon-wrap"),
+        "Artifact Quick-View must render buildItemIcon"
+      );
+      cpCtx.closeDialog();
+
+      // 3. Search "Brotherhood" -> Cryptic Alliance with medallion + Alliance Dossier modal
+      await handle.openCommandPalette();
+      const input3 = document.getElementById("command-palette-input");
+      input3.value = "Brotherhood";
+      input3.dispatchEvent(new Event("input"));
+      const broBtn = document
+        .querySelectorAll(".command-palette-item")
+        .find((b) => b.textContent.includes("Brotherhood of Thought"));
+      assert.ok(broBtn, "Typing 'Brotherhood' must return Brotherhood of Thought alliance");
+      assert.ok(
+        broBtn.querySelector(".cp-alliance-medallion"),
+        "Alliance entry must render buildAllianceMedallion"
+      );
+      broBtn.click();
+      await flushAsync(2);
+      const aliDlg = document.getElementById("test-modal-dialog");
+      assert.ok(aliDlg, "Clicking alliance must open Alliance Dossier dialog");
+      assert.match(aliDlg.textContent, /Goals/i);
+      assert.match(aliDlg.textContent, /Secret Sign/i);
+      cpCtx.closeDialog();
+
+      // 4. Keyboard navigation ArrowDown -> Enter on quick action "Roll 1d20"
+      await handle.openCommandPalette();
+      const input4 = document.getElementById("command-palette-input");
+      input4.value = "Roll 1d20";
+      input4.dispatchEvent(new Event("input"));
+      const items = document.querySelectorAll(".command-palette-item");
+      assert.ok(items.length >= 1, "Roll 1d20 quick action must appear");
+      const root4 = document.getElementById("command-palette-root");
+      const enterEv = new Event("keydown");
+      enterEv.key = "Enter";
+      root4.dispatchEvent(enterEv);
+      await flushAsync(2);
+      assert.ok(
+        rolledExpressions.includes("1d20"),
+        "Pressing Enter on Roll 1d20 must execute the dice roll action"
+      );
+
+      // 5. Hotkeys Cheat-Sheet renders all 4 sections
+      handle.openHotkeysCheatSheet();
+      const sheet = document.getElementById("hotkeys-cheat-sheet");
+      assert.ok(sheet, "#hotkeys-cheat-sheet must render");
+      assert.match(sheet.textContent, /Global Terminal/i);
+      assert.match(sheet.textContent, /Combat Arena/i);
+      assert.match(sheet.textContent, /Referee Live/i);
+      assert.match(sheet.textContent, /Wasteland Hex Map/i);
+      cpCtx.closeDialog();
+
+      // 6. Guard check: single-key '?' ignored inside <input>, while Ctrl+K opens palette
+      const guardInput = document.createElement("input");
+      document.body.appendChild(guardInput);
+      const qEv = new Event("keydown");
+      qEv.key = "?";
+      qEv.target = guardInput;
+      window.dispatchEvent(qEv);
+      assert.equal(
+        document.getElementById("hotkeys-cheat-sheet"),
+        null,
+        "'?' hotkey must be ignored when focus is inside an input"
+      );
+
+      const ctrlKEv = new Event("keydown");
+      ctrlKEv.key = "k";
+      ctrlKEv.ctrlKey = true;
+      ctrlKEv.target = guardInput;
+      window.dispatchEvent(ctrlKEv);
+      await flushAsync(2);
+      assert.ok(
+        document.getElementById("command-palette-input"),
+        "Ctrl+K must open the Command Palette even from an input"
+      );
+      cpCtx.closeDialog();
+    } finally {
+      handle.destroy();
+    }
+  }
+);
+
+console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/23)`);

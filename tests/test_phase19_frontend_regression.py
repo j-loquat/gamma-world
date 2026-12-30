@@ -4,12 +4,13 @@ Boots an isolated live FastAPI server on an ephemeral port backed strictly by
 ``tmp_path`` for CharacterStore, WorkshopStore, and CampaignStore (never touching
 real ``characters/``, ``workshop_creatures/``, or ``campaigns/``), then runs
 ``node tests/frontend_regression.mjs <base_url>`` which imports and executes the
-ACTUAL unmodified production ES modules from ``web/js/`` across all 22 critical
+ACTUAL unmodified production ES modules from ``web/js/`` across all 23 critical
 cross-module browser workflows.
 """
 
 from __future__ import annotations
 
+import re
 import shutil
 import socket
 import subprocess
@@ -42,7 +43,7 @@ def _wait_for_health(base_url: str, timeout_seconds: float = 15.0) -> None:
 
 
 def test_phase19_cross_module_frontend_regressions(tmp_path: Path) -> None:
-    """Run all 22 live cross-module frontend workflows against an isolated FastAPI server."""
+    """Run all 23 live cross-module frontend workflows against an isolated FastAPI server."""
     node_bin = shutil.which("node")
     assert node_bin is not None, "Node.js is required to execute tests/frontend_regression.mjs"
 
@@ -99,8 +100,8 @@ def test_phase19_cross_module_frontend_regressions(tmp_path: Path) -> None:
             f"--- STDOUT ---\n{proc.stdout}\n"
             f"--- STDERR ---\n{proc.stderr}"
         )
-        assert "ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (22/22)" in proc.stdout, (
-            f"Expected all 22 workflows to pass.\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        assert "ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (23/23)" in proc.stdout, (
+            f"Expected all 23 workflows to pass.\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
         )
     finally:
         server.should_exit = True
@@ -108,8 +109,53 @@ def test_phase19_cross_module_frontend_regressions(tmp_path: Path) -> None:
         sock.close()
 
 
+def _assert_balanced_css_braces(css_path: Path) -> None:
+    """Verify balanced braces in a CSS file while ignoring comments and strings."""
+    css_text = css_path.read_text(encoding="utf-8")
+    depth = 0
+    in_comment = False
+    in_string: str | None = None
+    i = 0
+    length = len(css_text)
+    while i < length:
+        ch = css_text[i]
+        nxt = css_text[i + 1] if i + 1 < length else ""
+        if in_comment:
+            if ch == "*" and nxt == "/":
+                in_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+        if in_string is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == in_string:
+                in_string = None
+            i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            in_comment = True
+            i += 2
+            continue
+        if ch in {'"', "'"}:
+            in_string = ch
+            i += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            assert depth >= 0, f"Brace depth dipped below 0 in {css_path} at index {i}"
+        i += 1
+    assert not in_comment, f"Unclosed CSS comment in {css_path}"
+    assert in_string is None, f"Unclosed CSS string in {css_path}"
+    assert depth == 0, f"Unbalanced braces (final depth {depth}) in {css_path}"
+
+
 def test_phase19_static_frontend_syntax_and_print_css() -> None:
-    """Verify JS syntax across all web/js modules, balanced CSS braces, and print isolation."""
+    """Verify JS syntax, 4-layer CSS cascade order, balanced braces, and print isolation."""
     node_bin = shutil.which("node")
     assert node_bin is not None, "Node.js is required for syntax validation"
 
@@ -127,8 +173,29 @@ def test_phase19_static_frontend_syntax_and_print_css() -> None:
         )
         assert proc.returncode == 0, f"node --check failed for {js_file}:\n{proc.stderr}"
 
-    css_text = (REPO_ROOT / "web" / "styles" / "theme.css").read_text(encoding="utf-8")
-    assert css_text.count("{") == css_text.count("}"), "Unbalanced braces in web/styles/theme.css"
-    assert "@media print" in css_text
-    assert "body.is-printing-packet > *:not(#gw-print-packet-root)" in css_text
-    assert ".print-page-break" in css_text
+    index_html = (REPO_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    hrefs = re.findall(r'<link\s+rel="stylesheet"\s+href="([^"]+)"', index_html)
+    linked_files = [href.split("?", 1)[0].rsplit("/", 1)[-1] for href in hrefs]
+    assert linked_files == [
+        "theme.css",
+        "expedition_haven.css",
+        "campaigns_tactics.css",
+        "print.css",
+    ], f"Unexpected stylesheet cascade order in web/index.html: {linked_files}"
+
+    css_files = sorted((REPO_ROOT / "web" / "styles").glob("*.css"))
+    assert len(css_files) >= 4, f"Expected at least 4 CSS files, found {len(css_files)}"
+    for css_file in css_files:
+        _assert_balanced_css_braces(css_file)
+
+    print_css = (REPO_ROOT / "web" / "styles" / "print.css").read_text(encoding="utf-8")
+    assert "@media print" in print_css
+    assert "body.is-printing-packet > *:not(#gw-print-packet-root)" in print_css
+    assert ".print-page-break" in print_css
+    assert "#mobile-thumb-dock" in print_css
+    hidden_block = re.search(
+        r"#mobile-thumb-dock[^{]*\{[^}]*display\s*:\s*none",
+        print_css,
+        flags=re.DOTALL,
+    )
+    assert hidden_block is not None, "#mobile-thumb-dock must be hidden inside print.css"
