@@ -24,10 +24,12 @@ class WastelandAudioEngine {
     this.droneGain = null;
     this.geigerTimer = null;
     this.hearthTimer = null;
+    this.weatherTimer = null;
     this.currentTerrain = "clear";
     this.currentWatch = 2;
     this.currentPoi = null;
     this.currentLocation = "haven";
+    this.currentWeather = "clear_sky";
     this.listeners = new Set();
     this._gestureHandler = null;
 
@@ -196,6 +198,7 @@ class WastelandAudioEngine {
     } else {
       this._stopGeiger();
       this._stopHearthCrackle();
+      this._stopWeatherFx();
       if (this.ctx && this.ambientGain && this.droneGain) {
         const now = this.ctx.currentTime;
         this.ambientGain.gain.setTargetAtTime(0.0, now, 0.15);
@@ -207,10 +210,10 @@ class WastelandAudioEngine {
   }
 
   /**
-   * Updates active ambient bed. Accepts either positional `(terrain, watch, poi)`
-   * or an options object `{ terrain, watch, poi, location }`.
+   * Updates active ambient bed. Accepts either positional `(terrain, watch, poi, weather)`
+   * or an options object `{ terrain, watch, poi, location, weather }`.
    */
-  setAmbience(terrainOrOpts = "clear", watch = 2, poi = null) {
+  setAmbience(terrainOrOpts = "clear", watch = 2, poi = null, weather = null) {
     if (terrainOrOpts && typeof terrainOrOpts === "object") {
       this.currentTerrain = String(terrainOrOpts.terrain || "clear").toLowerCase();
       this.currentWatch = Number(terrainOrOpts.watch ?? 2);
@@ -220,10 +223,16 @@ class WastelandAudioEngine {
           ? String(terrainOrOpts.location).toLowerCase()
           : null;
       }
+      if (terrainOrOpts.weather !== undefined && terrainOrOpts.weather !== null) {
+        this.currentWeather = String(terrainOrOpts.weather).trim().toLowerCase() || "clear_sky";
+      }
     } else {
       this.currentTerrain = String(terrainOrOpts || "clear").toLowerCase();
       this.currentWatch = Number(watch || 2);
       this.currentPoi = poi ? String(poi).toLowerCase() : null;
+      if (weather !== null && weather !== undefined) {
+        this.currentWeather = String(weather).trim().toLowerCase() || "clear_sky";
+      }
       if (this.currentTerrain === "haven" || this.currentPoi === "settlement") {
         this.currentLocation = "haven";
       }
@@ -321,6 +330,74 @@ class WastelandAudioEngine {
     osc.stop(now + 0.038);
   }
 
+  _stopWeatherFx() {
+    if (this.weatherTimer) {
+      clearTimeout(this.weatherTimer);
+      this.weatherTimer = null;
+    }
+  }
+
+  _scheduleWeatherFx() {
+    this._stopWeatherFx();
+    if (!this.enabled || !this.ctx) return;
+    if (this.currentLocation === "referee" || this.currentLocation === "haven") {
+      return;
+    }
+    const weather = this.currentWeather;
+    if (weather !== "acid_drizzle" && weather !== "ion_static") {
+      return;
+    }
+    const delay =
+      weather === "acid_drizzle"
+        ? 140 + Math.random() * 340
+        : 320 + Math.random() * 880;
+    this.weatherTimer = setTimeout(() => {
+      if (!this.enabled || !this.ctx) return;
+      if (weather === "acid_drizzle") {
+        this._acidDropletTick();
+      } else {
+        this._ionStaticCrackle();
+      }
+      this._scheduleWeatherFx();
+    }, delay);
+  }
+
+  _acidDropletTick() {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(1400 + Math.random() * 1400, now);
+    osc.frequency.exponentialRampToValueAtTime(420 + Math.random() * 240, now + 0.032);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.022 + Math.random() * 0.015, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0006, now + 0.038);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.042);
+  }
+
+  _ionStaticCrackle() {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(2100 + Math.random() * 1900, now);
+    filter.type = "highpass";
+    filter.frequency.value = 1800;
+    gain.gain.setValueAtTime(0.025 + Math.random() * 0.018, now);
+    gain.gain.exponentialRampToValueAtTime(0.0007, now + 0.022);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.025);
+  }
+
   _applyAmbience() {
     if (!this.ctx || !this.ambientGain || !this.noiseFilter || !this.droneGain || !this.droneOsc) {
       return;
@@ -375,6 +452,34 @@ class WastelandAudioEngine {
       droneVol = 0.02;
     }
 
+    if (loc !== "referee" && loc !== "haven") {
+      switch (this.currentWeather) {
+        case "dust_squall":
+          windFreq += 180;
+          windVol = Math.min(0.32, windVol + 0.08);
+          break;
+        case "acid_drizzle":
+          windFreq += 90;
+          windVol = Math.min(0.3, windVol + 0.04);
+          break;
+        case "ion_static":
+          windFreq += 120;
+          droneFreq += 6;
+          droneVol = Math.min(0.09, droneVol + 0.015);
+          break;
+        case "phosphor_fog":
+          windFreq = Math.max(160, windFreq - 50);
+          droneVol = Math.min(0.09, droneVol + 0.02);
+          break;
+        case "spore_drift":
+          windFreq = Math.max(170, windFreq - 30);
+          droneVol = Math.min(0.085, droneVol + 0.015);
+          break;
+        default:
+          break;
+      }
+    }
+
     this.noiseFilter.frequency.setTargetAtTime(windFreq, now, 0.35);
     this.ambientGain.gain.setTargetAtTime(windVol, now, 0.35);
     this.droneOsc.frequency.setTargetAtTime(droneFreq, now, 0.4);
@@ -391,6 +496,8 @@ class WastelandAudioEngine {
     } else {
       this._stopHearthCrackle();
     }
+
+    this._scheduleWeatherFx();
   }
 
   _tone(freq, duration, { type = "sine", vol = 0.2, endFreq = null, delay = 0 } = {}) {

@@ -314,6 +314,7 @@ export function setAtmosphericContext({ location = null, watch = null, weather =
   }
 
   const loc = document.body.dataset.location || "haven";
+  const activeWeather = document.body.dataset.weather || "clear_sky";
   const watchNum =
     document.body.dataset.watch === "night"
       ? 6
@@ -323,12 +324,13 @@ export function setAtmosphericContext({ location = null, watch = null, weather =
           ? 1
           : 2;
 
-  if (terrain !== null || poi !== null || location !== null) {
+  if (terrain !== null || poi !== null || location !== null || weather !== null) {
     wastelandAudio.setAmbience({
       terrain: terrain || (loc === "haven" ? "haven" : "clear"),
       watch: watchNum,
       poi: poi || (loc === "haven" ? "settlement" : null),
       location: loc,
+      weather: activeWeather,
     });
   }
 }
@@ -1415,15 +1417,21 @@ async function renderRoute() {
 
   // Update ambient location baseline before mounting module
   if (parsed.route === "referee") {
-    setAtmosphericContext({ location: "referee", watch: "day" });
+    setAtmosphericContext({ location: "referee", watch: "day", weather: "clear_sky" });
   } else if (parsed.route === "haven") {
-    setAtmosphericContext({ location: "haven", watch: "day", terrain: "haven", poi: "settlement" });
+    setAtmosphericContext({
+      location: "haven",
+      watch: "day",
+      terrain: "haven",
+      poi: "settlement",
+      weather: "clear_sky",
+    });
   } else if (parsed.route === "combat") {
     setAtmosphericContext({ location: "combat" });
   } else if (parsed.route === "wasteland") {
     setAtmosphericContext({ location: "wasteland" });
   } else {
-    setAtmosphericContext({ location: "haven" });
+    setAtmosphericContext({ location: "haven", weather: "clear_sky" });
   }
 
   let nextModule = null;

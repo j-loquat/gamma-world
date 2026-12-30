@@ -1425,6 +1425,8 @@ export const expeditionModule = {
           landmark: ev?.landmark_name || curHex?.landmark_name || formatTerrainLabel(curHex?.terrain),
           scene_image: resolveSceneUrl(ev, curHex),
           weather: exp?.weather ? { ...exp.weather } : null,
+          is_vault_delve: false,
+          vault_room_role: null,
           watch: exp?.watch ?? 2,
           watch_label: formatWatchLabel(exp?.watch, exp?.watch_label),
           encounter_type: ev?.event_type || "encounter",
@@ -1737,17 +1739,37 @@ export const expeditionModule = {
       }
 
       const curHex = findCurrentHex(exp);
+      const delveRooms = Array.isArray(activeDelve?.rooms) ? activeDelve.rooms : [];
+      const curRoomIdx = Math.max(
+        0,
+        Math.min(Math.max(0, delveRooms.length - 1), Number(activeDelve?.current_room_index || 0))
+      );
+      const activeRoom =
+        delveRooms.find((r) => Number(r?.index) === Number(activeDelve?.current_room_index)) ||
+        delveRooms.find((r) => r?.status === "current") ||
+        delveRooms[curRoomIdx] ||
+        null;
+      const vaultSceneImage =
+        activeRoom?.scene_image ||
+        resolveSceneUrl(state.activeEvent, curHex) ||
+        "/assets/images/scenes/poi-vault.webp";
       const expeditionContext = {
         expedition_id: exp?.expedition_id || null,
         encounter_id: encId,
         sector_name: exp?.sector_name || null,
         sector_id: exp?.sector_id || null,
         difficulty: resolveDifficulty(exp),
-        terrain: curHex?.terrain || "ruins",
-        terrain_label: formatTerrainLabel(curHex?.terrain || "ruins"),
-        landmark: activeDelve?.title || curHex?.landmark_name || "Ancient Vault",
-        scene_image: resolveSceneUrl(state.activeEvent, curHex),
+        terrain: "vault",
+        terrain_label: "Ancient Vault",
+        landmark:
+          activeRoom?.title ||
+          activeDelve?.title ||
+          curHex?.landmark_name ||
+          "Ancient Vault",
+        scene_image: vaultSceneImage,
         weather: exp?.weather ? { ...exp.weather } : null,
+        is_vault_delve: true,
+        vault_room_role: activeRoom?.role || null,
         watch: exp?.watch ?? 2,
         watch_label: formatWatchLabel(exp?.watch, exp?.watch_label),
         encounter_type: "encounter",

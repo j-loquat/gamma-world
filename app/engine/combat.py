@@ -41,6 +41,11 @@ from app.engine.combat_flavor import (
     narrate_player_rest_turn,
     narrate_player_weapon_attack,
 )
+from app.engine.combat_tactics import (
+    build_tactical_arena_context,
+    compute_monster_range_modifiers,
+    compute_weapon_range_modifiers,
+)
 from app.engine.creatures import get_creature, roll_creature_encounter
 from app.engine.data_store import GameData
 from app.engine.dice import parse_and_roll, roll_dice, roll_individual
@@ -1561,6 +1566,11 @@ def start_combat(
     encounter_individuals: list[dict[str, Any]] | None = None,
     rng: random.Random | None = None,
     custom_creature: dict[str, Any] | None = None,
+    terrain: str | None = None,
+    weather_id: str | None = None,
+    scene_image: str | None = None,
+    is_vault_delve: bool = False,
+    vault_room_role: str | None = None,
 ) -> dict[str, Any]:
     """Initialize a Gamma World 1E Combat Arena encounter."""
     creature = custom_creature if custom_creature is not None else get_creature(data, creature_slug)
@@ -1813,6 +1823,16 @@ def start_combat(
             }
         )
 
+    tactical_rng = random.Random(generator.getrandbits(32))
+    tactical_arena = build_tactical_arena_context(
+        terrain=terrain,
+        weather_id=weather_id,
+        scene_image=scene_image,
+        is_vault_delve=is_vault_delve,
+        vault_room_role=vault_room_role,
+        rng=tactical_rng,
+    )
+
     return {
         "combat_id": uuid.uuid4().hex[:16],
         "creature": creature,
@@ -1822,6 +1842,7 @@ def start_combat(
         "robot_clearance": robot_clearance,
         "companion_robot": companion_robot,
         "profile": profile,
+        "tactical_arena": tactical_arena,
         "encounter": {
             "count": count,
             "wild": encounter["wild"],
@@ -2012,6 +2033,9 @@ def resolve_player_weapon_attack(
     fatigue_relief: int = 0,
     target_energy_screen_hp: int = 0,
     check_malfunction: bool = False,
+    range_band: str | None = None,
+    tactical_hit_bonus: int = 0,
+    tactical_damage_bonus: int = 0,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
     """Resolve a player weapon attack using Physical Attack Matrix I, mutations, fatigue, ammo, and immunities."""
@@ -2021,6 +2045,14 @@ def resolve_player_weapon_attack(
     safe_round = max(1, melee_round)
     safe_screen_hp = max(0, int(target_energy_screen_hp or 0))
     effective_fatigue_round = max(1, int(fatigue_round)) if fatigue_round is not None else safe_round
+    range_info = compute_weapon_range_modifiers(weapon, range_band)
+    safe_tactical_hit = int(tactical_hit_bonus or 0)
+    safe_tactical_dmg = int(tactical_damage_bonus or 0)
+    tactical_bonus_applied: dict[str, int] = {
+        "hit_bonus": safe_tactical_hit,
+        "range_hit_mod": int(range_info["hit_mod"]),
+        "damage_bonus": safe_tactical_dmg,
+    }
     modifiers = compute_character_combat_modifiers(character)
     artifact_rule = get_artifact_combat_rule(weapon.id) or get_artifact_combat_rule(weapon.name)
     is_stunning_damage = bool(artifact_rule.get("is_stunning_damage", False)) if artifact_rule else False
@@ -2090,6 +2122,9 @@ def resolve_player_weapon_attack(
             "is_stunning_damage": is_stunning_damage,
             "consumed_will_force": False,
             "applied_modifiers": applied_modifiers,
+            "range_band": range_band,
+            "range_note": range_info["note"],
+            "tactical_bonus_applied": tactical_bonus_applied,
             "flavor_line": flavor_line,
             "mechanics_line": mechanics_line,
             "log_line": log_line,
@@ -2142,6 +2177,9 @@ def resolve_player_weapon_attack(
                 "is_stunning_damage": is_stunning_damage,
                 "consumed_will_force": False,
                 "applied_modifiers": applied_modifiers,
+                "range_band": range_band,
+                "range_note": range_info["note"],
+                "tactical_bonus_applied": tactical_bonus_applied,
                 "flavor_line": log_line,
                 "mechanics_line": mechanics_line,
                 "log_line": log_line,
@@ -2212,6 +2250,9 @@ def resolve_player_weapon_attack(
             "is_stunning_damage": is_stunning_damage,
             "consumed_will_force": False,
             "applied_modifiers": applied_modifiers,
+            "range_band": range_band,
+            "range_note": range_info["note"],
+            "tactical_bonus_applied": tactical_bonus_applied,
             "flavor_line": flavor_line,
             "mechanics_line": mechanics_line,
             "log_line": log_line,
@@ -2238,11 +2279,22 @@ def resolve_player_weapon_attack(
         mut_to_hit -= 1
 
     xp_to_hit = int(modifiers.get("xp_to_hit_bonus", 0) or 0)
-    extra_to_hit = mut_to_hit + xp_to_hit
+    range_hit_mod = int(range_info["hit_mod"])
+    extra_to_hit = mut_to_hit + xp_to_hit + range_hit_mod + safe_tactical_hit
     if can_attack and mut_to_hit != 0:
         applied_modifiers.append(f"Mutation To-Hit ({mut_to_hit:+d})")
     if can_attack and xp_to_hit != 0:
         applied_modifiers.append(f"XP Veteran To-Hit ({xp_to_hit:+d})")
+    if can_attack and range_hit_mod != 0 and range_info["note"]:
+        applied_modifiers.append(str(range_info["note"]))
+    if can_attack and safe_tactical_hit != 0:
+        applied_modifiers.append(f"Tactical To-Hit ({safe_tactical_hit:+d})")
+
+    new_range_band = (
+        range_info["closed_to_band"]
+        if (can_attack and range_info["closed_to_band"] is not None)
+        else range_band
+    )
 
     if can_attack and extra_to_hit != 0:
         effective_to_hit_mod = int(m1["dx_modifier"]) + extra_to_hit
@@ -2376,6 +2428,11 @@ def resolve_player_weapon_attack(
                     if not special_effect:
                         special_effect = f"Radiation Int {r_int}: {summary_beams}"
 
+        # Tactical maneuver damage bonus (e.g. Advance / Charge +2 melee damage)
+        if safe_tactical_dmg != 0 and damage > 0:
+            damage = max(1, damage + safe_tactical_dmg)
+            applied_modifiers.append(f"Tactical Damage ({safe_tactical_dmg:+d})")
+
         # Will Force doubles total rolled damage on hit
         if will_force_active and damage > 0:
             damage *= 2
@@ -2502,6 +2559,9 @@ def resolve_player_weapon_attack(
         "is_stunning_damage": is_stunning_damage,
         "consumed_will_force": consumed_will_force,
         "applied_modifiers": applied_modifiers,
+        "range_band": new_range_band,
+        "range_note": range_info["note"],
+        "tactical_bonus_applied": tactical_bonus_applied,
         "flavor_line": flavor_line,
         "mechanics_line": mechanics_line,
         "log_line": log_line,
@@ -2867,10 +2927,12 @@ def resolve_player_mental_attack(
     character_hp: int | None = None,
     character_max_hp: int | None = None,
     target_energy_screen_hp: int = 0,
+    tactical_hit_bonus: int = 0,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
     """Resolve a player psionic power on the 1978 Mental Attack Matrix with full 1E catalog rules."""
     generator = rng if rng is not None else random.Random()
+    safe_tactical_hit = int(tactical_hit_bonus or 0)
     modifiers = compute_character_combat_modifiers(character)
     rule = get_mental_mutation_rule(mutation_name)
     canonical_name = str(rule["name"])
@@ -2935,6 +2997,7 @@ def resolve_player_mental_attack(
             "affected_monsters": [],
             "uses_per_encounter": uses_limit,
             "power_marked_used": False,
+            "tactical_hit_bonus": safe_tactical_hit,
             "effect_note": "",
             "flavor_line": "",
             "mechanics_line": "",
@@ -3285,6 +3348,17 @@ def resolve_player_mental_attack(
         defender_ms=defender_ms,
         rng=generator,
     )
+    if (
+        safe_tactical_hit != 0
+        and not result["auto_hit"]
+        and not result["no_effect"]
+        and result["raw_roll"] is not None
+        and result["needed_roll"] is not None
+    ):
+        result = {
+            **result,
+            "hit": (int(result["raw_roll"]) + safe_tactical_hit) >= int(result["needed_roll"]),
+        }
 
     is_damaging = False
     damage_rolls: list[int] = []
@@ -3490,6 +3564,11 @@ def resolve_player_mental_attack(
         roll_desc = "Auto-Hit (A)"
     elif result["no_effect"]:
         roll_desc = "No Effect (NE)"
+    elif safe_tactical_hit != 0 and result["raw_roll"] is not None:
+        roll_desc = (
+            f"rolled {result['raw_roll']}{safe_tactical_hit:+d}="
+            f"{int(result['raw_roll']) + safe_tactical_hit} vs {result['needed_roll']}+"
+        )
     else:
         roll_desc = f"rolled {result['raw_roll']} vs {result['needed_roll']}+"
 
@@ -3951,14 +4030,22 @@ def resolve_monster_turn(
     companion_robot: dict[str, Any] | None = None,
     equipped_armor: EquippedArmor | dict[str, Any] | None = None,
     energy_absorption_per_turn: int | None = None,
+    range_band: str | None = None,
+    enemy_hit_penalty: int = 0,
+    tactical_ac_delta: int = 0,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
     """Resolve living monsters' structured attacks (Matrix II & Mental), conditions, reflections, barriers, hazards, and Morale."""
     generator = rng if rng is not None else random.Random()
     profile = parse_creature_combat_profile(creature)
-    safe_ac = _clamp(character_ac - abs(int(ac_buff_bonus or 0)), 1, 10)
+    # In 1978 Gamma World descending AC, lower is better: positive tactical_ac_delta improves AC.
+    safe_ac = _clamp(character_ac - abs(int(ac_buff_bonus or 0)) - int(tactical_ac_delta or 0), 1, 10)
     safe_cn = _clamp(character_cn, 3, 18)
     safe_ms = _clamp(character_ms, 3, 18)
+    monster_range_info = compute_monster_range_modifiers(creature, range_band, profile=profile)
+    range_hit_pen = max(0, -int(monster_range_info["hit_mod"]))
+    extra_enemy_pen = max(0, int(enemy_hit_penalty or 0)) + range_hit_pen
+    any_monster_moved = False
     remaining_ff = max(0, int(force_field_hp or 0))
     remaining_abs = max(0, int(absorption_hp or 0))
     remaining_leech = max(0, int(leeched_hp or 0))
@@ -4108,6 +4195,8 @@ def resolve_monster_turn(
                     "monsters_status": retreat_status,
                     "companion_robot": comp_state,
                     "companion_destroyed": False,
+                    "range_band": range_band,
+                    "monster_range_note": None,
                     "log_lines": log_lines,
                     "log_entries": log_entries,
                 }
@@ -4174,7 +4263,8 @@ def resolve_monster_turn(
             )
             continue
 
-        roll_penalty = eff_evasion_pen + (2 if m_tg > 0 else 0)
+        any_monster_moved = True
+        roll_penalty = eff_evasion_pen + (2 if m_tg > 0 else 0) + extra_enemy_pen
 
         # Decide whether this monster targets the active Companion Robot or the Explorer
         target_robot = False
@@ -4219,7 +4309,7 @@ def resolve_monster_turn(
             ):
                 comp_name = str(comp_state["name"])
                 comp_ac = _clamp(int(comp_state["armor_class"]), 1, 10)
-                robot_pen = 2 if m_tg > 0 else 0
+                robot_pen = (2 if m_tg > 0 else 0) + extra_enemy_pen
                 robot_pen_note = f"-{robot_pen}" if robot_pen > 0 else ""
 
                 if atk_type == "mental":
@@ -5199,6 +5289,27 @@ def resolve_monster_turn(
             }
         )
 
+    final_range_band = (
+        monster_range_info["new_band"]
+        if (any_monster_moved and monster_range_info["new_band"] is not None)
+        else range_band
+    )
+    monster_range_note = (
+        monster_range_info["note"]
+        if (any_monster_moved and monster_range_info["note"])
+        else None
+    )
+    if monster_range_note:
+        log_lines.append(monster_range_note)
+        log_entries.append(
+            {
+                "tone": "info",
+                "flavor": monster_range_note,
+                "mechanics": monster_range_note,
+                "text": monster_range_note,
+            }
+        )
+
     return {
         "creature_slug": creature["slug"],
         "creature_name": creature["name"],
@@ -5226,6 +5337,8 @@ def resolve_monster_turn(
         "monsters_status": monsters_status,
         "companion_robot": comp_state,
         "companion_destroyed": companion_destroyed,
+        "range_band": final_range_band,
+        "monster_range_note": monster_range_note,
         "log_lines": log_lines,
         "log_entries": log_entries,
     }

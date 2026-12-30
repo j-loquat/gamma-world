@@ -99,7 +99,7 @@ def test_phase19_cross_module_frontend_regressions(tmp_path: Path) -> None:
             f"--- STDOUT ---\n{proc.stdout}\n"
             f"--- STDERR ---\n{proc.stderr}"
         )
-        assert "ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (20/20)" in proc.stdout, (
+        assert "ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (21/21)" in proc.stdout, (
             f"Expected all 20 workflows to pass.\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
         )
     finally:

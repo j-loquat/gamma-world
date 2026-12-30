@@ -40,6 +40,10 @@ from app.engine.combat_catalog import (
     compute_character_combat_modifiers,
     get_artifact_combat_rule,
 )
+from app.engine.combat_tactics import (
+    resolve_combat_maneuver,
+    resolve_terrain_prop,
+)
 from app.engine.creatures import get_creature
 from app.engine.data_store import GameData
 from app.engine.equipment import (
@@ -209,6 +213,11 @@ class StartCombatRequest(BaseModel):
     char_id: str | None = Field(default=None, max_length=120)
     wild: bool = False
     encounter_individuals: list[dict[str, Any]] | None = None
+    terrain: str | None = Field(default=None, max_length=64)
+    weather_id: str | None = Field(default=None, max_length=64)
+    scene_image: str | None = Field(default=None, max_length=300)
+    is_vault_delve: bool = False
+    vault_room_role: str | None = Field(default=None, max_length=64)
     seed: int | None = None
 
 
@@ -233,6 +242,9 @@ class PlayerAttackRequest(BaseModel):
     intuition_active: bool = True
     check_malfunction: bool = False
     save_ammo: bool = True
+    range_band: Literal["melee", "mid", "long"] | None = None
+    tactical_hit_bonus: int = Field(default=0, ge=-10, le=10)
+    tactical_damage_bonus: int = Field(default=0, ge=-10, le=20)
     seed: int | None = None
 
 
@@ -269,6 +281,7 @@ class PlayerMentalRequest(BaseModel):
     ms_bonus: int = Field(default=0, ge=-10, le=20)
     character_hp: int | None = Field(default=None, ge=-999, le=9999)
     character_max_hp: int | None = Field(default=None, ge=1, le=9999)
+    tactical_hit_bonus: int = Field(default=0, ge=-10, le=10)
     seed: int | None = None
 
 
@@ -304,6 +317,31 @@ class MonsterTurnRequest(BaseModel):
     equipped_armor: dict[str, Any] | None = None
     energy_absorption_per_turn: int | None = Field(default=None, ge=0, le=9999)
     save_hp: bool = False
+    range_band: Literal["melee", "mid", "long"] | None = None
+    enemy_hit_penalty: int = Field(default=0, ge=0, le=10)
+    tactical_ac_delta: int = Field(default=0, ge=-10, le=10)
+    seed: int | None = None
+
+
+class CombatManeuverRequest(BaseModel):
+    char_id: str | None = Field(default=None, max_length=120)
+    character_name: str | None = Field(default=None, max_length=120)
+    character_dx: int | None = Field(default=None, ge=3, le=30)
+    maneuver: str = Field(..., min_length=1, max_length=64)
+    range_band: Literal["melee", "mid", "long"] = "mid"
+    has_living_companion: bool = False
+    terrain_label: str = Field(default="Wasteland", max_length=120)
+    seed: int | None = None
+
+
+class CombatTerrainPropRequest(BaseModel):
+    prop_id: str = Field(..., min_length=1, max_length=80)
+    terrain: str | None = Field(default=None, max_length=64)
+    is_vault_delve: bool = False
+    range_band: Literal["melee", "mid", "long"] = "mid"
+    living_monsters: list[dict[str, Any]] = Field(default_factory=list)
+    target_index: int = Field(default=0, ge=0, le=500)
+    character_name: str = Field(default="Explorer", max_length=120)
     seed: int | None = None
 
 
@@ -521,6 +559,11 @@ async def api_start_combat(
             encounter_individuals=payload.encounter_individuals,
             rng=_make_rng(payload.seed),
             custom_creature=creature,
+            terrain=payload.terrain,
+            weather_id=payload.weather_id,
+            scene_image=payload.scene_image,
+            is_vault_delve=payload.is_vault_delve,
+            vault_room_role=payload.vault_room_role,
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -587,6 +630,9 @@ async def api_player_attack(
         intuition_active=payload.intuition_active,
         target_energy_screen_hp=payload.target_energy_screen_hp,
         check_malfunction=payload.check_malfunction,
+        range_band=payload.range_band,
+        tactical_hit_bonus=payload.tactical_hit_bonus,
+        tactical_damage_bonus=payload.tactical_damage_bonus,
         rng=_make_rng(payload.seed),
     )
 
@@ -693,6 +739,7 @@ async def api_player_mental(
         character_hp=payload.character_hp,
         character_max_hp=payload.character_max_hp,
         target_energy_screen_hp=payload.target_energy_screen_hp,
+        tactical_hit_bonus=payload.tactical_hit_bonus,
         rng=_make_rng(payload.seed),
     )
 
@@ -840,6 +887,9 @@ async def api_monster_turn(
         companion_robot=payload.companion_robot,
         equipped_armor=eff_equipped_armor,
         energy_absorption_per_turn=eff_energy_abs,
+        range_band=payload.range_band,
+        enemy_hit_penalty=payload.enemy_hit_penalty,
+        tactical_ac_delta=payload.tactical_ac_delta,
         rng=_make_rng(payload.seed),
     )
 
@@ -850,6 +900,60 @@ async def api_monster_turn(
         )
 
     return result
+
+
+@router.post("/maneuver")
+async def api_combat_maneuver(
+    request: Request,
+    payload: CombatManeuverRequest,
+) -> dict[str, Any]:
+    """Resolve a tactical combat maneuver (Advance/Charge, Take Cover, Aim Steady, Fall Back)."""
+    store = _get_store(request)
+    stored_sheet: CharacterSheet | None = None
+    if payload.char_id:
+        stored_sheet = _load_character_or_404(store, payload.char_id)
+
+    char_name = (
+        payload.character_name
+        or (stored_sheet.name if stored_sheet is not None else "Explorer")
+    )
+    char_dx = (
+        payload.character_dx
+        if payload.character_dx is not None
+        else (stored_sheet.attributes.dexterity if stored_sheet is not None else 10)
+    )
+    try:
+        return resolve_combat_maneuver(
+            maneuver=payload.maneuver,
+            range_band=payload.range_band,
+            character_name=char_name,
+            character_dx=char_dx,
+            has_living_companion=payload.has_living_companion,
+            terrain_label=payload.terrain_label,
+            rng=_make_rng(payload.seed),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/terrain-prop")
+async def api_combat_terrain_prop(
+    payload: CombatTerrainPropRequest,
+) -> dict[str, Any]:
+    """Trigger a 1-use biome battlefield prop during tactical combat."""
+    try:
+        return resolve_terrain_prop(
+            prop_id=payload.prop_id,
+            terrain=payload.terrain,
+            is_vault_delve=payload.is_vault_delve,
+            range_band=payload.range_band,
+            living_monsters=payload.living_monsters,
+            target_index=payload.target_index,
+            character_name=payload.character_name,
+            rng=_make_rng(payload.seed),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/companion-turn")

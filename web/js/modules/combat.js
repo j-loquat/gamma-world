@@ -16,6 +16,12 @@ import {
 import { openFieldArtifactExaminerModal } from "/web/js/modules/artifact_lab.js?v=20";
 import { formatBondUpdateText } from "/web/js/modules/logistics_ui.js?v=20";
 import {
+  normalizeTacticalState,
+  renderTacticalArenaStage,
+  renderTacticalControlsStrip,
+  spawnFloatingCombatChip,
+} from "/web/js/modules/combat_arena_ui.js?v=20";
+import {
   COMBAT_EXPEDITION_CTX_KEY,
   buildCombatEncounterKey,
   clearFinishedPlayCombatSnapshotForChar,
@@ -53,6 +59,31 @@ const TERRAIN_SCENE_FALLBACK = {
   ruins: "/assets/images/scenes/terrain-ruins.webp",
   radioactive_zones: "/assets/images/scenes/terrain-radioactive_zones.webp",
 };
+
+const RANGED_WEAPON_CATS = new Set([
+  "bows",
+  "crossbows",
+  "grenades",
+  "bombs_and_missiles",
+  "guns",
+  "pistols",
+  "rifles",
+  "energy_weapons",
+  "firearms",
+  "ranged",
+  "thrown",
+]);
+
+function isRangedWeaponClient(weapon) {
+  if (!weapon || typeof weapon !== "object") return false;
+  if (weapon.is_ranged) return true;
+  const cat = String(weapon.category || weapon.weapon_category || "").trim().toLowerCase();
+  if (RANGED_WEAPON_CATS.has(cat)) return true;
+  const name = String(weapon.name || "").trim().toLowerCase();
+  return ["bow", "crossbow", "pistol", "rifle", "blaster", "grenade", "gun", "laser", "sling", "dart"].some(
+    (tok) => name.includes(tok)
+  );
+}
 
 function formatCombatWeatherBadge(weather) {
   if (!weather) return null;
@@ -1044,8 +1075,29 @@ export const combatModule = {
       flashExplorer: false,
       flashMonsterIndices: new Set(),
       sceneBannerSignature: "",
+      tactical: normalizeTacticalState(null, null),
+      pendingFloatChips: [],
       log: [], // { roundLabel, tone, flavor, mechanics, text, exchangeId }
     };
+
+    function queueFloatChip(target, text, tone = "gold", delayMs = 0) {
+      if (!text) return;
+      state.pendingFloatChips.push({ target, text, tone, delayMs });
+    }
+
+    function refreshStanceLabel() {
+      if (state.tactical.cover_turns > 0) {
+        state.tactical.stance_label = "In Cover";
+      } else if (state.tactical.charge_damage_bonus > 0 || state.tactical.charge_hit_bonus > 0) {
+        state.tactical.stance_label = "Charging";
+      } else if (state.tactical.aim_hit_bonus > 0) {
+        state.tactical.stance_label = "Aiming";
+      } else if (state.tactical.evade_ac_bonus > 0) {
+        state.tactical.stance_label = "Evading";
+      } else {
+        state.tactical.stance_label = "Ready";
+      }
+    }
 
     function isPlayMode() {
       if (state.fromExpedition || state.expeditionContext) return true;
@@ -1064,9 +1116,11 @@ export const combatModule = {
         else if (low.includes("dawn")) watchMood = "dawn";
         else watchMood = "day";
       }
+      const playActive = isPlayMode();
       ctx.setAtmosphericContext({
-        location: isPlayMode() ? "combat" : "referee",
-        weather: ec?.weather?.id || null,
+        location: playActive ? "combat" : "referee",
+        terrain: playActive ? state.tactical?.terrain_key || ec?.terrain || null : null,
+        weather: playActive ? ec?.weather?.id || state.tactical?.weather_id || "clear_sky" : "clear_sky",
         watch: watchMood,
       });
     }
@@ -1205,6 +1259,8 @@ export const combatModule = {
       state.flashExplorer = false;
       state.flashMonsterIndices = new Set();
       state.sceneBannerSignature = "";
+      state.tactical = normalizeTacticalState(null, null);
+      state.pendingFloatChips = [];
     }
 
     function explorerHasTotalCarapace() {
@@ -1611,6 +1667,7 @@ export const combatModule = {
           returnRoute: state.returnRoute || null,
           returnLabel: state.returnLabel || null,
           expeditionReturnSynced: Boolean(state.expeditionReturnSynced),
+          tactical: deepClone(state.tactical),
           log: Array.isArray(state.log) ? state.log : [],
         };
         if (targetMode === "referee") {
@@ -1743,6 +1800,7 @@ export const combatModule = {
       state.returnRoute = snap.returnRoute || (state.fromExpedition ? "#wasteland" : null);
       state.returnLabel = snap.returnLabel || (state.fromExpedition ? "Return to Wasteland" : null);
       state.expeditionReturnSynced = Boolean(snap.expeditionReturnSynced);
+      state.tactical = normalizeTacticalState(snap.tactical || null, state.expeditionContext);
       state.log = Array.isArray(snap.log) ? [...snap.log] : [];
       if (!state.encounterKey) {
         state.encounterKey = buildCombatEncounterKey({
@@ -2105,7 +2163,7 @@ export const combatModule = {
     }
 
     function renderSceneStrip() {
-      if (!state.active || (!state.expeditionContext && !state.fromExpedition)) {
+      if (!state.active) {
         if (state.sceneBannerSignature !== "") {
           state.sceneBannerSignature = "";
           clearEl(sceneStripHostEl);
@@ -2115,40 +2173,33 @@ export const combatModule = {
 
       const ec =
         state.expeditionContext ||
-        buildExpeditionContextFromSheet(state.explorer, state.expeditionSector);
-      if (!ec) {
-        clearEl(sceneStripHostEl);
-        state.sceneBannerSignature = "";
-        return;
-      }
+        (state.fromExpedition
+          ? buildExpeditionContextFromSheet(state.explorer, state.expeditionSector)
+          : null);
+      const target = ensureTargetSelected();
+      const living = getLivingMonsters();
+      const weatherMeta = ec?.weather || null;
 
-      const sig = `${ec.sector_name || ""}|${ec.landmark || ""}|${ec.scene_image || ""}|${ec.watch_label || ""}|${ec.weather?.id || ""}|${state.creature?.slug || ""}`;
-      if (sig === state.sceneBannerSignature && sceneStripHostEl.firstChild) {
-        return;
-      }
-      state.sceneBannerSignature = sig;
       clearEl(sceneStripHostEl);
-
-      const weatherBadge = formatCombatWeatherBadge(ec.weather);
-      const badges = [
-        renderStatusPill(`Hex (${ec.q ?? 0}, ${ec.r ?? 0})`, "default"),
-        ec.watch_label ? renderStatusPill(ec.watch_label, "gold") : null,
-        weatherBadge ? renderStatusPill(weatherBadge.label, weatherBadge.tone) : null,
-        ec.terrain_label ? renderStatusPill(ec.terrain_label, "muted") : null,
-      ].filter(Boolean);
-
       sceneStripHostEl.append(
-        renderSceneBanner({
-          imageUrl: ec.scene_image || "/assets/images/scenes/terrain-clear.webp",
-          eyebrow: `${ec.sector_name || state.expeditionSector || "Wasteland Sector"} · Live Encounter`,
-          title: ec.landmark || state.creature?.name || "Wasteland Ambush",
-          subtitle:
-            ec.weather?.atmosphere ||
-            `${state.creature?.name || "Hostile force"} blocks the trail through ${ec.terrain_label || "the wasteland"}.`,
-          badges,
-          compact: true,
+        renderTacticalArenaStage({
+          combatState: ec && !state.expeditionContext ? { ...state, expeditionContext: ec } : state,
+          character: state.explorer,
+          companion: isCompanionActive() ? state.companionRobot : null,
+          targetMonster: target,
+          livingMonsters: living,
+          totalMonsters: state.totalInitialCount || state.monsters.length,
+          weatherMeta,
+          busy: state.busy,
+          onSelectTarget: (monIndex) => {
+            if (state.busy || state.outcome) return;
+            state.targetIndex = monIndex;
+            persistCombatState();
+            renderAll();
+          },
         })
       );
+      state.sceneBannerSignature = "arena-stage";
     }
 
     function renderSetupState() {
@@ -4173,6 +4224,20 @@ export const combatModule = {
         }
       }
 
+      const tacticalStrip = !combatEnded
+        ? renderTacticalControlsStrip({
+            tactical: state.tactical,
+            currentRound: state.meleeRound,
+            busy: state.busy,
+            locked: combatEnded || explorerFallen || explorerParalyzed || explorerIncapacitated,
+            onManeuver: handleTacticalManeuver,
+            onProp: handleTerrainProp,
+          })
+        : null;
+
+      if (tacticalStrip) {
+        actionBarEl.append(tacticalStrip);
+      }
       actionBarEl.append(primaryRow);
       if (secondaryRowItems.length > 0) {
         actionBarEl.append(
@@ -4239,6 +4304,12 @@ export const combatModule = {
       renderLog();
       if (state.active) {
         persistCombatState();
+        if (state.pendingFloatChips.length > 0) {
+          const queued = state.pendingFloatChips.splice(0, state.pendingFloatChips.length);
+          for (const chipSpec of queued) {
+            spawnFloatingCombatChip(sceneStripHostEl, chipSpec);
+          }
+        }
       }
     }
 
@@ -4294,6 +4365,7 @@ export const combatModule = {
                 Number(state.explorer.current_hp || 0) + Number(res.explorer_healed || 0)
               );
         state.explorer.current_hp = nextExplorerHp;
+        queueFloatChip("player", `+${Number(res.explorer_healed)} HP`, "ok");
         if (state.explorer.current_hp > 0) {
           state.explorerDefeated = false;
           if (state.outcome === "defeat") {
@@ -4315,18 +4387,21 @@ export const combatModule = {
             if (targetMon.energy_screen_hp < prevScreen) {
               ctx.audio?.playSfx("shield_block");
               state.flashMonsterIndices.add(targetMon.index);
+              queueFloatChip("enemy", `🛡 Screen -${prevScreen - targetMon.energy_screen_hp}`, "barrier", 120);
             }
           }
           if (res.target_new_hp !== undefined && res.target_new_hp !== null) {
             targetMon.current_hp = Math.max(0, Number(res.target_new_hp));
             if (targetMon.current_hp < prevHp) {
               state.flashMonsterIndices.add(targetMon.index);
+              queueFloatChip("enemy", `-${prevHp - targetMon.current_hp} HP`, "gold", 160);
             }
           }
           if (res.target_defeated || targetMon.current_hp <= 0) {
             targetMon.alive = false;
             targetMon.current_hp = 0;
             state.flashMonsterIndices.add(targetMon.index);
+            queueFloatChip("enemy", "DEFEATED!", "gold", 260);
           } else if (Number(res.target_stunned_turns || 0) > 0) {
             targetMon.stunned_turns =
               Number(targetMon.stunned_turns || 0) + Number(res.target_stunned_turns);
@@ -4412,6 +4487,13 @@ export const combatModule = {
         energy_cloak_active: Boolean(state.energyCloakActive),
         has_total_carapace: explorerHasTotalCarapace(),
         companion_robot: isCompanionActive() ? state.companionRobot : null,
+        range_band: state.tactical.range_band,
+        enemy_hit_penalty:
+          state.tactical.enemy_blind_turns > 0 ? Number(state.tactical.enemy_blind_penalty || 0) : 0,
+        tactical_ac_delta:
+          (state.tactical.cover_turns > 0 ? Number(state.tactical.cover_ac_bonus || 0) : 0) +
+          Number(state.tactical.evade_ac_bonus || 0) -
+          Number(state.tactical.charge_ac_penalty || 0),
         save_hp: false,
       };
       if (mods) {
@@ -4475,12 +4557,35 @@ export const combatModule = {
         (Array.isArray(res.log_lines) &&
           res.log_lines.some((ln) => /force field|absorption|energy screen|light wave|energy cloak|powered armor/i.test(String(ln))));
 
+      const lostExplorerHp = Math.max(0, prevExplorerHp - Number(state.explorer.current_hp ?? 0));
       if (Number(state.explorer.current_hp) < prevExplorerHp) {
         state.flashExplorer = true;
         ctx.audio?.playSfx("monster_hit");
+        queueFloatChip("player", `-${lostExplorerHp} HP`, "danger", 180);
       } else if (barrierBlocked) {
         ctx.audio?.playSfx("shield_block");
+        queueFloatChip("player", "🛡 Absorbed", "barrier", 180);
+      } else {
+        queueFloatChip("player", "EVADED", "ok", 180);
       }
+      if (res.range_band) {
+        state.tactical.range_band = String(res.range_band);
+      }
+      if (state.tactical.cover_turns > 0) {
+        state.tactical.cover_turns = Math.max(0, state.tactical.cover_turns - 1);
+        if (state.tactical.cover_turns === 0) {
+          state.tactical.cover_ac_bonus = 0;
+        }
+      }
+      if (state.tactical.enemy_blind_turns > 0) {
+        state.tactical.enemy_blind_turns = Math.max(0, state.tactical.enemy_blind_turns - 1);
+        if (state.tactical.enemy_blind_turns === 0) {
+          state.tactical.enemy_blind_penalty = 0;
+        }
+      }
+      state.tactical.charge_ac_penalty = 0;
+      state.tactical.evade_ac_bonus = 0;
+      refreshStanceLabel();
       syncExplorerHudQuietly();
 
       if (Array.isArray(res.monsters_status)) {
@@ -4574,6 +4679,18 @@ export const combatModule = {
             exchangeId,
           });
         }
+      }
+
+      if (res.monster_range_note && !seenLogTexts.has(String(res.monster_range_note).trim())) {
+        seenLogTexts.add(String(res.monster_range_note).trim());
+        pushLogEntry({
+          roundLabel: tag,
+          tone: "info",
+          flavor: res.monster_range_note,
+          mechanics: `Range band is now ${String(state.tactical.range_band || "mid").toUpperCase()}`,
+          text: res.monster_range_note,
+          exchangeId,
+        });
       }
 
       if (Array.isArray(res.condition_events) && res.condition_events.length > 0) {
@@ -4701,6 +4818,26 @@ export const combatModule = {
         if (Array.isArray(individuals) && individuals.length > 0) {
           payload.encounter_individuals = individuals;
         }
+        const launchExpCtx =
+          expeditionContext ||
+          (fromExpedition
+            ? buildExpeditionContextFromSheet(activeSheet, expeditionSector)
+            : null);
+        if (launchExpCtx?.terrain) {
+          payload.terrain = launchExpCtx.terrain;
+        }
+        if (launchExpCtx?.weather?.id) {
+          payload.weather_id = launchExpCtx.weather.id;
+        }
+        if (launchExpCtx?.scene_image) {
+          payload.scene_image = launchExpCtx.scene_image;
+        }
+        if (launchExpCtx?.is_vault_delve) {
+          payload.is_vault_delve = true;
+          if (launchExpCtx.vault_room_role) {
+            payload.vault_room_role = launchExpCtx.vault_room_role;
+          }
+        }
 
         const res = await apiJson("/api/combat/start", {
           method: "POST",
@@ -4719,11 +4856,8 @@ export const combatModule = {
         state.fromExpedition = Boolean(fromExpedition);
         state.expeditionSector =
           expeditionSector || expeditionContext?.sector_name || activeSheet?.expedition_state?.sector_name || null;
-        state.expeditionContext = expeditionContext
-          ? { ...expeditionContext }
-          : state.fromExpedition
-            ? buildExpeditionContextFromSheet(activeSheet, state.expeditionSector)
-            : null;
+        state.expeditionContext = launchExpCtx ? { ...launchExpCtx } : null;
+        state.tactical = normalizeTacticalState(res.tactical_arena || null, state.expeditionContext);
         state.encounterKey =
           encounterKey ||
           buildCombatEncounterKey({
@@ -5101,6 +5235,207 @@ export const combatModule = {
       }
     }
 
+    async function handleTacticalManeuver(maneuverId) {
+      if (
+        !state.active ||
+        !maneuverId ||
+        state.busy ||
+        state.outcome ||
+        isExplorerFallen() ||
+        state.explorerParalyzed ||
+        isExplorerIncapacitated()
+      ) {
+        return;
+      }
+      if (
+        state.tactical.maneuver_used_round !== null &&
+        Number(state.tactical.maneuver_used_round) === Number(state.meleeRound)
+      ) {
+        return;
+      }
+
+      const roundTag = `R${state.meleeRound}`;
+      state.busy = true;
+      state.error = "";
+      renderActionBar();
+
+      try {
+        const exchangeId = ++state.exchangeSeq;
+        const payload = {
+          maneuver: maneuverId,
+          range_band: state.tactical.range_band,
+          has_living_companion: isCompanionActive(),
+          terrain_label:
+            state.expeditionContext?.terrain_label ||
+            (state.tactical.is_vault_delve ? "Ancient Vault" : "Wasteland"),
+          character_name: state.explorer?.name || "Explorer",
+          character_dx:
+            Number(state.explorer?.attributes?.dexterity ?? 10) +
+            (state.stimDoseActive ? 1 : 0),
+        };
+        if (state.explorer?.id) {
+          payload.char_id = state.explorer.id;
+        }
+
+        const res = await apiJson("/api/combat/maneuver", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+
+        state.tactical.maneuver_used_round = state.meleeRound;
+        if (res.new_range_band) {
+          state.tactical.range_band = String(res.new_range_band);
+        }
+        if (maneuverId === "advance_charge") {
+          state.tactical.charge_hit_bonus = Math.max(0, Number(res.hit_bonus || 0));
+          state.tactical.charge_damage_bonus = Math.max(0, Number(res.damage_bonus || 0));
+          state.tactical.charge_ac_penalty = Math.max(0, Number(res.ac_penalty || 0));
+        } else if (maneuverId === "take_cover") {
+          state.tactical.cover_ac_bonus = Math.max(0, Number(res.ac_bonus || 2));
+          state.tactical.cover_turns = Math.max(0, Number(res.cover_turns || 2));
+        } else if (maneuverId === "aim_steady") {
+          state.tactical.aim_hit_bonus = Math.max(0, Number(res.hit_bonus || 2));
+        } else if (maneuverId === "fall_back" && res.success) {
+          state.tactical.evade_ac_bonus = Math.max(0, Number(res.ac_bonus || 1));
+        }
+        if (res.stance_label) {
+          state.tactical.stance_label = String(res.stance_label);
+        } else {
+          refreshStanceLabel();
+        }
+
+        ctx.audio?.playSfx("panel_shift");
+        pushLogEntry({
+          roundLabel: roundTag,
+          tone: res.success === false ? "warn" : "barrier",
+          flavor: res.flavor || "",
+          mechanics: res.summary || res.roll_detail || "",
+          text: res.summary || `${state.explorer?.name || "Explorer"} shifts position.`,
+          exchangeId,
+        });
+        if (Array.isArray(res.floating_chips)) {
+          res.floating_chips.forEach((chip, idx) => {
+            queueFloatChip(chip.target || "player", chip.text, chip.tone || "gold", idx * 140);
+          });
+        }
+        persistCombatState();
+      } catch (err) {
+        state.error = err.message || "Tactical maneuver failed.";
+      } finally {
+        state.busy = false;
+        renderAll();
+      }
+    }
+
+    async function handleTerrainProp(propId) {
+      if (
+        !state.active ||
+        !propId ||
+        state.busy ||
+        state.outcome ||
+        isExplorerFallen() ||
+        state.explorerParalyzed ||
+        isExplorerIncapacitated()
+      ) {
+        return;
+      }
+      const prop = (state.tactical.terrain_props || []).find((p) => p.id === propId);
+      if (!prop || prop.used) {
+        return;
+      }
+
+      const target = ensureTargetSelected();
+      const roundTag = `R${state.meleeRound}`;
+      state.busy = true;
+      state.error = "";
+      renderActionBar();
+
+      try {
+        const exchangeId = ++state.exchangeSeq;
+        const res = await apiJson("/api/combat/terrain-prop", {
+          method: "POST",
+          body: JSON.stringify({
+            prop_id: propId,
+            terrain: state.tactical.terrain_key || state.expeditionContext?.terrain || null,
+            is_vault_delve: Boolean(state.tactical.is_vault_delve),
+            range_band: state.tactical.range_band,
+            living_monsters: serializeLivingMonsters(),
+            target_index: target ? target.index : 0,
+            character_name: state.explorer?.name || "Explorer",
+          }),
+        });
+
+        prop.used = true;
+        if (res.new_range_band) {
+          state.tactical.range_band = String(res.new_range_band);
+        }
+        if (Number(res.cover_turns || 0) > 0) {
+          state.tactical.cover_turns = Math.max(
+            state.tactical.cover_turns,
+            Number(res.cover_turns)
+          );
+          state.tactical.cover_ac_bonus = Math.max(
+            state.tactical.cover_ac_bonus,
+            Number(res.ac_bonus || 2)
+          );
+        }
+        if (Number(res.enemy_blind_turns || 0) > 0) {
+          state.tactical.enemy_blind_turns = Math.max(
+            state.tactical.enemy_blind_turns,
+            Number(res.enemy_blind_turns)
+          );
+          state.tactical.enemy_blind_penalty = Math.max(
+            state.tactical.enemy_blind_penalty,
+            Number(res.enemy_hit_penalty || 2)
+          );
+        }
+        refreshStanceLabel();
+
+        if (Array.isArray(res.affected_monsters) && res.affected_monsters.length > 0) {
+          applyAffectedMonsters(res.affected_monsters, target, res);
+        } else if (Array.isArray(res.living_monsters)) {
+          applyAffectedMonsters(res.living_monsters, target, res);
+        }
+
+        ctx.audio?.playSfx(Number(res.total_damage || 0) > 0 ? "hit" : "artifact_ping");
+        pushLogEntry({
+          roundLabel: roundTag,
+          tone: Number(res.total_damage || 0) > 0 ? "hit" : "barrier",
+          flavor: res.flavor || "",
+          mechanics: res.summary || "",
+          text: res.summary || `${state.explorer?.name || "Explorer"} triggers ${prop.name}.`,
+          exchangeId,
+        });
+        if (Array.isArray(res.floating_chips)) {
+          res.floating_chips.forEach((chip, idx) => {
+            queueFloatChip(chip.target || "enemy", chip.text, chip.tone || "gold", idx * 140);
+          });
+        }
+
+        if (getLivingMonsters().length === 0) {
+          state.outcome = "victory";
+          ctx.audio?.playSfx("victory");
+          pushLogEntry({
+            roundLabel: roundTag,
+            tone: "victory",
+            flavor: `All ${state.creature.name} lie defeated across the wasteland!`,
+            mechanics: "Victory · Claim 1E XP, save HP, and roll salvage above",
+            text: `All ${state.creature.name} defeated! Claim XP and roll salvage above.`,
+            exchangeId,
+          });
+          await maybeAutoClaimVictoryAftermath();
+        } else {
+          ensureTargetSelected();
+        }
+        persistCombatState();
+      } catch (err) {
+        state.error = err.message || "Failed to activate battlefield prop.";
+      } finally {
+        state.busy = false;
+        renderAll();
+      }
+    }
+
     async function handleWeaponAttack(weaponOverride = null) {
       const target = ensureTargetSelected();
       if (
@@ -5127,6 +5462,11 @@ export const combatModule = {
 
       try {
         const exchangeId = ++state.exchangeSeq;
+        const weaponIsRanged = isRangedWeaponClient(weapon);
+        const tacHitBonus =
+          Number(state.tactical.aim_hit_bonus || 0) +
+          (weaponIsRanged ? 0 : Number(state.tactical.charge_hit_bonus || 0));
+        const tacDmgBonus = weaponIsRanged ? 0 : Number(state.tactical.charge_damage_bonus || 0);
         const payload = {
           target_ac: target.ac,
           target_hp: target.current_hp,
@@ -5142,6 +5482,9 @@ export const combatModule = {
           will_force_active: Boolean(state.willForceActive),
           mental_physical_double: Boolean(state.mentalPhysicalDoubleActive),
           intuition_active: true,
+          range_band: state.tactical.range_band,
+          tactical_hit_bonus: tacHitBonus,
+          tactical_damage_bonus: tacDmgBonus,
         };
         if (state.explorer.id) {
           payload.char_id = state.explorer.id;
@@ -5180,19 +5523,47 @@ export const combatModule = {
           );
         }
 
+        if (res.range_band) {
+          state.tactical.range_band = String(res.range_band);
+        }
+        state.tactical.aim_hit_bonus = 0;
+        if (!weaponIsRanged) {
+          state.tactical.charge_hit_bonus = 0;
+          state.tactical.charge_damage_bonus = 0;
+        }
+        refreshStanceLabel();
+
         const screenAbsorbed = target.energy_screen_hp < prevTargetScreen;
+        const scrAmt = Math.max(0, Number(res.screen_absorbed ?? (prevTargetScreen - target.energy_screen_hp)));
+        const hpLost = Math.max(0, prevTargetHp - target.current_hp);
         const targetDamaged = target.current_hp < prevTargetHp || screenAbsorbed;
         if (targetDamaged) {
           state.flashMonsterIndices.add(target.index);
         }
         if (res.malfunctioned || res.can_attack === false) {
           ctx.audio?.playSfx("hazard_alarm");
-        } else if (screenAbsorbed) {
+          queueFloatChip("enemy", "JAMMED", "warn");
+        } else if (screenAbsorbed && hpLost <= 0) {
           ctx.audio?.playSfx("shield_block");
+          queueFloatChip("enemy", `🛡 Screen -${scrAmt}`, "barrier");
         } else if (res.hit) {
           ctx.audio?.playSfx(weapon?.is_powered ? "laser" : "hit");
+          if (scrAmt > 0) {
+            queueFloatChip("enemy", `🛡 Screen -${scrAmt}`, "barrier", 0);
+          }
+          const isCrit = Number(res.raw_roll) >= 20 || Boolean(res.instant_kill);
+          queueFloatChip(
+            "enemy",
+            isCrit ? `★ CRIT! -${hpLost || res.damage || 0} HP` : `-${hpLost || res.damage || 0} HP`,
+            isCrit ? "gold" : "danger",
+            scrAmt > 0 ? 120 : 0
+          );
+          if (res.target_defeated || target.current_hp <= 0) {
+            queueFloatChip("enemy", "DEFEATED!", "gold", 240);
+          }
         } else {
           ctx.audio?.playSfx("dice_clack");
+          queueFloatChip("enemy", "MISS", "muted");
         }
 
         if (res.consumed_will_force) {
@@ -5217,11 +5588,19 @@ export const combatModule = {
             : res.hit
               ? "hit"
               : "miss";
+        const atkMechanics = [
+          res.mechanics_line || "",
+          res.range_note && !(res.mechanics_line || "").includes(res.range_note)
+            ? res.range_note
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
         pushLogEntry({
           roundLabel: roundTag,
           tone: atkTone,
           flavor: res.flavor_line || "",
-          mechanics: res.mechanics_line || "",
+          mechanics: atkMechanics,
           text: res.log_line || "",
           exchangeId,
         });
@@ -5457,6 +5836,7 @@ export const combatModule = {
           ms_bonus: Number(state.mindBoosterBonus || 0),
           character_hp: Number(state.explorer.current_hp ?? 0),
           character_max_hp: Number(state.explorer.max_hp ?? 1),
+          tactical_hit_bonus: Number(state.tactical.aim_hit_bonus || 0),
         };
         if (state.explorer.id) {
           payload.char_id = state.explorer.id;
@@ -5482,6 +5862,9 @@ export const combatModule = {
           return;
         }
 
+        state.tactical.aim_hit_bonus = 0;
+        refreshStanceLabel();
+
         if (res.backfired) {
           const selfDmg = Math.max(0, Number(res.self_damage || 0));
           if (res.new_character_hp !== undefined && res.new_character_hp !== null) {
@@ -5491,6 +5874,7 @@ export const combatModule = {
           }
           state.flashExplorer = true;
           ctx.audio?.playSfx("hazard_alarm");
+          queueFloatChip("player", selfDmg > 0 ? `BACKFIRE -${selfDmg} HP` : "BACKFIRE!", "danger");
           syncExplorerHudQuietly();
           if (res.power_marked_used) {
             markPowerUsed(res.canonical_name || res.mutation_name || mutationName);
@@ -5539,7 +5923,16 @@ export const combatModule = {
           return;
         }
 
-        applyAffectedMonsters(res.affected_monsters, target, res);
+        const mentalImpact = applyAffectedMonsters(res.affected_monsters, target, res);
+        if (mentalImpact.screenHit) {
+          queueFloatChip("enemy", "🛡 Screen Hit", "barrier");
+        }
+        if (mentalImpact.damaged && !mentalImpact.screenHit) {
+          const dmgVal = Math.max(0, Number(res.damage || 0));
+          queueFloatChip("enemy", dmgVal > 0 ? `-${dmgVal} HP` : "HIT!", "gold");
+        } else if (!isSelfPower && !res.hit && !mentalImpact.damaged && !mentalImpact.screenHit) {
+          queueFloatChip("enemy", "RESISTED", "muted");
+        }
 
         const ffGained = Number(res.force_field_hp_gained ?? res.force_field_hp ?? 0);
         if (ffGained > 0) {

@@ -5297,4 +5297,175 @@ await runWorkflow(
   }
 );
 
-console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/20)`);
+// ----------------------------------------------------------------------------
+// WORKFLOW 21: Tactical Combat Arena Stage, Maneuvers, Battlefield Props
+//              & Snapshot Persistence (gw_active_combat_play_v2)
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "21. Tactical Combat Arena Stage, Maneuvers, Battlefield Props & Persistence",
+  async () => {
+    const explorer = await createSavedExplorer({
+      name: "Kaelen Scout",
+      max_hp: 40,
+      current_hp: 40,
+    });
+    const combatMod = await import("/web/js/modules/combat.js?v=20");
+    const combatModule = combatMod.combatModule;
+
+    // Launch a real ruins skirmish with hazardous weather through pending launch handoff
+    const pendingLaunch = {
+      creatureSlug: "hoop",
+      wild: false,
+      fromExpedition: true,
+      expeditionSector: "Rustbelt Deadlands",
+      mode: "play",
+      returnRoute: "#wasteland",
+      returnLabel: "Return to Wasteland",
+      expeditionContext: {
+        expedition_id: "exp-wf21",
+        encounter_id: "enc-wf21",
+        sector_name: "Rustbelt Deadlands",
+        terrain: "ruins",
+        terrain_label: "Ruins",
+        landmark: "Shattered Overpass",
+        scene_image: "/assets/images/scenes/terrain-ruins.webp",
+        weather: { id: "dust_squall", label: "Dust Squall", glyph: "🌪" },
+        is_vault_delve: false,
+        vault_room_role: null,
+        watch_label: "Dusk",
+        q: 1,
+        r: -1,
+      },
+    };
+
+    const cCombat1 = makeFreshContainer();
+    await combatModule.mount(
+      cCombat1,
+      createHarnessContext({
+        activeCharacter: explorer,
+        mode: "play",
+        pendingCombat: pendingLaunch,
+      })
+    );
+    await waitFor(
+      () => cCombat1.querySelector(".combat-arena-stage"),
+      4000,
+      ".combat-arena-stage render"
+    );
+    await flushAsync();
+
+    // Verify stage backdrop, weather class, anchors, range track, and controls
+    const stageEl = cCombat1.querySelector(".combat-arena-stage");
+    assert.ok(stageEl, "Tactical arena stage must render");
+    assert.ok(
+      stageEl.classList.contains("is-weather-dust_squall"),
+      "Arena stage must reflect hazardous weather class is-weather-dust_squall"
+    );
+    assert.ok(
+      stageEl.querySelector('[data-arena-anchor="player"]'),
+      "Player anchor card must render"
+    );
+    assert.ok(
+      stageEl.querySelector('[data-arena-anchor="enemy"]'),
+      "Enemy anchor card must render"
+    );
+    const rangeTrack = stageEl.querySelector(".arena-range-track");
+    assert.ok(rangeTrack, ".arena-range-track must render");
+    assert.ok(
+      rangeTrack.querySelector(".arena-range-band.is-active"),
+      "One range band must be active on the track"
+    );
+
+    // Trigger once-per-round maneuver: Take Cover
+    const coverBtn = cCombat1.querySelector('[data-tactical-maneuver="take_cover"]');
+    assert.ok(coverBtn && !coverBtn.disabled, "Take Cover maneuver button must be enabled initially");
+    coverBtn.click();
+    await waitFor(
+      () => /Round Maneuver Used/i.test(cCombat1.textContent) && /Cover \+2 AC/i.test(cCombat1.textContent),
+      4000,
+      "Take Cover maneuver state and badge update"
+    );
+    await flushAsync();
+    assert.equal(
+      cCombat1.querySelector('[data-tactical-maneuver="take_cover"]').disabled,
+      true,
+      "Maneuver buttons must lock for the rest of the round after use"
+    );
+
+    // Trigger 1-use battlefield terrain prop
+    const propBtn = cCombat1.querySelector("[data-tactical-prop]");
+    assert.ok(propBtn && !propBtn.disabled, "At least one enabled battlefield prop must render");
+    const triggeredPropId = propBtn.getAttribute("data-tactical-prop");
+    propBtn.click();
+    await waitFor(
+      () => {
+        const updated = cCombat1.querySelector(`[data-tactical-prop="${triggeredPropId}"]`);
+        return updated && updated.disabled && /Used/i.test(updated.textContent);
+      },
+      4000,
+      "Triggered battlefield prop marked Used and disabled"
+    );
+    await flushAsync();
+
+    // Unmount and remount fresh module instance to verify gw_active_combat_play_v2 persistence
+    combatModule.unmount();
+
+    const rawSnapMap = localStorage.getItem("gw_active_combat_play_v2");
+    assert.ok(rawSnapMap, "gw_active_combat_play_v2 must exist after tactical actions");
+    const parsedMap = JSON.parse(rawSnapMap);
+    const savedSnap = parsedMap[explorer.id];
+    assert.ok(savedSnap && savedSnap.tactical, "Saved snapshot must persist tactical object");
+    assert.equal(
+      Number(savedSnap.tactical.cover_turns) >= 1,
+      true,
+      "Saved tactical snapshot must persist cover_turns"
+    );
+    assert.equal(
+      savedSnap.tactical.maneuver_used_round,
+      savedSnap.meleeRound,
+      "Saved tactical snapshot must persist maneuver_used_round"
+    );
+    const savedProp = (savedSnap.tactical.terrain_props || []).find(
+      (p) => p.id === triggeredPropId
+    );
+    assert.equal(Boolean(savedProp && savedProp.used), true, "Saved prop must remain used=true");
+
+    const cCombat2 = makeFreshContainer();
+    await combatModule.mount(
+      cCombat2,
+      createHarnessContext({
+        activeCharacter: explorer,
+        mode: "play",
+      })
+    );
+    await waitFor(
+      () => cCombat2.querySelector(".combat-arena-stage"),
+      4000,
+      "Remounted .combat-arena-stage"
+    );
+    await flushAsync();
+
+    assert.match(
+      cCombat2.textContent,
+      /Round Maneuver Used/i,
+      "Remounted combat arena must keep Round Maneuver Used lock"
+    );
+    assert.match(
+      cCombat2.textContent,
+      /Cover \+2 AC/i,
+      "Remounted combat arena must keep Cover +2 AC status badge"
+    );
+    const remountedProp = cCombat2.querySelector(`[data-tactical-prop="${triggeredPropId}"]`);
+    assert.ok(
+      remountedProp && remountedProp.disabled && /Used/i.test(remountedProp.textContent),
+      "Remounted combat arena must keep triggered battlefield prop disabled"
+    );
+    combatModule.unmount();
+
+    // Clean up test snapshot so no later state leaks
+    delete parsedMap[explorer.id];
+    localStorage.setItem("gw_active_combat_play_v2", JSON.stringify(parsedMap));
+  }
+);
+
+console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/21)`);
