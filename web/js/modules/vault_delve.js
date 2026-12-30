@@ -271,6 +271,7 @@ export function renderVaultDelvePanel({
   onLaunchGuardianCombat = null,
   onExamineRelic = null,
   onOpenFinale = null,
+  onOpenCrtHack = null,
 } = {}) {
   if (!delve || typeof delve !== "object") {
     return null;
@@ -450,7 +451,7 @@ export function renderVaultDelvePanel({
               ? String(choice.hint)
               : undefined;
 
-        return el(
+        const choiceBtn = el(
           "button",
           {
             type: "button",
@@ -475,6 +476,37 @@ export function renderVaultDelvePanel({
           choice?.disabled && choice?.disabled_reason
             ? el("span", { className: "vault-choice-reason muted" }, String(choice.disabled_reason))
             : null
+        );
+
+        const showCrtHackBtn =
+          choice?.id === "tech_override" &&
+          !String(choice?.label || "").includes("Auto-Pass") &&
+          !choice?.disabled &&
+          typeof onOpenCrtHack === "function";
+
+        if (!showCrtHackBtn) {
+          return choiceBtn;
+        }
+
+        return el(
+          "div",
+          { className: "vault-choice-with-crt" },
+          choiceBtn,
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-sm vault-crt-hack-btn",
+              disabled: Boolean(loading),
+              dataset: { vaultCrtHack: "true" },
+              onClick: () => {
+                if (!loading && typeof onOpenCrtHack === "function") {
+                  onOpenCrtHack({ choice, room: activeRoom, delve });
+                }
+              },
+            },
+            "🖥 Jack Into CRT Terminal (+2)"
+          )
         );
       });
 

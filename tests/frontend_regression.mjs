@@ -5468,4 +5468,287 @@ await runWorkflow(
   }
 );
 
-console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/21)`);
+// ----------------------------------------------------------------------------
+// WORKFLOW 22: Retro-CRT Diagnostic Bench (SVG Flowchart + Oscilloscope Probe)
+//              & Vault Stage I-V Relay Hacking Terminal Modal
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "22. Retro-CRT Diagnostic Bench SVG Flowchart, Oscilloscope Probe & Vault Relay Hack Terminal",
+  async () => {
+    // Part A: Artifact Inline Examiner SVG Flowchart + Oscilloscope Probe
+    const probeExplorer = await createSavedExplorer({
+      name: "Vera Probe",
+      intelligence: 14,
+      max_hp: 36,
+      current_hp: 36,
+      domars: 120,
+      inventory: [
+        {
+          name: "Unidentified Ancient Relic (Chart B, Vault Salvage)",
+          quantity: 1,
+          notes: "Recovered from vault · Condition: Good (60% works).",
+        },
+      ],
+    });
+
+    let capturedProbeChallenge = null;
+    let capturedStepReq = null;
+    let capturedStepRes = null;
+
+    activeFetchInterceptor = async (entry, proceed) => {
+      const resp = await proceed();
+      if (entry.url === "/api/artifacts/probe/start") {
+        capturedProbeChallenge = await resp.clone().json();
+      } else if (entry.url === "/api/artifacts/examine/step") {
+        capturedStepReq = entry.body;
+        capturedStepRes = await resp.clone().json();
+      }
+      return resp;
+    };
+
+    const cLab = makeFreshContainer();
+    const labCtx = createHarnessContext({ activeCharacter: probeExplorer, mode: "play" });
+    const labHandle = await renderInlineArtifactExaminer(cLab, labCtx, {
+      character: probeExplorer,
+      inventoryIndex: 0,
+      allowManualSelect: false,
+      allowSell: true,
+      locationLabel: "Haven Bench",
+    });
+    await waitFor(
+      () => cLab.querySelector(".crt-flowchart-svg"),
+      4000,
+      "Artifact inline .crt-flowchart-svg render"
+    );
+    await flushAsync();
+
+    assert.ok(
+      cLab.querySelector(".crt-flowchart-svg .crt-node.is-active"),
+      "SVG flowchart must highlight the active node"
+    );
+    const openProbeBtn = cLab.querySelector("[data-open-crt-probe]");
+    assert.ok(openProbeBtn && !openProbeBtn.disabled, "[data-open-crt-probe] must be enabled");
+
+    openProbeBtn.click();
+    await waitFor(
+      () => cLab.querySelector(".crt-scope-svg") && capturedProbeChallenge,
+      4000,
+      "Oscilloscope probe widget and challenge"
+    );
+    await flushAsync();
+
+    for (const dialKey of ["freq", "amp", "phase"]) {
+      const targetVal = Number(capturedProbeChallenge.target[dialKey]);
+      const readout = () =>
+        Number(cLab.querySelector(`[data-crt-dial-value="${dialKey}"]`).textContent.trim());
+      let safety = 0;
+      while (readout() !== targetVal && safety < 12) {
+        const dir = readout() < targetVal ? "1" : "-1";
+        const btn = cLab.querySelector(`[data-crt-dial="${dialKey}"][data-crt-dir="${dir}"]`);
+        assert.ok(btn && !btn.disabled, `Dial button ${dialKey} dir=${dir} must be clickable`);
+        btn.click();
+        safety += 1;
+      }
+      assert.equal(readout(), targetVal, `Dial ${dialKey} must match target ${targetVal}`);
+    }
+
+    const submitProbeBtn = cLab.querySelector("[data-crt-probe-submit]");
+    assert.ok(submitProbeBtn && !submitProbeBtn.disabled, "[data-crt-probe-submit] must be enabled");
+    submitProbeBtn.click();
+    await waitFor(
+      () => /CRT Probe Locked \(-1\)/i.test(cLab.textContent),
+      4000,
+      "CRT Probe Locked (-1) confirmation pill"
+    );
+    await flushAsync();
+
+    assert.equal(
+      cLab.querySelector("[data-open-crt-probe]").disabled,
+      true,
+      "[data-open-crt-probe] must disable once probe is locked for current node"
+    );
+
+    const rollStepBtn = findButton(cLab, /Roll 1d10 Step/i);
+    assert.ok(rollStepBtn && !rollStepBtn.disabled, "Roll 1d10 Step button must be enabled");
+    rollStepBtn.click();
+    await waitFor(
+      () => Boolean(capturedStepRes),
+      4000,
+      "POST /api/artifacts/examine/step response"
+    );
+    await flushAsync();
+
+    assert.ok(
+      capturedStepReq && typeof capturedStepReq.probe_token === "string" && capturedStepReq.probe_token.length > 10,
+      "examine/step request must include signed probe_token"
+    );
+    assert.equal(
+      capturedStepRes.crt_probe_modifier,
+      -1,
+      "Matched oscilloscope probe must apply crt_probe_modifier: -1"
+    );
+    assert.ok(
+      cLab.querySelector(".char-mod-pill.is-crt-lock"),
+      "Last step modifier strip must display CRT Probe lock pill"
+    );
+    labHandle.destroy();
+
+    // Part B: Vault Stage I-V Relay Parity Lock Hacking Terminal Modal
+    const hackExplorer = await createSavedExplorer({
+      name: "Taro Jacker",
+      intelligence: 11,
+      stage_id: 1, // Below Stage III so tech_override is NOT Auto-Pass
+      max_hp: 50,
+      current_hp: 50,
+      domars: 150,
+    });
+
+    const expStart = await apiJson("/api/expedition/start", {
+      method: "POST",
+      body: JSON.stringify({
+        char_id: hackExplorer.id,
+        sector_name: "Sector 7: The Shattered Spire",
+        seed: 2,
+      }),
+    });
+    const expInit = expStart.expedition;
+    const vaultHex = expInit.hexes.find((h) => h.poi === "vault_objective");
+    assert.ok(vaultHex, "Sector 7 expedition must contain a vault_objective hex");
+    vaultHex.discovered = true;
+    vaultHex.visited = true;
+    expInit.current_q = vaultHex.q;
+    expInit.current_r = vaultHex.r;
+    expInit.pending_event = {
+      id: "evt-wf22-vault-arrival",
+      event_type: "vault_objective",
+      title: "Ancient Vault Located",
+      terrain: vaultHex.terrain || "ruins",
+      hex_coord: `(${vaultHex.q}, ${vaultHex.r})`,
+      resolved: false,
+      choices: [
+        {
+          id: "enter_vault_delve",
+          label: "⚡ Enter Tomb of the Ancients (4-Room Delve)",
+          style: "primary",
+        },
+        { id: "dismiss", label: "Hold Back", style: "secondary" },
+      ],
+    };
+
+    const placedHacker = await apiJson(`/api/characters/${encodeURIComponent(hackExplorer.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ expedition_state: expInit }),
+    });
+
+    let capturedHackChallenge = null;
+    let capturedHackActionReq = null;
+    let capturedHackActionStatus = 0;
+
+    activeFetchInterceptor = async (entry, proceed) => {
+      const resp = await proceed();
+      if (entry.url === "/api/expedition/vault-delve/hack/start") {
+        capturedHackChallenge = await resp.clone().json();
+      } else if (entry.url === "/api/expedition/vault-delve/action") {
+        capturedHackActionReq = entry.body;
+        capturedHackActionStatus = resp.status;
+      }
+      return resp;
+    };
+
+    const cExp = makeFreshContainer();
+    const expCtx = createHarnessContext({ activeCharacter: placedHacker, mode: "play" });
+    await expeditionModule.mount(cExp, expCtx);
+    await waitFor(
+      () => findButton(cExp, /Enter Tomb of the Ancients/i),
+      4000,
+      "Enter Tomb of the Ancients button"
+    );
+    findButton(cExp, /Enter Tomb of the Ancients/i).click();
+    await waitFor(
+      () => cExp.querySelector("#vault-delve-stage .vault-delve-panel"),
+      4000,
+      "Vault delve panel render"
+    );
+    await flushAsync();
+
+    const crtHackBtn = cExp.querySelector("[data-vault-crt-hack]");
+    assert.ok(
+      crtHackBtn && !crtHackBtn.disabled,
+      "[data-vault-crt-hack] must render on a non-auto-pass tech_override room"
+    );
+
+    crtHackBtn.click();
+    await waitFor(
+      () => document.querySelector("#test-modal-dialog .crt-relay-svg") && capturedHackChallenge,
+      4000,
+      "Vault CRT relay terminal modal and challenge"
+    );
+    await flushAsync();
+
+    const modal = document.getElementById("test-modal-dialog");
+    const initNodes = capturedHackChallenge.initial_nodes.map(Boolean);
+    const masks = capturedHackChallenge.switch_masks;
+    const maxMoves = Number(capturedHackChallenge.max_moves || 4);
+
+    // Find minimal switch sequence turning all 4 relay buses online
+    const subsets = [];
+    for (let bits = 0; bits < 16; bits += 1) {
+      const seq = [];
+      for (let i = 0; i < 4; i += 1) {
+        if ((bits & (1 << i)) !== 0) seq.push(i);
+      }
+      subsets.push(seq);
+    }
+    subsets.sort((a, b) => a.length - b.length);
+    const solution = subsets.find((seq) => {
+      if (seq.length > maxMoves) return false;
+      const test = [...initNodes];
+      for (const swIdx of seq) {
+        for (const bus of masks[swIdx]) test[bus] = !test[bus];
+      }
+      return test.every(Boolean);
+    });
+    assert.ok(solution, "Relay parity lock puzzle must have a solvable sequence within max_moves");
+
+    for (const swIdx of solution) {
+      const swBtn = modal.querySelector(`[data-crt-relay-switch="${swIdx}"]`);
+      assert.ok(swBtn && !swBtn.disabled, `Relay switch ${swIdx} must be clickable`);
+      swBtn.click();
+    }
+    await waitFor(
+      () => /Aligned:\s*4\/4/i.test(modal.textContent),
+      2000,
+      "All 4 relay buses aligned"
+    );
+
+    const submitHackBtn = modal.querySelector("[data-crt-hack-submit]");
+    assert.ok(submitHackBtn && !submitHackBtn.disabled, "[data-crt-hack-submit] must be enabled");
+    submitHackBtn.click();
+    await waitFor(
+      () => capturedHackActionStatus === 200 && !document.getElementById("test-modal-dialog"),
+      4000,
+      "Vault tech_override action completion and modal close"
+    );
+    await flushAsync();
+    activeFetchInterceptor = null;
+
+    assert.equal(
+      capturedHackActionReq.choice_id,
+      "tech_override",
+      "CRT hack submit must invoke tech_override action"
+    );
+    assert.ok(
+      typeof capturedHackActionReq.crt_hack_token === "string" &&
+        capturedHackActionReq.crt_hack_token.length > 10,
+      "Vault action request must include signed crt_hack_token"
+    );
+    assert.match(
+      cExp.textContent,
+      /CRT Terminal Override/i,
+      "Vault delve log must record CRT Terminal Override"
+    );
+    expeditionModule.unmount();
+  }
+);
+
+console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/22)`);

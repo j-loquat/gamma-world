@@ -1862,6 +1862,7 @@ def perform_vault_delve_action(
     character: CharacterSheet,
     choice_id: str,
     *,
+    crt_hack_bonus: int = 0,
     rng: random.Random | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
     """Resolve one room choice inside an active Tomb of the Ancients delve."""
@@ -2042,19 +2043,40 @@ def perform_vault_delve_action(
             else:
                 in_mod = _attr_mod(working_char.attributes.intelligence)
                 psh_bonus = 2 if (op_state == "active" and clearance.get("is_psh")) else 0
+                hack_mod = max(-1, min(2, int(crt_hack_bonus)))
                 raw = roll_dice(2, 6, rng=generator)
-                total = raw + in_mod + psh_bonus
+                total = raw + in_mod + psh_bonus + hack_mod
                 succeeded = total >= room_dc
-                check_detail = f"IN/Stage check 2d6={raw} ({in_mod + psh_bonus:+d}) = {total} vs {room_dc}"
+                crt_note = ""
+                if hack_mod > 0:
+                    crt_note = f", CRT Terminal Override (+{hack_mod})"
+                elif hack_mod < 0:
+                    crt_note = f", CRT Static Interference ({hack_mod:+d})"
+                check_detail = (
+                    f"IN/Stage check 2d6={raw} ({in_mod + psh_bonus + hack_mod:+d}) "
+                    f"= {total} vs {room_dc}{crt_note}"
+                )
                 if succeeded:
-                    flavor_line = (
-                        f"Working swiftly across worn toggle banks, {explorer_name} bridges the "
-                        f"control circuit and unlatches {room['name']} cleanly."
-                    )
+                    if hack_mod > 0:
+                        flavor_line = (
+                            f"Syncing through a CRT Terminal Override (+{hack_mod}), "
+                            f"{explorer_name} bridges the control circuit and unlatches "
+                            f"{room['name']} cleanly."
+                        )
+                    else:
+                        flavor_line = (
+                            f"Working swiftly across worn toggle banks, {explorer_name} bridges the "
+                            f"control circuit and unlatches {room['name']} cleanly."
+                        )
                 else:
+                    static_clause = (
+                        f" after CRT static interference ({hack_mod:+d})"
+                        if hack_mod < 0
+                        else ""
+                    )
                     flavor_line = (
                         f"A lockout diode flashes crimson! The terminal in {room['name']} bucks "
-                        "with static feedback and escalates facility security."
+                        f"with static feedback{static_clause} and escalates facility security."
                     )
         elif cleaned_choice == "faction_parley":
             alliance = _resolve_alliance_by_id(data, delve.get("faction_id")) or {

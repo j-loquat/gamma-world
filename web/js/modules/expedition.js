@@ -32,6 +32,7 @@ import {
   isPlayCombatDefeatPendingSync,
 } from "/web/js/modules/combat.js?v=20";
 import { renderVaultDelvePanel } from "/web/js/modules/vault_delve.js?v=20";
+import { openVaultHackTerminalModal } from "/web/js/modules/crt_console.js?v=20";
 import {
   countTrailRationsFromInventory,
   fetchLogisticsStatus,
@@ -1575,7 +1576,7 @@ export const expeditionModule = {
       );
     }
 
-    async function handleVaultDelveAction(choiceId) {
+    async function handleVaultDelveAction(choiceId, { crtHackToken = null } = {}) {
       const char = state.character;
       if (!char || !char.id || !choiceId) return;
       const activeCombat = getActiveCombatForHex(char, state.expedition, state.activeEvent);
@@ -1588,9 +1589,14 @@ export const expeditionModule = {
         return;
       }
 
+      const actionPayload = { char_id: char.id, choice_id: choiceId };
+      if (crtHackToken && choiceId === "tech_override") {
+        actionPayload.crt_hack_token = crtHackToken;
+      }
+
       await runExpeditionRequest(
         "/api/expedition/vault-delve/action",
-        { char_id: char.id, choice_id: choiceId },
+        actionPayload,
         "Resolving Vault chamber action…",
         (res) => {
           const nextExp = res.expedition || res.character?.expedition_state || state.expedition;
@@ -4157,6 +4163,24 @@ function renderSectorMemoryStrip(expedition) {
               onLaunchGuardianCombat: handleLaunchDelveGuardianCombat,
               onExamineRelic: (trigger) => openInlineFieldExaminer({ trigger }),
               onOpenFinale: () => ctx.navigate("#haven"),
+              onOpenCrtHack: ({ room, delve }) => {
+                openVaultHackTerminalModal({
+                  ctx,
+                  charId: char.id,
+                  room,
+                  delve,
+                  onResolved: (verifyRes) => {
+                    if (verifyRes && verifyRes.hack_token) {
+                      handleVaultDelveAction("tech_override", {
+                        crtHackToken: verifyRes.hack_token,
+                      });
+                    }
+                  },
+                  onQuickRoll: () => {
+                    handleVaultDelveAction("tech_override");
+                  },
+                });
+              },
               ctx,
             })
           )

@@ -25,6 +25,10 @@ import {
   renderStatusPill,
   showToast,
 } from "/web/js/ui_shared.js?v=20";
+import {
+  renderArtifactFlowchartSvg,
+  renderOscilloscopeProbeWidget,
+} from "/web/js/modules/crt_console.js?v=20";
 
 let cachedCatalog = null;
 let cachedCharts = null;
@@ -498,6 +502,12 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
     claimedThisSession: false,
     claimBusy: false,
     showPracticeControls: allowManualSelect,
+    activeProbeChallenge: null,
+    pendingProbeToken: null,
+    pendingProbeMod: null,
+    pendingProbeNode: null,
+    pendingProbeSummary: "",
+    probeBusy: false,
   };
 
   function isOwnedRelicSession(activeChar = getActiveChar()) {
@@ -555,6 +565,12 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
     state.claimRolledBonuses = [];
     state.claimBonusBusy = false;
     state.claimedThisSession = false;
+    state.activeProbeChallenge = null;
+    state.pendingProbeToken = null;
+    state.pendingProbeMod = null;
+    state.pendingProbeNode = null;
+    state.pendingProbeSummary = "";
+    state.probeBusy = false;
   }
 
   function selectArtifactForBench(item, conditionObj = null, enableMystery = true) {
@@ -1876,11 +1892,20 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
       } else if (!state.manualOverride && active?.id) {
         bodyPayload.char_id = active.id;
       }
+      if (state.pendingProbeToken && state.pendingProbeNode === state.currentNode) {
+        bodyPayload.probe_token = state.pendingProbeToken;
+      }
 
       const res = await apiJson("/api/artifacts/examine/step", {
         method: "POST",
         body: JSON.stringify(bodyPayload),
       });
+      state.activeProbeChallenge = null;
+      state.pendingProbeToken = null;
+      state.pendingProbeMod = null;
+      state.pendingProbeNode = null;
+      state.pendingProbeSummary = "";
+      state.probeBusy = false;
       if (
         res?.inventory_revision !== undefined &&
         res?.inventory_revision !== null &&
@@ -1920,6 +1945,107 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
       return res;
     }
 
+    const probeLockedHere = Boolean(
+      state.pendingProbeToken && state.pendingProbeNode === state.currentNode
+    );
+    const activeProbeMod = probeLockedHere ? Number(state.pendingProbeMod || 0) : 0;
+
+    const crtProbeBtn = el(
+      "button",
+      {
+        type: "button",
+        className: "btn btn-secondary crt-probe-launch-btn",
+        dataset: { openCrtProbe: "true" },
+        disabled: Boolean(state.terminal || state.probeBusy || probeLockedHere),
+        onClick: async () => {
+          if (state.terminal || state.probeBusy || probeLockedHere) return;
+          const active = getActiveChar();
+          state.labError = "";
+          state.probeBusy = true;
+          render();
+          try {
+            const probePayload = {
+              chart_id: state.chartId,
+              current_node: state.currentNode,
+              in_score: state.inScore,
+              has_genius_capability: state.hasGenius,
+              has_molecular_understanding: state.hasMolecular,
+            };
+            if (!state.manualOverride && active?.id) {
+              probePayload.char_id = active.id;
+            }
+            const challenge = await apiJson("/api/artifacts/probe/start", {
+              method: "POST",
+              body: JSON.stringify(probePayload),
+            });
+            state.activeProbeChallenge = challenge;
+            state.probeBusy = false;
+            ctx.audio?.playSfx("panel_shift");
+            render();
+          } catch (err) {
+            state.labError = err.message || "Could not start CRT oscilloscope probe.";
+            state.probeBusy = false;
+            render();
+          }
+        },
+      },
+      state.probeBusy
+        ? "Calibrating CRT…"
+        : probeLockedHere
+          ? `⚡ CRT Probe Locked (${formatMod(activeProbeMod)})`
+          : "⚡ CRT Probe (-1)"
+    );
+
+    const crtProbeStatusPill = probeLockedHere
+      ? el(
+          "div",
+          {
+            className: `crt-probe-status-pill ${
+              activeProbeMod < 0 ? "is-lock" : "is-static"
+            }`,
+            role: "status",
+          },
+          el(
+            "strong",
+            {},
+            activeProbeMod < 0
+              ? `CRT Probe Locked (${formatMod(activeProbeMod)})`
+              : `CRT Static (${formatMod(activeProbeMod)})`
+          ),
+          state.pendingProbeSummary
+            ? el("span", { className: "crt-probe-status-note" }, state.pendingProbeSummary)
+            : null
+        )
+      : null;
+
+    const crtProbeWidget =
+      !state.terminal &&
+      state.activeProbeChallenge &&
+      state.activeProbeChallenge.current_node === state.currentNode
+        ? renderOscilloscopeProbeWidget({
+            challenge: state.activeProbeChallenge,
+            ctx,
+            onVerified: (verifyRes) => {
+              state.activeProbeChallenge = null;
+              state.pendingProbeToken = verifyRes.probe_token || null;
+              state.pendingProbeMod = Number(verifyRes.probe_modifier || 0);
+              state.pendingProbeNode = state.currentNode;
+              state.pendingProbeSummary = verifyRes.summary || "";
+              render();
+            },
+            onSkip: () => {
+              state.activeProbeChallenge = null;
+              render();
+            },
+          })
+        : null;
+
+    const crtFlowchartEl = renderArtifactFlowchartSvg(
+      chartDef,
+      state.currentNode,
+      state.trail.map((step) => step.id)
+    );
+
     const rollStepBtn = el(
       "button",
       {
@@ -1930,6 +2056,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
           state.labError = "";
           rollStepBtn.disabled = true;
           rollUntilBtn.disabled = true;
+          crtProbeBtn.disabled = true;
           ctx.audio?.playSfx("dice_clack");
           try {
             const res = await executeOneStep();
@@ -1951,7 +2078,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
         ? "Examination Complete"
         : mods.autoIdentify
           ? "Auto-Identify (Molecular Understanding)"
-          : `Roll 1d10 Step (${formatMod(mods.totalMod)})`
+          : `Roll 1d10 Step (${formatMod(mods.totalMod + activeProbeMod)})`
     );
 
     const rollUntilBtn = el(
@@ -2065,7 +2192,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
         : el("p", { className: "muted", style: "margin: 8px 0 0;" }, "No rolls taken yet. Click Roll 1d10 Step to begin.")
     );
 
-    const stepperActions = [rollStepBtn, rollUntilBtn, restartBtn];
+    const stepperActions = [rollStepBtn, crtProbeBtn, rollUntilBtn, restartBtn];
     if (!isRefereeMode && !allowManualSelect && !isOwnedRelic) {
       stepperActions.push(
         el(
@@ -2122,6 +2249,7 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
         : null,
       outcomeBanner,
       claimActionBox,
+      crtFlowchartEl,
       el("p", { style: "margin: 0 0 10px;" }, el("strong", {}, "Current Step: "), nodeDef.prompt),
       state.lastStep
         ? el(
@@ -2129,11 +2257,31 @@ export async function renderInlineArtifactExaminer(container, ctx, options = {})
             { className: "char-mod-grid", style: "margin-bottom: 12px;" },
             el("span", { className: "char-mod-pill" }, el("span", { className: "char-mod-label" }, "Last 1d10"), el("strong", { className: "char-mod-val" }, String(state.lastStep.raw_roll))),
             el("span", { className: "char-mod-pill" }, el("span", { className: "char-mod-label" }, "Modifier"), el("strong", { className: "char-mod-val" }, formatMod(state.lastStep.modifier))),
+            Number(state.lastStep.crt_probe_modifier || 0) !== 0
+              ? el(
+                  "span",
+                  {
+                    className: `char-mod-pill ${
+                      Number(state.lastStep.crt_probe_modifier) < 0
+                        ? "is-crt-lock"
+                        : "is-crt-static"
+                    }`,
+                  },
+                  el("span", { className: "char-mod-label" }, "CRT Probe"),
+                  el(
+                    "strong",
+                    { className: "char-mod-val" },
+                    formatMod(Number(state.lastStep.crt_probe_modifier))
+                  )
+                )
+              : null,
             el("span", { className: "char-mod-pill" }, el("span", { className: "char-mod-label" }, "Adjusted"), el("strong", { className: "char-mod-val" }, String(state.lastStep.adjusted_roll))),
             el("span", { className: "char-mod-pill" }, el("span", { className: "char-mod-label" }, "Result"), el("strong", { className: "char-mod-val" }, state.lastStep.effect))
           )
         : null,
+      crtProbeStatusPill,
       el("div", { className: "char-form-actions", style: "margin-bottom: 14px;" }, ...stepperActions),
+      crtProbeWidget,
       el("h3", { style: "margin: 0 0 8px; font-size: 0.96rem; color: var(--gold);" }, "Visited Flowchart Trail"),
       trailList,
       outcomesTable,

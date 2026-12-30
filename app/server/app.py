@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import re
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -146,6 +147,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             resolved_settings.repo_root / "campaigns",
         )
         app.state.campaign_store = CampaignStore(campaigns_dir)
+        app.state.crt_signing_key = secrets.token_bytes(32)
         yield
 
     app = FastAPI(

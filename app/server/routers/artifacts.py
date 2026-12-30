@@ -26,9 +26,16 @@ from app.engine.artifacts import (
     trade_item_on_character,
 )
 from app.engine.character_store import CharacterStore, validate_char_id
+from app.engine.characters import CharacterType
+from app.engine.crt_diagnostics import (
+    build_artifact_probe_challenge,
+    validate_artifact_probe_token,
+    verify_artifact_probe_solution,
+)
 from app.engine.data_store import GameData
 from app.engine.inventory_state import InventoryConflictError, is_explorer_at_haven
 from app.engine.solo_campaign import get_active_campaign_modifiers, has_active_campaign
+from app.engine.workshop import get_active_companion_robot
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 
@@ -107,7 +114,27 @@ class ExamineStepRequest(BaseModel):
     inventory_index: int | None = Field(default=None, ge=0)
     item_uid: str | None = Field(default=None, max_length=64)
     expected_revision: int | None = Field(default=None, ge=0)
+    probe_token: str | None = Field(default=None, max_length=4096)
     seed: int | None = None
+
+
+class ArtifactProbeStartRequest(BaseModel):
+    chart_id: str = Field(..., min_length=1, max_length=4)
+    current_node: str = Field(..., min_length=1, max_length=32)
+    in_score: int | None = Field(default=None, ge=1, le=30)
+    is_psh: bool = False
+    has_genius_capability: bool = False
+    has_molecular_understanding: bool = False
+    companion_name: str | None = Field(default=None, max_length=120)
+    char_id: str | None = Field(default=None, max_length=96)
+    seed: int | None = None
+
+
+class ArtifactProbeVerifyRequest(BaseModel):
+    challenge_token: str = Field(..., min_length=1, max_length=4096)
+    freq: int = Field(..., ge=1, le=7)
+    amp: int = Field(..., ge=1, le=7)
+    phase: int = Field(..., ge=1, le=7)
 
 
 class ExamineStepResponse(BaseModel):
@@ -122,6 +149,7 @@ class ExamineStepResponse(BaseModel):
     genius_modifier: int
     molecular_modifier: int = 0
     archive_hearth_bonus: int = 0
+    crt_probe_modifier: int = 0
     modifier: int
     adjusted_roll: int
     outcome: str
@@ -245,6 +273,13 @@ def _get_character_store(request: Request) -> CharacterStore:
     return request.app.state.character_store
 
 
+def _get_crt_signing_key(request: Request) -> bytes:
+    key = getattr(request.app.state, "crt_signing_key", None)
+    if not isinstance(key, bytes) or len(key) < 16:
+        raise HTTPException(status_code=500, detail="CRT signing key not initialized")
+    return key
+
+
 @router.get("", response_model=ArtifactsCatalogResponse)
 async def api_list_artifacts(
     request: Request,
@@ -337,6 +372,99 @@ async def api_inspect_owned_relic(
     return public_info
 
 
+@router.post("/probe/start")
+async def api_artifact_probe_start(
+    request: Request,
+    payload: ArtifactProbeStartRequest,
+) -> dict[str, Any]:
+    """Start a Retro-CRT oscilloscope diagnostic probe challenge for an examination node."""
+    data = _get_game_data(request)
+    signing_key = _get_crt_signing_key(request)
+    charts = get_charts_metadata(data)["charts"]
+    norm_chart = payload.chart_id.strip().upper()
+    if norm_chart not in charts:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown examination chart '{payload.chart_id}'. Expected A, B, or C.",
+        )
+    norm_node = payload.current_node.strip()
+    nodes = charts[norm_chart].get("nodes") or {}
+    if norm_node not in nodes:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown node '{payload.current_node}' on Chart {norm_chart}.",
+        )
+    if nodes[norm_node].get("terminal", False):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Node '{norm_node}' on Chart {norm_chart} is terminal.",
+        )
+
+    in_score = payload.in_score if payload.in_score is not None else 10
+    is_psh = payload.is_psh
+    has_genius = payload.has_genius_capability
+    has_molecular = payload.has_molecular_understanding
+    companion_name = (payload.companion_name or "").strip() or None
+
+    if payload.char_id:
+        try:
+            safe_id = validate_char_id(payload.char_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Character not found") from exc
+        sheet = _get_character_store(request).get_character(safe_id)
+        if sheet is None:
+            raise HTTPException(status_code=404, detail=f"Character '{safe_id}' not found")
+        in_score = int(sheet.attributes.intelligence)
+        is_psh = (
+            sheet.character_type == CharacterType.PSH
+            or bool(sheet.modifiers.psh_robot_recognition)
+        )
+        mut_names = {
+            m.name.strip().lower()
+            for m in (*sheet.physical_mutations, *sheet.mental_mutations)
+            if not m.is_defect
+        }
+        has_genius = any("genius capability" in n for n in mut_names)
+        has_molecular = any("molecular understanding" in n for n in mut_names)
+        comp = get_active_companion_robot(sheet)
+        companion_name = str(comp.get("name") or "").strip() or None if comp else None
+
+    rng = random.Random(payload.seed) if payload.seed is not None else random.Random()
+    try:
+        return build_artifact_probe_challenge(
+            chart_id=norm_chart,
+            current_node=norm_node,
+            in_score=in_score,
+            is_psh=is_psh,
+            has_genius_capability=has_genius,
+            has_molecular_understanding=has_molecular,
+            companion_name=companion_name,
+            signing_key=signing_key,
+            rng=rng,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/probe/verify")
+async def api_artifact_probe_verify(
+    request: Request,
+    payload: ArtifactProbeVerifyRequest,
+) -> dict[str, Any]:
+    """Verify submitted oscilloscope readings and issue a signed probe modifier token."""
+    signing_key = _get_crt_signing_key(request)
+    try:
+        return verify_artifact_probe_solution(
+            challenge_token=payload.challenge_token,
+            freq=payload.freq,
+            amp=payload.amp,
+            phase=payload.phase,
+            signing_key=signing_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/examine/step", response_model=ExamineStepResponse)
 async def api_examine_step(
     request: Request,
@@ -417,6 +545,19 @@ async def api_examine_step(
             get_active_campaign_modifiers(sheet)["archive_bench_chart_bc_bonus"]
         )
 
+    crt_probe_modifier = 0
+    if payload.probe_token:
+        signing_key = _get_crt_signing_key(request)
+        try:
+            crt_probe_modifier = validate_artifact_probe_token(
+                probe_token=payload.probe_token,
+                chart_id=effective_chart,
+                current_node=payload.current_node,
+                signing_key=signing_key,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     try:
         step_result = step_examination(
             data,
@@ -427,6 +568,7 @@ async def api_examine_step(
             has_molecular_understanding=has_molecular,
             rng=rng,
             archive_hearth_bonus=archive_hearth_bonus,
+            crt_probe_modifier=crt_probe_modifier,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

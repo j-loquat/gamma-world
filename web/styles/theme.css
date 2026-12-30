@@ -11072,6 +11072,562 @@ body[data-weather="phosphor_fog"]::after {
   }
 }
 
+/* ============================================================================
+   Phase 2B: Retro-CRT Diagnostic Bench, Oscilloscope Probe & Vault Terminal
+   ============================================================================ */
+
+.crt-flowchart-wrap,
+.crt-console-panel,
+.crt-terminal-modal {
+  position: relative;
+  border: 1px solid rgba(122, 240, 168, 0.34);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 14px;
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(122, 240, 168, 0.025) 0px,
+      rgba(122, 240, 168, 0.025) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    radial-gradient(circle at 50% 0%, rgba(28, 72, 48, 0.42), rgba(7, 17, 12, 0.96) 72%);
+  box-shadow:
+    inset 0 0 24px rgba(0, 0, 0, 0.65),
+    0 0 18px rgba(122, 240, 168, 0.08);
+  color: #c8f7d9;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.crt-terminal-modal {
+  margin-bottom: 0;
+}
+
+.crt-flowchart-wrap.is-garbled,
+.crt-console-panel.is-garbled,
+.crt-terminal-modal.is-garbled {
+  border-color: rgba(230, 184, 104, 0.48);
+}
+
+.crt-flowchart-head,
+.crt-console-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.crt-console-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.crt-eyebrow {
+  font-family: "Courier New", Consolas, monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #7af0a8;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.is-garbled .crt-eyebrow {
+  color: #e6b868;
+}
+
+.crt-companion-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: "Courier New", Consolas, monospace;
+  font-size: 0.7rem;
+  border: 1px solid rgba(122, 240, 168, 0.42);
+  background: rgba(20, 56, 36, 0.8);
+  color: #b4f5cb;
+}
+
+.crt-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-family: "Courier New", Consolas, monospace;
+  font-size: 0.68rem;
+}
+
+.crt-legend-item.is-active {
+  color: #e6b868;
+}
+
+.crt-legend-item.is-visited {
+  color: #7af0a8;
+}
+
+.crt-legend-item.is-danger {
+  color: #f08484;
+}
+
+.crt-legend-item.is-terminal {
+  color: #f3d28f;
+}
+
+.crt-flowchart-svg,
+.crt-scope-svg,
+.crt-relay-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 7px;
+  border: 1px solid rgba(122, 240, 168, 0.25);
+  background: #06110b;
+}
+
+.crt-svg-backdrop {
+  fill: #06110b;
+}
+
+.crt-grid-line {
+  stroke: rgba(122, 240, 168, 0.09);
+  stroke-width: 1;
+}
+
+.crt-grid-axis {
+  stroke: rgba(122, 240, 168, 0.24);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.crt-edge {
+  fill: none;
+  stroke: rgba(122, 240, 168, 0.26);
+  stroke-width: 1.5;
+}
+
+.crt-edge.is-visited-edge {
+  stroke: #e6b868;
+  stroke-width: 2.3;
+}
+
+.crt-node-shape {
+  fill: rgba(12, 30, 20, 0.94);
+  stroke: rgba(122, 240, 168, 0.55);
+  stroke-width: 1.6;
+}
+
+.crt-node-label {
+  fill: #baf6d0;
+  font-family: "Courier New", Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.crt-node.is-visited .crt-node-shape {
+  fill: rgba(25, 76, 48, 0.85);
+  stroke: #7af0a8;
+  stroke-width: 2;
+}
+
+.crt-node.is-danger .crt-node-shape {
+  stroke: #e06b6b;
+  fill: rgba(62, 19, 19, 0.82);
+}
+
+.crt-node.is-danger .crt-node-label {
+  fill: #f9b5b5;
+}
+
+.crt-node.is-terminal .crt-node-shape {
+  stroke: #e6b868;
+  fill: rgba(74, 56, 20, 0.82);
+  stroke-width: 2;
+}
+
+.crt-node.is-terminal .crt-node-label {
+  fill: #f8deaa;
+}
+
+.crt-node.is-active .crt-node-shape {
+  fill: rgba(92, 68, 22, 0.92);
+  stroke: #e6b868;
+  stroke-width: 2.8;
+}
+
+.crt-node.is-active .crt-node-label {
+  fill: #fff3d1;
+}
+
+.crt-lock-pill,
+.crt-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-family: "Courier New", Consolas, monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  border: 1px solid rgba(230, 184, 104, 0.45);
+  background: rgba(54, 40, 16, 0.72);
+  color: #f3d28f;
+  white-space: nowrap;
+}
+
+.crt-lock-pill.is-locked,
+.crt-stat-pill.is-locked {
+  border-color: rgba(122, 240, 168, 0.7);
+  background: rgba(20, 68, 40, 0.88);
+  color: #9df8bf;
+}
+
+.crt-stat-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.crt-hint-line,
+.crt-hint-sub {
+  margin: 0 0 8px;
+  font-family: "Courier New", Consolas, monospace;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: rgba(196, 242, 212, 0.9);
+}
+
+.crt-hint-sub {
+  color: #f3d28f;
+}
+
+.crt-scope-frame,
+.crt-relay-frame {
+  margin-bottom: 10px;
+}
+
+.crt-scope-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 5px;
+  font-family: "Courier New", Consolas, monospace;
+  font-size: 0.68rem;
+}
+
+.crt-legend-target {
+  color: #e6b868;
+}
+
+.crt-legend-probe {
+  color: #7af0a8;
+}
+
+.crt-wave-target {
+  fill: none;
+  stroke: #e6b868;
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+
+.crt-wave-probe {
+  fill: none;
+  stroke: #7af0a8;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.crt-dial-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.crt-dial-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(122, 240, 168, 0.28);
+  background: rgba(9, 24, 16, 0.85);
+}
+
+.crt-dial-row:focus-visible {
+  outline: 2px solid #e6b868;
+  outline-offset: 2px;
+}
+
+.crt-dial-label {
+  font-family: "Courier New", Consolas, monospace;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #e6b868;
+}
+
+.crt-dial-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.crt-dial-btn {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 2px 8px;
+  font-family: "Courier New", Consolas, monospace;
+  font-weight: 700;
+  border: 1px solid rgba(122, 240, 168, 0.48);
+  background: rgba(18, 48, 32, 0.9);
+  color: #9df8bf;
+}
+
+.crt-dial-readout {
+  min-width: 22px;
+  text-align: center;
+  font-family: "Courier New", Consolas, monospace;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #f8deaa;
+}
+
+.crt-relay-trace {
+  stroke: rgba(224, 107, 107, 0.42);
+  stroke-width: 3;
+}
+
+.crt-relay-trace.is-online {
+  stroke: #7af0a8;
+}
+
+.crt-relay-bus-box {
+  fill: rgba(54, 16, 16, 0.92);
+  stroke: #e06b6b;
+  stroke-width: 2;
+}
+
+.crt-relay-bus-id {
+  fill: #e6b868;
+  font-family: "Courier New", Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.crt-relay-bus-state {
+  fill: #f8aaaa;
+  font-family: "Courier New", Consolas, monospace;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.crt-relay-node.is-online .crt-relay-bus-box {
+  fill: rgba(18, 66, 38, 0.94);
+  stroke: #7af0a8;
+}
+
+.crt-relay-node.is-online .crt-relay-bus-state {
+  fill: #9df8bf;
+}
+
+.crt-switch-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.crt-switch-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 8px 6px;
+  min-height: 52px;
+  font-family: "Courier New", Consolas, monospace;
+  border: 1px solid rgba(230, 184, 104, 0.4);
+  background: rgba(20, 32, 24, 0.95);
+  color: #f3d28f;
+}
+
+.crt-switch-btn.is-engaged {
+  border-color: #7af0a8;
+  background: rgba(24, 68, 42, 0.92);
+  color: #baf6d0;
+}
+
+.crt-switch-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.crt-switch-count {
+  font-size: 0.68rem;
+  color: #e6b868;
+}
+
+.crt-switch-sub {
+  font-size: 0.66rem;
+  opacity: 0.86;
+}
+
+.crt-console-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.crt-submit-btn {
+  border: 1px solid rgba(122, 240, 168, 0.65);
+  background: rgba(24, 82, 48, 0.92);
+  color: #e2ffe9;
+  font-family: "Courier New", Consolas, monospace;
+  font-weight: 700;
+}
+
+.crt-submit-btn:hover:not(:disabled) {
+  background: rgba(34, 106, 62, 0.96);
+}
+
+.crt-error-banner {
+  margin-bottom: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(224, 107, 107, 0.55);
+  background: rgba(68, 20, 20, 0.82);
+  color: #ffd0d0;
+  font-family: "Courier New", Consolas, monospace;
+  font-size: 0.75rem;
+}
+
+.crt-probe-status-pill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-family: "Courier New", Consolas, monospace;
+  font-size: 0.76rem;
+}
+
+.crt-probe-status-pill.is-lock {
+  border: 1px solid rgba(122, 240, 168, 0.55);
+  background: rgba(18, 62, 36, 0.78);
+  color: #b4f5cb;
+}
+
+.crt-probe-status-pill.is-static {
+  border: 1px solid rgba(224, 107, 107, 0.55);
+  background: rgba(64, 22, 22, 0.78);
+  color: #f8bcbc;
+}
+
+.crt-probe-status-note {
+  opacity: 0.9;
+}
+
+.char-mod-pill.is-crt-lock {
+  border-color: rgba(122, 240, 168, 0.55);
+  color: #9df8bf;
+}
+
+.char-mod-pill.is-crt-static {
+  border-color: rgba(224, 107, 107, 0.55);
+  color: #f9b5b5;
+}
+
+.vault-choice-with-crt {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vault-crt-hack-btn {
+  width: 100%;
+  justify-content: center;
+  border: 1px solid rgba(122, 240, 168, 0.5);
+  background: rgba(12, 38, 24, 0.92);
+  color: #9df8bf;
+  font-family: "Courier New", Consolas, monospace;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.vault-crt-hack-btn:hover:not(:disabled) {
+  border-color: #7af0a8;
+  background: rgba(22, 64, 40, 0.95);
+}
+
+.crt-probe-launch-btn {
+  border-color: rgba(122, 240, 168, 0.45);
+  color: #9df8bf;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes crt-node-pulse {
+    0%, 100% {
+      filter: drop-shadow(0 0 2px rgba(230, 184, 104, 0.55));
+    }
+    50% {
+      filter: drop-shadow(0 0 8px rgba(230, 184, 104, 0.95));
+    }
+  }
+
+  .crt-node.is-active {
+    animation: crt-node-pulse 1.9s ease-in-out infinite;
+  }
+
+  .crt-wave-probe {
+    filter: drop-shadow(0 0 3px rgba(122, 240, 168, 0.65));
+  }
+}
+
+@media (max-width: 480px) {
+  .crt-flowchart-wrap,
+  .crt-console-panel,
+  .crt-terminal-modal {
+    padding: 9px;
+  }
+
+  .crt-dial-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .crt-dial-row {
+    flex-direction: row;
+    justify-content: space-between;
+    padding: 6px 10px;
+  }
+
+  .crt-switch-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .crt-console-actions .btn {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+}
+
 @media print {
   html,
   html.modal-open,

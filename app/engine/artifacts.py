@@ -218,6 +218,7 @@ def compute_intelligence_modifier(
     has_molecular_understanding: bool = False,
     chart_id: str | None = None,
     archive_hearth_bonus: int = 0,
+    crt_probe_modifier: int = 0,
 ) -> dict[str, Any]:
     """Compute 1E artifact examination diagram roll modifiers.
 
@@ -228,6 +229,7 @@ def compute_intelligence_modifier(
     - Molecular Understanding mutation: instantly identifies Chart A artifacts,
       and grants -2 on Charts B and C.
     - Archive Hearth Rank 2+ (Haven Bench): optional -1 roll bonus on Charts B and C.
+    - Retro-CRT diagnostic probe: bounded -1 (locked) to +1 (static interference).
     """
     if in_score < 1 or in_score > 30:
         raise ValueError(f"Intelligence score must be between 1 and 30, got {in_score}")
@@ -244,13 +246,15 @@ def compute_intelligence_modifier(
     auto_identify = bool(has_molecular_understanding and norm_chart == "A")
     molecular_mod = -2 if (has_molecular_understanding and norm_chart != "A") else 0
     hearth_mod = int(archive_hearth_bonus) if norm_chart in ("B", "C") else 0
+    crt_mod = max(-1, min(1, int(crt_probe_modifier)))
     return {
         "in_modifier": in_mod,
         "genius_modifier": genius_mod,
         "molecular_modifier": molecular_mod,
         "archive_hearth_bonus": hearth_mod,
+        "crt_probe_modifier": crt_mod,
         "auto_identify": auto_identify,
-        "total_modifier": in_mod + genius_mod + molecular_mod + hearth_mod,
+        "total_modifier": in_mod + genius_mod + molecular_mod + hearth_mod + crt_mod,
     }
 
 
@@ -616,6 +620,7 @@ def step_examination(
     rng: random.Random | None = None,
     *,
     archive_hearth_bonus: int = 0,
+    crt_probe_modifier: int = 0,
 ) -> dict[str, Any]:
     """Execute one 1d10 step on Examination Chart A, B, or C."""
     charts_data = _extract_charts_dict(data)
@@ -641,6 +646,7 @@ def step_examination(
         has_molecular_understanding=has_molecular_understanding,
         chart_id=normalized_chart,
         archive_hearth_bonus=archive_hearth_bonus,
+        crt_probe_modifier=crt_probe_modifier,
     )
 
     if mods["auto_identify"] and "F" in nodes:
@@ -657,6 +663,7 @@ def step_examination(
             "genius_modifier": mods["genius_modifier"],
             "molecular_modifier": mods["molecular_modifier"],
             "archive_hearth_bonus": mods["archive_hearth_bonus"],
+            "crt_probe_modifier": mods["crt_probe_modifier"],
             "modifier": mods["total_modifier"],
             "adjusted_roll": 1,
             "outcome": "figured_out",
@@ -706,6 +713,8 @@ def step_examination(
         mod_parts.append(f"Molecular {mods['molecular_modifier']:+d}")
     if mods["archive_hearth_bonus"] != 0:
         mod_parts.append(f"Archive Hearth {mods['archive_hearth_bonus']:+d}")
+    if mods["crt_probe_modifier"] != 0:
+        mod_parts.append(f"CRT Probe {mods['crt_probe_modifier']:+d}")
     mod_summary = ", ".join(mod_parts) if mod_parts else "mod +0"
 
     log_entry = (
@@ -731,6 +740,7 @@ def step_examination(
         "genius_modifier": mods["genius_modifier"],
         "molecular_modifier": mods["molecular_modifier"],
         "archive_hearth_bonus": mods["archive_hearth_bonus"],
+        "crt_probe_modifier": mods["crt_probe_modifier"],
         "modifier": total_mod,
         "adjusted_roll": adjusted_roll,
         "outcome": outcome,

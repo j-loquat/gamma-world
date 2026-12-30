@@ -10,7 +10,12 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.engine.character_store import CharacterStore, validate_char_id
-from app.engine.characters import CharacterSheet
+from app.engine.characters import CharacterSheet, CharacterType
+from app.engine.crt_diagnostics import (
+    build_vault_hack_challenge,
+    validate_vault_hack_token,
+    verify_vault_hack_solution,
+)
 from app.engine.data_store import GameData
 from app.engine.expedition import (
     ExpeditionAlreadyActiveError,
@@ -45,9 +50,11 @@ from app.engine.survival import (
 )
 from app.engine.vault_delve import (
     extract_vault_delve,
+    is_vault_delve_active,
     perform_vault_delve_action,
     start_vault_delve,
 )
+from app.engine.workshop import evaluate_robot_clearance, get_active_companion_robot
 from app.engine.workshop_store import validate_workshop_slug
 from app.engine.world_lore import ensure_expedition_living_fields
 
@@ -176,7 +183,18 @@ class VaultDelveStartRequest(BaseModel):
 class VaultDelveActionRequest(BaseModel):
     char_id: str = Field(..., min_length=1, max_length=96)
     choice_id: str = Field(..., min_length=1, max_length=64)
+    crt_hack_token: str | None = Field(default=None, max_length=4096)
     seed: int | None = None
+
+
+class VaultDelveHackStartRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=96)
+    seed: int | None = None
+
+
+class VaultDelveHackVerifyRequest(BaseModel):
+    challenge_token: str = Field(..., min_length=1, max_length=4096)
+    moves: list[int] = Field(default_factory=list, max_length=16)
 
 
 class VaultDelveExtractRequest(BaseModel):
@@ -190,6 +208,13 @@ def _get_game_data(request: Request) -> GameData:
 
 def _get_store(request: Request) -> CharacterStore:
     return request.app.state.character_store
+
+
+def _get_crt_signing_key(request: Request) -> bytes:
+    key = getattr(request.app.state, "crt_signing_key", None)
+    if not isinstance(key, bytes) or len(key) < 16:
+        raise HTTPException(status_code=500, detail="CRT signing key not initialized")
+    return key
 
 
 def _make_rng(seed: int | None) -> random.Random:
@@ -519,6 +544,66 @@ async def api_vault_delve_start(
     }
 
 
+@router.post("/vault-delve/hack/start")
+async def api_vault_delve_hack_start(
+    request: Request,
+    payload: VaultDelveHackStartRequest,
+) -> dict[str, Any]:
+    """Start a Retro-CRT Vault Stage I-V relay parity lock puzzle for the current delve room."""
+    store = _get_store(request)
+    signing_key = _get_crt_signing_key(request)
+    sheet = _load_character_or_404(store, payload.char_id)
+    expedition = sheet.expedition_state if isinstance(sheet.expedition_state, dict) else None
+    if not is_vault_delve_active(expedition):
+        raise HTTPException(
+            status_code=400,
+            detail="No active Tomb of the Ancients delve in progress.",
+        )
+    delve = expedition["active_delve"]
+    cur_idx = int(delve.get("current_room_index", 0))
+    rooms = delve.get("rooms") or []
+    if cur_idx < 0 or cur_idx >= len(rooms):
+        raise HTTPException(status_code=400, detail="Invalid Vault room index.")
+    room = rooms[cur_idx]
+    delve_id = str(delve.get("delve_id") or "").strip()
+    room_code = str(room.get("code") or "").strip().upper()
+    security_stage = max(1, min(5, int(delve.get("security_stage") or 2)))
+    clearance = evaluate_robot_clearance(sheet, security_stage)
+    is_psh = sheet.character_type == CharacterType.PSH or bool(clearance.get("is_psh"))
+    comp = get_active_companion_robot(sheet)
+    companion_name = str(comp.get("name") or "").strip() or None if comp else None
+    try:
+        return build_vault_hack_challenge(
+            delve_id=delve_id,
+            room_code=room_code,
+            security_stage=security_stage,
+            in_score=int(sheet.attributes.intelligence),
+            is_psh=is_psh,
+            companion_name=companion_name,
+            signing_key=signing_key,
+            rng=_make_rng(payload.seed),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/vault-delve/hack/verify")
+async def api_vault_delve_hack_verify(
+    request: Request,
+    payload: VaultDelveHackVerifyRequest,
+) -> dict[str, Any]:
+    """Verify submitted relay switch moves and issue a signed Vault tech override bonus token."""
+    signing_key = _get_crt_signing_key(request)
+    try:
+        return verify_vault_hack_solution(
+            challenge_token=payload.challenge_token,
+            moves=payload.moves,
+            signing_key=signing_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/vault-delve/action")
 async def api_vault_delve_action(
     request: Request,
@@ -528,11 +613,37 @@ async def api_vault_delve_action(
     data = _get_game_data(request)
     store = _get_store(request)
     sheet = _load_character_or_404(store, payload.char_id)
+    crt_hack_bonus = 0
+    if payload.crt_hack_token and payload.choice_id.strip().lower() == "tech_override":
+        signing_key = _get_crt_signing_key(request)
+        expedition = sheet.expedition_state if isinstance(sheet.expedition_state, dict) else None
+        if not is_vault_delve_active(expedition):
+            raise HTTPException(
+                status_code=400,
+                detail="No active Tomb of the Ancients delve in progress.",
+            )
+        delve = expedition["active_delve"]
+        cur_idx = int(delve.get("current_room_index", 0))
+        rooms = delve.get("rooms") or []
+        if cur_idx < 0 or cur_idx >= len(rooms):
+            raise HTTPException(status_code=400, detail="Invalid Vault room index.")
+        room = rooms[cur_idx]
+        try:
+            crt_hack_bonus = validate_vault_hack_token(
+                hack_token=payload.crt_hack_token,
+                delve_id=str(delve.get("delve_id") or ""),
+                room_code=str(room.get("code") or ""),
+                signing_key=signing_key,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     try:
         result, updated = perform_vault_delve_action(
             data,
             sheet,
             payload.choice_id,
+            crt_hack_bonus=crt_hack_bonus,
             rng=_make_rng(payload.seed),
         )
     except (ExpeditionConflictError, CampaignConflictError) as exc:
