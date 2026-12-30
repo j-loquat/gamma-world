@@ -197,6 +197,8 @@ export const combatModule = {
       flashMonsterIndices: new Set(),
       sceneBannerSignature: "",
       tactical: normalizeTacticalState(null, null),
+      vehicleContext: null,
+      vehicleShieldHp: 0,
       pendingFloatChips: [],
       log: [], // { roundLabel, tone, flavor, mechanics, text, exchangeId }
     };
@@ -2730,6 +2732,8 @@ export const combatModule = {
         character_hp: state.explorer.current_hp,
         character_max_hp: state.explorer.max_hp,
         force_field_hp: state.forceFieldHp || 0,
+        vehicle_shield_hp: Math.max(0, Number(state.vehicleShieldHp || 0)),
+        vehicle_name: state.vehicleContext?.name || null,
         absorption_hp: state.absorptionHp || 0,
         leeched_hp: state.leechedHp || 0,
         character_bleeding: Boolean(state.bleeding),
@@ -2806,21 +2810,37 @@ export const combatModule = {
         state.bleeding = Boolean(res.character_bleeding);
       }
 
+      const vehShieldAbsorbed = Math.max(0, Number(res.vehicle_shield_absorbed || 0));
+      if (res.remaining_vehicle_shield_hp !== undefined && res.remaining_vehicle_shield_hp !== null) {
+        state.vehicleShieldHp = Math.max(0, Number(res.remaining_vehicle_shield_hp));
+      }
+
       const barrierBlocked =
+        vehShieldAbsorbed > 0 ||
         state.forceFieldHp < prevForceFieldHp ||
         state.absorptionHp < prevAbsorptionHp ||
         Number(state.companionRobot?.energy_screen_hp ?? 0) < prevCompScreenHp ||
         (Array.isArray(res.log_lines) &&
-          res.log_lines.some((ln) => /force field|absorption|energy screen|light wave|energy cloak|powered armor/i.test(String(ln))));
+          res.log_lines.some((ln) => /force field|absorption|energy screen|light wave|energy cloak|powered armor|vehicle.*shield/i.test(String(ln))));
 
       const lostExplorerHp = Math.max(0, prevExplorerHp - Number(state.explorer.current_hp ?? 0));
+      if (vehShieldAbsorbed > 0) {
+        queueFloatChip(
+          "player",
+          `🛡 -${vehShieldAbsorbed} ${state.vehicleContext?.name || "Vehicle"}`,
+          "barrier",
+          lostExplorerHp > 0 ? 40 : 180
+        );
+      }
       if (Number(state.explorer.current_hp) < prevExplorerHp) {
         state.flashExplorer = true;
         ctx.audio?.playSfx("monster_hit");
         queueFloatChip("player", `-${lostExplorerHp} HP`, "danger", 180);
       } else if (barrierBlocked) {
         ctx.audio?.playSfx("shield_block");
-        queueFloatChip("player", "🛡 Absorbed", "barrier", 180);
+        if (vehShieldAbsorbed === 0) {
+          queueFloatChip("player", "🛡 Absorbed", "barrier", 180);
+        }
       } else {
         queueFloatChip("player", "EVADED", "ok", 180);
       }
@@ -3088,11 +3108,9 @@ export const combatModule = {
         if (launchExpCtx?.scene_image) {
           payload.scene_image = launchExpCtx.scene_image;
         }
-        if (launchExpCtx?.is_vault_delve) {
-          payload.is_vault_delve = true;
-          if (launchExpCtx.vault_room_role) {
-            payload.vault_room_role = launchExpCtx.vault_room_role;
-          }
+        payload.is_vault_delve = Boolean(launchExpCtx?.is_vault_delve);
+        if (launchExpCtx?.is_vault_delve && launchExpCtx.vault_room_role) {
+          payload.vault_room_role = launchExpCtx.vault_room_role;
         }
 
         const res = await apiJson("/api/combat/start", {
@@ -3114,6 +3132,8 @@ export const combatModule = {
           expeditionSector || expeditionContext?.sector_name || activeSheet?.expedition_state?.sector_name || null;
         state.expeditionContext = launchExpCtx ? { ...launchExpCtx } : null;
         state.tactical = normalizeTacticalState(res.tactical_arena || null, state.expeditionContext);
+        state.vehicleContext = res.vehicle_context ? deepClone(res.vehicle_context) : null;
+        state.vehicleShieldHp = Math.max(0, Number(res.vehicle_context?.shield_hp || 0));
         state.encounterKey =
           encounterKey ||
           buildCombatEncounterKey({

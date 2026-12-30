@@ -1532,6 +1532,22 @@ def _complete_vault_delve(
         bonus_xp = int(xp_res["xp_awarded"])
         delve["haul"]["xp"] = int(delve["haul"].get("xp", 0)) + bonus_xp
 
+    cargo_haul_note = ""
+    active_vehicle = expedition.get("active_vehicle")
+    if (
+        isinstance(active_vehicle, dict)
+        and str(active_vehicle.get("status") or "operational") == "operational"
+        and int(active_vehicle.get("cargo_bonus") or 0) >= 1
+    ):
+        cargo_bonus = int(active_vehicle["cargo_bonus"])
+        haul_domars = 15 * cargo_bonus
+        working = _add_domars(working, haul_domars, "Vault vehicle cargo haul bonus")
+        delve["haul"]["domars"] = int(delve["haul"].get("domars", 0)) + haul_domars
+        cargo_haul_note = (
+            f" {active_vehicle.get('name', 'Vehicle')} cargo haul: +{haul_domars} bonus Domars "
+            f"(+{cargo_bonus} cargo)."
+        )
+
     working = _bump_stat(working, "vaults_breached", 1)
     current_hex["cleared"] = True
     current_hex["scavenged"] = True
@@ -1594,7 +1610,7 @@ def _complete_vault_delve(
         if finale_unlocked_now
         else ""
     )
-    full_mechanics = f"{lead_mechanics}{frag_note}{finale_note}"
+    full_mechanics = f"{lead_mechanics}{cargo_haul_note}{frag_note}{finale_note}"
 
     delve_summary = _build_delve_summary(
         delve,

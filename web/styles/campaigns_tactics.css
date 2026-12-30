@@ -4635,3 +4635,561 @@ body[data-weather="phosphor_fog"]::after {
   }
 }
 
+/* ==========================================================================
+   Milestone 4: Wasteland Motor Pool & Road-Warrior Convoys
+   ========================================================================== */
+
+.haven-bays-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.motor-pool-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid rgba(215, 180, 120, 0.42);
+  border-radius: 12px;
+  background: linear-gradient(155deg, rgba(24, 34, 25, 0.96), rgba(14, 20, 15, 0.98));
+  min-width: 0;
+}
+
+.motor-pool-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.motor-pool-heading {
+  margin: 2px 0 0;
+  font-size: 1.18rem;
+  color: var(--gold);
+}
+
+.motor-fuel-stock-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.motor-stock-chip {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.74rem;
+}
+
+.motor-pack-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid rgba(230, 184, 104, 0.68);
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(230, 169, 92, 0.16), rgba(34, 28, 16, 0.72));
+}
+
+.motor-pack-callout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #f6d598;
+}
+
+.motor-pack-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.motor-pack-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid rgba(215, 180, 120, 0.3);
+  border-radius: 8px;
+  background: rgba(14, 20, 15, 0.68);
+}
+
+.motor-pack-copy,
+.motor-frontier-copy,
+.motor-active-identity,
+.motor-fleet-title,
+.convoy-bar-copy,
+.deploy-gate-veh-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.motor-pack-title-row,
+.motor-active-title-row,
+.convoy-bar-title-row,
+.deploy-gate-veh-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.motor-pack-tagline {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.motor-rig-icon {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid rgba(215, 180, 120, 0.45);
+  background: rgba(10, 15, 11, 0.85);
+  flex-shrink: 0;
+}
+
+.motor-rig-icon.is-lg {
+  width: 72px;
+  height: 72px;
+}
+
+.motor-rig-icon.is-sm {
+  width: 44px;
+  height: 44px;
+}
+
+.motor-rig-icon.is-xs {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+}
+
+.motor-active-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid rgba(120, 196, 148, 0.48);
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(28, 44, 32, 0.88), rgba(14, 22, 16, 0.94));
+}
+
+.motor-active-card.is-broken {
+  border-color: rgba(217, 117, 108, 0.72);
+  background: linear-gradient(135deg, rgba(58, 26, 24, 0.72), rgba(16, 20, 16, 0.94));
+}
+
+.motor-active-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.motor-active-name {
+  margin: 0;
+  font-size: 1.2rem;
+  color: #f3e4c3;
+}
+
+.motor-cap-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.motor-cap-pill {
+  font-size: 0.71rem;
+}
+
+.motor-meters-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+
+.motor-meter-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.motor-meter-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.76rem;
+}
+
+.motor-meter-label {
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.motor-meter-val {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+.motor-meter-val.is-fuel {
+  color: #f3ca7e;
+}
+
+.motor-meter-val.is-hull {
+  color: #9de0b2;
+}
+
+.motor-meter-val.is-warn {
+  color: #f3be72;
+}
+
+.motor-meter-val.is-danger {
+  color: #f4a49c;
+}
+
+.motor-meter-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(8, 12, 9, 0.85);
+  border: 1px solid rgba(215, 180, 120, 0.25);
+  overflow: hidden;
+}
+
+.motor-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.motor-meter-fill.is-fuel {
+  background: linear-gradient(90deg, #c9923d, #f1c772);
+}
+
+.motor-meter-fill.is-hull {
+  background: linear-gradient(90deg, #4b8f64, #84d69d);
+}
+
+.motor-meter-fill.is-warn {
+  background: linear-gradient(90deg, #b86f2c, #ebb45b);
+}
+
+.motor-meter-fill.is-danger {
+  background: linear-gradient(90deg, #9b3a34, #e0746a);
+}
+
+.motor-action-row,
+.motor-fleet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.motor-on-foot-banner {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px dashed rgba(215, 180, 120, 0.42);
+  background: rgba(18, 26, 20, 0.65);
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+.motor-fleet-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.motor-subhead {
+  margin: 0;
+  font-size: 0.94rem;
+  color: var(--gold);
+  letter-spacing: 0.03em;
+}
+
+.motor-fleet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+
+.motor-fleet-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: rgba(16, 24, 18, 0.84);
+  min-width: 0;
+}
+
+.motor-fleet-card.is-active {
+  border-color: rgba(215, 180, 120, 0.72);
+  background: rgba(34, 42, 26, 0.78);
+}
+
+.motor-fleet-card.is-broken {
+  border-color: rgba(217, 117, 108, 0.62);
+}
+
+.motor-fleet-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.motor-fleet-stats {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.75rem;
+}
+
+.motor-pool-frontier-drawer {
+  border: 1px solid rgba(215, 180, 120, 0.3);
+  border-radius: 9px;
+  background: rgba(12, 18, 13, 0.72);
+  padding: 8px 12px;
+}
+
+.motor-frontier-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-weight: 600;
+  color: #f0d7a0;
+  list-style: none;
+  padding: 4px 0;
+}
+
+.motor-frontier-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.motor-frontier-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(53, 68, 53, 0.85);
+  background: rgba(19, 28, 21, 0.86);
+}
+
+/* Haven Deploy Gate Strip */
+.deploy-gate-vehicle-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(215, 180, 120, 0.45);
+  background: linear-gradient(135deg, rgba(32, 42, 30, 0.9), rgba(16, 22, 17, 0.92));
+}
+
+.deploy-gate-veh-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.deploy-gate-foot-glyph {
+  font-size: 1.2rem;
+}
+
+.deploy-gate-veh-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.deploy-gate-veh-select {
+  max-width: 240px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(215, 180, 120, 0.45);
+  background: rgba(14, 21, 16, 0.94);
+  color: var(--ink);
+  font-size: 0.82rem;
+}
+
+/* Expedition Convoy Bar */
+.expedition-convoy-bar {
+  display: grid;
+  grid-template-columns: minmax(200px, 1.4fr) minmax(180px, 1.2fr) auto;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(215, 180, 120, 0.5);
+  background: linear-gradient(135deg, rgba(24, 38, 28, 0.94), rgba(14, 21, 16, 0.96));
+  min-width: 0;
+}
+
+.expedition-convoy-bar.is-broken {
+  border-color: rgba(217, 117, 108, 0.78);
+  background: linear-gradient(135deg, rgba(56, 25, 23, 0.84), rgba(16, 20, 16, 0.96));
+}
+
+.convoy-bar-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.convoy-bar-meters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.convoy-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+/* SVG 2-Hex Sprint Reachable Ring */
+.hex-tile.is-sprint-reachable {
+  cursor: pointer;
+}
+
+.hex-tile.is-sprint-reachable .hex-poly {
+  stroke: rgba(245, 185, 76, 0.92);
+  stroke-width: 2.3;
+  stroke-dasharray: 6 3.5;
+  filter: drop-shadow(0 0 5px rgba(245, 185, 76, 0.35));
+}
+
+.hex-tile.is-sprint-reachable:hover .hex-poly,
+.hex-tile.is-sprint-reachable:focus-visible .hex-poly {
+  stroke: #ffe299;
+  stroke-width: 3.1;
+  stroke-dasharray: none;
+  filter: brightness(1.25) drop-shadow(0 0 8px rgba(245, 185, 76, 0.72));
+}
+
+.hex-tile.is-sprint-reachable:focus {
+  outline: none;
+}
+
+.expedition-sprint-legend {
+  font-size: 0.7rem;
+}
+
+/* Combat Arena Vehicle Shield Chip */
+.arena-vehicle-shield-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(125, 211, 252, 0.62);
+  background: rgba(14, 34, 48, 0.8);
+  color: #c2edff;
+  font-size: 0.74rem;
+  font-weight: 600;
+  max-width: 100%;
+}
+
+.arena-vehicle-shield-chip.is-depleted {
+  border-color: rgba(217, 117, 108, 0.55);
+  background: rgba(46, 22, 22, 0.76);
+  color: #f0b2ac;
+}
+
+.arena-vehicle-chip-icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  object-fit: cover;
+  border: 1px solid rgba(215, 180, 120, 0.45);
+  flex-shrink: 0;
+}
+
+.arena-vehicle-chip-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 640px) {
+  .motor-pool-panel {
+    padding: 12px;
+  }
+
+  .motor-pack-row,
+  .motor-frontier-card {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .motor-pack-row > .btn,
+  .motor-frontier-card > .btn {
+    grid-column: 1 / -1;
+    width: 100%;
+    justify-content: center;
+  }
+
+  .motor-meters-grid,
+  .convoy-bar-meters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .expedition-convoy-bar {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px 12px;
+  }
+
+  .convoy-bar-actions {
+    justify-content: stretch;
+  }
+
+  .convoy-bar-actions .btn {
+    flex: 1 1 auto;
+  }
+
+  .deploy-gate-vehicle-strip {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px 12px;
+  }
+
+  .deploy-gate-veh-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .deploy-gate-veh-select {
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .motor-fleet-grid,
+  .motor-frontier-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+

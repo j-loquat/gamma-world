@@ -30,6 +30,7 @@ from app.server.routers.expedition import router as expedition_router
 from app.server.routers.logistics import router as logistics_router
 from app.server.routers.referee import router as referee_router
 from app.server.routers.solo_campaign import router as solo_campaign_router
+from app.server.routers.vehicles import router as vehicles_router
 from app.server.routers.workshop import router as workshop_router
 from app.server.routers.world import router as world_router
 
@@ -192,6 +193,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(expedition_router)
     app.include_router(logistics_router)
     app.include_router(solo_campaign_router)
+    app.include_router(vehicles_router)
     app.include_router(world_router)
 
     @app.get("/", include_in_schema=False)

@@ -49,6 +49,10 @@ import {
   renderCompanionBondPanel,
   renderLogisticsReloadPanel,
 } from "/web/js/modules/logistics_ui.js?v=20";
+import {
+  renderDeployGateVehicleStrip,
+  renderHavenMotorPoolPanel,
+} from "/web/js/modules/motor_pool_ui.js?v=20";
 
 const VALID_TABS = new Set(["cantina", "market", "bench", "bays", "gate"]);
 const SELECTED_SECTOR_STORAGE_KEY = "gw_selected_sector_v1";
@@ -3413,7 +3417,29 @@ export async function mountHaven(container, ctx) {
       companionBondPanel
     );
 
-    return el("div", { className: "haven-bays-grid" }, clinicCard, robotBayCard);
+    const motorPoolPanel = renderHavenMotorPoolPanel({
+      char: c,
+      motorPool: h.motor_pool || null,
+      ctx,
+      lockedReason: lockMsg,
+      onUpdated: async (res) => {
+        const nextHaven =
+          res?.motor_pool && state.haven
+            ? { ...state.haven, motor_pool: res.motor_pool }
+            : res?.haven || null;
+        await refreshHaven({
+          updatedChar: res?.character || null,
+          updatedHaven: nextHaven,
+        });
+      },
+    });
+
+    return el(
+      "div",
+      { className: "haven-bays-stack" },
+      el("div", { className: "haven-bays-grid" }, clinicCard, robotBayCard),
+      motorPoolPanel
+    );
   }
 
   /* ---------------- TAB 5: DEPLOY GATE (8-SECTOR ATLAS) ---------------- */
@@ -3480,6 +3506,24 @@ export async function mountHaven(container, ctx) {
     }
 
     const nodes = [];
+
+    nodes.push(
+      renderDeployGateVehicleStrip({
+        char: c,
+        motorPool: h.motor_pool || null,
+        ctx,
+        onUpdated: async (res) => {
+          const nextHaven =
+            res?.motor_pool && state.haven
+              ? { ...state.haven, motor_pool: res.motor_pool }
+              : res?.haven || null;
+          await refreshHaven({
+            updatedChar: res?.character || null,
+            updatedHaven: nextHaven,
+          });
+        },
+      })
+    );
 
     // Active expedition lock notice OR pre-launch readiness warning
     if (inExp) {

@@ -5934,4 +5934,295 @@ await runWorkflow(
   }
 );
 
-console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/23)`);
+// ----------------------------------------------------------------------------
+// WORKFLOW 24: Wasteland Motor Pool Garage, 2-Hex Sprint & Outdoor Vehicle Shield
+// ----------------------------------------------------------------------------
+await runWorkflow(
+  "24. Wasteland Motor Pool Garage, 2-Hex Sprint & Outdoor Vehicle Shield",
+  async () => {
+    const fs = await import("node:fs");
+    const mpSource = fs.readFileSync(
+      path.join(REPO_ROOT, "web", "js", "modules", "motor_pool_ui.js"),
+      "utf8"
+    );
+    assert.equal(
+      /\.innerHTML\s*[\+=]|\.outerHTML\s*[\+=]/i.test(mpSource),
+      false,
+      "motor_pool_ui.js must never assign innerHTML or outerHTML"
+    );
+
+    const saved = await createSavedExplorer({
+      name: "Vance Roadrunner",
+      max_hp: 40,
+      current_hp: 40,
+      domars: 200,
+      startCampaign: true,
+      campaignTitle: "Motor Pool Test Campaign",
+      inventory: [
+        {
+          name: "Bubble Car",
+          quantity: 1,
+          catalog_id: "bubble-car",
+          item_condition: "Good",
+          relic_examined: true,
+          notes: "Condition: Good",
+        },
+        {
+          name: "Solar Energy Cell",
+          quantity: 1,
+          notes: "Reusable solar energy cell",
+        },
+      ],
+    });
+
+    // 1. Mount Haven on #haven/bays and commission Bubble Car from pack
+    const cBays = makeFreshContainer();
+    const ctxBays = createHarnessContext({
+      activeCharacter: saved,
+      mode: "play",
+      subroute: "bays",
+    });
+    await havenModule.mount(cBays, ctxBays);
+    await waitFor(
+      () => Boolean(cBays.querySelector("#haven-motor-pool-panel")),
+      4000,
+      "#haven-motor-pool-panel render"
+    );
+
+    const mpPanel = cBays.querySelector("#haven-motor-pool-panel");
+    const packCallout = mpPanel.querySelector(".motor-pack-callout");
+    assert.ok(packCallout, "Pack vehicles callout must detect Bubble Car in inventory");
+    assert.match(packCallout.textContent, /Bubble Car/i);
+
+    const commissionBtn = packCallout.querySelector('[data-motor-action="commission"]');
+    assert.ok(commissionBtn && !commissionBtn.disabled, "Commission button must be enabled");
+    commissionBtn.click();
+
+    await waitFor(
+      () => Boolean(cBays.querySelector(".motor-active-card")),
+      4000,
+      "Active convoy rig card after commissioning Bubble Car"
+    );
+    await flushAsync(2);
+
+    const activeCard = cBays.querySelector(".motor-active-card");
+    assert.match(activeCard.textContent, /Bubble Car/i);
+    assert.match(activeCard.textContent, /25\/25 Shield/i);
+    assert.match(activeCard.textContent, /12 \/ 12/);
+
+    const afterCommission = await apiJson(`/api/characters/${encodeURIComponent(saved.id)}`);
+    assert.equal(
+      (afterCommission.inventory || []).some((it) => /bubble car/i.test(String(it?.name || ""))),
+      false,
+      "Commissioned Bubble Car must be removed from pack inventory"
+    );
+    assert.equal(
+      afterCommission.haven_state?.motor_pool?.vehicles?.length,
+      1,
+      "Motor Pool must hold the commissioned Bubble Car"
+    );
+    havenModule.unmount();
+
+    // 2. Mount Haven on #haven/gate and confirm Deploy Gate Vehicle Strip shows Bubble Car
+    const cGate = makeFreshContainer();
+    const ctxGate = createHarnessContext({
+      activeCharacter: afterCommission,
+      mode: "play",
+      subroute: "gate",
+    });
+    await havenModule.mount(cGate, ctxGate);
+    await waitFor(
+      () => Boolean(cGate.querySelector("#deploy-gate-vehicle-strip")),
+      4000,
+      "#deploy-gate-vehicle-strip render"
+    );
+    const gateStrip = cGate.querySelector("#deploy-gate-vehicle-strip");
+    assert.match(gateStrip.textContent, /Bubble Car/i);
+    assert.match(gateStrip.textContent, /Fuel 12\/12/i);
+    havenModule.unmount();
+
+    // 3. Launch expedition with non-clear weather (dust_squall) so solar recharge does not mask fuel burn
+    const startExpRes = await apiJson("/api/expedition/start", {
+      method: "POST",
+      body: JSON.stringify({ char_id: saved.id, sector_name: "Sector 7" }),
+    });
+    const expState = startExpRes.expedition;
+    const watchBefore = Number(expState.watch || 2);
+    const fuelBefore = Number(expState.active_vehicle?.fuel ?? 12);
+    assert.equal(expState.active_vehicle?.name, "Bubble Car");
+    assert.equal(fuelBefore, 12);
+
+    const updatedExp = {
+      ...expState,
+      weather: { id: "dust_squall", label: "Dust Squall", glyph: "🌪", modifiers: {} },
+    };
+    const expReadyChar = await apiJson(`/api/characters/${encodeURIComponent(saved.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ expedition_state: updatedExp }),
+    });
+
+    const cExp = makeFreshContainer();
+    const ctxExp = createHarnessContext({
+      activeCharacter: expReadyChar,
+      mode: "play",
+    });
+    await expeditionModule.mount(cExp, ctxExp);
+    await waitFor(
+      () => Boolean(cExp.querySelector("#expedition-convoy-bar")),
+      4000,
+      "#expedition-convoy-bar render"
+    );
+    const convoyBar = cExp.querySelector("#expedition-convoy-bar");
+    assert.match(convoyBar.textContent, /Bubble Car/i);
+
+    const sprintTiles = cExp.querySelectorAll(".hex-tile.is-sprint-reachable");
+    assert.ok(sprintTiles.length > 0, "SVG map must render .hex-tile.is-sprint-reachable hexes");
+
+    const sprintTile = sprintTiles[0];
+    const targetQ = Number(sprintTile.dataset.q);
+    const targetR = Number(sprintTile.dataset.r);
+    const axialDist = (Math.abs(targetQ) + Math.abs(targetQ + targetR) + Math.abs(targetR)) / 2;
+    assert.equal(axialDist, 2, "Sprint target hex must be at axial distance 2");
+
+    sprintTile.click();
+    await waitFor(
+      () => /11\s*\/\s*12/.test(cExp.querySelector("#expedition-convoy-bar")?.textContent || ""),
+      5000,
+      "2-hex sprint fuel decrement on convoy bar"
+    );
+    await flushAsync(2);
+
+    const afterSprintChar = await apiJson(`/api/characters/${encodeURIComponent(saved.id)}`);
+    assert.equal(Number(afterSprintChar.expedition_state?.current_q), targetQ);
+    assert.equal(Number(afterSprintChar.expedition_state?.current_r), targetR);
+    assert.equal(
+      Number(afterSprintChar.expedition_state?.watch),
+      (watchBefore % 6) + 1,
+      "2-hex sprint must consume exactly 1 watch"
+    );
+    assert.equal(
+      Number(afterSprintChar.expedition_state?.active_vehicle?.fuel),
+      fuelBefore - 1,
+      "2-hex sprint must decrement vehicle fuel by 1"
+    );
+    expeditionModule.unmount();
+
+    // 4. Launch outdoor combat and verify vehicle_context, shield chip, and monster-turn payload
+    let capturedStartRes = null;
+    let capturedMonsterTurnReq = null;
+    let capturedMonsterTurnRes = null;
+    activeFetchInterceptor = async (entry, proceed) => {
+      if (entry.url === "/api/combat/monster-turn" && entry.body) {
+        capturedMonsterTurnReq =
+          typeof entry.body === "string" ? JSON.parse(entry.body) : entry.body;
+      }
+      const resp = await proceed();
+      if (entry.url === "/api/combat/start") {
+        capturedStartRes = await resp.clone().json();
+      } else if (entry.url === "/api/combat/monster-turn") {
+        capturedMonsterTurnRes = await resp.clone().json();
+      }
+      return resp;
+    };
+
+    const cCombat = makeFreshContainer();
+    const encKey = buildCombatEncounterKey({
+      charId: saved.id,
+      expeditionId: afterSprintChar.expedition_state?.expedition_id || "",
+      encounterId: "enc-veh-shield-24",
+      sectorName: "Sector 7",
+      q: targetQ,
+      r: targetR,
+      creatureSlug: "badder",
+      encounterType: "encounter",
+    });
+    const ctxCombat = createHarnessContext({
+      activeCharacter: afterSprintChar,
+      mode: "play",
+      pendingCombat: {
+        creatureSlug: "badder",
+        fromExpedition: true,
+        expeditionSector: "Sector 7",
+        encounterKey: encKey,
+        returnRoute: "#wasteland",
+        returnLabel: "Return to Wasteland",
+        mode: "play",
+        expeditionContext: {
+          expedition_id: afterSprintChar.expedition_state?.expedition_id || null,
+          encounter_id: "enc-veh-shield-24",
+          sector_name: "Sector 7",
+          terrain: "clear",
+          is_vault_delve: false,
+          q: targetQ,
+          r: targetR,
+        },
+      },
+    });
+    await combatModule.mount(cCombat, ctxCombat);
+    await waitFor(
+      () => Boolean(cCombat.querySelector(".arena-vehicle-shield-chip")),
+      4000,
+      ".arena-vehicle-shield-chip render in Tactical Combat Arena"
+    );
+
+    assert.equal(
+      Number(capturedStartRes?.vehicle_context?.shield_hp),
+      25,
+      "/api/combat/start must return vehicle_context with 25 shield HP"
+    );
+    const savedSnapMap = JSON.parse(localStorage.getItem("gw_active_combat_play_v2") || "{}");
+    const savedSnap = savedSnapMap[saved.id];
+    const expectedShieldAfterMount =
+      capturedMonsterTurnRes !== null
+        ? Number(capturedMonsterTurnRes.remaining_vehicle_shield_hp ?? 0)
+        : 25;
+    assert.equal(
+      Number(savedSnap?.vehicleShieldHp),
+      expectedShieldAfterMount,
+      "Combat snapshot must persist live vehicleShieldHp"
+    );
+    assert.equal(
+      savedSnap?.vehicleContext?.name,
+      "Bubble Car",
+      "Combat snapshot must persist vehicleContext"
+    );
+
+    const shieldChip = cCombat.querySelector(".arena-vehicle-shield-chip");
+    assert.match(shieldChip.textContent, /Bubble Car/i);
+    if (expectedShieldAfterMount > 0) {
+      assert.match(shieldChip.textContent, new RegExp(`${expectedShieldAfterMount}/25 HP`, "i"));
+    } else {
+      assert.match(shieldChip.textContent, /Shield Depleted/i);
+    }
+
+    if (!capturedMonsterTurnReq) {
+      const restBtn =
+        cCombat.querySelector("#combat-rest-turn-btn") ||
+        cCombat.querySelector("#combat-rest-primary-btn") ||
+        findButton(cCombat, /Rest \/ Hold|Catch Breath/i);
+      assert.ok(restBtn && !restBtn.disabled, "Rest / Hold button must exist to trigger monster turn");
+      restBtn.click();
+      await waitFor(
+        () => capturedMonsterTurnReq !== null,
+        5000,
+        "POST /api/combat/monster-turn request"
+      );
+      await flushAsync(2);
+    }
+
+    activeFetchInterceptor = null;
+    assert.equal(
+      Number(capturedMonsterTurnReq?.vehicle_shield_hp),
+      25,
+      "/api/combat/monster-turn must receive vehicle_shield_hp"
+    );
+    assert.equal(
+      capturedMonsterTurnReq?.vehicle_name,
+      "Bubble Car",
+      "/api/combat/monster-turn must receive vehicle_name"
+    );
+    combatModule.unmount();
+  }
+);
+
+console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/24)`);

@@ -392,6 +392,42 @@ export function renderTacticalArenaStage({
     );
   }
 
+  const vehCtx = combatState?.vehicleContext || null;
+  let vehicleShieldChip = null;
+  if (vehCtx && Number(vehCtx.max_shield_hp ?? vehCtx.shield_hp ?? 0) > 0) {
+    const vehMax = Math.max(0, Number(vehCtx.max_shield_hp ?? vehCtx.shield_hp ?? 0));
+    const vehCur = Math.max(
+      0,
+      Number(combatState?.vehicleShieldHp ?? vehCtx.shield_hp ?? 0)
+    );
+    const vehName = vehCtx.name || "Vehicle";
+    const vehIcon = vehCtx.icon_url
+      ? el("img", {
+          className: "arena-vehicle-chip-icon",
+          src: String(vehCtx.icon_url),
+          alt: vehName,
+          onError: (ev) => {
+            ev.currentTarget.hidden = true;
+          },
+        })
+      : null;
+    vehicleShieldChip = el(
+      "div",
+      {
+        className: `arena-vehicle-shield-chip${vehCur <= 0 ? " is-depleted" : ""}`,
+        dataset: { vehicleShieldHp: String(vehCur), vehicleShieldMax: String(vehMax) },
+      },
+      vehIcon,
+      el(
+        "span",
+        { className: "arena-vehicle-chip-text" },
+        vehCur > 0
+          ? `🛡 ${vehName} Shield ${vehCur}/${vehMax} HP`
+          : `🛡 ${vehName} Shield Depleted`
+      )
+    );
+  }
+
   let companionStrip = null;
   if (companion && !isCompanionDestroyed(companion)) {
     const compHp = getCompanionCurrentHp(companion);
@@ -468,6 +504,7 @@ export function renderTacticalArenaStage({
       )
     ),
     playerBadges.length > 0 ? el("div", { className: "arena-status-row" }, ...playerBadges) : null,
+    vehicleShieldChip,
     companionStrip
   );
 

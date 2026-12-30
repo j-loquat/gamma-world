@@ -82,6 +82,14 @@ from app.engine.vault_delve import (
     resolve_delve_guardian_combat_return,
     start_vault_delve,
 )
+from app.engine.vehicles import (
+    apply_vehicle_travel_step,
+    can_vehicle_sprint_to_hex,
+    compute_reachable_sprint_hexes,
+    get_active_vehicle,
+    get_motor_pool_view,
+    sync_vehicle_into_character,
+)
 from app.engine.workshop import (
     build_combat_creature_from_robot,
     evaluate_robot_clearance,
@@ -1212,6 +1220,12 @@ def start_expedition(
     has_sensor_mast = "sensor-mast" in installed_mods
     if has_sensor_mast:
         recon_bonus += 1
+    active_vehicle = get_active_vehicle(working_base)
+    if active_vehicle is not None:
+        active_vehicle["shield_hp"] = int(active_vehicle["max_shield_hp"])
+        working_base = sync_vehicle_into_character(working_base, active_vehicle)
+        if active_vehicle["status"] == "operational":
+            recon_bonus += int(active_vehicle.get("recon_bonus") or 0)
     expedition = generate_expedition_map(
         data,
         sector_name=sector_name,
@@ -1223,6 +1237,10 @@ def start_expedition(
     expedition["expedition_id"] = f"exp-{uuid.uuid4().hex[:12]}"
     expedition["resolved_combat_ids"] = []
     expedition["resolved_encounter_ids"] = []
+    expedition["active_vehicle"] = copy.deepcopy(active_vehicle)
+    expedition["sprint_reachable_hexes"] = compute_reachable_sprint_hexes(
+        active_vehicle, expedition
+    )
 
     meta_rng = random.Random(int(map_seed) ^ 0x114477AA)
     frontier_view = get_frontier_memory_view(working_base)
@@ -1282,9 +1300,22 @@ def start_expedition(
         if active_clock_threats
         else ""
     )
+    vehicle_note = ""
+    if active_vehicle is not None:
+        v_recon = (
+            f", +{active_vehicle['recon_bonus']} aerial recon"
+            if active_vehicle["status"] == "operational" and int(active_vehicle.get("recon_bonus") or 0) > 0
+            else ""
+        )
+        vehicle_note = (
+            f" · Deployed Rig: {active_vehicle['name']} "
+            f"(Fuel {active_vehicle['fuel']}/{active_vehicle['max_fuel']}, "
+            f"Shields {active_vehicle['shield_hp']}/{active_vehicle['max_shield_hp']}{v_recon})"
+        )
+        flavor_line = f"{flavor_line} Rolling out aboard the {active_vehicle['name']}."
     mechanics_line = (
         f"Expedition launched in {expedition['sector_name']} (Seed {map_seed}) · "
-        f"{len(expedition['hexes'])} sector hexes · {scout_note}{intel_note}{threat_note}"
+        f"{len(expedition['hexes'])} sector hexes · {scout_note}{intel_note}{threat_note}{vehicle_note}"
     )
 
     origin_hex = _find_hex(expedition, 0, 0)
@@ -1389,8 +1420,18 @@ def travel_to_hex(
     if target_hex is None:
         raise ValueError(f"Target hex ({target_q}, {target_r}) does not exist on this sector map.")
 
+    active_vehicle = get_active_vehicle(character, expedition=expedition)
     dist = hex_distance(cur_q, cur_r, target_q, target_r)
-    if dist > 1:
+    if dist == 2:
+        sprint_ok, sprint_reason = can_vehicle_sprint_to_hex(
+            active_vehicle, expedition, cur_q, cur_r, target_q, target_r
+        )
+        if not sprint_ok:
+            raise ValueError(
+                f"Target hex ({target_q}, {target_r}) is distance 2 from ({cur_q}, {cur_r}); "
+                f"cannot sprint: {sprint_reason}"
+            )
+    elif dist > 1:
         raise ValueError(
             f"Target hex ({target_q}, {target_r}) is distance {dist} from ({cur_q}, {cur_r}); "
             "only adjacent hexes (distance <= 1) can be entered."
@@ -1525,6 +1566,44 @@ def travel_to_hex(
         expedition["weather"] = roll_sector_weather(terrain, watch, rng=meta_rng)
 
     weather_id = str((expedition.get("weather") or {}).get("id") or "") or None
+    vehicle_step: dict[str, Any] | None = None
+    vehicle_notes: list[str] = []
+    vehicle_rad_sealed = False
+    if isinstance(active_vehicle, dict):
+        updated_veh, vehicle_step = apply_vehicle_travel_step(
+            active_vehicle,
+            distance=dist,
+            target_terrain=terrain,
+            weather_id=weather_id,
+            watch=watch,
+            rng=generator,
+        )
+        active_vehicle = updated_veh
+        expedition["active_vehicle"] = copy.deepcopy(updated_veh)
+        working_char = sync_vehicle_into_character(
+            working_char, updated_veh, expedition=expedition
+        )
+        expedition["sprint_reachable_hexes"] = compute_reachable_sprint_hexes(
+            updated_veh, expedition
+        )
+        vehicle_rad_sealed = (
+            updated_veh["status"] == "operational" and bool(updated_veh.get("rad_sealed"))
+        )
+        if dist == 2:
+            vehicle_notes.append(f"{updated_veh['name']} 2-hex sprint")
+        if int(vehicle_step.get("fuel_spent") or 0) > 0:
+            vehicle_notes.append(
+                f"Fuel -{vehicle_step['fuel_spent']} ({updated_veh['fuel']}/{updated_veh['max_fuel']})"
+            )
+        if int(vehicle_step.get("solar_gained") or 0) > 0:
+            vehicle_notes.append(
+                f"Solar +{vehicle_step['solar_gained']} ({updated_veh['fuel']}/{updated_veh['max_fuel']})"
+            )
+        if vehicle_step.get("broke_down"):
+            vehicle_notes.append(
+                f"BREAKDOWN! {updated_veh['name']} stalled (Hull {updated_veh['hull_hp']}/{updated_veh['max_hull_hp']}) "
+                "— use Field Jury-Rig Repair to restart"
+            )
     explorer_species = working_char.base_animal_species
     explorer_sig_mut = _primary_signature_mutation(working_char)
 
@@ -1658,43 +1737,79 @@ def travel_to_hex(
         intensity, detector_note = _compute_wilderness_radiation_intensity(
             raw_intensity, working_char, expedition
         )
-        rad_res, working_char = apply_radiation_exposure(
-            data,
-            working_char,
-            intensity=intensity,
-            source=poi_label or "Radioactive Zone",
-            rng=generator,
-        )
-        flavor_outcome = "defect" if rad_res["outcome"] == "mutational_defect" else rad_res["outcome"]
-        rolled_mut = rad_res.get("rolled_mutation")
-        flavor_line = narrate_radiation_event(
-            explorer_name,
-            intensity,
-            flavor_outcome,
-            damage=int(rad_res.get("damage_taken") or 0),
-            mutation_name=rolled_mut.get("name") if isinstance(rolled_mut, dict) else None,
-            is_defect=bool(rolled_mut.get("is_defect")) if isinstance(rolled_mut, dict) else False,
-            blocked_by_serum=bool(rad_res.get("blocked_by_serum", False)),
-            rng=generator,
-        )
-        event = {
-            "id": _event_id(generator),
-            "event_type": "radiation",
-            "title": f"{poi_label or 'Radiation Surge'} (Intensity {intensity})",
-            "terrain": terrain,
-            "terrain_label": terrain_lbl,
-            "hex_coord": hex_coord,
-            "day": day,
-            "watch": watch,
-            "watch_label": watch_label,
-            "flavor_line": flavor_line,
-            "mechanics_line": f"{rad_res['summary']}{detector_note}",
-            "resolved": False,
-            "radiation_result": rad_res,
-            "choices": [
-                {"id": "dismiss", "label": "Continue Through Fallout", "style": "secondary"},
-            ],
-        }
+        if vehicle_rad_sealed and isinstance(active_vehicle, dict):
+            veh_name = active_vehicle["name"]
+            rad_res = {
+                "outcome": "sealed",
+                "intensity": intensity,
+                "damage_taken": 0,
+                "blocked_by_vehicle": True,
+                "summary": (
+                    f"Sealed hull on {veh_name} blocked Intensity {intensity} radiation completely "
+                    "(0 damage, no radiation roll)."
+                ),
+            }
+            flavor_line = (
+                f"Geiger needles spike outside the viewport, yet {veh_name}'s hermetically sealed "
+                f"cabin keeps {explorer_name} untouched through the {poi_label or 'radioactive zone'}."
+            )
+            event = {
+                "id": _event_id(generator),
+                "event_type": "radiation",
+                "title": f"{poi_label or 'Radiation Surge'} Sealed ({veh_name})",
+                "terrain": terrain,
+                "terrain_label": terrain_lbl,
+                "hex_coord": hex_coord,
+                "day": day,
+                "watch": watch,
+                "watch_label": watch_label,
+                "flavor_line": flavor_line,
+                "mechanics_line": f"{rad_res['summary']}{detector_note}",
+                "resolved": False,
+                "sealed_by_vehicle": True,
+                "radiation_result": rad_res,
+                "choices": [
+                    {"id": "dismiss", "label": "Continue Through Fallout", "style": "secondary"},
+                ],
+            }
+        else:
+            rad_res, working_char = apply_radiation_exposure(
+                data,
+                working_char,
+                intensity=intensity,
+                source=poi_label or "Radioactive Zone",
+                rng=generator,
+            )
+            flavor_outcome = "defect" if rad_res["outcome"] == "mutational_defect" else rad_res["outcome"]
+            rolled_mut = rad_res.get("rolled_mutation")
+            flavor_line = narrate_radiation_event(
+                explorer_name,
+                intensity,
+                flavor_outcome,
+                damage=int(rad_res.get("damage_taken") or 0),
+                mutation_name=rolled_mut.get("name") if isinstance(rolled_mut, dict) else None,
+                is_defect=bool(rolled_mut.get("is_defect")) if isinstance(rolled_mut, dict) else False,
+                blocked_by_serum=bool(rad_res.get("blocked_by_serum", False)),
+                rng=generator,
+            )
+            event = {
+                "id": _event_id(generator),
+                "event_type": "radiation",
+                "title": f"{poi_label or 'Radiation Surge'} (Intensity {intensity})",
+                "terrain": terrain,
+                "terrain_label": terrain_lbl,
+                "hex_coord": hex_coord,
+                "day": day,
+                "watch": watch,
+                "watch_label": watch_label,
+                "flavor_line": flavor_line,
+                "mechanics_line": f"{rad_res['summary']}{detector_note}",
+                "resolved": False,
+                "radiation_result": rad_res,
+                "choices": [
+                    {"id": "dismiss", "label": "Continue Through Fallout", "style": "secondary"},
+                ],
+            }
     elif poi == "ruin_cache" and not target_hex.get("scavenged"):
         salvage = roll_salvage(rng=generator, data=data)
         target_hex["scavenged"] = True
@@ -2252,6 +2367,15 @@ def travel_to_hex(
     if manifested_mutations:
         mut_names = ", ".join(str(m.get("name", "")) for m in manifested_mutations)
         event["mechanics_line"] = f"{event['mechanics_line']} Manifested mutation(s): {mut_names}!"
+    if vehicle_step is not None:
+        event["vehicle_step"] = vehicle_step
+        if vehicle_notes:
+            event["mechanics_line"] = f"{event['mechanics_line']} · {' · '.join(vehicle_notes)}"
+        if vehicle_step.get("broke_down") and isinstance(active_vehicle, dict):
+            event["flavor_line"] = (
+                f"{event['flavor_line']} Midway through the push, the {active_vehicle['name']}'s "
+                "drive shudders and stalls — field Jury-Rig Repair is required before sprinting again!"
+            )
 
     expedition["pending_event"] = copy.deepcopy(event)
     updated_journal = append_journal_entry(
@@ -2352,6 +2476,14 @@ def scavenge_current_hex(
     working_char = character.model_copy(deep=True)
     explorer_name = working_char.name or "Explorer"
     scav_robot, robot_name, _has_sensor, _has_med_patch = _get_companion_info(working_char)
+    scav_vehicle = get_active_vehicle(working_char, expedition=expedition)
+    vehicle_cargo_bonus = (
+        int(scav_vehicle.get("cargo_bonus") or 0)
+        if isinstance(scav_vehicle, dict) and scav_vehicle.get("status") == "operational"
+        else 0
+    )
+    vehicle_cargo_domars = 10 * vehicle_cargo_bonus if vehicle_cargo_bonus >= 1 else 0
+    vehicle_cargo_name = str(scav_vehicle["name"]) if vehicle_cargo_domars > 0 and scav_vehicle else ""
     salvage_domar_bonus_pct = 0
     if scav_robot is not None:
         scav_bond = compute_companion_bond_info(scav_robot)
@@ -2473,8 +2605,10 @@ def scavenge_current_hex(
         if pouch_domars is not None:
             if salvage_domar_bonus_pct > 0:
                 pouch_domars = round(pouch_domars * (1.0 + salvage_domar_bonus_pct / 100.0))
+            if vehicle_cargo_domars > 0:
+                pouch_domars += vehicle_cargo_domars
             working_char = working_char.model_copy(
-                update={"domars": working_char.domars + pouch_domars}
+                update={"domars": min(MAX_CURRENCY_VALUE, working_char.domars + pouch_domars)}
             )
             working_char = _bump_campaign_stat(working_char, "domars_earned", pouch_domars)
             flavor_line = narrate_scavenge(
@@ -2486,6 +2620,11 @@ def scavenge_current_hex(
                 rng=generator,
             )
             bonus_note = f" (+{salvage_domar_bonus_pct}% companion salvage bonus)" if salvage_domar_bonus_pct > 0 else ""
+            cargo_note = (
+                f" (+{vehicle_cargo_domars} Domars hauled via {vehicle_cargo_name})"
+                if vehicle_cargo_domars > 0
+                else ""
+            )
             event = {
                 "id": _event_id(generator),
                 "event_type": "salvage",
@@ -2499,7 +2638,7 @@ def scavenge_current_hex(
                 "flavor_line": flavor_line,
                 "mechanics_line": (
                     f"Opened a salvaged domar pouch (d100={salvage['roll']}) holding "
-                    f"+{pouch_domars} Domars{bonus_note} (Total: {working_char.domars})."
+                    f"+{pouch_domars} Domars{bonus_note}{cargo_note} (Total: {working_char.domars})."
                 ),
                 "resolved": True,
                 "domars_found": pouch_domars,
@@ -2559,7 +2698,11 @@ def scavenge_current_hex(
         domars_found = generator.randint(10, 45)
         if salvage_domar_bonus_pct > 0:
             domars_found = round(domars_found * (1.0 + salvage_domar_bonus_pct / 100.0))
-        working_char = working_char.model_copy(update={"domars": working_char.domars + domars_found})
+        if vehicle_cargo_domars > 0:
+            domars_found += vehicle_cargo_domars
+        working_char = working_char.model_copy(
+            update={"domars": min(MAX_CURRENCY_VALUE, working_char.domars + domars_found)}
+        )
         working_char = _bump_campaign_stat(working_char, "domars_earned", domars_found)
         flavor_line = narrate_scavenge(
             explorer_name,
@@ -2570,6 +2713,11 @@ def scavenge_current_hex(
             rng=generator,
         )
         bonus_note = f" (+{salvage_domar_bonus_pct}% companion salvage bonus)" if salvage_domar_bonus_pct > 0 else ""
+        cargo_note = (
+            f" (+{vehicle_cargo_domars} Domars hauled via {vehicle_cargo_name})"
+            if vehicle_cargo_domars > 0
+            else ""
+        )
         event = {
             "id": _event_id(generator),
             "event_type": "salvage",
@@ -2581,7 +2729,7 @@ def scavenge_current_hex(
             "watch": watch,
             "watch_label": watch_label,
             "flavor_line": flavor_line,
-            "mechanics_line": f"Recovered {domars_found} domars{bonus_note} (Total: {working_char.domars}).",
+            "mechanics_line": f"Recovered {domars_found} domars{bonus_note}{cargo_note} (Total: {working_char.domars}).",
             "resolved": True,
             "domars_found": domars_found,
             "choices": [],
@@ -2917,6 +3065,17 @@ def camp_and_rest(
         heal_dice = 2 if (safe_haven or has_med_patch) else 1
         heal_roll = roll_dice(heal_dice, 6, rng=generator)
         camp_weather_mod = 0 if safe_haven else int(weather_mods.get("camp_heal_mod", 0))
+        camp_vehicle = get_active_vehicle(working_char, expedition=expedition)
+        weather_sealed_by_vehicle = False
+        if (
+            not safe_haven
+            and camp_weather_mod < 0
+            and isinstance(camp_vehicle, dict)
+            and camp_vehicle.get("status") == "operational"
+            and bool(camp_vehicle.get("weather_sealed"))
+        ):
+            camp_weather_mod = 0
+            weather_sealed_by_vehicle = True
         if safe_haven:
             ration_consumed = False
             ration_status = "haven_hearth"
@@ -3018,9 +3177,13 @@ def camp_and_rest(
                 )
             )
             weather_camp_note = (
-                f" · {weather_label} ({camp_weather_mod:+d} HP exposure)"
-                if camp_weather_mod != 0 and weather_label
-                else ""
+                f" · Sheltered inside sealed {camp_vehicle['name']} ({weather_label} penalty negated)"
+                if weather_sealed_by_vehicle and isinstance(camp_vehicle, dict)
+                else (
+                    f" · {weather_label} ({camp_weather_mod:+d} HP exposure)"
+                    if camp_weather_mod != 0 and weather_label
+                    else ""
+                )
             )
             mechanics_line = (
                 f"Rested until Day {day} Dawn ({heal_source}: rolled {heal_roll}{weather_camp_note}"
@@ -3052,6 +3215,7 @@ def camp_and_rest(
                 "ration_status": ration_status,
                 "ration_consumed": ration_consumed,
                 "rations_remaining": rations_remaining,
+                "weather_sealed_by_vehicle": weather_sealed_by_vehicle,
                 "choices": [],
             }
 
@@ -4742,6 +4906,11 @@ def _finalize_expedition(
         "spine_update": spine_update,
     }
 
+    exp_vehicle = get_active_vehicle(working_char, expedition=expedition)
+    if isinstance(exp_vehicle, dict) and isinstance(expedition.get("active_vehicle"), dict):
+        exp_vehicle["shield_hp"] = int(exp_vehicle["max_shield_hp"])
+        working_char = sync_vehicle_into_character(working_char, exp_vehicle)
+
     haven_state = copy.deepcopy(working_char.haven_state) if isinstance(working_char.haven_state, dict) else {}
     haven_state["last_debrief"] = debrief
 
@@ -5259,6 +5428,7 @@ def get_haven_outpost_state(
         "frontier_bulletin": build_frontier_bulletin(data, character, expedition=expedition),
         "explorer_domars": character.domars,
         "logistics": build_logistics_status(character),
+        "motor_pool": get_motor_pool_view(character),
     }
 
 

@@ -84,6 +84,7 @@ CANONICAL_SUPPLY_NOTES: dict[str, str] = {
     "anti-radiation serum": "Ancient isotope chelator negating radiation exposure.",
     "cur-in dose": "Pre-Cataclysm universal poison cure (100% cure, 0 damage).",
     "trail rations": "Preserved wasteland travel rations (1 day).",
+    "alcohol fuel canister": "Refined wasteland alcohol fuel (+4 fuel for combustion & frontier Motor Pool rigs).",
 }
 
 _CONDITION_NOTE_RE = re.compile(

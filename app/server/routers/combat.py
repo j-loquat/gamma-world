@@ -218,6 +218,7 @@ class StartCombatRequest(BaseModel):
     scene_image: str | None = Field(default=None, max_length=300)
     is_vault_delve: bool = False
     vault_room_role: str | None = Field(default=None, max_length=64)
+    vehicle_context: dict[str, Any] | None = None
     seed: int | None = None
 
 
@@ -297,6 +298,8 @@ class MonsterTurnRequest(BaseModel):
     character_max_hp: int | None = Field(default=None, ge=1, le=9999)
     character_ms: int | None = Field(default=None, ge=3, le=18)
     force_field_hp: int = Field(default=0, ge=0, le=9999)
+    vehicle_shield_hp: int = Field(default=0, ge=0, le=9999)
+    vehicle_name: str | None = Field(default=None, max_length=120)
     absorption_hp: int = Field(default=0, ge=0, le=9999)
     leeched_hp: int = Field(default=0, ge=0, le=9999)
     character_bleeding: bool = False
@@ -564,6 +567,7 @@ async def api_start_combat(
             scene_image=payload.scene_image,
             is_vault_delve=payload.is_vault_delve,
             vault_room_role=payload.vault_room_role,
+            vehicle_context=payload.vehicle_context,
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -867,6 +871,8 @@ async def api_monster_turn(
         has_total_carapace_defense=carapace_defense,
         character_ms=char_ms,
         force_field_hp=payload.force_field_hp,
+        vehicle_shield_hp=payload.vehicle_shield_hp,
+        vehicle_name=payload.vehicle_name,
         character_name=char_name,
         absorption_hp=payload.absorption_hp,
         leeched_hp=payload.leeched_hp,

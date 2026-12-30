@@ -1027,6 +1027,8 @@ export function buildResetCombatFields() {
     flashMonsterIndices: new Set(),
     sceneBannerSignature: "",
     tactical: normalizeTacticalState(null, null),
+    vehicleContext: null,
+    vehicleShieldHp: 0,
     pendingFloatChips: [],
   };
 }
@@ -1117,6 +1119,8 @@ export function buildCombatSnapshot(state, targetMode, computedEncounterKey) {
     returnLabel: state.returnLabel || null,
     expeditionReturnSynced: Boolean(state.expeditionReturnSynced),
     tactical: deepClone(state.tactical),
+    vehicleContext: state.vehicleContext ? deepClone(state.vehicleContext) : null,
+    vehicleShieldHp: Math.max(0, Number(state.vehicleShieldHp || 0)),
     log: Array.isArray(state.log) ? state.log : [],
   };
 }
@@ -1245,6 +1249,14 @@ export function extractRestoredCombatFields(snap, targetMode) {
     returnLabel: snap.returnLabel || (fromExpedition ? "Return to Wasteland" : null),
     expeditionReturnSynced: Boolean(snap.expeditionReturnSynced),
     tactical: normalizeTacticalState(snap.tactical || null, expeditionContext),
+    vehicleContext:
+      snap.vehicleContext && typeof snap.vehicleContext === "object"
+        ? deepClone(snap.vehicleContext)
+        : null,
+    vehicleShieldHp: Math.max(
+      0,
+      Number(snap.vehicleShieldHp ?? snap.vehicleContext?.shield_hp ?? 0)
+    ),
     log: Array.isArray(snap.log) ? [...snap.log] : [],
   };
 }

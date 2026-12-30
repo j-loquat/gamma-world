@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import random
 import re
 import uuid
@@ -70,6 +71,7 @@ from app.engine.matrices import (
     resolve_poison,
     resolve_radiation,
 )
+from app.engine.vehicles import build_combat_vehicle_context
 from app.engine.workshop import (
     evaluate_robot_clearance,
     get_active_companion_robot,
@@ -1536,6 +1538,7 @@ def start_combat(
     scene_image: str | None = None,
     is_vault_delve: bool = False,
     vault_room_role: str | None = None,
+    vehicle_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Initialize a Gamma World 1E Combat Arena encounter."""
     creature = custom_creature if custom_creature is not None else get_creature(data, creature_slug)
@@ -1650,6 +1653,16 @@ def start_combat(
         get_usable_combat_inventory(character, data) if character is not None else []
     )
     companion_robot = get_active_companion_robot(character) if character is not None else None
+    resolved_vehicle_context: dict[str, Any] | None = None
+    if not is_vault_delve:
+        if isinstance(vehicle_context, dict):
+            resolved_vehicle_context = copy.deepcopy(vehicle_context)
+        elif character is not None and isinstance(character.expedition_state, dict):
+            resolved_vehicle_context = build_combat_vehicle_context(
+                character,
+                character.expedition_state,
+                is_vault_delve=False,
+            )
 
     character_snapshot: dict[str, Any] | None = None
     if character is not None:
@@ -1771,6 +1784,31 @@ def start_combat(
         log.append(comp_mechanics)
         log_entries.append(comp_entry)
 
+    if (
+        resolved_vehicle_context is not None
+        and int(resolved_vehicle_context.get("shield_hp") or 0) > 0
+    ):
+        veh_name = str(resolved_vehicle_context.get("name") or "Vehicle")
+        veh_shield = int(resolved_vehicle_context["shield_hp"])
+        veh_max_shield = int(resolved_vehicle_context.get("max_shield_hp") or veh_shield)
+        veh_mechanics = (
+            f"Vehicle Deployed: {veh_name} energy shield online "
+            f"({veh_shield}/{veh_max_shield} HP absorbs incoming hits first)."
+        )
+        veh_flavor = (
+            f"Your {veh_name}'s deflector field hums to life around the cockpit, "
+            f"interposing {veh_shield} shield HP against incoming blows!"
+        )
+        log.append(veh_mechanics)
+        log_entries.append(
+            {
+                "tone": "info",
+                "flavor": veh_flavor,
+                "mechanics": veh_mechanics,
+                "text": veh_mechanics,
+            }
+        )
+
     tactical_rng = random.Random(generator.getrandbits(32))
     tactical_arena = build_tactical_arena_context(
         terrain=terrain,
@@ -1789,6 +1827,7 @@ def start_combat(
         "security_stage": creature.get("security_stage"),
         "robot_clearance": robot_clearance,
         "companion_robot": companion_robot,
+        "vehicle_context": resolved_vehicle_context,
         "profile": profile,
         "tactical_arena": tactical_arena,
         "encounter": {
@@ -3591,6 +3630,8 @@ def resolve_monster_turn(
     has_total_carapace_defense: bool = False,
     character_ms: int = 10,
     force_field_hp: int = 0,
+    vehicle_shield_hp: int = 0,
+    vehicle_name: str | None = None,
     character_name: str = "the explorer",
     absorption_hp: int = 0,
     leeched_hp: int = 0,
@@ -3628,9 +3669,12 @@ def resolve_monster_turn(
     extra_enemy_pen = max(0, int(enemy_hit_penalty or 0)) + range_hit_pen
     any_monster_moved = False
     remaining_ff = max(0, int(force_field_hp or 0))
+    remaining_veh_shield = max(0, int(vehicle_shield_hp or 0))
+    active_vehicle_label = (vehicle_name or "").strip() or "Vehicle"
     remaining_abs = max(0, int(absorption_hp or 0))
     remaining_leech = max(0, int(leeched_hp or 0))
     total_ff_absorbed = 0
+    total_veh_absorbed = 0
     total_abs_absorbed = 0
     total_leech_absorbed = 0
     max_energy_absorption = (
@@ -3760,6 +3804,8 @@ def resolve_monster_turn(
                     "energy_absorption_per_turn": max_energy_absorption,
                     "force_field_absorbed": 0,
                     "remaining_force_field_hp": remaining_ff,
+                    "vehicle_shield_absorbed": 0,
+                    "remaining_vehicle_shield_hp": remaining_veh_shield,
                     "absorption_absorbed": 0,
                     "remaining_absorption_hp": remaining_abs,
                     "leeched_absorbed": 0,
@@ -3941,6 +3987,7 @@ def resolve_monster_turn(
             carapace_halved = False
             armor_energy_absorbed = 0
             ff_absorbed = 0
+            veh_shield_absorbed = 0
             ff_broken = False
             ff_left_after = remaining_ff
             abs_absorbed = 0
@@ -4171,8 +4218,18 @@ def resolve_monster_turn(
                                 after_mods = max(0, after_mods - 2)
                                 mods_notes.append("-2 Pain Reducer")
 
-                            # Strict absorption order: Powered Armor Energy Field -> Force Field -> Absorption -> Leeched HP -> Explorer HP
+                            # Strict absorption order: Vehicle Shield -> Powered Armor Energy Field -> Force Field -> Absorption -> Leeched HP -> Explorer HP
                             rem = after_mods
+                            if remaining_veh_shield > 0 and rem > 0:
+                                veh_shield_absorbed = min(remaining_veh_shield, rem)
+                                remaining_veh_shield -= veh_shield_absorbed
+                                total_veh_absorbed += veh_shield_absorbed
+                                rem -= veh_shield_absorbed
+                                mods_notes.append(
+                                    f"{veh_shield_absorbed} absorbed by {active_vehicle_label} shield "
+                                    f"({remaining_veh_shield} HP left)"
+                                )
+
                             if is_energy_attack and remaining_energy_absorption > 0 and rem > 0:
                                 armor_energy_absorbed = min(remaining_energy_absorption, rem)
                                 remaining_energy_absorption -= armor_energy_absorbed
@@ -4278,9 +4335,11 @@ def resolve_monster_turn(
                         f"rolled {raw_roll}{pen_note}, needed {needed_roll}+)."
                     )
 
-            # Hazard checks on hit (skip physical contact poison if Force Field completely stopped a physical blow,
+            # Hazard checks on hit (skip physical contact poison if Vehicle Shield or Force Field completely stopped a physical blow,
             # or if attack was negated/reflected)
-            poison_blocked_by_ff = raw_damage > 0 and ff_absorbed > 0 and damage == 0
+            poison_blocked_by_ff = (
+                raw_damage > 0 and (ff_absorbed > 0 or veh_shield_absorbed > 0) and damage == 0
+            )
             if hit and not negated_by_light_wave and reflected_this_hit == 0:
                 if (spec["poison_intensity"] is not None or spec["poison_random"]) and not poison_blocked_by_ff:
                     p_int = (
@@ -4402,6 +4461,7 @@ def resolve_monster_turn(
                     "raw_damage": raw_damage,
                     "carapace_halved": carapace_halved,
                     "armor_energy_absorbed": armor_energy_absorbed,
+                    "vehicle_shield_absorbed": veh_shield_absorbed,
                     "force_field_absorbed": ff_absorbed,
                     "absorption_absorbed": abs_absorbed,
                     "leeched_absorbed": leech_absorbed,
@@ -4427,6 +4487,9 @@ def resolve_monster_turn(
                     "raw_damage": raw_damage,
                     "carapace_halved": carapace_halved,
                     "armor_energy_absorbed": armor_energy_absorbed,
+                    "vehicle_shield_absorbed": veh_shield_absorbed,
+                    "vehicle_name": active_vehicle_label,
+                    "remaining_vehicle_shield_hp": remaining_veh_shield,
                     "force_field_absorbed": ff_absorbed,
                     "remaining_force_field_hp": ff_left_after,
                     "force_field_broken": ff_broken,
@@ -4540,6 +4603,13 @@ def resolve_monster_turn(
         elif meta["reflected_damage"] > 0:
             flavor_line = f"{target_label} reflects {meta['monster']}'s {meta['attack_name']} right back for {meta['reflected_damage']} damage!"
             tone = "ok"
+        elif meta.get("vehicle_shield_absorbed", 0) > 0 and meta["damage"] == 0 and meta["force_field_absorbed"] == 0 and meta.get("armor_energy_absorbed", 0) == 0:
+            flavor_line = (
+                f"{meta.get('vehicle_name', 'Vehicle')}'s shield absorbs all {meta['vehicle_shield_absorbed']} "
+                f"damage from {meta['monster']}'s {meta['attack_name']} "
+                f"({meta.get('remaining_vehicle_shield_hp', 0)} shield HP left)!"
+            )
+            tone = "info"
         elif meta.get("armor_energy_absorbed", 0) > 0 and meta["damage"] == 0 and meta["force_field_absorbed"] == 0:
             flavor_line = (
                 f"{target_label}'s Powered Armor field absorbs all {meta['armor_energy_absorbed']} "
@@ -4561,13 +4631,18 @@ def resolve_monster_turn(
                 force_field_broken=meta["force_field_broken"],
                 rng=flavor_rng,
             )
+            if meta.get("vehicle_shield_absorbed", 0) > 0:
+                flavor_line = (
+                    f"{meta.get('vehicle_name', 'Vehicle')}'s shield absorbs {meta['vehicle_shield_absorbed']} damage. "
+                    f"{flavor_line}"
+                )
             if meta.get("armor_energy_absorbed", 0) > 0:
                 flavor_line = (
                     f"{flavor_line} Powered Armor field absorbs {meta['armor_energy_absorbed']} energy damage."
                 )
             if not meta["hit"]:
                 tone = "miss"
-            elif (meta["force_field_absorbed"] > 0 or meta.get("armor_energy_absorbed", 0) > 0) and meta["damage"] == 0:
+            elif (meta["force_field_absorbed"] > 0 or meta.get("vehicle_shield_absorbed", 0) > 0 or meta.get("armor_energy_absorbed", 0) > 0) and meta["damage"] == 0:
                 tone = "info"
             else:
                 tone = "danger"
@@ -4635,6 +4710,8 @@ def resolve_monster_turn(
         "energy_absorption_per_turn": max_energy_absorption,
         "force_field_absorbed": total_ff_absorbed,
         "remaining_force_field_hp": remaining_ff,
+        "vehicle_shield_absorbed": total_veh_absorbed,
+        "remaining_vehicle_shield_hp": remaining_veh_shield,
         "absorption_absorbed": total_abs_absorbed,
         "remaining_absorption_hp": remaining_abs,
         "leeched_absorbed": total_leech_absorbed,

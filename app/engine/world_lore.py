@@ -421,7 +421,7 @@ WEATHER_CONDITIONS: tuple[dict[str, Any], ...] = (
         "glyph": "☂",
         "atmosphere": "A thin coppery rain hisses softly against alloy armor and leaves pitted droplets on stone.",
         "hint": "Shelter at Haven Outpost or camp cover keeps spirits steady (-1 wild camp HP).",
-        "modifiers": {"evade_mod": 0, "stage_override_mod": 0, "ambush_delta": -0.02, "shelter_advised": True},
+        "modifiers": {"evade_mod": 0, "stage_override_mod": 0, "ambush_delta": -0.02, "camp_heal_mod": -1, "shelter_advised": True},
     },
     {
         "id": "ion_static",
@@ -2815,6 +2815,13 @@ HAVEN_SUPPLIES: tuple[dict[str, Any], ...] = (
         "cost_domars": 25,
         "notes": "Single-use 1978 power cell recharging powered weapons or robot energy screens.",
         "desc": "Single-use 1978 power cell recharging powered weapons or robot energy screens.",
+    },
+    {
+        "id": "alcohol-fuel-canister",
+        "name": "Alcohol Fuel Canister",
+        "cost_domars": 14,
+        "notes": "Refined wasteland alcohol fuel (+4 fuel for combustion & frontier Motor Pool rigs).",
+        "desc": "Refined wasteland alcohol fuel (+4 fuel for combustion & frontier Motor Pool rigs).",
     },
 )
 

@@ -38,6 +38,7 @@ import {
   fetchLogisticsStatus,
   renderLogisticsReloadPanel,
 } from "/web/js/modules/logistics_ui.js?v=20";
+import { renderExpeditionConvoyBar } from "/web/js/modules/motor_pool_ui.js?v=20";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const MAP_WIDTH = 560;
@@ -2432,11 +2433,22 @@ export const expeditionModule = {
         hexByKey.set(`${h.q},${h.r}`, h);
       }
 
+      const sprintList = Array.isArray(expedition.sprint_reachable_hexes)
+        ? expedition.sprint_reachable_hexes
+        : [];
+      const sprintSet = new Set(
+        sprintList
+          .filter((pair) => Array.isArray(pair) && pair.length >= 2)
+          .map((pair) => `${Number(pair[0])},${Number(pair[1])}`)
+      );
+
       const sortedHexes = [...hexes].sort((a, b) => {
         const da = hexDistance(curQ, curR, Number(a.q), Number(a.r));
         const db = hexDistance(curQ, curR, Number(b.q), Number(b.r));
-        const rank = (d) => (d === 0 ? 3 : d === 1 ? 2 : 1);
-        return rank(da) - rank(db);
+        const sa = sprintSet.has(`${Number(a.q)},${Number(a.r)}`);
+        const sb = sprintSet.has(`${Number(b.q)},${Number(b.r)}`);
+        const rank = (d, s) => (d === 0 ? 3 : d === 1 ? 2 : s ? 1.5 : 1);
+        return rank(da, sa) - rank(db, sb);
       });
 
       const adjacentHexes = [];
@@ -2447,6 +2459,8 @@ export const expeditionModule = {
         const dist = hexDistance(curQ, curR, q, r);
         const isCurrent = dist === 0;
         const isReachable = dist === 1 && !travelLocked;
+        const isSprintReachable =
+          !isReachable && !travelLocked && sprintSet.has(`${q},${r}`);
         const isFog = !hex.scouted && !hex.visited;
         const { x, y } = axialToPixel(q, r);
 
@@ -2461,31 +2475,37 @@ export const expeditionModule = {
         if (hex.cleared || hex.scavenged) classes.push("is-cleared");
         if (hex.rumored) classes.push("is-rumored");
         if (isReachable) classes.push("is-reachable");
+        if (isSprintReachable) classes.push("is-sprint-reachable");
         if (isCurrent) classes.push("is-current");
 
         const titleText = formatHexReadout(hex, expedition);
+        const displayTitle = isSprintReachable
+          ? `${titleText} · ⚡ 2-Hex Sprint (1 Fuel · +1 Watch)`
+          : titleText;
 
         const gAttrs = {
           className: classes.join(" "),
           dataset: { q: String(q), r: String(r) },
           onMouseenter: () => {
-            readoutEl.textContent = titleText;
+            readoutEl.textContent = displayTitle;
           },
           onMouseleave: () => {
             readoutEl.textContent = defaultReadout;
           },
           onFocus: () => {
-            readoutEl.textContent = titleText;
+            readoutEl.textContent = displayTitle;
           },
           onBlur: () => {
             readoutEl.textContent = defaultReadout;
           },
         };
 
-        if (isReachable && !state.loading) {
+        if ((isReachable || isSprintReachable) && !state.loading) {
           gAttrs.role = "button";
           gAttrs.tabindex = "0";
-          gAttrs["aria-label"] = `Travel to ${titleText}`;
+          gAttrs["aria-label"] = isSprintReachable
+            ? `Sprint to ${displayTitle}`
+            : `Travel to ${displayTitle}`;
           gAttrs.onClick = () => handleTravel(q, r);
           gAttrs.onKeydown = (e) => {
             if (e.key === "Enter" || e.key === " ") {
@@ -2500,7 +2520,7 @@ export const expeditionModule = {
           : `url(#grad-terrain-${hex.terrain || "clear"})`;
 
         const gChildren = [
-          svgEl("title", {}, titleText),
+          svgEl("title", {}, displayTitle),
           svgEl("polygon", {
             className: "hex-poly",
             points: buildHexPoints(x, y, HEX_SIZE - 1.5),
@@ -2827,7 +2847,14 @@ export const expeditionModule = {
             el("span", { className: "expedition-legend-glyph" }, meta.glyph),
             meta.label
           )
-        )
+        ),
+        sprintSet.size > 0
+          ? el(
+              "span",
+              { className: "badge badge-gold expedition-sprint-legend" },
+              "⚡ 2-Hex Sprint"
+            )
+          : null
       );
 
       // Haven Return Controls cleanly anchored below the map
@@ -4186,6 +4213,32 @@ function renderSectorMemoryStrip(expedition) {
           )
         : renderEventCard(char, expedition);
 
+      const convoyLocked =
+        isExplorerFallen(char) ||
+        Boolean(activeCombat) ||
+        Boolean(activeDelve) ||
+        isEncounterBlocking(state.activeEvent, expedition);
+      const convoyBar = renderExpeditionConvoyBar({
+        expedition,
+        char,
+        ctx,
+        locked: convoyLocked,
+        onUpdated: async (res) => {
+          if (res?.expedition) {
+            state.expedition = res.expedition;
+          } else if (res?.character?.expedition_state) {
+            state.expedition = res.character.expedition_state;
+          }
+          if (res?.character) {
+            state.character = res.character;
+            if (typeof ctx.refreshActiveExplorerHud === "function") {
+              ctx.refreshActiveExplorerHud(res.character);
+            }
+          }
+          render();
+        },
+      });
+
       const cockpit = el(
         "div",
         {
@@ -4194,6 +4247,7 @@ function renderSectorMemoryStrip(expedition) {
         },
         renderCockpitHeader(expedition),
         goalTracker,
+        convoyBar,
         !activeDelve ? renderFinaleDestinyCallout(char) : null,
         state.errorMessage
           ? el("div", { className: "expedition-banner is-danger" }, state.errorMessage)
