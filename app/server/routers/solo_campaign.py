@@ -17,6 +17,7 @@ from app.engine.solo_campaign import (
     CampaignConflictError,
     end_solo_campaign,
     get_active_campaign,
+    get_campaign_presets_catalog,
     get_campaign_spine_status,
     get_faction_clocks_view,
     get_frontier_memory_view,
@@ -35,6 +36,9 @@ class StartCampaignRequest(BaseModel):
     title: str | None = Field(default=None, max_length=120)
     preset_id: str | None = Field(default=None, max_length=80)
     seed: int | None = None
+    seed_code: str | None = Field(default=None, max_length=80)
+    ng_plus_tier: str = Field(default="standard", max_length=32)
+    rules_modifiers: dict[str, bool] | None = None
 
 
 class EndCampaignRequest(BaseModel):
@@ -81,6 +85,22 @@ def _load_character_or_404(store: CharacterStore, char_id: str) -> CharacterShee
     return sheet
 
 
+@router.get("/presets")
+async def api_get_campaign_presets(
+    request: Request,
+    char_id: str | None = None,
+) -> dict[str, Any]:
+    """Return all 4 Vintage 1978 campaign cartridges, NG+ tiers, and optional modifiers.
+
+    Registered strictly before ``/{char_id}`` so ``/presets`` is never matched as an ID.
+    """
+    sheet: CharacterSheet | None = None
+    if char_id:
+        store = _get_store(request)
+        sheet = _load_character_or_404(store, char_id)
+    return get_campaign_presets_catalog(sheet)
+
+
 @router.get("/{char_id}")
 async def api_get_campaign_status(request: Request, char_id: str) -> dict[str, Any]:
     """Return active solo campaign state and mutually exclusive start/end flags."""
@@ -119,6 +139,14 @@ async def api_start_campaign(
         if (payload is not None and payload.preset_id)
         else DEFAULT_CAMPAIGN_PRESET_ID
     )
+    ng_plus_tier = payload.ng_plus_tier if payload is not None else "standard"
+    seed_code: str | int | None = None
+    if payload is not None:
+        if payload.seed_code is not None:
+            seed_code = payload.seed_code
+        elif payload.seed is not None:
+            seed_code = payload.seed
+    rules_modifiers = payload.rules_modifiers if payload is not None else None
     rng = random.Random(payload.seed) if (payload is not None and payload.seed is not None) else None
 
     try:
@@ -126,6 +154,9 @@ async def api_start_campaign(
             sheet,
             title=title,
             preset_id=preset_id,
+            ng_plus_tier=ng_plus_tier,
+            seed_code=seed_code,
+            rules_modifiers=rules_modifiers,
             rng=rng,
         )
     except CampaignConflictError as exc:

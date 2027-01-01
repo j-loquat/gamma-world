@@ -9,6 +9,7 @@
  */
 
 import { clearPlayCombatSnapshotForChar } from "/web/js/combat_storage.js?v=20";
+import { renderCampaignCartridgeRack } from "/web/js/modules/cartridge_rack_ui.js?v=20";
 import {
   buildAllianceMedallion,
   buildNpcAvatar,
@@ -18,6 +19,19 @@ import {
 } from "/web/js/ui_shared.js?v=20";
 
 export const DEFAULT_CAMPAIGN_TITLE = "The 2471 Apocalypse Signal";
+
+const CARTRIDGE_CODE_BY_PRESET = {
+  "apocalypse-signal-2471": "GW-01",
+  "mech-lands-rebellion": "GW-02",
+  "green-tide-bramble": "GW-03",
+  "endless-frontier": "GW-∞",
+};
+
+const NG_PLUS_SHORT_LABELS = {
+  standard: "Standard",
+  veteran: "NG+1 Veteran",
+  deathlands: "NG+2 Deathlands",
+};
 
 const NPC_QUEST_AVATAR_META = {
   "quest-tilda": {
@@ -59,6 +73,7 @@ const KEPT_ITEMS = [
   "Domars & Gold",
   "Equipped gear & full pack inventory",
   "Companion Robot",
+  "Motor Pool vehicles",
   "Backstory, notes, & portrait",
   "Explorer Titles",
 ];
@@ -100,6 +115,39 @@ export function getCampaignDisplayMeta(character, summary = null) {
       ? Number(rawRev)
       : null;
 
+  const presetId = String(
+    sc?.preset_id || summary?.preset_id || "apocalypse-signal-2471"
+  ).trim();
+  const presetCode = CARTRIDGE_CODE_BY_PRESET[presetId] || "GW-01";
+  const presetName = String(
+    summary?.preset_name || sc?.preset_name || title
+  ).trim();
+  const ngPlusTier = String(
+    sc?.ng_plus_tier || summary?.ng_plus_tier || "standard"
+  )
+    .trim()
+    .toLowerCase();
+  const ngPlusLabel =
+    NG_PLUS_SHORT_LABELS[ngPlusTier] ||
+    String(summary?.ng_plus_label || "Standard").trim();
+  const rawSeedCode = sc?.seed_code ?? summary?.seed_code ?? null;
+  const seedCode = rawSeedCode ? String(rawSeedCode).trim().toUpperCase() : "";
+  const rawMods = sc?.rules_modifiers || summary?.rules_modifiers || {};
+  const rulesModifiers = {
+    harsh_wastes: Boolean(rawMods?.harsh_wastes),
+    mutant_bloom: Boolean(rawMods?.mutant_bloom),
+  };
+  const isEndless = Boolean(sc?.is_endless ?? summary?.is_endless ?? presetId === "endless-frontier");
+  const endlessTier = Math.max(
+    1,
+    Number(sc?.endless_tier ?? summary?.endless_tier ?? 1) || 1
+  );
+  const endlessVaultsCleared = Math.max(
+    0,
+    Number(sc?.endless_vaults_cleared ?? summary?.endless_vaults_cleared ?? 0) || 0
+  );
+  const finaleSectorId = sc?.finale_sector_id ?? summary?.finale_sector_id ?? null;
+
   return {
     title,
     act,
@@ -108,6 +156,17 @@ export function getCampaignDisplayMeta(character, summary = null) {
     prosperityTier,
     prosperityLabel,
     revision,
+    presetId,
+    presetCode,
+    presetName,
+    ngPlusTier,
+    ngPlusLabel,
+    seedCode,
+    rulesModifiers,
+    isEndless,
+    endlessTier,
+    endlessVaultsCleared,
+    finaleSectorId,
   };
 }
 
@@ -124,7 +183,13 @@ function playSfx(ctx, cue) {
 export async function startExplorerCampaign(
   ctx,
   charId,
-  { title = "" } = {}
+  {
+    title = "",
+    presetId = "",
+    ngPlusTier = "standard",
+    seedCode = "",
+    rulesModifiers = null,
+  } = {}
 ) {
   if (!charId) {
     throw new Error("No active explorer selected.");
@@ -135,7 +200,20 @@ export async function startExplorerCampaign(
   }
 
   const trimmedTitle = String(title || "").trim();
-  const payload = trimmedTitle ? { title: trimmedTitle } : {};
+  const trimmedPreset = String(presetId || "").trim();
+  const trimmedTier = String(ngPlusTier || "standard").trim().toLowerCase();
+  const trimmedSeed = String(seedCode || "").trim();
+  const payload = {};
+  if (trimmedTitle) payload.title = trimmedTitle;
+  if (trimmedPreset) payload.preset_id = trimmedPreset;
+  if (trimmedTier) payload.ng_plus_tier = trimmedTier;
+  if (trimmedSeed) payload.seed_code = trimmedSeed;
+  if (rulesModifiers && typeof rulesModifiers === "object") {
+    payload.rules_modifiers = {
+      harsh_wastes: Boolean(rulesModifiers.harsh_wastes),
+      mutant_bloom: Boolean(rulesModifiers.mutant_bloom),
+    };
+  }
 
   try {
     const res = await apiJson(`/api/campaign/${encodeURIComponent(charId)}/start`, {
@@ -870,7 +948,7 @@ export async function runCampaignSpineAction(
       const victorTitle = res?.spine_status?.epilogue?.victor_title || "";
       const finaleMsg =
         res?.summary ||
-        `Campaign Finale Resolved: ${res?.title || "The 2471 Signal Ends"}${victorTitle ? ` · ${victorTitle}` : ""}`;
+        `Campaign Finale Resolved: ${res?.title || res?.spine_status?.finale_vault_title || "Act IV Finale Complete"}${victorTitle ? ` · ${victorTitle}` : ""}`;
       showToast(`${finaleMsg}${rewardSuffix}`, "gold", 5600);
     } else if (res?.act_advanced) {
       playSfx(ctx, "fanfare_milestone");
@@ -917,11 +995,18 @@ export async function runCampaignSpineAction(
   }
 }
 
+function deriveShortVaultLabel(vaultTitle, fallback = "Finale Vault") {
+  const raw = String(vaultTitle || "").trim();
+  if (!raw) return fallback;
+  const afterColon = raw.includes(":") ? raw.split(":").slice(1).join(":").trim() : raw;
+  return afterColon.replace(/^the\s+/i, "").trim() || fallback;
+}
+
 const SPINE_ACT_STEPS = [
   { num: 1, roman: "I", label: "First Breach" },
   { num: 2, roman: "II", label: "2322 Signal" },
   { num: 3, roman: "III", label: "Convergence" },
-  { num: 4, roman: "IV", label: "Omega Core" },
+  { num: 4, roman: "IV", label: "Finale Core" },
 ];
 
 const EPILOGUE_SCENE_BY_CHOICE = {
@@ -944,6 +1029,25 @@ export function renderCampaignSpinePanel({
   }
 
   const meta = getCampaignDisplayMeta(character);
+  const isEndless = Boolean(spineStatus.is_endless ?? meta.isEndless);
+  const endlessTier = Math.max(
+    1,
+    Number(spineStatus.endless_tier ?? meta.endlessTier ?? 1) || 1
+  );
+  const endlessVaultsCleared = Math.max(
+    0,
+    Number(spineStatus.endless_vaults_cleared ?? meta.endlessVaultsCleared ?? 0) || 0
+  );
+  const endlessRewardPct = Math.round((endlessTier - 1) * 15);
+  const endlessRewardMult = (1.0 + 0.15 * (endlessTier - 1)).toFixed(2);
+  const finaleSectorName = String(
+    spineStatus.finale_sector_name || ""
+  ).trim();
+  const finaleVaultTitle = String(
+    spineStatus.finale_vault_title || "The Apocalypse Core"
+  ).trim();
+  const finaleVaultShort = deriveShortVaultLabel(finaleVaultTitle, "Omega Core");
+
   const act = Math.max(1, Math.min(4, Number(spineStatus.act ?? meta.act ?? 1) || 1));
   const actTitle = String(spineStatus.act_title || meta.actTitle || `Act ${act}`).trim();
   const nextObjective = String(spineStatus.next_objective || "").trim();
@@ -980,10 +1084,15 @@ export function renderCampaignSpinePanel({
 
   const hasClaimableQuest = npcQuests.some((q) => Boolean(q?.can_claim));
   const hasActionableConvergence =
-    act === 3 && !omegaClearance && convOptions.some((o) => Boolean(o?.available));
+    !isEndless && act === 3 && !omegaClearance && convOptions.some((o) => Boolean(o?.available));
   const isActionReady =
-    canDecrypt || hasClaimableQuest || hasActionableConvergence || finaleReady;
-  const isOpen = Boolean(defaultOpen || canDecrypt || finaleReady);
+    (!isEndless && canDecrypt) ||
+    hasClaimableQuest ||
+    hasActionableConvergence ||
+    (!isEndless && finaleReady);
+  const isOpen = Boolean(
+    defaultOpen || (!isEndless && (canDecrypt || finaleReady))
+  );
 
   const runActionAndNotify = async (payload, btn, pendingLabel, restoreFn) => {
     if (!character?.id || (btn && btn.disabled)) return;
@@ -1010,44 +1119,88 @@ export function renderCampaignSpinePanel({
     }
   };
 
-  // 4-Act Stepper
-  const actStepper = el(
-    "ol",
-    { className: "spine-act-stepper", "aria-label": "4-Act Campaign Progress" },
-    ...SPINE_ACT_STEPS.map((step) => {
-      const isDone = step.num < act || (step.num === 4 && finaleCompleted);
-      const isCurrent = step.num === act && !(step.num === 4 && finaleCompleted);
-      const cls = ["spine-act-step"];
-      if (isDone) cls.push("is-done");
-      if (isCurrent) cls.push("is-current");
-      return el(
-        "li",
+  // 4-Act Stepper (hidden in Endless Frontier sandbox)
+  const actStepper = isEndless
+    ? el(
+        "section",
         {
-          className: cls.join(" "),
-          "aria-current": isCurrent ? "step" : null,
+          className: "endless-frontier-panel",
+          "aria-label": "Endless Frontier Tier Progress",
         },
         el(
-          "span",
-          { className: "spine-act-num", "aria-hidden": "true" },
-          isDone ? "✓" : step.roman
+          "div",
+          { className: "endless-stats-grid" },
+          el(
+            "div",
+            { className: "endless-stat-card" },
+            el("span", { className: "eyebrow" }, "Current Frontier Tier"),
+            el("strong", { className: "endless-stat-value" }, `Tier ${endlessTier}`)
+          ),
+          el(
+            "div",
+            { className: "endless-stat-card" },
+            el("span", { className: "eyebrow" }, "Vaults Cleared"),
+            el("strong", { className: "endless-stat-value" }, String(endlessVaultsCleared))
+          ),
+          el(
+            "div",
+            { className: "endless-stat-card" },
+            el("span", { className: "eyebrow" }, "Reward Scaling"),
+            el("strong", { className: "endless-stat-value" }, `×${endlessRewardMult} (+${endlessRewardPct}%)`)
+          ),
+          el(
+            "div",
+            { className: "endless-stat-card" },
+            el("span", { className: "eyebrow" }, "Vault DC Offset"),
+            el("strong", { className: "endless-stat-value" }, `+${Math.max(0, endlessTier - 1)} DC`)
+          )
         ),
-        el("span", { className: "spine-act-label" }, step.label)
+        el(
+          "p",
+          { className: "muted endless-tier-note" },
+          `${endlessVaultsCleared % 3}/3 distinct Vault clears toward Tier ${endlessTier + 1} · Deploy to any sector infinitely.`
+        )
+      )
+    : el(
+        "ol",
+        { className: "spine-act-stepper", "aria-label": "4-Act Campaign Progress" },
+        ...SPINE_ACT_STEPS.map((step) => {
+          const isDone = step.num < act || (step.num === 4 && finaleCompleted);
+          const isCurrent = step.num === act && !(step.num === 4 && finaleCompleted);
+          const cls = ["spine-act-step"];
+          if (isDone) cls.push("is-done");
+          if (isCurrent) cls.push("is-current");
+          const stepLabel = step.num === 4 ? finaleVaultShort : step.label;
+          return el(
+            "li",
+            {
+              className: cls.join(" "),
+              "aria-current": isCurrent ? "step" : null,
+            },
+            el(
+              "span",
+              { className: "spine-act-num", "aria-hidden": "true" },
+              isDone ? "✓" : step.roman
+            ),
+            el("span", { className: "spine-act-label" }, stepLabel)
+          );
+        })
       );
-    })
-  );
 
-  // Signal Fragments pills
-  const fragmentNodes = fragments.map((frag) =>
-    el(
-      "span",
-      {
-        className: `badge ${frag.decrypted ? "badge-gold" : "badge-barrier"} spine-fragment-pill`,
-        title: [frag.sector_name, frag.title].filter(Boolean).join(" · "),
-      },
-      `${frag.decrypted ? "★" : "◉"} ${frag.code || frag.id || "SIG-2322"}${frag.sector_name ? ` · ${frag.sector_name}` : ""}`
-    )
-  );
-  if (fragmentsCount < fragmentsNeeded) {
+  // Signal Fragments pills (story cartridges only)
+  const fragmentNodes = isEndless
+    ? []
+    : fragments.map((frag) =>
+        el(
+          "span",
+          {
+            className: `badge ${frag.decrypted ? "badge-gold" : "badge-barrier"} spine-fragment-pill`,
+            title: [frag.sector_name, frag.title].filter(Boolean).join(" · "),
+          },
+          `${frag.decrypted ? "★" : "◉"} ${frag.code || frag.id || "SIG-2322"}${frag.sector_name ? ` · ${frag.sector_name}` : ""}`
+        )
+      );
+  if (!isEndless && fragmentsCount < fragmentsNeeded) {
     for (let i = fragments.length; i < fragmentsNeeded; i += 1) {
       fragmentNodes.push(
         el(
@@ -1081,9 +1234,9 @@ export function renderCampaignSpinePanel({
       : null
   );
 
-  // Act II Decrypt Bar
+  // Act II Decrypt Bar (story cartridges only)
   let decryptBar = null;
-  if (act === 2 && fragmentsCount >= fragmentsNeeded) {
+  if (!isEndless && act === 2 && fragmentsCount >= fragmentsNeeded) {
     const decryptBtn = el(
       "button",
       {
@@ -1129,9 +1282,9 @@ export function renderCampaignSpinePanel({
     );
   }
 
-  // Act III Convergence Grid
+  // Act III Convergence Grid (story cartridges only)
   let convergenceSection = null;
-  if (act === 3 && !omegaClearance && convOptions.length > 0) {
+  if (!isEndless && act === 3 && !omegaClearance && convOptions.length > 0) {
     const convCards = convOptions.map((opt) => {
       const pathId = String(opt?.path || "");
       const available = Boolean(opt?.available) && Boolean(character?.id);
@@ -1206,14 +1359,18 @@ export function renderCampaignSpinePanel({
     convergenceSection = el(
       "section",
       { className: "spine-convergence-section", "aria-label": "Act III Convergence Paths" },
-      el("p", { className: "eyebrow spine-section-eyebrow" }, "Act III · Forge Starport Omega Clearance"),
+      el(
+        "p",
+        { className: "eyebrow spine-section-eyebrow" },
+        `Act III · Forge Clearance for ${finaleSectorName || finaleVaultShort}`
+      ),
       el("div", { className: "spine-convergence-grid" }, ...convCards)
     );
   }
 
-  // Act IV Finale Decision Panel
+  // Act IV Finale Decision Panel (story cartridges only)
   let finalePanel = null;
-  if (finaleReady) {
+  if (!isEndless && finaleReady) {
     const choiceCards = finaleChoices.map((fc) => {
       const choiceKey = String(fc?.choice || "");
       const imageUrl =
@@ -1281,15 +1438,15 @@ export function renderCampaignSpinePanel({
         className: "spine-finale-panel",
         "aria-label": "Act IV Finale Decision",
       },
-      el("p", { className: "eyebrow spine-section-eyebrow" }, "★ Act IV Finale · Apocalypse Core Secured"),
-      el("h3", { className: "spine-finale-heading" }, "Choose the Fate of the Apocalypse Core"),
+      el("p", { className: "eyebrow spine-section-eyebrow" }, `★ Act IV Finale · ${finaleVaultShort} Secured`),
+      el("h3", { className: "spine-finale-heading" }, `Choose the Fate of ${finaleVaultTitle}`),
       el("div", { className: "spine-finale-choices" }, ...choiceCards)
     );
   }
 
-  // Epilogue Celebration Card
+  // Epilogue Celebration Card (story cartridges only)
   let epilogueCard = null;
-  if (finaleCompleted && epilogue) {
+  if (!isEndless && finaleCompleted && epilogue) {
     const epilogueImageUrl =
       String(epilogue.image_url || "").trim() ||
       EPILOGUE_SCENE_BY_CHOICE[String(epilogue.choice || "").toLowerCase()] ||
@@ -1331,7 +1488,7 @@ export function renderCampaignSpinePanel({
           el(
             "h3",
             { className: "spine-epilogue-headline" },
-            epilogue.headline || epilogue.title || "The 2471 Signal Ends"
+            epilogue.headline || epilogue.title || meta.title
           )
         ),
         epilogue.victor_title
@@ -1471,19 +1628,32 @@ export function renderCampaignSpinePanel({
         el(
           "strong",
           { className: "haven-upgrades-title" },
-          /^act\s+[0-9ivx]+/i.test(String(actTitle || "").trim())
-            ? actTitle
-            : `Act ${act} · ${actTitle}`
+          isEndless
+            ? `Endless Frontier · Tier ${endlessTier}`
+            : /^act\s+[0-9ivx]+/i.test(String(actTitle || "").trim())
+              ? actTitle
+              : `Act ${act} · ${actTitle}`
         ),
-        renderStatusPill(
-          `Fragments ${fragmentsCount}/${fragmentsNeeded}`,
-          fragmentsCount >= fragmentsNeeded ? "gold" : "default"
-        ),
-        finaleCompleted && epilogue?.victor_title
-          ? renderStatusPill(`★ ${epilogue.victor_title}`, "gold")
-          : omegaClearance
-            ? renderStatusPill("Omega Clearance", "ok")
-            : null,
+        isEndless
+          ? renderStatusPill(`Vaults Cleared: ${endlessVaultsCleared}`, endlessVaultsCleared > 0 ? "gold" : "default")
+          : renderStatusPill(
+              `Fragments ${fragmentsCount}/${fragmentsNeeded}`,
+              fragmentsCount >= fragmentsNeeded ? "gold" : "default"
+            ),
+        isEndless
+          ? renderStatusPill(`Reward Scaling: ×${endlessRewardMult}`, "barrier")
+          : finaleCompleted && epilogue?.victor_title
+            ? renderStatusPill(`★ ${epilogue.victor_title}`, "gold")
+            : omegaClearance
+              ? renderStatusPill(
+                  meta.presetId === "mech-lands-rebellion"
+                    ? "Think-Tank Clearance"
+                    : meta.presetId === "green-tide-bramble"
+                      ? "Canopy Clearance"
+                      : "Omega Clearance",
+                  "ok"
+                )
+              : null,
         isActionReady ? renderStatusPill("★ Action Ready", "gold") : null
       )
     ),
@@ -1681,6 +1851,7 @@ export function renderCampaignControlCard({
   compact = false,
   onChanged = null,
   campaignSummary = null,
+  campaignPresets = null,
   heading = "",
   description = "",
   extraActions = [],
@@ -1692,6 +1863,38 @@ export function renderCampaignControlCard({
   const active = hasActiveSoloCampaign(character);
 
   if (!active) {
+    const validExtras = (Array.isArray(extraActions) ? extraActions : []).filter(Boolean);
+
+    if (!compact) {
+      return renderCampaignCartridgeRack({
+        character,
+        catalog: campaignPresets,
+        ctx,
+        heading,
+        description,
+        extraActions: validExtras,
+        onStartRequested: async ({
+          title,
+          presetId,
+          ngPlusTier,
+          seedCode,
+          rulesModifiers,
+        }) => {
+          const res = await startExplorerCampaign(ctx, character.id, {
+            title,
+            presetId,
+            ngPlusTier,
+            seedCode,
+            rulesModifiers,
+          });
+          if (typeof onChanged === "function") {
+            await onChanged({ action: "start", result: res });
+          }
+          return res;
+        },
+      });
+    }
+
     const titleInput = el("input", {
       type: "text",
       id: "campaign-title-input",
@@ -1707,7 +1910,7 @@ export function renderCampaignControlCard({
       {
         type: "button",
         id: "start-campaign-btn",
-        className: compact ? "btn btn-primary btn-sm" : "btn btn-primary",
+        className: "btn btn-primary btn-sm",
       },
       "Start Campaign"
     );
@@ -1738,73 +1941,33 @@ export function renderCampaignControlCard({
       }
     });
 
-    const validExtras = (Array.isArray(extraActions) ? extraActions : []).filter(Boolean);
-
-    if (compact) {
-      return el(
-        "section",
-        {
-          className: "campaign-control-card is-inactive is-compact",
-          "aria-label": "Solo Campaign Controls",
-        },
-        el(
-          "div",
-          { className: "campaign-control-info" },
-          el("span", { className: "campaign-control-dot", "aria-hidden": "true" }),
-          el(
-            "div",
-            { className: "campaign-control-copy" },
-            el("strong", { className: "campaign-control-title" }, heading || "Solo Campaign · Not Started"),
-            el(
-              "span",
-              { className: "campaign-control-sub muted" },
-              description || "Start a campaign to unlock Haven districts and faction tracking."
-            )
-          )
-        ),
-        el(
-          "div",
-          { className: "campaign-control-actions" },
-          titleInput,
-          startBtn,
-          ...validExtras
-        )
-      );
-    }
-
     return el(
       "section",
       {
-        className: "campaign-control-card is-inactive is-launch",
-        "aria-label": "Solo Campaign Launch",
+        className: "campaign-control-card is-inactive is-compact",
+        "aria-label": "Solo Campaign Controls",
       },
       el(
         "div",
-        { className: "campaign-control-copy" },
-        el("p", { className: "eyebrow campaign-control-eyebrow" }, "Gamma World · 2471 AD"),
-        el("h2", { className: "campaign-control-heading" }, heading || "Solo Campaign · Not Started"),
+        { className: "campaign-control-info" },
+        el("span", { className: "campaign-control-dot", "aria-hidden": "true" }),
         el(
-          "p",
-          { className: "campaign-control-desc muted" },
-          description ||
-            "Starting a solo campaign opens Haven Outpost's five districts, tracks Cryptic Alliance standings, and unlocks Wasteland Deployment."
+          "div",
+          { className: "campaign-control-copy" },
+          el("strong", { className: "campaign-control-title" }, heading || "Solo Campaign · Not Started"),
+          el(
+            "span",
+            { className: "campaign-control-sub muted" },
+            description || "Start a campaign to unlock Haven districts and faction tracking."
+          )
         )
       ),
       el(
         "div",
-        { className: "campaign-launch-form" },
-        el(
-          "label",
-          { className: "campaign-title-label", for: "campaign-title-input" },
-          "Campaign Title (optional)"
-        ),
-        el(
-          "div",
-          { className: "campaign-control-actions" },
-          titleInput,
-          startBtn,
-          ...validExtras
-        )
+        { className: "campaign-control-actions" },
+        titleInput,
+        startBtn,
+        ...validExtras
       )
     );
   }
@@ -1831,6 +1994,42 @@ export function renderCampaignControlCard({
     "End Campaign"
   );
 
+  const metaPills = [];
+  metaPills.push(el("span", { className: "badge campaign-cartridge-badge" }, meta.presetCode));
+  if (meta.isEndless) {
+    metaPills.push(renderStatusPill(`Endless Tier ${meta.endlessTier}`, "barrier"));
+  } else {
+    metaPills.push(renderStatusPill(`Act ${meta.act}`, "gold"));
+  }
+  metaPills.push(renderStatusPill(`Day ${meta.campaignDay}`, "ok"));
+  metaPills.push(renderStatusPill(meta.prosperityLabel, "default"));
+  if (meta.ngPlusTier && meta.ngPlusTier !== "standard") {
+    metaPills.push(
+      el(
+        "span",
+        {
+          className: `badge ${meta.ngPlusTier === "deathlands" ? "badge-danger" : "badge-warn"} campaign-ng-badge`,
+        },
+        meta.ngPlusLabel
+      )
+    );
+  }
+  if (meta.seedCode) {
+    metaPills.push(
+      el("span", { className: "badge campaign-seed-pill" }, `Seed: ${meta.seedCode}`)
+    );
+  }
+  if (meta.rulesModifiers.harsh_wastes) {
+    metaPills.push(
+      el("span", { className: "badge badge-warn campaign-mod-pill" }, "Harsh Wastes")
+    );
+  }
+  if (meta.rulesModifiers.mutant_bloom) {
+    metaPills.push(
+      el("span", { className: "badge badge-ok campaign-mod-pill" }, "Mutant Bloom")
+    );
+  }
+
   return el(
     "section",
     {
@@ -1848,9 +2047,7 @@ export function renderCampaignControlCard({
           "div",
           { className: "campaign-control-headline" },
           el("strong", { className: "campaign-control-title" }, meta.title),
-          renderStatusPill(`Act ${meta.act}`, "gold"),
-          renderStatusPill(`Day ${meta.campaignDay}`, "ok"),
-          renderStatusPill(meta.prosperityLabel, "default")
+          ...metaPills
         ),
         !compact && meta.actTitle
           ? el("span", { className: "campaign-control-sub muted" }, meta.actTitle)

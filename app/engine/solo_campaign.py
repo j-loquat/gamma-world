@@ -13,6 +13,30 @@ import time
 import uuid
 from typing import Any
 
+from app.engine.campaign_presets import (
+    ALL_ALLIANCE_DISPLAY_NAMES,
+    ALL_VICTOR_TITLES as ALL_VICTOR_TITLES,
+    APOCALYPSE_SIGNAL_CLOCK_SPECS,
+    APOCALYPSE_SIGNAL_FINALE_CHOICES,
+    CAMPAIGN_PRESET_ORDER as CAMPAIGN_PRESET_ORDER,
+    CAMPAIGN_PRESETS as CAMPAIGN_PRESETS,
+    DEFAULT_CAMPAIGN_PRESET_ID as DEFAULT_CAMPAIGN_PRESET_ID,
+    DEFAULT_CAMPAIGN_TITLE as DEFAULT_CAMPAIGN_TITLE,
+    NG_PLUS_TIERS as NG_PLUS_TIERS,
+    compute_endless_reward_mult,
+    compute_endless_tier,
+    count_victor_titles as count_victor_titles,
+    get_campaign_preset,
+    get_campaign_presets_catalog as get_campaign_presets_catalog,
+    get_earned_victor_titles as get_earned_victor_titles,
+    get_preset_act_title,
+    get_preset_clock_specs,
+    get_preset_finale_choices,
+    get_preset_finale_vault,
+    normalize_rules_modifiers,
+    parse_campaign_seed,
+    validate_ng_plus_tier,
+)
 from app.engine.characters import CharacterSheet, InventoryItem, default_campaign_stats
 from app.engine.experience import award_experience
 from app.engine.inventory_state import (
@@ -21,8 +45,6 @@ from app.engine.inventory_state import (
     is_explorer_at_haven,
 )
 
-DEFAULT_CAMPAIGN_PRESET_ID = "apocalypse-signal-2471"
-DEFAULT_CAMPAIGN_TITLE = "The 2471 Apocalypse Signal"
 CAMPAIGN_SCHEMA_VERSION = 1
 HAVEN_MAX_FACILITY_RANK = 3
 HAVEN_MAX_TOTAL_RANKS = 15
@@ -111,87 +133,13 @@ PERMANENT_EXPLORER_FLAG_KEYS: tuple[str, ...] = (
     "has_rad_detector",
 )
 
-INITIAL_FACTION_CLOCK_SPECS: tuple[dict[str, Any], ...] = (
-    {
-        "id": "restorationist-archive-dig",
-        "label": "Restorationist Archive Dig",
-        "alliance_id": "restorationists",
-        "target_sectors": ("sector-7-shattered-spire", "starport-omega-deadzone"),
-        "alignment": "ambitious",
-        "effect_summary": (
-            "When complete (6/6), Restorationist hoarding adds a +15% artifact buy cost surcharge at the Trading Post."
-        ),
-        "active_modifiers": {"artifact_buy_surcharge_pct": 15},
-    },
-    {
-        "id": "iron-society-blockade",
-        "label": "Iron Society Blockade",
-        "alliance_id": "the-iron-society",
-        "target_sectors": ("rustbelt-deadlands", "old-metro-floodplain"),
-        "alignment": "hostile",
-        "effect_summary": (
-            "When complete (6/6), Iron Society raids impose a +20% Haven Med-Bay supply cost surcharge."
-        ),
-        "active_modifiers": {"haven_supply_surcharge_pct": 20},
-    },
-    {
-        "id": "purist-genetic-sweep",
-        "label": "Purist Genetic Sweep",
-        "alliance_id": "knights-of-genetic-purity",
-        "target_sectors": ("bramble-verge", "cinder-ridge-sector"),
-        "alignment": "hostile",
-        "effect_summary": (
-            "When complete (6/6), Purist patrols raise threat level to hot in Bramble Verge and Cinder Ridge."
-        ),
-        "active_modifiers": {"target_sector_threat": "hot"},
-    },
-    {
-        "id": "archivist-relic-monopoly",
-        "label": "Archivist Relic Monopoly",
-        "alliance_id": "the-archivists",
-        "target_sectors": ("glass-crater-basin", "starport-omega-deadzone"),
-        "alignment": "ambitious",
-        "effect_summary": (
-            "When complete (6/6), Archivist price controls reduce curiosity sell payouts by -15%."
-        ),
-        "active_modifiers": {"curiosity_payout_penalty_pct": 15},
-    },
-    {
-        "id": "brotherhood-relay-accord",
-        "label": "Brotherhood Relay Accord",
-        "alliance_id": "brotherhood-of-thought",
-        "target_sectors": ("bramble-verge", "sector-7-shattered-spire"),
-        "alignment": "cooperative",
-        "effect_summary": (
-            "When complete (6/6), Brotherhood couriers grant +10% bonus Domars on all Sector Contracts."
-        ),
-        "active_modifiers": {"contract_domars_bonus_pct": 10},
-    },
-    {
-        "id": "voice-machine-awakening",
-        "label": "Voice Machine Awakening",
-        "alliance_id": "the-followers-of-the-voice",
-        "target_sectors": ("mech-land-fringe-44", "rustbelt-deadlands"),
-        "alignment": "ambitious",
-        "effect_summary": (
-            "When complete (6/6), awakened relay networks raise robotic threat alerts in Mech-Land Fringe 44 and Rustbelt Deadlands."
-        ),
-        "active_modifiers": {"robotic_threat_boost": True},
-    },
-)
+INITIAL_FACTION_CLOCK_SPECS: tuple[dict[str, Any], ...] = APOCALYPSE_SIGNAL_CLOCK_SPECS
 
 _CLOCK_SPEC_BY_ID: dict[str, dict[str, Any]] = {
     spec["id"]: spec for spec in INITIAL_FACTION_CLOCK_SPECS
 }
 
-_ALLIANCE_DISPLAY_NAMES: dict[str, str] = {
-    "restorationists": "Restorationists",
-    "the-iron-society": "The Iron Society",
-    "knights-of-genetic-purity": "Knights of Genetic Purity",
-    "the-archivists": "The Archivists",
-    "brotherhood-of-thought": "Brotherhood of Thought",
-    "the-followers-of-the-voice": "Followers of the Voice",
-}
+_ALLIANCE_DISPLAY_NAMES: dict[str, str] = ALL_ALLIANCE_DISPLAY_NAMES
 
 ALLIANCE_EMBLEM_URLS: dict[str, str] = {
     "brotherhood-of-thought": "/assets/images/alliances/brotherhood-of-thought.webp",
@@ -515,56 +463,38 @@ NPC_STORY_CHAIN_SPECS: tuple[dict[str, Any], ...] = (
 _NPC_QUEST_BY_ID: dict[str, dict[str, Any]] = {
     spec["id"]: spec for spec in NPC_STORY_CHAIN_SPECS
 }
-_FINALE_CHOICE_SPECS: tuple[dict[str, str], ...] = (
-    {
-        "choice": "seal_core",
-        "label": "Seal the Apocalypse Core Forever",
-        "victor_title": "Warden of the 2322 Seal",
-        "image_url": "/assets/images/scenes/epilogue-seal-core.webp",
-        "summary": "+1,000 XP, +300 Domars, pulls back all active hostile Faction Clocks (-2 segments).",
-        "domars": "300",
-        "headline": "The Apocalypse Core Sleeps Forever",
-        "narrative": (
-            "You drove the final lock-bolt through the 2322 cradle beneath Starport Omega and vented the launch "
-            "keys into dead rock. No ambitious warlord or rogue relay will wake the fire that broke April 17th again. "
-            "Across the frontier, scouts toast the Warden who closed the Black Years."
-        ),
-    },
-    {
-        "choice": "patron_handover",
-        "label": "Transfer the Archive to Your Patron Alliance",
-        "victor_title": "Herald of the New Order",
-        "image_url": "/assets/images/scenes/epilogue-patron-handover.webp",
-        "summary": "+1,000 XP, +400 Domars, +35 standing with your Patron Alliance.",
-        "domars": "400",
-        "headline": "A New Order Claims the 2322 Archive",
-        "narrative": (
-            "Couriers in encrypted banners descended the blast apron before dawn to haul the intact Starport Omega "
-            "memory cores away under heavy escort. With your backing, your Patron Alliance commands the finest "
-            "Pre-Cataclysm archive since the Great Disaster, reshaping the balance of 2471 AD."
-        ),
-    },
-    {
-        "choice": "haven_broadcast",
-        "label": "Broadcast Golden Age Schematics to Haven",
-        "victor_title": "Architect of the Dawn",
-        "image_url": "/assets/images/scenes/epilogue-haven-broadcast.webp",
-        "summary": "+1,000 XP, +250 Domars, upgrades Haven facilities toward Bastion of 2471.",
-        "domars": "250",
-        "headline": "Golden Age Schematics Flood the Frontier",
-        "narrative": (
-            "Instead of hoarding Starport Omega's secrets, you opened the orbital relay wide toward Haven Outpost. "
-            "Blueprint packets for hydroponics, water filtration, and clean broadcast power cascaded across the "
-            "palisade. Tomorrow morning, Haven Outpost wakes as a true beacon of a rebuilt world."
-        ),
-    },
-)
+_FINALE_CHOICE_SPECS: tuple[dict[str, str], ...] = APOCALYPSE_SIGNAL_FINALE_CHOICES
 EPILOGUE_SCENE_IMAGES: dict[str, str] = {
     spec["choice"]: spec["image_url"] for spec in _FINALE_CHOICE_SPECS
 }
 _FINALE_CHOICE_BY_ID: dict[str, dict[str, str]] = {
     spec["choice"]: spec for spec in _FINALE_CHOICE_SPECS
 }
+
+
+def _resolve_active_clock_specs(campaign: dict[str, Any] | None) -> tuple[dict[str, Any], ...]:
+    if not isinstance(campaign, dict):
+        return INITIAL_FACTION_CLOCK_SPECS
+    preset_id = str(campaign.get("preset_id") or DEFAULT_CAMPAIGN_PRESET_ID)
+    raw_seed = campaign.get("seed_int")
+    try:
+        seed_int = int(raw_seed) if raw_seed is not None else 1978
+    except (TypeError, ValueError):
+        seed_int = 1978
+    return get_preset_clock_specs(preset_id, seed_int=seed_int)
+
+
+def _resolve_clock_spec_map(campaign: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    return {spec["id"]: spec for spec in _resolve_active_clock_specs(campaign)}
+
+
+def _is_hot_clock_spec(spec: dict[str, Any]) -> bool:
+    mods = spec.get("active_modifiers") if isinstance(spec.get("active_modifiers"), dict) else {}
+    return bool(
+        mods.get("target_sector_threat") == "hot"
+        or mods.get("robotic_threat_boost")
+        or str(spec.get("alignment") or "").strip().lower() == "hostile"
+    )
 
 
 class CampaignConflictError(ValueError):
@@ -607,7 +537,12 @@ def compute_haven_prosperity(haven_upgrades: dict[str, int] | None) -> dict[str,
     }
 
 
-def _build_initial_faction_clocks() -> dict[str, dict[str, Any]]:
+def _build_initial_faction_clocks(
+    preset_id: str = DEFAULT_CAMPAIGN_PRESET_ID,
+    *,
+    seed_int: int | None = None,
+) -> dict[str, dict[str, Any]]:
+    specs = get_preset_clock_specs(preset_id, seed_int=seed_int)
     return {
         spec["id"]: {
             "id": spec["id"],
@@ -621,7 +556,7 @@ def _build_initial_faction_clocks() -> dict[str, dict[str, Any]]:
             "effect_summary": spec["effect_summary"],
             "active_modifiers": copy.deepcopy(spec["active_modifiers"]),
         }
-        for spec in INITIAL_FACTION_CLOCK_SPECS
+        for spec in specs
     }
 
 
@@ -633,10 +568,10 @@ def _build_initial_haven_prosperity() -> dict[str, Any]:
     return compute_haven_prosperity({})
 
 
-def _build_initial_spine() -> dict[str, Any]:
+def _build_initial_spine(preset_id: str = DEFAULT_CAMPAIGN_PRESET_ID) -> dict[str, Any]:
     return {
         "act": 1,
-        "act_title": ACT_TITLES[1],
+        "act_title": get_preset_act_title(preset_id, 1),
         "signal_fragments": [],
         "completed_beats": [],
         "active_quests": [],
@@ -671,12 +606,23 @@ def build_initial_solo_campaign(
     *,
     title: str | None = None,
     preset_id: str = DEFAULT_CAMPAIGN_PRESET_ID,
+    ng_plus_tier: str = "standard",
+    seed_code: str | int | None = None,
+    rules_modifiers: dict[str, Any] | None = None,
     rng: random.Random | None = None,
     now_ts: int | None = None,
 ) -> dict[str, Any]:
-    """Construct a fresh schema-v1 solo campaign payload."""
-    clean_title = (title or "").strip()[:120] or DEFAULT_CAMPAIGN_TITLE
-    clean_preset = (preset_id or "").strip()[:80] or DEFAULT_CAMPAIGN_PRESET_ID
+    """Construct a fresh schema-v1 solo campaign payload for any vintage cartridge."""
+    preset = get_campaign_preset(preset_id)
+    clean_preset = str(preset["id"])
+    clean_tier = str(ng_plus_tier or "standard").strip().lower() or "standard"
+    if clean_tier not in NG_PLUS_TIERS:
+        valid_tiers = ", ".join(NG_PLUS_TIERS.keys())
+        raise ValueError(f"Unknown ng_plus_tier {ng_plus_tier!r}. Valid tiers: {valid_tiers}.")
+
+    parsed_seed_code, seed_int = parse_campaign_seed(seed_code, rng=rng)
+    norm_modifiers = normalize_rules_modifiers(clean_preset, rules_modifiers)
+    clean_title = (title or "").strip()[:120] or str(preset["default_title"])
     started_at = int(now_ts) if now_ts is not None else int(time.time())
     campaign_id = f"cmp-{_short_uid(rng, 10)}"
 
@@ -689,10 +635,19 @@ def build_initial_solo_campaign(
         "campaign_revision": 1,
         "started_at": started_at,
         "campaign_day": 1,
+        "is_endless": bool(preset["is_endless"]),
+        "finale_sector_id": preset["finale_sector_id"],
+        "ng_plus_tier": clean_tier,
+        "seed_code": parsed_seed_code,
+        "seed_int": seed_int,
+        "rules_modifiers": norm_modifiers,
+        "endless_vaults_cleared": 0,
+        "endless_tier": 1,
+        "endless_cleared_delve_ids": [],
         "factions": {
             "reputation": {},
             "patron_alliance_id": None,
-            "clocks": _build_initial_faction_clocks(),
+            "clocks": _build_initial_faction_clocks(clean_preset, seed_int=seed_int),
         },
         "haven_upgrades": _build_initial_haven_upgrades(),
         "haven_prosperity": _build_initial_haven_prosperity(),
@@ -700,7 +655,7 @@ def build_initial_solo_campaign(
             "sectors": {},
             "world_events": [],
         },
-        "spine": _build_initial_spine(),
+        "spine": _build_initial_spine(clean_preset),
     }
 
 
@@ -715,12 +670,41 @@ def get_active_campaign(character: CharacterSheet | None) -> dict[str, Any] | No
     raw.setdefault("schema_version", CAMPAIGN_SCHEMA_VERSION)
     if not str(raw.get("campaign_id") or "").strip():
         raw["campaign_id"] = f"cmp-legacy-{uuid.uuid4().hex[:8]}"
-    raw["preset_id"] = str(raw.get("preset_id") or "").strip() or DEFAULT_CAMPAIGN_PRESET_ID
-    raw["title"] = str(raw.get("title") or "").strip() or DEFAULT_CAMPAIGN_TITLE
+    raw_preset = str(raw.get("preset_id") or "").strip().lower() or DEFAULT_CAMPAIGN_PRESET_ID
+    preset = CAMPAIGN_PRESETS.get(raw_preset) or CAMPAIGN_PRESETS[DEFAULT_CAMPAIGN_PRESET_ID]
+    clean_preset_id = str(preset["id"])
+    raw["preset_id"] = clean_preset_id
+    raw["title"] = str(raw.get("title") or "").strip() or str(preset["default_title"])
     raw["status"] = "active"
     raw["campaign_revision"] = max(1, int(raw.get("campaign_revision") or 1))
     raw["started_at"] = int(raw.get("started_at") or int(time.time()))
     raw["campaign_day"] = max(1, int(raw.get("campaign_day") or 1))
+    raw["is_endless"] = bool(preset["is_endless"])
+    raw["finale_sector_id"] = preset["finale_sector_id"]
+
+    raw_tier = str(raw.get("ng_plus_tier") or "standard").strip().lower()
+    raw["ng_plus_tier"] = raw_tier if raw_tier in NG_PLUS_TIERS else "standard"
+    raw_seed_code = raw.get("seed_code")
+    raw["seed_code"] = str(raw_seed_code).strip().upper()[:80] if raw_seed_code else None
+    try:
+        raw_seed_int = int(raw.get("seed_int")) if raw.get("seed_int") is not None else 1978
+    except (TypeError, ValueError):
+        raw_seed_int = 1978
+    raw["seed_int"] = (abs(raw_seed_int) & 0x7FFFFFFF) or 1978
+    raw["rules_modifiers"] = normalize_rules_modifiers(
+        clean_preset_id,
+        raw.get("rules_modifiers") if isinstance(raw.get("rules_modifiers"), dict) else None,
+    )
+    try:
+        cleared_cnt = max(0, int(raw.get("endless_vaults_cleared") or 0))
+    except (TypeError, ValueError):
+        cleared_cnt = 0
+    raw["endless_vaults_cleared"] = cleared_cnt
+    raw["endless_tier"] = compute_endless_tier(cleared_cnt)
+    raw_delve_ids = raw.get("endless_cleared_delve_ids")
+    raw["endless_cleared_delve_ids"] = [
+        str(d).strip() for d in (raw_delve_ids if isinstance(raw_delve_ids, list) else []) if str(d).strip()
+    ][-100:]
 
     factions = raw.get("factions") if isinstance(raw.get("factions"), dict) else {}
     raw_rep = factions.get("reputation") if isinstance(factions.get("reputation"), dict) else {}
@@ -733,7 +717,7 @@ def get_active_campaign(character: CharacterSheet | None) -> dict[str, Any] | No
             clean_rep[key] = max(-100, min(100, int(v)))
         except (TypeError, ValueError):
             continue
-    default_clocks = _build_initial_faction_clocks()
+    default_clocks = _build_initial_faction_clocks(clean_preset_id, seed_int=raw["seed_int"])
     existing_clocks = factions.get("clocks") if isinstance(factions.get("clocks"), dict) else {}
     merged_clocks: dict[str, Any] = {}
     for cid, default_clock in default_clocks.items():
@@ -784,12 +768,14 @@ def get_active_campaign(character: CharacterSheet | None) -> dict[str, Any] | No
         "world_events": list(memory.get("world_events")) if isinstance(memory.get("world_events"), list) else [],
     }
 
-    default_spine = _build_initial_spine()
+    default_spine = _build_initial_spine(clean_preset_id)
     spine = raw.get("spine") if isinstance(raw.get("spine"), dict) else {}
     try:
         spine_act = max(1, min(4, int(spine.get("act") or default_spine["act"])))
     except (TypeError, ValueError):
         spine_act = 1
+    if raw["is_endless"]:
+        spine_act = max(1, min(4, raw["endless_tier"]))
     raw_beats = spine.get("completed_beats") if isinstance(spine.get("completed_beats"), list) else []
     clean_beats: list[str] = []
     for b in raw_beats:
@@ -815,7 +801,10 @@ def get_active_campaign(character: CharacterSheet | None) -> dict[str, Any] | No
                 epilogue_copy["image_url"] = EPILOGUE_SCENE_IMAGES[ep_choice]
     raw["spine"] = {
         "act": spine_act,
-        "act_title": str(spine.get("act_title") or ACT_TITLES.get(spine_act, DEFAULT_ACT_TITLE)),
+        "act_title": str(
+            spine.get("act_title")
+            or get_preset_act_title(clean_preset_id, spine_act)
+        ),
         "signal_fragments": [
             copy.deepcopy(f)
             for f in (spine.get("signal_fragments") if isinstance(spine.get("signal_fragments"), list) else [])
@@ -840,11 +829,14 @@ def get_campaign_summary(character: CharacterSheet | None) -> dict[str, Any] | N
     campaign = get_active_campaign(character)
     if campaign is None or character is None:
         return None
+    preset = get_campaign_preset(campaign["preset_id"])
+    tier = NG_PLUS_TIERS.get(campaign["ng_plus_tier"], NG_PLUS_TIERS["standard"])
     spine = campaign["spine"]
     rep_map = campaign["factions"]["reputation"]
     return {
         "campaign_id": campaign["campaign_id"],
         "preset_id": campaign["preset_id"],
+        "preset_name": preset["name"],
         "title": campaign["title"],
         "status": campaign["status"],
         "campaign_revision": int(campaign["campaign_revision"]),
@@ -854,6 +846,14 @@ def get_campaign_summary(character: CharacterSheet | None) -> dict[str, Any] | N
         "haven_prosperity": copy.deepcopy(campaign["haven_prosperity"]),
         "faction_count": len(rep_map),
         "completed_sectors_count": len(character.completed_sectors or []),
+        "ng_plus_tier": campaign["ng_plus_tier"],
+        "ng_plus_label": tier["label"],
+        "seed_code": campaign["seed_code"],
+        "seed_int": int(campaign["seed_int"]),
+        "rules_modifiers": copy.deepcopy(campaign["rules_modifiers"]),
+        "is_endless": bool(campaign["is_endless"]),
+        "endless_tier": int(campaign["endless_tier"]),
+        "endless_vaults_cleared": int(campaign["endless_vaults_cleared"]),
     }
 
 
@@ -895,7 +895,7 @@ def strip_campaign_state_from_character(character: CharacterSheet) -> CharacterS
     permanent_flags = extract_permanent_explorer_flags(working)
     kept_haven_state: dict[str, Any] = {}
     if isinstance(working.haven_state, dict):
-        for key in ("released_companions", "claimed_combat_ids"):
+        for key in ("released_companions", "claimed_combat_ids", "motor_pool"):
             if key in working.haven_state:
                 kept_haven_state[key] = copy.deepcopy(working.haven_state[key])
     kept_hazards = [
@@ -928,6 +928,9 @@ def start_solo_campaign(
     *,
     title: str | None = None,
     preset_id: str = DEFAULT_CAMPAIGN_PRESET_ID,
+    ng_plus_tier: str = "standard",
+    seed_code: str | int | None = None,
+    rules_modifiers: dict[str, Any] | None = None,
     rng: random.Random | None = None,
     now_ts: int | None = None,
 ) -> tuple[dict[str, Any], CharacterSheet]:
@@ -937,14 +940,27 @@ def start_solo_campaign(
             "An active solo campaign is already running for this explorer. End it before starting a new campaign."
         )
 
+    preset = get_campaign_preset(preset_id)
+    tier = validate_ng_plus_tier(character, ng_plus_tier)
+
     cleaned = strip_campaign_state_from_character(character)
     campaign = build_initial_solo_campaign(
         title=title,
-        preset_id=preset_id,
+        preset_id=str(preset["id"]),
+        ng_plus_tier=str(tier["id"]),
+        seed_code=seed_code,
+        rules_modifiers=rules_modifiers,
         rng=rng,
         now_ts=now_ts,
     )
     explorer_name = cleaned.name or "Explorer"
+    mod_bits: list[str] = []
+    if campaign["rules_modifiers"].get("harsh_wastes"):
+        mod_bits.append("Harsh Wastes (+25% XP)")
+    if campaign["rules_modifiers"].get("mutant_bloom"):
+        mod_bits.append("Mutant Bloom")
+    seed_bit = f" · Seed {campaign['seed_code']}" if campaign["seed_code"] else ""
+    mod_bit = f" · Modifiers: {', '.join(mod_bits)}" if mod_bits else ""
     opening_entry = {
         "id": f"jrnl-{_short_uid(rng, 8)}",
         "day": 1,
@@ -956,11 +972,12 @@ def start_solo_campaign(
         "title": f"Campaign Begun: {campaign['title']}",
         "flavor": (
             f"Static crackles down the duralloy relay mast overlooking Haven Outpost as "
-            f"{explorer_name} signs the frontier charter. Act I of {campaign['title']} begins."
+            f"{explorer_name} signs the frontier charter. {campaign['spine']['act_title']} of "
+            f"{campaign['title']} begins."
         ),
         "mechanics": (
-            "Solo campaign initialized: Day 1 · Act I: Static on the Duralloy Line · "
-            "Haven Outpost at Frontier Camp (Tier 0)."
+            f"Solo campaign initialized ({preset['code']} · {tier['short_label']}{seed_bit}{mod_bit}): "
+            f"Day 1 · {campaign['spine']['act_title']} · Haven Outpost at Frontier Camp (Tier 0)."
         ),
     }
 
@@ -1211,10 +1228,64 @@ def get_unlocked_sector_boon_ids(character: CharacterSheet | None) -> set[str]:
 
 
 def get_active_campaign_modifiers(character: CharacterSheet | None) -> dict[str, Any]:
-    """Compute consolidated Haven, Clock, and Sector Boon modifiers (neutral at Rank 0 / inactive)."""
+    """Compute consolidated Haven, Clock, Sector Boon, Cartridge, and NG+ modifiers."""
+    campaign = get_active_campaign(character)
     ranks = get_haven_upgrade_ranks(character)
     completed_clocks = get_completed_clock_ids(character)
     boons = get_unlocked_sector_boon_ids(character)
+
+    preset_id = str(campaign["preset_id"]) if campaign is not None else DEFAULT_CAMPAIGN_PRESET_ID
+    preset = get_campaign_preset(preset_id)
+    tier_id = str(campaign["ng_plus_tier"]) if campaign is not None else "standard"
+    tier = NG_PLUS_TIERS.get(tier_id, NG_PLUS_TIERS["standard"])
+    rules_mods = (
+        campaign["rules_modifiers"]
+        if campaign is not None
+        else {"harsh_wastes": False, "mutant_bloom": False}
+    )
+    is_endless = bool(campaign["is_endless"]) if campaign is not None else False
+    endless_vaults_cleared = int(campaign["endless_vaults_cleared"]) if campaign is not None else 0
+    endless_tier = int(campaign["endless_tier"]) if campaign is not None else 1
+    endless_reward_mult = compute_endless_reward_mult(endless_tier) if is_endless else 1.0
+
+    harsh_wastes = bool(rules_mods.get("harsh_wastes", False))
+    mutant_bloom = bool(rules_mods.get("mutant_bloom", False))
+    world_mods = preset.get("world_modifiers") or {}
+    robot_weight_bonus = float(world_mods.get("robot_encounter_weight_bonus") or 0.0)
+    energy_cell_salvage_bonus = bool(world_mods.get("energy_cell_salvage_bonus", False))
+
+    enemy_hp_mult = float(tier["enemy_hp_mult"])
+    xp_mult = round(
+        float(tier["xp_mult"]) * (1.25 if harsh_wastes else 1.0) * endless_reward_mult,
+        4,
+    )
+    domars_mult = round(float(tier["domars_mult"]) * endless_reward_mult, 4)
+    rad_intensity_bonus = int(tier["rad_intensity_bonus"])
+    vault_dc_bonus = int(tier["vault_dc_bonus"]) + ((endless_tier - 1) if is_endless else 0)
+
+    has_supply_surcharge = False
+    has_curiosity_penalty = False
+    has_artifact_buy_surcharge = False
+    has_contract_bonus_clock = False
+    has_purist_sweep = False
+    has_voice_awakening = False
+    if campaign is not None:
+        clocks_map = campaign["factions"]["clocks"]
+        for cid in completed_clocks:
+            c_state = clocks_map.get(cid) or {}
+            c_mods = c_state.get("active_modifiers") if isinstance(c_state.get("active_modifiers"), dict) else {}
+            if int(c_mods.get("haven_supply_surcharge_pct") or 0) > 0:
+                has_supply_surcharge = True
+            if int(c_mods.get("curiosity_payout_penalty_pct") or 0) > 0:
+                has_curiosity_penalty = True
+            if int(c_mods.get("artifact_buy_surcharge_pct") or 0) > 0:
+                has_artifact_buy_surcharge = True
+            if int(c_mods.get("contract_domars_bonus_pct") or 0) > 0:
+                has_contract_bonus_clock = True
+            if c_mods.get("target_sector_threat") == "hot":
+                has_purist_sweep = True
+            if c_mods.get("robotic_threat_boost"):
+                has_voice_awakening = True
 
     med_rank = ranks["med_bay"]
     solar_rank = ranks["solar_bench"]
@@ -1222,20 +1293,36 @@ def get_active_campaign_modifiers(character: CharacterSheet | None) -> dict[str,
     watch_rank = ranks["watchtower"]
     archive_rank = ranks["archive_hearth"]
 
-    supply_surcharge = 1.20 if "iron-society-blockade" in completed_clocks else 1.0
+    supply_surcharge = 1.20 if has_supply_surcharge else 1.0
     curiosity_mult_solar = {0: 1.0, 1: 1.10, 2: 1.20, 3: 1.30}[solar_rank]
-    curiosity_penalty = 0.85 if "archivist-relic-monopoly" in completed_clocks else 1.0
+    curiosity_penalty = 0.85 if has_curiosity_penalty else 1.0
     repair_mult_solar = {0: 1.0, 1: 0.90, 2: 0.75, 3: 0.60}[solar_rank]
-    artifact_buy_mult = 1.15 if "restorationist-archive-dig" in completed_clocks else 1.0
+    artifact_buy_mult = 1.15 if has_artifact_buy_surcharge else 1.0
     robot_repair_mult_bay = {0: 1.0, 1: 0.75, 2: 0.65, 3: 0.50}[robot_rank]
     robot_repair_mult_boon = 0.85 if "salvaged-foundry-plates" in boons else 1.0
     contract_bonus_watch = {0: 0.0, 1: 0.15, 2: 0.25, 3: 0.35}[watch_rank]
-    contract_bonus_clock = 0.10 if "brotherhood-relay-accord" in completed_clocks else 0.0
+    contract_bonus_clock = 0.10 if has_contract_bonus_clock else 0.0
 
     rejuv_base = {0: 50, 1: 40, 2: 35, 3: 25}[med_rank]
     rejuv_boon_delta = -10 if "highland-triage-network" in boons else 0
+    base_vault_xp_mult = 1.10 if "omega-launch-telemetry" in boons else 1.0
 
     return {
+        "preset_id": preset_id,
+        "is_endless": is_endless,
+        "finale_sector_id": preset["finale_sector_id"],
+        "ng_plus_tier": tier_id,
+        "enemy_hp_mult": enemy_hp_mult,
+        "xp_mult": xp_mult,
+        "domars_mult": domars_mult,
+        "rad_intensity_bonus": rad_intensity_bonus,
+        "vault_dc_bonus": vault_dc_bonus,
+        "harsh_wastes": harsh_wastes,
+        "mutant_bloom": mutant_bloom,
+        "robot_encounter_weight_bonus": robot_weight_bonus,
+        "energy_cell_salvage_bonus": energy_cell_salvage_bonus,
+        "endless_vaults_cleared": endless_vaults_cleared,
+        "endless_tier": endless_tier,
         "ranks": ranks,
         "completed_clocks": completed_clocks,
         "boons": boons,
@@ -1249,7 +1336,7 @@ def get_active_campaign_modifiers(character: CharacterSheet | None) -> dict[str,
         "artifact_repair_mult": repair_mult_solar,
         "artifact_buy_mult": artifact_buy_mult,
         "robot_repair_mult": robot_repair_mult_bay * robot_repair_mult_boon,
-        "contract_domars_mult": 1.0 + contract_bonus_watch + contract_bonus_clock,
+        "contract_domars_mult": (1.0 + contract_bonus_watch + contract_bonus_clock) * domars_mult,
         "rejuv_cost_domars": max(0, rejuv_base + rejuv_boon_delta),
         "rumor_cost_domars": 0 if watch_rank >= 3 else (8 if watch_rank >= 1 else 15),
         "starting_recon_radius_bonus": 1 if watch_rank >= 3 else 0,
@@ -1261,14 +1348,14 @@ def get_active_campaign_modifiers(character: CharacterSheet | None) -> dict[str,
         "archive_bench_chart_bc_bonus": -1 if archive_rank >= 2 else 0,
         "ration_convoy_active": "automated-ration-convoy" in boons,
         "floodplain_salvage_bonus_domars": 15 if "submerged-cell-caches" in boons else 0,
-        "vault_xp_mult": 1.10 if "omega-launch-telemetry" in boons else 1.0,
+        "vault_xp_mult": round(base_vault_xp_mult * xp_mult, 4),
         "free_cell_recharge_unlocked": solar_rank >= 3,
-        "has_iron_blockade": "iron-society-blockade" in completed_clocks,
-        "has_archivist_monopoly": "archivist-relic-monopoly" in completed_clocks,
-        "has_restorationist_dig": "restorationist-archive-dig" in completed_clocks,
-        "has_brotherhood_accord": "brotherhood-relay-accord" in completed_clocks,
-        "has_purist_sweep": "purist-genetic-sweep" in completed_clocks,
-        "has_voice_awakening": "voice-machine-awakening" in completed_clocks,
+        "has_iron_blockade": has_supply_surcharge,
+        "has_archivist_monopoly": has_curiosity_penalty,
+        "has_restorationist_dig": has_artifact_buy_surcharge,
+        "has_brotherhood_accord": has_contract_bonus_clock,
+        "has_purist_sweep": has_purist_sweep,
+        "has_voice_awakening": has_voice_awakening,
     }
 
 
@@ -1492,7 +1579,7 @@ def get_faction_clocks_view(character: CharacterSheet | None) -> list[dict[str, 
     clocks_map = campaign["factions"]["clocks"]
 
     view: list[dict[str, Any]] = []
-    for spec in INITIAL_FACTION_CLOCK_SPECS:
+    for spec in _resolve_active_clock_specs(campaign):
         cid = spec["id"]
         c_state = clocks_map.get(cid) or {}
         max_seg = max(1, int(c_state.get("max_segments") or 6))
@@ -1532,10 +1619,11 @@ def _apply_clock_completion_to_sectors(
     aid = str(spec["alliance_id"])
     alliance_name = _ALLIANCE_DISPLAY_NAMES.get(aid, aid.replace("-", " ").title())
     sectors_map = campaign.setdefault("frontier_memory", {"sectors": {}, "world_events": []}).setdefault("sectors", {})
+    is_hot = _is_hot_clock_spec(spec)
     for sid in spec["target_sectors"]:
         entry = _ensure_sector_memory_entry(campaign, sid)
         entry["controlling_faction"] = alliance_name
-        if cid in ("purist-genetic-sweep", "iron-society-blockade", "voice-machine-awakening"):
+        if is_hot:
             entry["threat_level"] = "hot"
         elif entry.get("threat_level") != "hot":
             entry["threat_level"] = "contested"
@@ -1581,7 +1669,7 @@ def perform_faction_clock_action(
         )
 
     clean_clock_id = str(clock_id or "").strip().lower()
-    spec = _CLOCK_SPEC_BY_ID.get(clean_clock_id)
+    spec = _resolve_clock_spec_map(campaign).get(clean_clock_id)
     if spec is None:
         raise ValueError(f"Unknown faction clock {clock_id!r}.")
 
@@ -1698,6 +1786,7 @@ def advance_faction_clocks_after_expedition(
     assert campaign is not None
 
     canonical_sector = _resolve_sector_id(sector_id)
+    active_specs = _resolve_active_clock_specs(campaign)
     clocks_map = campaign["factions"]["clocks"]
     rep_map = campaign["factions"]["reputation"]
     changes: list[dict[str, Any]] = []
@@ -1706,7 +1795,7 @@ def advance_faction_clocks_after_expedition(
     # Clearing a Vault manned by a faction sets that faction's clock back by 1 instead of advancing it.
     if objective_completed and vault_faction_id:
         vfid = str(vault_faction_id).strip().lower()
-        for spec in INITIAL_FACTION_CLOCK_SPECS:
+        for spec in active_specs:
             if spec["alliance_id"] != vfid:
                 continue
             cid = spec["id"]
@@ -1743,9 +1832,9 @@ def advance_faction_clocks_after_expedition(
     candidates_primary: list[dict[str, Any]] = []
     candidates_negative: list[dict[str, Any]] = []
     candidates_other: list[dict[str, Any]] = []
-    brotherhood_spec: dict[str, Any] | None = None
+    cooperative_spec: dict[str, Any] | None = None
 
-    for spec in INITIAL_FACTION_CLOCK_SPECS:
+    for spec in active_specs:
         cid = spec["id"]
         if cid in skipped_ids:
             continue
@@ -1755,8 +1844,8 @@ def advance_faction_clocks_after_expedition(
         if old_seg >= max_seg:
             continue
         aid = spec["alliance_id"]
-        if cid == "brotherhood-relay-accord":
-            brotherhood_spec = spec
+        if cooperative_spec is None and spec.get("alignment") == "cooperative":
+            cooperative_spec = spec
         if canonical_sector in spec["target_sectors"]:
             candidates_primary.append(spec)
         elif int(rep_map.get(aid, 0)) < 0:
@@ -1769,13 +1858,13 @@ def advance_faction_clocks_after_expedition(
     if ordered_pool:
         chosen.append(ordered_pool[0])
 
-    # Advance Brotherhood accord as a 2nd clock when rep >= 10, else pick a second priority clock if available.
+    # Advance a cooperative accord as a 2nd clock when rep >= 10, else pick a second priority clock if available.
     if (
-        brotherhood_spec is not None
-        and int(rep_map.get("brotherhood-of-thought", 0)) >= 10
-        and all(s["id"] != brotherhood_spec["id"] for s in chosen)
+        cooperative_spec is not None
+        and int(rep_map.get(cooperative_spec["alliance_id"], 0)) >= 10
+        and all(s["id"] != cooperative_spec["id"] for s in chosen)
     ):
-        chosen.append(brotherhood_spec)
+        chosen.append(cooperative_spec)
     elif len(candidates_primary) >= 2:
         chosen.append(candidates_primary[1])
     elif candidates_negative and all(s["id"] != candidates_negative[0]["id"] for s in chosen):
@@ -1863,9 +1952,13 @@ def record_expedition_in_frontier_memory(
     entry["remembered_landmarks"] = landmarks[-MAX_REMEMBERED_LANDMARKS:]
 
     completed_clocks = get_completed_clock_ids(character)
+    spec_map = _resolve_clock_spec_map(campaign)
     hot_clock = any(
-        cid in completed_clocks and sector_id in _CLOCK_SPEC_BY_ID[cid]["target_sectors"]
-        for cid in ("purist-genetic-sweep", "iron-society-blockade", "voice-machine-awakening")
+        cid in completed_clocks
+        and cid in spec_map
+        and _is_hot_clock_spec(spec_map[cid])
+        and sector_id in spec_map[cid]["target_sectors"]
+        for cid in completed_clocks
     )
     if hot_clock:
         entry["threat_level"] = "hot"
@@ -2040,6 +2133,57 @@ def recover_signal_fragment(
     return copy.deepcopy(fragment), updated
 
 
+def record_endless_vault_clear(
+    character: CharacterSheet,
+    clear_token: str | None,
+    sector_id: str | None = None,
+) -> tuple[dict[str, Any] | None, CharacterSheet]:
+    """Idempotently record a Vault clear in Endless Frontier mode and recompute ``endless_tier``."""
+    campaign = get_active_campaign(character)
+    if campaign is None or not bool(campaign.get("is_endless")):
+        return None, character.model_copy(deep=True)
+
+    token = str(clear_token or f"vault-{sector_id or 'sector'}").strip()
+    seen = list(campaign.get("endless_cleared_delve_ids") or [])
+    if token in seen:
+        return None, character.model_copy(deep=True)
+
+    seen.append(token)
+    campaign["endless_cleared_delve_ids"] = seen[-100:]
+    old_tier = int(campaign.get("endless_tier") or 1)
+    new_count = int(campaign.get("endless_vaults_cleared") or 0) + 1
+    new_tier = compute_endless_tier(new_count)
+    campaign["endless_vaults_cleared"] = new_count
+    campaign["endless_tier"] = new_tier
+    spine_act = max(1, min(4, new_tier))
+    campaign["spine"]["act"] = spine_act
+    campaign["spine"]["act_title"] = get_preset_act_title(campaign["preset_id"], spine_act)
+    campaign["campaign_revision"] = max(1, int(campaign.get("campaign_revision") or 1)) + 1
+
+    if new_tier > old_tier:
+        _append_world_event(
+            campaign,
+            tag="ENDLESS TIER UP",
+            headline=f"Endless Frontier Escalates to Tier {new_tier}!",
+            detail=(
+                f"{new_count} Vaults cleared. Rewards now scale +{round((compute_endless_reward_mult(new_tier) - 1.0) * 100)}% "
+                f"with +{new_tier - 1} Vault DC."
+            ),
+            sector_id=str(sector_id) if sector_id else None,
+        )
+
+    updated = character.model_copy(deep=True, update={"solo_campaign": campaign})
+    return (
+        {
+            "endless_vaults_cleared": new_count,
+            "endless_tier": new_tier,
+            "tier_advanced": new_tier > old_tier,
+            "reward_mult": compute_endless_reward_mult(new_tier),
+        },
+        updated,
+    )
+
+
 def sync_campaign_spine_progress(
     character: CharacterSheet,
 ) -> tuple[dict[str, Any], CharacterSheet]:
@@ -2052,7 +2196,20 @@ def sync_campaign_spine_progress(
     working = character.model_copy(deep=True)
     campaign = get_active_campaign(working)
     assert campaign is not None
+    preset_id = str(campaign["preset_id"])
     spine = campaign["spine"]
+    if bool(campaign.get("is_endless")):
+        desired_act = max(1, min(4, int(campaign["endless_tier"])))
+        desired_title = get_preset_act_title(preset_id, desired_act)
+        if int(spine["act"]) != desired_act or str(spine.get("act_title")) != desired_title:
+            spine["act"] = desired_act
+            spine["act_title"] = desired_title
+            campaign["campaign_revision"] = max(1, int(campaign.get("campaign_revision") or 1)) + 1
+            working = working.model_copy(deep=True, update={"solo_campaign": campaign})
+        return (
+            {"act_advanced": False, "new_act": None, "xp_awarded": 0, "beats_added": []},
+            working,
+        )
     beats = list(spine.get("completed_beats") or [])
     beats_added: list[str] = []
     changed = False
@@ -2069,13 +2226,16 @@ def sync_campaign_spine_progress(
     act_advanced = False
     new_act: int | None = None
     xp_awarded = 0
+    act2_title = get_preset_act_title(preset_id, 2)
+    finale_sid = str(campaign.get("finale_sector_id") or "starport-omega-deadzone")
+    finale_sector_name = _SECTOR_ID_TO_NAME.get(finale_sid, finale_sid)
     if (
         int(spine["act"]) == 1
         and len(spine["signal_fragments"]) >= 1
         and int(campaign["haven_prosperity"]["total_ranks"]) >= 1
     ):
         spine["act"] = 2
-        spine["act_title"] = ACT_TITLES[2]
+        spine["act_title"] = act2_title
         if "act1_complete" not in beats:
             beats.append("act1_complete")
             beats_added.append("act1_complete")
@@ -2085,10 +2245,10 @@ def sync_campaign_spine_progress(
         _append_world_event(
             campaign,
             tag="ACT II UNLOCKED",
-            headline=ACT_TITLES[2],
+            headline=act2_title,
             detail=(
                 "With Fragment #1 recovered and Haven strengthened, Shaman Orla isolates the carrier wave. "
-                "Recover 3 distinct Signal Fragments to triangulate Starport Omega."
+                f"Recover 3 distinct Signal Fragments to triangulate {finale_sector_name}."
             ),
         )
 
@@ -2103,17 +2263,18 @@ def sync_campaign_spine_progress(
     working = working.model_copy(deep=True, update={"solo_campaign": campaign})
 
     if act_advanced:
+        xp_mult = float(get_active_campaign_modifiers(working)["xp_mult"])
         xp_res, working = award_experience(
             working,
-            250,
-            reason="Act I Complete: Triangulating 2322",
+            round(250 * xp_mult),
+            reason=f"Act I Complete: {act2_title}",
         )
         xp_awarded = int(xp_res["xp_awarded"])
         updated_journal = _prepend_campaign_journal(
             working,
             day=int(campaign["campaign_day"]),
             event_type="campaign_milestone",
-            title=f"Act II Unlocked: {ACT_TITLES[2]}",
+            title=f"Act II Unlocked: {act2_title}",
             flavor=(
                 "Haven's upgraded relays hum beneath the night sky as Fragment #1 locks onto a faint "
                 "repeating pulse dated April 17, 2322. Two more sector Vault fragments will pinpoint its origin."
@@ -2340,13 +2501,28 @@ def _build_convergence_options(
 
 
 def get_campaign_spine_status(character: CharacterSheet | None) -> dict[str, Any] | None:
-    """Return computed 4-Act Campaign Spine status, or None outside an active campaign."""
+    """Return computed 4-Act Campaign Spine or Endless Frontier status."""
     campaign = get_active_campaign(character)
     if campaign is None or character is None:
         return None
+    preset_id = str(campaign["preset_id"])
+    preset = get_campaign_preset(preset_id)
+    is_endless = bool(campaign["is_endless"])
+    finale_sid = campaign.get("finale_sector_id")
+    finale_sector_name = (
+        _SECTOR_ID_TO_NAME.get(str(finale_sid), str(finale_sid))
+        if finale_sid
+        else None
+    )
+    finale_vault_spec = get_preset_finale_vault(preset_id)
+    finale_vault_title = (
+        str(finale_vault_spec["title"]) if finale_vault_spec is not None else None
+    )
+    preset_finale_choices = get_preset_finale_choices(preset_id)
+
     spine = campaign["spine"]
     act = int(spine["act"])
-    act_title = str(spine.get("act_title") or ACT_TITLES.get(act, DEFAULT_ACT_TITLE))
+    act_title = str(spine.get("act_title") or get_preset_act_title(preset_id, act))
     at_haven = is_explorer_at_haven(character)
     fragments = copy.deepcopy(spine.get("signal_fragments") or [])
     fragments_count = len(fragments)
@@ -2358,7 +2534,9 @@ def get_campaign_spine_status(character: CharacterSheet | None) -> dict[str, Any
     epilogue = copy.deepcopy(spine.get("epilogue")) if isinstance(spine.get("epilogue"), dict) else None
 
     decrypt_lock_reason: str | None = None
-    if act < 2:
+    if is_endless:
+        decrypt_lock_reason = "Endless Frontier sandbox has no fixed signal decryption lock."
+    elif act < 2:
         decrypt_lock_reason = "Complete Act I first."
     elif act >= 3:
         decrypt_lock_reason = "The 2322 Signal has already been decrypted."
@@ -2370,7 +2548,7 @@ def get_campaign_spine_status(character: CharacterSheet | None) -> dict[str, Any
         decrypt_lock_reason = "Return to Haven Outpost (0, 0) to decrypt the 2322 Signal."
     elif not has_decrypt_cap:
         decrypt_lock_reason = "Upgrade Archive Hearth to Rank 1+ (or have IN 14+) to decrypt the Signal."
-    can_decrypt_signal = decrypt_lock_reason is None
+    can_decrypt_signal = (not is_endless) and decrypt_lock_reason is None
 
     metrics = _compute_spine_metrics(character, campaign)
     stages_map = spine.get("npc_quest_stages") or {}
@@ -2403,19 +2581,34 @@ def get_campaign_spine_status(character: CharacterSheet | None) -> dict[str, Any
             }
         )
 
-    if finale_completed and epilogue is not None:
+    endless_tier = int(campaign["endless_tier"])
+    endless_vaults_cleared = int(campaign["endless_vaults_cleared"])
+    if is_endless:
+        reward_pct = round((compute_endless_reward_mult(endless_tier) - 1.0) * 100)
+        next_objective = (
+            f"Tier {endless_tier} Frontier · {endless_vaults_cleared} Vault(s) Cleared"
+        )
+        next_action_hint = (
+            f"Deploy to any sector infinitely! Current scaling: +{reward_pct}% XP/Domars, "
+            f"+{endless_tier - 1} Vault DC."
+        )
+    elif finale_completed and epilogue is not None:
         next_objective = f"Campaign Complete · {epilogue.get('victor_title', 'Victor')}"
         next_action_hint = (
             "Keep exploring 2471 in free roam, or click End Campaign anytime while keeping your permanent Victor Title."
         )
     elif finale_vault_cleared and not finale_completed:
-        next_objective = "Choose the Fate of the Apocalypse Core!"
+        next_objective = f"Choose the Fate of {finale_vault_title or 'the Core'}!"
         next_action_hint = "Resolve your 3-way Finale choice to claim +1,000 XP and a permanent Victor Title."
     elif act == 4 and omega_clearance:
-        next_objective = "Deploy to Starport Omega Deadzone & breach the Apocalypse Core"
-        next_action_hint = "Travel to the Vault hex in Starport Omega Deadzone and conquer Room 4."
+        next_objective = (
+            f"Deploy to {finale_sector_name or 'the Finale Sector'} & breach {finale_vault_title or 'the Finale Vault'}"
+        )
+        next_action_hint = (
+            f"Travel to the Vault hex in {finale_sector_name or 'the Finale Sector'} and conquer Room 4."
+        )
     elif act == 3:
-        next_objective = "Forge Starport Omega Clearance at Haven"
+        next_objective = f"Forge Final Clearance for {finale_sector_name or 'Act IV'} at Haven"
         next_action_hint = "Pick one of the three Act III Convergence paths to unlock Act IV."
     elif act == 2 and fragments_count >= SIGNAL_FRAGMENTS_NEEDED:
         next_objective = "Decrypt the 2322 Signal at Haven"
@@ -2437,13 +2630,23 @@ def get_campaign_spine_status(character: CharacterSheet | None) -> dict[str, Any
                 "image_url": spec["image_url"],
                 "summary": spec["summary"],
             }
-            for spec in _FINALE_CHOICE_SPECS
+            for spec in preset_finale_choices
         ]
-        if (finale_vault_cleared and not finale_completed)
+        if (not is_endless and finale_vault_cleared and not finale_completed)
         else []
     )
 
     return {
+        "preset_id": preset_id,
+        "preset_name": preset["name"],
+        "is_endless": is_endless,
+        "endless_tier": endless_tier,
+        "endless_vaults_cleared": endless_vaults_cleared,
+        "finale_sector_id": finale_sid,
+        "finale_vault_title": finale_vault_title,
+        "ng_plus_tier": campaign["ng_plus_tier"],
+        "seed_code": campaign["seed_code"],
+        "rules_modifiers": copy.deepcopy(campaign["rules_modifiers"]),
         "act": act,
         "act_title": act_title,
         "next_objective": next_objective,
@@ -2455,7 +2658,9 @@ def get_campaign_spine_status(character: CharacterSheet | None) -> dict[str, Any
         "can_decrypt_signal": can_decrypt_signal,
         "decrypt_lock_reason": decrypt_lock_reason,
         "npc_quests": npc_quests,
-        "convergence_options": _build_convergence_options(character, campaign, at_haven=at_haven),
+        "convergence_options": (
+            [] if is_endless else _build_convergence_options(character, campaign, at_haven=at_haven)
+        ),
         "coalition_path": spine.get("coalition_path"),
         "patron_alliance_id": campaign["factions"].get("patron_alliance_id"),
         "omega_clearance": omega_clearance,
@@ -2493,6 +2698,25 @@ def perform_campaign_spine_action(
         )
 
     clean_action = str(action or "").strip().lower()
+    preset_id = str(campaign["preset_id"])
+    finale_sid = str(campaign.get("finale_sector_id") or "starport-omega-deadzone")
+    finale_sector_name = _SECTOR_ID_TO_NAME.get(finale_sid, finale_sid)
+    finale_vault_spec = get_preset_finale_vault(preset_id)
+    finale_vault_title = (
+        str(finale_vault_spec["title"]) if finale_vault_spec is not None else "the Finale Vault"
+    )
+    active_clock_specs = _resolve_active_clock_specs(campaign)
+    camp_mods = get_active_campaign_modifiers(working)
+    xp_mult = float(camp_mods["xp_mult"])
+    domars_mult = float(camp_mods["domars_mult"])
+    if bool(campaign.get("is_endless")) and clean_action in (
+        "decrypt_signal",
+        "forge_convergence",
+        "resolve_finale",
+    ):
+        raise ValueError(
+            "Endless Frontier sandbox has no fixed Act III/IV finale. Claim NPC quests or keep clearing sectors!"
+        )
     spine = campaign["spine"]
     at_haven = is_explorer_at_haven(working)
     xp_awarded = 0
@@ -2519,34 +2743,39 @@ def perform_campaign_spine_action(
 
         for frag in spine["signal_fragments"]:
             frag["decrypted"] = True
+        act3_title = get_preset_act_title(preset_id, 3)
         spine["act"] = 3
-        spine["act_title"] = ACT_TITLES[3]
+        spine["act_title"] = act3_title
         if "signal_triangulated" not in spine["completed_beats"]:
             spine["completed_beats"].append("signal_triangulated")
         act_advanced = True
         new_act = 3
 
-        new_domars, domars_awarded = _safe_add_domars(working.domars, 100)
+        new_domars, domars_awarded = _safe_add_domars(working.domars, round(100 * domars_mult))
         working = working.model_copy(update={"domars": new_domars})
         working = _bump_char_stat(working, "domars_earned", domars_awarded)
-        xp_res, working = award_experience(working, 400, reason="Decrypted the 2322 Signal")
+        xp_res, working = award_experience(
+            working,
+            round(400 * xp_mult),
+            reason="Decrypted the 2322 Signal",
+        )
         xp_awarded = int(xp_res["xp_awarded"])
 
         title = "2322 Signal Decrypted — Act III Unlocked!"
         summary = (
-            f"All {len(spine['signal_fragments'])} fragments converge on Starport Omega Deadzone. "
+            f"All {len(spine['signal_fragments'])} fragments converge on {finale_sector_name}. "
             f"Awarded +{xp_awarded} XP and +{domars_awarded} Domars."
         )
         _append_world_event(
             campaign,
             tag="ACT III UNLOCKED",
-            headline="The 2322 Signal Pinpoints Starport Omega!",
+            headline=f"The 2322 Signal Pinpoints {finale_sector_name}!",
             detail=summary,
         )
         journal_event_type = "campaign_milestone"
         journal_flavor = (
             "Shaman Orla's relay array clears the static at last: every pulse from April 17, 2322 "
-            "originates beneath the cratered aprons of Starport Omega Deadzone."
+            f"originates beneath {finale_sector_name}."
         )
 
     elif clean_action == "claim_npc_quest":
@@ -2674,57 +2903,67 @@ def perform_campaign_spine_action(
             else:
                 path_detail = "Leveraged disrupted Faction Clock telemetry at zero Domar cost."
 
+        act4_title = get_preset_act_title(preset_id, 4)
         spine["coalition_path"] = clean_path
         spine["omega_clearance"] = True
         spine["act"] = 4
-        spine["act_title"] = ACT_TITLES[4]
+        spine["act_title"] = act4_title
         if "omega_clearance" not in spine["completed_beats"]:
             spine["completed_beats"].append("omega_clearance")
         act_advanced = True
         new_act = 4
 
-        xp_res, working = award_experience(working, 500, reason="Act III Convergence: Omega Clearance Forged")
+        xp_res, working = award_experience(
+            working,
+            round(500 * xp_mult),
+            reason="Act III Convergence: Omega Clearance Forged",
+        )
         xp_awarded = int(xp_res["xp_awarded"])
         title = "Omega Clearance Forged — Act IV Unlocked!"
-        summary = f"{path_detail} +{xp_awarded} Story XP. Deploy to Starport Omega Deadzone!"
+        summary = f"{path_detail} +{xp_awarded} Story XP. Deploy to {finale_sector_name}!"
         _append_world_event(
             campaign,
             tag="ACT IV UNLOCKED",
-            headline="Starport Omega Open: The Apocalypse Core",
+            headline=finale_vault_title,
             detail=summary,
-            sector_id="starport-omega-deadzone",
+            sector_id=finale_sid,
         )
         journal_event_type = "campaign_milestone"
         journal_flavor = (
-            "Your forged Stage IV Omega Clearance transponder blinks green. The blast-sealed starport "
-            "at the heart of Starport Omega Deadzone awaits your final assault."
+            "Your forged Stage IV clearance transponder blinks green. The sealed installation "
+            f"at the heart of {finale_sector_name} awaits your final assault."
         )
 
     elif clean_action == "resolve_finale":
         if int(spine["act"]) != 4 or not bool(spine["finale_vault_cleared"]):
             raise ValueError(
-                "Conquer Room 4 of Starport Omega: The Apocalypse Core before resolving the Finale."
+                f"Conquer Room 4 of {finale_vault_title} before resolving the Finale."
             )
         if bool(spine["finale_completed"]):
             raise ValueError("The Campaign Finale has already been resolved.")
         clean_choice = str(finale_choice or "").strip().lower()
-        spec = _FINALE_CHOICE_BY_ID.get(clean_choice)
+        choice_map = {c["choice"]: c for c in get_preset_finale_choices(preset_id)}
+        spec = choice_map.get(clean_choice)
         if spec is None:
             raise ValueError(
                 f"Unknown finale choice {finale_choice!r}. Valid choices: {', '.join(VALID_FINALE_CHOICES)}."
             )
 
-        base_domars = int(spec["domars"])
+        base_domars = round(int(spec["domars"]) * domars_mult)
         new_domars, domars_awarded = _safe_add_domars(working.domars, base_domars)
         working = working.model_copy(update={"domars": new_domars})
         working = _bump_char_stat(working, "domars_earned", domars_awarded)
-        xp_res, working = award_experience(working, 1000, reason=f"Campaign Finale: {spec['label']}")
+        xp_res, working = award_experience(
+            working,
+            round(1000 * xp_mult),
+            reason=f"Campaign Finale: {spec['label']}",
+        )
         xp_awarded = int(xp_res["xp_awarded"])
 
         world_effect = ""
         if clean_choice == "seal_core":
             pulled = 0
-            for c_spec in INITIAL_FACTION_CLOCK_SPECS:
+            for c_spec in active_clock_specs:
                 if c_spec["alignment"] not in ("hostile", "ambitious"):
                     continue
                 c_state = campaign["factions"]["clocks"][c_spec["id"]]
@@ -2801,7 +3040,7 @@ def perform_campaign_spine_action(
             tag="CAMPAIGN EPILOGUE",
             headline=spec["headline"],
             detail=f"{victor_title}: {world_effect}",
-            sector_id="starport-omega-deadzone",
+            sector_id=finale_sid,
         )
         journal_event_type = "campaign_finale"
         journal_flavor = spec["narrative"]

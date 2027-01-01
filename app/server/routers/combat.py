@@ -213,6 +213,7 @@ class StartCombatRequest(BaseModel):
     char_id: str | None = Field(default=None, max_length=120)
     wild: bool = False
     encounter_individuals: list[dict[str, Any]] | None = None
+    custom_creature: dict[str, Any] | None = None
     terrain: str | None = Field(default=None, max_length=64)
     weather_id: str | None = Field(default=None, max_length=64)
     scene_image: str | None = Field(default=None, max_length=300)
@@ -538,6 +539,36 @@ async def api_heal_character(
     }
 
 
+def _resolve_custom_flora_or_creature(
+    request: Request,
+    payload: StartCombatRequest,
+    character: CharacterSheet | None,
+) -> dict[str, Any]:
+    """Resolve an official/workshop/robot creature or a validated Mutant Flora specimen."""
+    slug_norm = payload.creature_slug.strip().lower()
+    candidate = payload.custom_creature
+    if (
+        candidate is None
+        and character is not None
+        and isinstance(character.expedition_state, dict)
+    ):
+        pending = character.expedition_state.get("pending_event")
+        if (
+            isinstance(pending, dict)
+            and str(pending.get("creature_slug") or "").strip().lower() == slug_norm
+            and isinstance(pending.get("custom_creature"), dict)
+        ):
+            candidate = pending["custom_creature"]
+    if isinstance(candidate, dict) and (
+        slug_norm.startswith("mutant-flora-") or bool(candidate.get("is_mutant_flora"))
+    ):
+        safe_name = str(candidate.get("name") or "").strip()[:120]
+        raw_stats = candidate.get("stats")
+        if safe_name and isinstance(raw_stats, dict):
+            return copy.deepcopy(candidate)
+    return _resolve_creature_or_404(request, payload.creature_slug)
+
+
 @router.post("/start")
 async def api_start_combat(
     request: Request,
@@ -551,7 +582,7 @@ async def api_start_combat(
     if payload.char_id:
         character = _load_character_or_404(store, payload.char_id)
 
-    creature = _resolve_creature_or_404(request, payload.creature_slug)
+    creature = _resolve_custom_flora_or_creature(request, payload, character)
 
     try:
         return start_combat(
@@ -1186,11 +1217,15 @@ async def api_combat_aftermath(
                 detail="Combat aftermath for this encounter has already been claimed.",
             )
 
+    xp_sheet = target_sheet if target_sheet is not None else (
+        _load_character_or_404(store, payload.char_id) if payload.char_id else None
+    )
     aftermath = resolve_combat_aftermath(
         data,
         defeated_max_hps=payload.defeated_max_hps,
         roll_salvage_loot=payload.roll_salvage,
         rng=_make_rng(payload.seed),
+        character=xp_sheet,
     )
 
     meta_rng = (

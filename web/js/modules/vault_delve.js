@@ -399,6 +399,32 @@ export function renderVaultDelvePanel({
           ? `⚔ Resume Guardian Combat (Round ${combatRound})`
           : `⚔ Engage Vault Guardian: ${guardianName}`;
 
+      const floraMutations = Array.isArray(guardian.custom_creature?.plant_mutations)
+        ? guardian.custom_creature.plant_mutations
+        : [];
+      const floraBlock =
+        guardian.is_mutant_flora && floraMutations.length > 0
+          ? el(
+              "div",
+              { className: "mutant-flora-strip", "aria-label": "Vault Guardian Plant Mutations" },
+              el("span", { className: "eyebrow mutant-flora-header" }, "Mutant Flora Guardian Traits"),
+              el(
+                "div",
+                { className: "mutant-flora-pills" },
+                ...floraMutations.map((pm) =>
+                  el(
+                    "span",
+                    {
+                      className: `mutant-flora-pill${pm?.is_defect ? " is-defect" : ""}`,
+                      title: String(pm?.hint || pm?.description || ""),
+                    },
+                    pm?.is_defect ? `Defect: ${pm?.name || "Defect"}` : String(pm?.name || "Plant Mutation")
+                  )
+                )
+              )
+            )
+          : null;
+
       stageActionBody = el(
         "div",
         { className: "vault-delve-guardian-alert", role: "alert" },
@@ -411,6 +437,7 @@ export function renderVaultDelvePanel({
               ? `Battle against ${guardianName} continues in ${roomTitle} (Round ${combatRound}). Resume the combat arena to resolve or flee.`
               : `${guardianName} bars passage inside ${roomTitle}. Defeat or flee the guardian to continue through the installation.`
         ),
+        floraBlock,
         el(
           "div",
           { className: "expedition-choice-row" },

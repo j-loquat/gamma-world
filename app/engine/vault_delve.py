@@ -14,6 +14,10 @@ import uuid
 from typing import Any
 
 from app.engine.artifacts import roll_random_artifact, roll_salvage
+from app.engine.campaign_presets import (
+    build_mutant_flora_encounter,
+    get_preset_finale_vault,
+)
 from app.engine.characters import CharacterSheet, InventoryItem, default_campaign_stats
 from app.engine.data_store import GameData
 from app.engine.dice import roll_dice
@@ -24,6 +28,7 @@ from app.engine.solo_campaign import (
     get_active_campaign,
     get_active_campaign_modifiers,
     has_active_campaign,
+    record_endless_vault_clear,
     recover_signal_fragment,
     sync_campaign_spine_progress,
 )
@@ -650,17 +655,30 @@ def _living_companion(character: CharacterSheet) -> dict[str, Any] | None:
     return robot
 
 
+def _get_finale_vault_spec(
+    character: CharacterSheet | None,
+    sector_id: str | None,
+) -> dict[str, Any] | None:
+    if character is None:
+        return None
+    campaign = get_active_campaign(character)
+    if campaign is None or bool(campaign.get("is_endless")):
+        return None
+    target_sector = str(campaign.get("finale_sector_id") or "").strip().lower()
+    if not target_sector or str(sector_id or "").strip().lower() != target_sector:
+        return None
+    spine = campaign.get("spine") or {}
+    if not bool(spine.get("omega_clearance")) or bool(spine.get("finale_completed")):
+        return None
+    spec = get_preset_finale_vault(campaign.get("preset_id"))
+    return spec if spec is not None else copy.deepcopy(APOCALYPSE_CORE_FINALE_ARCHETYPE)
+
+
 def _is_finale_vault_eligible(
     character: CharacterSheet | None,
     sector_id: str | None,
 ) -> bool:
-    if character is None or str(sector_id or "").strip().lower() != "starport-omega-deadzone":
-        return False
-    campaign = get_active_campaign(character)
-    if campaign is None:
-        return False
-    spine = campaign.get("spine") or {}
-    return bool(spine.get("omega_clearance")) and not bool(spine.get("finale_completed"))
+    return _get_finale_vault_spec(character, sector_id) is not None
 
 
 def _build_room_choices(
@@ -674,7 +692,8 @@ def _build_room_choices(
     security_stage = max(1, min(5, int(delve.get("security_stage") or 2)))
     roman_stage = _STAGE_ROMAN.get(security_stage, str(security_stage))
     alert_idx = _alert_index(delve.get("alert_level"))
-    room_dc = 7 + (1 if room_index >= 2 else 0) + (1 if alert_idx >= 2 else 0)
+    vault_dc_bonus = int(get_active_campaign_modifiers(character)["vault_dc_bonus"])
+    room_dc = 7 + (1 if room_index >= 2 else 0) + (1 if alert_idx >= 2 else 0) + vault_dc_bonus
     is_finale = bool(delve.get("is_finale_vault"))
 
     choices: list[dict[str, Any]] = []
@@ -959,6 +978,49 @@ def _pick_guardian_for_room(
     room_index: int,
     rng: random.Random,
 ) -> dict[str, Any]:
+    camp_mods = get_active_campaign_modifiers(character)
+    enemy_hp_mult = float(camp_mods["enemy_hp_mult"])
+
+    if (
+        bool(delve.get("uses_plant_guardians"))
+        and data is not None
+        and data.plant_mutations
+    ):
+        flora = build_mutant_flora_encounter(
+            data,
+            terrain="forest",
+            difficulty=min(5, room_index + 2),
+            rng=rng,
+        )
+        hp_cap, tier_label = _party_single_hp_cap(character)
+        raw_hp = int(flora.get("hp_rolled") or flora["stats"].get("hit_points") or 20)
+        room_scale = 0.72 + (0.14 * min(3, max(0, int(room_index))))
+        base_hp = max(8, min(raw_hp, int(round(hp_cap * room_scale))))
+        if int(room_index) == 3:
+            base_hp = max(14, min(raw_hp, hp_cap))
+        target_hp = max(8, round(base_hp * enemy_hp_mult))
+        return {
+            "creature_slug": flora["slug"],
+            "creature_name": flora["name"],
+            "creature_image": flora["image_url"],
+            "custom_creature": flora,
+            "is_mutant_flora": True,
+            "encounter_roll": {
+                "count": 1,
+                "total_hp": target_hp,
+                "individuals": [{"index": 1, "hp": target_hp, "rolls": []}],
+            },
+            "gm_balance": {
+                "balanced": True,
+                "adjusted": target_hp != raw_hp,
+                "tier_label": tier_label,
+                "max_total_hp": max(hp_cap, target_hp),
+                "max_single_hp": max(hp_cap, target_hp),
+                "total_hp": target_hp,
+                "count": 1,
+            },
+        }
+
     op_state = str(delve.get("operational_state") or "depowered")
     room_pool = _GUARDIAN_POOLS.get(op_state, _GUARDIAN_POOLS["depowered"])
     slug_candidates = room_pool.get(min(3, max(0, int(room_index))), room_pool[1])
@@ -999,9 +1061,10 @@ def _pick_guardian_for_room(
 
     hp_cap, tier_label = _party_single_hp_cap(character)
     room_scale = 0.72 + (0.14 * min(3, max(0, int(room_index))))
-    target_hp = max(8, min(raw_hp, int(round(hp_cap * room_scale))))
+    base_hp = max(8, min(raw_hp, int(round(hp_cap * room_scale))))
     if int(room_index) == 3:
-        target_hp = max(14, min(raw_hp, hp_cap))
+        base_hp = max(14, min(raw_hp, hp_cap))
+    target_hp = max(8, round(base_hp * enemy_hp_mult))
 
     return {
         "creature_slug": chosen_slug,
@@ -1016,8 +1079,8 @@ def _pick_guardian_for_room(
             "balanced": True,
             "adjusted": target_hp != raw_hp,
             "tier_label": tier_label,
-            "max_total_hp": hp_cap,
-            "max_single_hp": hp_cap,
+            "max_total_hp": max(hp_cap, target_hp),
+            "max_single_hp": max(hp_cap, target_hp),
             "total_hp": target_hp,
             "count": 1,
         },
@@ -1193,8 +1256,9 @@ def _build_fresh_delve(
         str(expedition.get("sector_id") or ""),
         str(expedition.get("sector_name") or ""),
     )
-    if _is_finale_vault_eligible(character, resolved_sector_id):
-        spec = APOCALYPSE_CORE_FINALE_ARCHETYPE
+    finale_spec = _get_finale_vault_spec(character, resolved_sector_id)
+    if finale_spec is not None:
+        spec = finale_spec
         rooms: list[dict[str, Any]] = []
         for idx, bp in enumerate(spec["rooms"]):
             rooms.append(
@@ -1214,6 +1278,7 @@ def _build_fresh_delve(
             "delve_id": f"delve-{uuid.uuid4().hex[:10]}",
             "archetype_id": spec["archetype_id"],
             "is_finale_vault": True,
+            "uses_plant_guardians": bool(spec.get("uses_plant_guardians", False)),
             "title": spec["title"],
             "sector_id": resolved_sector_id,
             "sector_name": resolved_sector_name,
@@ -1380,6 +1445,7 @@ def _save_progress_on_hex(current_hex: dict[str, Any], delve: dict[str, Any]) ->
         "delve_id": delve["delve_id"],
         "archetype_id": delve.get("archetype_id"),
         "is_finale_vault": bool(delve.get("is_finale_vault")),
+        "uses_plant_guardians": bool(delve.get("uses_plant_guardians")),
         "title": delve["title"],
         "sector_id": delve["sector_id"],
         "sector_name": delve["sector_name"],
@@ -1412,7 +1478,9 @@ def _award_room_rewards(
     working = character
     is_finale_core = room_index == 3 and bool(delve.get("is_finale_vault"))
     base_xp_by_room = {0: 100, 1: 125, 2: 200, 3: 1000 if is_finale_core else 400}
-    vault_xp_mult = float(get_active_campaign_modifiers(working)["vault_xp_mult"])
+    camp_mods = get_active_campaign_modifiers(working)
+    vault_xp_mult = float(camp_mods["vault_xp_mult"])
+    domars_mult = float(camp_mods["domars_mult"])
     xp_gain = round((base_xp_by_room.get(room_index, 100) + (25 if stealth_bonus else 0)) * vault_xp_mult)
     xp_res, working = award_experience(
         working,
@@ -1427,10 +1495,10 @@ def _award_room_rewards(
     extras: list[str] = []
 
     if room_index == 0:
-        domars_gain = rng.randint(10, 25)
+        domars_gain = round(rng.randint(10, 25) * domars_mult)
         working = _add_domars(working, domars_gain, "Vault airlock cache")
     elif room_index == 1:
-        domars_gain = rng.randint(15, 35)
+        domars_gain = round(rng.randint(15, 35) * domars_mult)
         working = _add_domars(working, domars_gain, "Vault corridor salvage")
         sup_name, sup_notes = rng.choice(
             (
@@ -1443,7 +1511,7 @@ def _award_room_rewards(
         delve["haul"]["supplies"].append(sup_name)
         extras.append(f"+1x {sup_name}")
     elif room_index == 2:
-        domars_gain = rng.randint(25, 50)
+        domars_gain = round(rng.randint(25, 50) * domars_mult)
         working = _add_domars(working, domars_gain, "Vault auxiliary strongbox")
         lore_choice = "slate-stage-id-protocol" if delve["operational_state"] == "active" else "slate-tomb-security"
         slate, lore_xp, working = discover_lore_entry(working, lore_id=lore_choice, rng=rng)
@@ -1462,7 +1530,8 @@ def _award_room_rewards(
             extras.append(f"Relic: {relic_name}")
     else:
         # Room 4 (Core Vault): guaranteed Chart B or C Ancient Relic (Chart C for Finale Core!) + big bonus Domars + Lore!
-        domars_gain = rng.randint(100, 180) if is_finale_core else rng.randint(60, 120)
+        raw_domars = rng.randint(100, 180) if is_finale_core else rng.randint(60, 120)
+        domars_gain = round(raw_domars * domars_mult)
         working = _add_domars(working, domars_gain, "Vault Core prize")
         salvage = _roll_vault_artifact(data, charts=("C",) if is_finale_core else ("B", "C"), rng=rng)
         working, inv_idx, relic_name = _store_cloaked_relic(
@@ -1566,11 +1635,21 @@ def _complete_vault_delve(
     signal_fragment_recovered: dict[str, Any] | None = None
     finale_unlocked_now = False
     if has_active_campaign(working):
-        signal_fragment_recovered, working = recover_signal_fragment(
-            working,
-            str(delve.get("sector_id") or expedition.get("sector_id") or ""),
-            str(delve.get("sector_name") or expedition.get("sector_name") or ""),
-        )
+        delve_sector_id = str(delve.get("sector_id") or expedition.get("sector_id") or "")
+        delve_sector_name = str(delve.get("sector_name") or expedition.get("sector_name") or "")
+        active_camp_check = get_active_campaign(working)
+        if active_camp_check is not None and bool(active_camp_check.get("is_endless")):
+            _, working = record_endless_vault_clear(
+                working,
+                str(delve.get("delve_id") or f"{delve_sector_id}-{uuid.uuid4().hex[:6]}"),
+                delve_sector_id,
+            )
+        else:
+            signal_fragment_recovered, working = recover_signal_fragment(
+                working,
+                delve_sector_id,
+                delve_sector_name,
+            )
         if not via_extraction and bool(delve.get("is_finale_vault")):
             active_camp = get_active_campaign(working)
             if active_camp is not None and not bool(active_camp["spine"].get("finale_vault_cleared")):
@@ -1586,13 +1665,12 @@ def _complete_vault_delve(
                     {
                         "id": f"wev-{uuid.uuid4().hex[:8]}",
                         "day": int(active_camp.get("campaign_day") or 1),
-                        "tag": "APOCALYPSE CORE BREACHED",
-                        "headline": "Starport Omega: The Apocalypse Core Conquered!",
+                        "tag": "FINALE CORE BREACHED",
+                        "headline": f"{delve['title']} Conquered!",
                         "detail": (
-                            "Choose the fate of 2471 AD: Seal the Core, transfer it to your Patron Alliance, "
-                            "or broadcast Golden Age schematics to Haven."
+                            f"Choose the fate of {delve['title']}: claim +1,000 XP and your permanent Victor Title."
                         ),
-                        "sector_id": "starport-omega-deadzone",
+                        "sector_id": delve_sector_id,
                     }
                 )
                 memory["world_events"] = events[-25:]
@@ -1606,7 +1684,7 @@ def _complete_vault_delve(
         else ""
     )
     finale_note = (
-        " FINALE UNLOCKED: Choose the fate of the Apocalypse Core to claim +1,000 XP and your permanent Victor Title!"
+        f" FINALE UNLOCKED: Choose the fate of {delve['title']} to claim +1,000 XP and your permanent Victor Title!"
         if finale_unlocked_now
         else ""
     )
@@ -1709,6 +1787,8 @@ def _spawn_guardian_combat(
         ),
         "resolved": False,
         "vault_delve_guardian": True,
+        "is_mutant_flora": bool(guardian.get("is_mutant_flora", False)),
+        "custom_creature": copy.deepcopy(guardian.get("custom_creature")) if guardian.get("custom_creature") else None,
         "room_index": room_index,
         "room_code": room["code"],
         "creature_slug": guardian["creature_slug"],
@@ -1730,6 +1810,8 @@ def _spawn_guardian_combat(
         "encounter_id": enc_id,
         "creature_slug": guardian["creature_slug"],
         "creature_name": guardian["creature_name"],
+        "is_mutant_flora": bool(guardian.get("is_mutant_flora", False)),
+        "custom_creature": copy.deepcopy(guardian.get("custom_creature")) if guardian.get("custom_creature") else None,
         "room_index": room_index,
         "room_code": room["code"],
         "encounter_roll": guardian["encounter_roll"],
@@ -1918,7 +2000,8 @@ def perform_vault_delve_action(
     op_state = str(delve.get("operational_state") or "depowered")
     security_stage = max(1, min(5, int(delve.get("security_stage") or 2)))
     alert_idx = _alert_index(delve.get("alert_level"))
-    room_dc = 7 + (1 if cur_idx >= 2 else 0) + (1 if alert_idx >= 2 else 0)
+    vault_dc_bonus = int(get_active_campaign_modifiers(working_char)["vault_dc_bonus"])
+    room_dc = 7 + (1 if cur_idx >= 2 else 0) + (1 if alert_idx >= 2 else 0) + vault_dc_bonus
 
     combat_triggered = False
     combat_handoff: dict[str, Any] | None = None

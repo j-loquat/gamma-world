@@ -1113,6 +1113,7 @@ let pendingCombatLaunch = null;
 
 export function launchCombat({
   creatureSlug,
+  customCreature = null,
   wild = false,
   individuals = null,
   fromExpedition = false,
@@ -1179,6 +1180,10 @@ export function launchCombat({
 
   pendingCombatLaunch = {
     creatureSlug: String(creatureSlug),
+    customCreature:
+      customCreature && typeof customCreature === "object"
+        ? { ...customCreature }
+        : null,
     wild: Boolean(wild),
     fromExpedition: Boolean(fromExpedition),
     expeditionSector: expeditionSector ? String(expeditionSector) : null,

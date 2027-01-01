@@ -13,6 +13,7 @@ import uuid
 from typing import Any
 
 from app.engine.artifacts import roll_random_artifact, roll_salvage
+from app.engine.campaign_presets import build_mutant_flora_encounter
 from app.engine.characters import CharacterSheet, InventoryItem, default_campaign_stats
 from app.engine.creatures import roll_creature_encounter
 from app.engine.data_store import GameData
@@ -54,6 +55,7 @@ from app.engine.solo_campaign import (
     extract_permanent_explorer_flags,
     get_active_campaign,
     get_active_campaign_modifiers,
+    get_campaign_presets_catalog,
     get_campaign_spine_status,
     get_campaign_summary,
     get_faction_clocks_view,
@@ -61,6 +63,7 @@ from app.engine.solo_campaign import (
     get_haven_facility_catalog,
     get_haven_upgrade_ranks,
     has_active_campaign,
+    record_endless_vault_clear,
     record_expedition_in_frontier_memory,
     recover_signal_fragment,
     sync_campaign_spine_progress,
@@ -995,7 +998,7 @@ def _compute_wilderness_radiation_intensity(
     character: CharacterSheet,
     expedition: dict[str, Any],
 ) -> tuple[int, str]:
-    """Apply Pocket Radiation Detector, Med-Bay Rank 3, and Glass Crater Basin boon."""
+    """Apply Pocket Radiation Detector, Med-Bay Rank 3, Glass Crater boon, and NG+ bonus."""
     intensity = int(base_intensity)
     notes: list[str] = []
     has_rad_detector = bool(extract_permanent_explorer_flags(character).get("has_rad_detector"))
@@ -1010,6 +1013,10 @@ def _compute_wilderness_radiation_intensity(
     if mods["deadzone_rad_reduction"] > 0 and difficulty == "deadzone":
         intensity -= int(mods["deadzone_rad_reduction"])
         notes.append("Trinitite Isotope Charts -1 Intensity")
+    rad_bonus = int(mods.get("rad_intensity_bonus") or 0)
+    if rad_bonus > 0:
+        intensity += rad_bonus
+        notes.append(f"Fractured-Timeline NG+ +{rad_bonus} Intensity")
     clamped = max(3, min(18, intensity))
     suffix = f" ({', '.join(notes)})" if notes else ""
     return clamped, suffix
@@ -1914,21 +1921,29 @@ def travel_to_hex(
             rng=generator,
         )
     else:
+        camp_mods = get_active_campaign_modifiers(working_char)
+        exp_sector_id = str(expedition.get("sector_id") or "").strip().lower()
         event_roll = generator.random()
         if event_roll < 0.42:
-            enc = roll_terrain_encounter(data, terrain, rng=generator)
-            enc_type = enc.get("encounter_type")
-            if enc_type in ("creature", "android") and isinstance(enc.get("creature"), dict):
-                enc = balance_expedition_encounter(data, working_char, terrain, enc, generator)
-                creature = enc["creature"]
-                gm_balance = enc.get("gm_balance") or {}
-                reaction = roll_reaction(
+            spawned_mutant_flora = False
+            enc: dict[str, Any] | None = None
+            if (
+                bool(camp_mods.get("mutant_bloom"))
+                and data.plant_mutations
+                and (terrain in ("forest", "ruins") or exp_sector_id == "bramble-verge")
+                and generator.random() < 0.30
+            ):
+                spawned_mutant_flora = True
+                flora = build_mutant_flora_encounter(
                     data,
-                    charisma=_clamp_attr(working_char.attributes.charisma),
-                    pc_type=working_char.character_type.value,
-                    npc_type="Mutated Animal",
+                    terrain=terrain,
+                    difficulty=1 if exp_sector_id != "bramble-verge" else 2,
                     rng=generator,
                 )
+                budget = compute_party_power_budget(working_char)
+                raw_hp = int(flora.get("hp_rolled") or flora["stats"].get("hit_points") or 16)
+                balanced_hp = max(8, min(raw_hp, int(budget["max_single_hp"])))
+                mut_summary = ", ".join(m["name"] for m in flora.get("plant_mutations") or [])
                 travel_prose = narrate_hex_travel(
                     explorer_name,
                     terrain,
@@ -1936,212 +1951,297 @@ def travel_to_hex(
                     robot_name=robot_name,
                     rng=generator,
                 )
-                count = int((enc.get("encounter_roll") or {}).get("count") or 1)
-                total_hp = int((enc.get("encounter_roll") or {}).get("total_hp") or 0)
-                flavor_line = (
-                    f"{travel_prose} Suddenly, {count} {creature['name']} emerges across the path "
-                    f"({reaction['reaction']})!"
-                )
-                gm_note = (
-                    f" · GM Balanced for {gm_balance.get('tier_label', 'Solo')} ({total_hp} HP total)"
-                    if gm_balance
-                    else ""
-                )
                 event = {
                     "id": _event_id(generator),
                     "event_type": "encounter",
-                    "title": f"Encounter: {creature['name']}",
+                    "is_mutant_flora": True,
+                    "title": f"Mutant Bloom: {flora['name']}",
                     "terrain": terrain,
                     "terrain_label": terrain_lbl,
                     "hex_coord": hex_coord,
                     "day": day,
                     "watch": watch,
                     "watch_label": watch_label,
-                    "flavor_line": flavor_line,
+                    "flavor_line": (
+                        f"{travel_prose} Luminous tendrils uncoil across the trail — a wild "
+                        f"{flora['name']} bursts from the undergrowth!"
+                    ),
                     "mechanics_line": (
-                        f"Terrain Encounter (1d20={enc['roll']}): {count}x {creature['name']} · "
-                        f"Reaction: {reaction['reaction']}{gm_note}."
+                        f"Mutant Bloom Encounter · 1978 Plant Mutations: {mut_summary} · "
+                        f"HP {balanced_hp}, AC {flora['combat_profile']['armor_class']}."
                     ),
                     "resolved": False,
-                    "creature_slug": creature["slug"],
-                    "creature_name": creature["name"],
-                    "creature_image": creature.get("image") or creature.get("image_url"),
-                    "encounter_roll": enc.get("encounter_roll"),
-                    "gm_balance": gm_balance,
-                    "reaction": reaction,
-                    "target_name": creature["name"],
+                    "creature_slug": flora["slug"],
+                    "creature_name": flora["name"],
+                    "creature_image": flora["image_url"],
+                    "custom_creature": flora,
+                    "plant_mutations": flora.get("plant_mutations") or [],
+                    "encounter_roll": {
+                        "count": 1,
+                        "total_hp": balanced_hp,
+                        "individuals": [{"index": 1, "hp": balanced_hp, "rolls": []}],
+                    },
+                    "gm_balance": {
+                        "balanced": True,
+                        "adjusted": balanced_hp != raw_hp,
+                        "tier_label": budget["tier_label"],
+                        "max_total_hp": budget["max_total_hp"],
+                        "max_single_hp": budget["max_single_hp"],
+                        "total_hp": balanced_hp,
+                        "count": 1,
+                    },
+                    "target_name": flora["name"],
                     "choices": [
-                        {"id": "fight_arena", "label": "Fight in Combat Arena", "style": "danger"},
-                        {"id": "parley", "label": "Parley (CH Roll)", "style": "secondary"},
-                        {"id": "evade", "label": "Evade (DX Roll)", "style": "secondary"},
+                        {"id": "fight_arena", "label": "Fight Flora in Combat Arena", "style": "danger"},
+                        {"id": "parley", "label": "Harvest / Calm (CH Roll)", "style": "secondary"},
+                        {"id": "evade", "label": "Evade Tendrils (DX Roll)", "style": "secondary"},
                     ],
                 }
-            elif enc_type == "alliance" and isinstance(enc.get("alliance"), dict):
-                event = _build_alliance_event(
-                    data,
-                    working_char,
-                    day=day,
-                    watch=watch,
-                    hex_coord=hex_coord,
-                    terrain=terrain,
-                    rng=generator,
-                    alliance=enc["alliance"],
-                )
-            elif enc_type == "robot" and isinstance(enc.get("robot"), dict):
-                archetype = enc["robot"].get("archetype") or {}
-                robot_stage = _infer_robot_archetype_stage(archetype)
-                clearance = evaluate_robot_clearance(working_char, robot_stage)
-                robot_title = str(enc.get("name") or "Robotic Unit")
-                robot_slug = str(archetype.get("id") or "").strip()
-                combat_robot_meta: dict[str, Any] = {}
-                if robot_slug:
-                    combat_robot = build_combat_creature_from_robot(archetype, slug=robot_slug)
-                    budget = compute_party_power_budget(working_char)
-                    raw_hp = int(archetype.get("hit_points") or 40)
-                    balanced_hp = max(12, min(raw_hp, int(budget["max_single_hp"])))
-                    combat_robot_meta = {
-                        "creature_slug": robot_slug,
-                        "creature_name": robot_title,
-                        "creature_image": combat_robot.get("image_url"),
-                        "encounter_roll": {
-                            "count": 1,
-                            "total_hp": balanced_hp,
-                            "individuals": [{"index": 1, "hp": balanced_hp, "rolls": []}],
-                        },
-                        "gm_balance": {
-                            "balanced": True,
-                            "adjusted": balanced_hp < raw_hp,
-                            "tier_label": budget["tier_label"],
-                            "max_total_hp": budget["max_total_hp"],
-                            "max_single_hp": budget["max_single_hp"],
-                            "total_hp": balanced_hp,
-                            "count": 1,
-                        },
+            elif (
+                camp_mods.get("preset_id") == "mech-lands-rebellion"
+                and exp_sector_id in ("mech-land-fringe-44", "rustbelt-deadlands")
+                and isinstance(data.robots, dict)
+                and (data.robots.get("archetypes") or [])
+                and generator.random() < float(camp_mods.get("robot_encounter_weight_bonus") or 0.25)
+            ):
+                robot_pool = [
+                    r for r in (data.robots.get("archetypes") or []) if isinstance(r, dict) and r.get("id")
+                ]
+                chosen_arch = generator.choice(robot_pool)
+                enc = {
+                    "encounter_type": "robot",
+                    "roll": 20,
+                    "name": f"Think-Tank Patrol: {chosen_arch.get('name', 'Robotic Unit')}",
+                    "robot": {"archetype": chosen_arch},
+                }
+            if not spawned_mutant_flora:
+                if enc is None:
+                    enc = roll_terrain_encounter(data, terrain, rng=generator)
+                enc_type = enc.get("encounter_type")
+                if enc_type in ("creature", "android") and isinstance(enc.get("creature"), dict):
+                    enc = balance_expedition_encounter(data, working_char, terrain, enc, generator)
+                    creature = enc["creature"]
+                    gm_balance = enc.get("gm_balance") or {}
+                    reaction = roll_reaction(
+                        data,
+                        charisma=_clamp_attr(working_char.attributes.charisma),
+                        pc_type=working_char.character_type.value,
+                        npc_type="Mutated Animal",
+                        rng=generator,
+                    )
+                    travel_prose = narrate_hex_travel(
+                        explorer_name,
+                        terrain,
+                        watch_label,
+                        robot_name=robot_name,
+                        rng=generator,
+                    )
+                    count = int((enc.get("encounter_roll") or {}).get("count") or 1)
+                    total_hp = int((enc.get("encounter_roll") or {}).get("total_hp") or 0)
+                    flavor_line = (
+                        f"{travel_prose} Suddenly, {count} {creature['name']} emerges across the path "
+                        f"({reaction['reaction']})!"
+                    )
+                    gm_note = (
+                        f" · GM Balanced for {gm_balance.get('tier_label', 'Solo')} ({total_hp} HP total)"
+                        if gm_balance
+                        else ""
+                    )
+                    event = {
+                        "id": _event_id(generator),
+                        "event_type": "encounter",
+                        "title": f"Encounter: {creature['name']}",
+                        "terrain": terrain,
+                        "terrain_label": terrain_lbl,
+                        "hex_coord": hex_coord,
+                        "day": day,
+                        "watch": watch,
+                        "watch_label": watch_label,
+                        "flavor_line": flavor_line,
+                        "mechanics_line": (
+                            f"Terrain Encounter (1d20={enc['roll']}): {count}x {creature['name']} · "
+                            f"Reaction: {reaction['reaction']}{gm_note}."
+                        ),
+                        "resolved": False,
+                        "creature_slug": creature["slug"],
+                        "creature_name": creature["name"],
+                        "creature_image": creature.get("image") or creature.get("image_url"),
+                        "encounter_roll": enc.get("encounter_roll"),
+                        "gm_balance": gm_balance,
+                        "reaction": reaction,
+                        "target_name": creature["name"],
+                        "choices": [
+                            {"id": "fight_arena", "label": "Fight in Combat Arena", "style": "danger"},
+                            {"id": "parley", "label": "Parley (CH Roll)", "style": "secondary"},
+                            {"id": "evade", "label": "Evade (DX Roll)", "style": "secondary"},
+                        ],
                     }
-                travel_prose = narrate_hex_travel(
-                    explorer_name,
-                    terrain,
-                    watch_label,
-                    robot_name=robot_name,
-                    species=explorer_species,
-                    signature_mutation=explorer_sig_mut,
-                    weather_id=weather_id,
-                    rng=generator,
-                )
-                flavor_line = (
-                    f"{travel_prose} Ahead, {robot_title} pivots its sensor dome and challenges "
-                    f"{explorer_name} under Stage {robot_stage} protocol!"
-                )
-                robot_choices: list[dict[str, str]] = []
-                if clearance.get("can_stand_down") or clearance.get("status") == "authorized":
-                    robot_choices.append(
-                        {
-                            "id": "stage_override",
-                            "label": f"Issue Stage {clearance['explorer_stage_id']} Override",
-                            "style": "primary",
-                        }
+                elif enc_type == "alliance" and isinstance(enc.get("alliance"), dict):
+                    event = _build_alliance_event(
+                        data,
+                        working_char,
+                        day=day,
+                        watch=watch,
+                        hex_coord=hex_coord,
+                        terrain=terrain,
+                        rng=generator,
+                        alliance=enc["alliance"],
                     )
-                elif clearance.get("is_psh"):
-                    robot_choices.append(
-                        {
-                            "id": "stage_override",
-                            "label": "Attempt PSH Stage Override",
-                            "style": "primary",
+                elif enc_type == "robot" and isinstance(enc.get("robot"), dict):
+                    archetype = enc["robot"].get("archetype") or {}
+                    robot_stage = _infer_robot_archetype_stage(archetype)
+                    clearance = evaluate_robot_clearance(working_char, robot_stage)
+                    robot_title = str(enc.get("name") or "Robotic Unit")
+                    robot_slug = str(archetype.get("id") or "").strip()
+                    combat_robot_meta: dict[str, Any] = {}
+                    if robot_slug:
+                        combat_robot = build_combat_creature_from_robot(archetype, slug=robot_slug)
+                        budget = compute_party_power_budget(working_char)
+                        raw_hp = int(archetype.get("hit_points") or 40)
+                        balanced_hp = max(12, min(raw_hp, int(budget["max_single_hp"])))
+                        combat_robot_meta = {
+                            "creature_slug": robot_slug,
+                            "creature_name": robot_title,
+                            "creature_image": combat_robot.get("image_url"),
+                            "encounter_roll": {
+                                "count": 1,
+                                "total_hp": balanced_hp,
+                                "individuals": [{"index": 1, "hp": balanced_hp, "rolls": []}],
+                            },
+                            "gm_balance": {
+                                "balanced": True,
+                                "adjusted": balanced_hp < raw_hp,
+                                "tier_label": budget["tier_label"],
+                                "max_total_hp": budget["max_total_hp"],
+                                "max_single_hp": budget["max_single_hp"],
+                                "total_hp": balanced_hp,
+                                "count": 1,
+                            },
                         }
+                    travel_prose = narrate_hex_travel(
+                        explorer_name,
+                        terrain,
+                        watch_label,
+                        robot_name=robot_name,
+                        species=explorer_species,
+                        signature_mutation=explorer_sig_mut,
+                        weather_id=weather_id,
+                        rng=generator,
                     )
-                if robot_slug:
-                    robot_choices.append(
-                        {
-                            "id": "fight_arena",
-                            "label": "Fight Robot in Combat Arena",
-                            "style": "danger",
-                        }
+                    flavor_line = (
+                        f"{travel_prose} Ahead, {robot_title} pivots its sensor dome and challenges "
+                        f"{explorer_name} under Stage {robot_stage} protocol!"
                     )
-                robot_choices.extend(
-                    [
-                        {"id": "parley", "label": "Parley (CH Roll)", "style": "secondary"},
-                        {"id": "evade", "label": "Evade Sensors (DX Roll)", "style": "secondary"},
-                    ]
-                )
-                event = {
-                    "id": _event_id(generator),
-                    "event_type": "robot",
-                    "title": robot_title,
-                    "terrain": terrain,
-                    "terrain_label": terrain_lbl,
-                    "hex_coord": hex_coord,
-                    "day": day,
-                    "watch": watch,
-                    "watch_label": watch_label,
-                    "flavor_line": flavor_line,
-                    "mechanics_line": str(clearance["summary"]),
-                    "resolved": False,
-                    "robot": enc["robot"],
-                    "clearance": clearance,
-                    "target_name": robot_title,
-                    **combat_robot_meta,
-                    "choices": robot_choices,
-                }
-            elif enc_type == "tribesmen":
-                reaction = roll_reaction(
-                    data,
-                    charisma=_clamp_attr(working_char.attributes.charisma),
-                    pc_type=working_char.character_type.value,
-                    npc_type="Humanoid",
-                    rng=generator,
-                )
-                tribe_title = str(enc.get("name") or "Wasteland Tribesmen")
-                travel_prose = narrate_hex_travel(
-                    explorer_name,
-                    terrain,
-                    watch_label,
-                    robot_name=robot_name,
-                    rng=generator,
-                )
-                event = {
-                    "id": _event_id(generator),
-                    "event_type": "encounter",
-                    "title": tribe_title,
-                    "terrain": terrain,
-                    "terrain_label": terrain_lbl,
-                    "hex_coord": hex_coord,
-                    "day": day,
-                    "watch": watch,
-                    "watch_label": watch_label,
-                    "flavor_line": f"{travel_prose} Scouts from {tribe_title} hail the trail ({reaction['reaction']}).",
-                    "mechanics_line": f"Terrain Encounter (1d20={enc['roll']}): {tribe_title} · Reaction: {reaction['reaction']}.",
-                    "resolved": False,
-                    "reaction": reaction,
-                    "target_name": tribe_title,
-                    "choices": [
-                        {"id": "parley", "label": "Parley (CH Roll)", "style": "primary"},
-                        {"id": "trade_domars", "label": "Barter Salvage (+15-40 Domars)", "style": "secondary"},
-                        {"id": "evade", "label": "Evade (DX Roll)", "style": "secondary"},
-                    ],
-                }
-            else:
-                flavor_line = narrate_hex_travel(
-                    explorer_name,
-                    terrain,
-                    watch_label,
-                    robot_name=robot_name,
-                    rng=generator,
-                )
-                event = {
-                    "id": _event_id(generator),
-                    "event_type": "travel",
-                    "title": f"{terrain_lbl} Recon",
-                    "terrain": terrain,
-                    "terrain_label": terrain_lbl,
-                    "hex_coord": hex_coord,
-                    "day": day,
-                    "watch": watch,
-                    "watch_label": watch_label,
-                    "flavor_line": flavor_line,
-                    "mechanics_line": f"Entered {terrain_lbl} {hex_coord} cleanly. No immediate threats.",
-                    "resolved": True,
-                    "choices": [],
-                }
+                    robot_choices: list[dict[str, str]] = []
+                    if clearance.get("can_stand_down") or clearance.get("status") == "authorized":
+                        robot_choices.append(
+                            {
+                                "id": "stage_override",
+                                "label": f"Issue Stage {clearance['explorer_stage_id']} Override",
+                                "style": "primary",
+                            }
+                        )
+                    elif clearance.get("is_psh"):
+                        robot_choices.append(
+                            {
+                                "id": "stage_override",
+                                "label": "Attempt PSH Stage Override",
+                                "style": "primary",
+                            }
+                        )
+                    if robot_slug:
+                        robot_choices.append(
+                            {
+                                "id": "fight_arena",
+                                "label": "Fight Robot in Combat Arena",
+                                "style": "danger",
+                            }
+                        )
+                    robot_choices.extend(
+                        [
+                            {"id": "parley", "label": "Parley (CH Roll)", "style": "secondary"},
+                            {"id": "evade", "label": "Evade Sensors (DX Roll)", "style": "secondary"},
+                        ]
+                    )
+                    event = {
+                        "id": _event_id(generator),
+                        "event_type": "robot",
+                        "title": robot_title,
+                        "terrain": terrain,
+                        "terrain_label": terrain_lbl,
+                        "hex_coord": hex_coord,
+                        "day": day,
+                        "watch": watch,
+                        "watch_label": watch_label,
+                        "flavor_line": flavor_line,
+                        "mechanics_line": str(clearance["summary"]),
+                        "resolved": False,
+                        "robot": enc["robot"],
+                        "clearance": clearance,
+                        "target_name": robot_title,
+                        **combat_robot_meta,
+                        "choices": robot_choices,
+                    }
+                elif enc_type == "tribesmen":
+                    reaction = roll_reaction(
+                        data,
+                        charisma=_clamp_attr(working_char.attributes.charisma),
+                        pc_type=working_char.character_type.value,
+                        npc_type="Humanoid",
+                        rng=generator,
+                    )
+                    tribe_title = str(enc.get("name") or "Wasteland Tribesmen")
+                    travel_prose = narrate_hex_travel(
+                        explorer_name,
+                        terrain,
+                        watch_label,
+                        robot_name=robot_name,
+                        rng=generator,
+                    )
+                    event = {
+                        "id": _event_id(generator),
+                        "event_type": "encounter",
+                        "title": tribe_title,
+                        "terrain": terrain,
+                        "terrain_label": terrain_lbl,
+                        "hex_coord": hex_coord,
+                        "day": day,
+                        "watch": watch,
+                        "watch_label": watch_label,
+                        "flavor_line": f"{travel_prose} Scouts from {tribe_title} hail the trail ({reaction['reaction']}).",
+                        "mechanics_line": f"Terrain Encounter (1d20={enc['roll']}): {tribe_title} · Reaction: {reaction['reaction']}.",
+                        "resolved": False,
+                        "reaction": reaction,
+                        "target_name": tribe_title,
+                        "choices": [
+                            {"id": "parley", "label": "Parley (CH Roll)", "style": "primary"},
+                            {"id": "trade_domars", "label": "Barter Salvage (+15-40 Domars)", "style": "secondary"},
+                            {"id": "evade", "label": "Evade (DX Roll)", "style": "secondary"},
+                        ],
+                    }
+                else:
+                    flavor_line = narrate_hex_travel(
+                        explorer_name,
+                        terrain,
+                        watch_label,
+                        robot_name=robot_name,
+                        rng=generator,
+                    )
+                    event = {
+                        "id": _event_id(generator),
+                        "event_type": "travel",
+                        "title": f"{terrain_lbl} Recon",
+                        "terrain": terrain,
+                        "terrain_label": terrain_lbl,
+                        "hex_coord": hex_coord,
+                        "day": day,
+                        "watch": watch,
+                        "watch_label": watch_label,
+                        "flavor_line": flavor_line,
+                        "mechanics_line": f"Entered {terrain_lbl} {hex_coord} cleanly. No immediate threats.",
+                        "resolved": True,
+                        "choices": [],
+                    }
         elif event_roll < 0.60:
             salvage = roll_salvage(rng=generator, data=data)
             matched_item = salvage.get("matched_item")
@@ -2735,12 +2835,30 @@ def scavenge_current_hex(
             "choices": [],
         }
     elif outcome == "supplies":
-        supply_name, supply_notes = generator.choice(
-            (
-                ("Field Antidote", "Wasteland field antidote kit salvaged during expedition."),
-                ("Trail Rations", "Preserved wasteland travel rations (1 day)."),
+        scav_mods = get_active_campaign_modifiers(working_char)
+        scav_sector_id = str(expedition.get("sector_id") or "").strip().lower()
+        if (
+            bool(scav_mods.get("energy_cell_salvage_bonus"))
+            and scav_sector_id in ("mech-land-fringe-44", "rustbelt-deadlands")
+            and generator.random() < 0.45
+        ):
+            if generator.random() < 0.15:
+                supply_name, supply_notes = (
+                    "Solar Energy Cell",
+                    "Reusable solar cell salvaged from a Mech-Lands harvester chassis.",
+                )
+            else:
+                supply_name, supply_notes = (
+                    "Chemical Energy Cell",
+                    "Single-use 1978 chemical power cell salvaged from Mech-Lands wreckage.",
+                )
+        else:
+            supply_name, supply_notes = generator.choice(
+                (
+                    ("Field Antidote", "Wasteland field antidote kit salvaged during expedition."),
+                    ("Trail Rations", "Preserved wasteland travel rations (1 day)."),
+                )
             )
-        )
         updated_inv, inv_idx = _stack_inventory_item(
             working_char.inventory,
             supply_name,
@@ -3076,6 +3194,8 @@ def camp_and_rest(
         ):
             camp_weather_mod = 0
             weather_sealed_by_vehicle = True
+        camp_mods = get_active_campaign_modifiers(working_char)
+        harsh_wastes_active = bool(camp_mods.get("harsh_wastes", False))
         if safe_haven:
             ration_consumed = False
             ration_status = "haven_hearth"
@@ -3088,6 +3208,8 @@ def camp_and_rest(
             else:
                 ration_status = "lean"
                 effective_heal_roll = max(1, (heal_roll + camp_weather_mod) // 2)
+            if harsh_wastes_active:
+                effective_heal_roll = max(1, effective_heal_roll - 2)
         rations_remaining = count_trail_rations(working_char)
         old_hp = working_char.current_hp
         new_hp = (
@@ -3185,9 +3307,14 @@ def camp_and_rest(
                     else ""
                 )
             )
+            harsh_camp_note = (
+                " · Harsh Wastes (-2 wild camp recovery)"
+                if (not safe_haven and harsh_wastes_active)
+                else ""
+            )
             mechanics_line = (
                 f"Rested until Day {day} Dawn ({heal_source}: rolled {heal_roll}{weather_camp_note}"
-                f"{ration_note}, restored {healed_hp} HP -> {new_hp}/{working_char.max_hp} HP)."
+                f"{harsh_camp_note}{ration_note}, restored {healed_hp} HP -> {new_hp}/{working_char.max_hp} HP)."
             )
             camp_campaign = get_active_campaign(working_char) if safe_haven else None
             camp_haven_tier = int(
@@ -3432,11 +3559,20 @@ def resolve_expedition_choice(
         sync_sector_contract_progress(expedition)
 
         if has_active_campaign(working_char):
-            signal_fragment_recovered, working_char = recover_signal_fragment(
-                working_char,
-                str(expedition.get("sector_id") or get_sector_profile(sector_name)["id"]),
-                sector_name,
-            )
+            bv_sector_id = str(expedition.get("sector_id") or get_sector_profile(sector_name)["id"])
+            bv_camp = get_active_campaign(working_char)
+            if bv_camp is not None and bool(bv_camp.get("is_endless")):
+                _, working_char = record_endless_vault_clear(
+                    working_char,
+                    str(expedition.get("expedition_id") or bv_sector_id),
+                    bv_sector_id,
+                )
+            else:
+                signal_fragment_recovered, working_char = recover_signal_fragment(
+                    working_char,
+                    bv_sector_id,
+                    sector_name,
+                )
             _, working_char = sync_campaign_spine_progress(working_char)
 
         flavor_line = narrate_vault_objective(
@@ -4603,13 +4739,15 @@ def _finalize_expedition(
     contracts_settled: list[dict[str, Any]] = []
     contracts_domars = 0
     contracts_xp = 0
+    end_camp_mods = get_active_campaign_modifiers(working_char)
+    end_xp_mult = float(end_camp_mods["xp_mult"])
     for contract in contracts:
         if bool(contract.get("completed")) and not bool(contract.get("claimed")):
             contract["accepted"] = True
             contract["claimed"] = True
             base_domars = int(contract.get("reward_domars") or 0)
             r_domars = compute_effective_contract_domars(base_domars, working_char)
-            r_xp = int(contract.get("reward_xp") or 0)
+            r_xp = round(int(contract.get("reward_xp") or 0) * end_xp_mult)
             if r_domars > 0:
                 working_char = working_char.model_copy(
                     update={"domars": min(MAX_CURRENCY_VALUE, working_char.domars + r_domars)}
@@ -4815,7 +4953,14 @@ def _finalize_expedition(
             working_char = working_char.model_copy(deep=True, update={"solo_campaign": active_campaign})
 
             if objective_completed:
-                _, working_char = recover_signal_fragment(working_char, sector_id, sector_name)
+                if bool(active_campaign.get("is_endless")):
+                    _, working_char = record_endless_vault_clear(
+                        working_char,
+                        str(expedition.get("expedition_id") or sector_id),
+                        sector_id,
+                    )
+                else:
+                    _, working_char = recover_signal_fragment(working_char, sector_id, sector_name)
 
             if had_field_progress:
                 mem_res, working_char = record_expedition_in_frontier_memory(
@@ -5325,7 +5470,7 @@ def get_haven_outpost_state(
         "active_hazard_count": len(active_hazards),
         "pending_mutations": pending_mutations,
         "pending_mutation_count": len(pending_mutations),
-        "rest_cost_domars": 0,
+        "rest_cost_domars": 10 if bool(camp_mods.get("harsh_wastes")) else 0,
         "base_rejuv_cost_domars": 50,
         "rejuv_cost_domars": int(camp_mods["rejuv_cost_domars"]),
     }
@@ -5429,6 +5574,7 @@ def get_haven_outpost_state(
         "explorer_domars": character.domars,
         "logistics": build_logistics_status(character),
         "motor_pool": get_motor_pool_view(character),
+        "campaign_presets": get_campaign_presets_catalog(character),
     }
 
 
@@ -5596,7 +5742,8 @@ def perform_haven_action(
         target["claimed"] = True
         base_domars = int(target.get("reward_domars", 50))
         reward_domars = compute_effective_contract_domars(base_domars, working_char)
-        reward_xp = int(target.get("reward_xp", 100))
+        claim_xp_mult = float(get_active_campaign_modifiers(working_char)["xp_mult"])
+        reward_xp = round(int(target.get("reward_xp", 100)) * claim_xp_mult)
         working_char = working_char.model_copy(
             update={"domars": min(MAX_CURRENCY_VALUE, working_char.domars + reward_domars)}
         )
@@ -5773,6 +5920,19 @@ def perform_haven_action(
             f"for {rep_res['cost_domars']} Domars."
         )
     elif act == "rest_heal":
+        rest_mods = get_active_campaign_modifiers(working_char)
+        rest_fee = 10 if bool(rest_mods.get("harsh_wastes")) else 0
+        if rest_fee > 0:
+            if int(working_char.domars) < rest_fee:
+                raise ValueError(
+                    f"Harsh Wastes active: Haven rest costs {rest_fee} Domars "
+                    f"(you have {working_char.domars})."
+                )
+            working_char = working_char.model_copy(
+                update={"domars": int(working_char.domars) - rest_fee}
+            )
+            domars_delta = -rest_fee
+        fee_note = f" (Harsh Wastes fee: {rest_fee} Domars)" if rest_fee > 0 else ""
         old_hp = int(working_char.current_hp)
         max_hp = int(working_char.max_hp)
         cleaned_hazards = [
@@ -5786,7 +5946,7 @@ def perform_haven_action(
         stabilized = len(cleaned_hazards) < len(working_char.active_hazards) or old_hp <= 0
         screen_recharged = False
         screen_note = ""
-        if get_active_campaign_modifiers(working_char)["free_screen_recharge_on_rest"]:
+        if rest_mods["free_screen_recharge_on_rest"]:
             active_comp = get_active_companion_robot(working_char)
             if active_comp is not None:
                 scr_max = int(active_comp.get("energy_screen_max_hp") or 0)
@@ -5820,7 +5980,7 @@ def perform_haven_action(
                 "You're patched back to full fighting trim!"
             )
             stab_note = " Stabilized critical trauma." if stabilized else ""
-            summary = f"Full Haven clinic recovery: restored {healed_hp} HP ({new_hp}/{max_hp} HP).{stab_note}{screen_note}"
+            summary = f"Full Haven clinic recovery{fee_note}: restored {healed_hp} HP ({new_hp}/{max_hp} HP).{stab_note}{screen_note}"
         else:
             heal_roll = roll_dice(2, 6, rng=generator)
             new_hp = min(max_hp, max(1, old_hp + heal_roll))
@@ -5834,12 +5994,13 @@ def perform_haven_action(
                 f"the stockade beats sleeping in radioactive scrub! (+{healed_hp} HP)"
             )
             summary = (
-                f"Rested at Haven Clinic (2d6={heal_roll}): restored {healed_hp} HP "
+                f"Rested at Haven Clinic (2d6={heal_roll}){fee_note}: restored {healed_hp} HP "
                 f"({new_hp}/{max_hp} HP).{screen_note}"
             )
         extra_result["healed_hp"] = healed_hp
         extra_result["stabilized"] = stabilized
         extra_result["companion_screen_recharged"] = screen_recharged
+        extra_result["rest_cost_domars"] = rest_fee
     elif act == "recruit_companion":
         if get_active_companion_robot(working_char) is not None:
             raise ValueError(

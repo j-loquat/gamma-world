@@ -24,6 +24,7 @@ from app.engine.equipment import equip_inventory_item_on_character, heal_charact
 from app.engine.inventory_state import resolve_inventory_target
 from app.engine.logistics import is_energy_cell_item
 from app.engine.matrices import resolve_poison, resolve_radiation
+from app.engine.solo_campaign import get_active_campaign_modifiers
 
 
 def resolve_paralysis_recovery(
@@ -968,11 +969,19 @@ def resolve_combat_aftermath(
     defeated_max_hps: list[int],
     roll_salvage_loot: bool = True,
     rng: random.Random | None = None,
+    character: CharacterSheet | None = None,
 ) -> dict[str, Any]:
-    """Award 1978 Gamma World XP (sum of defeated monster max HP) and optional salvage."""
+    """Award 1978 Gamma World XP (sum of defeated monster max HP, scaled by campaign) and optional salvage."""
     generator = rng if rng is not None else random.Random()
     cleaned_hps = [max(0, int(hp)) for hp in defeated_max_hps]
-    xp_awarded = sum(cleaned_hps)
+    base_xp = sum(cleaned_hps)
+    xp_mult = (
+        float(get_active_campaign_modifiers(character)["xp_mult"])
+        if character is not None
+        else 1.0
+    )
+    xp_awarded = round(base_xp * xp_mult) if xp_mult != 1.0 else base_xp
+    xp_note = f" (×{xp_mult:.2f} campaign XP)" if xp_mult != 1.0 else ""
     salvage = roll_salvage(rng=generator, data=data) if roll_salvage_loot else None
 
     if salvage:
@@ -993,6 +1002,7 @@ def resolve_combat_aftermath(
         "defeated_count": len(cleaned_hps),
         "defeated_max_hps": cleaned_hps,
         "xp_awarded": xp_awarded,
+        "xp_mult": xp_mult,
         "salvage": salvage,
-        "log_line": f"Combat victory! Earned {xp_awarded} XP from {len(cleaned_hps)} defeated foe(s).{salvage_summary}",
+        "log_line": f"Combat victory! Earned {xp_awarded} XP{xp_note} from {len(cleaned_hps)} defeated foe(s).{salvage_summary}",
     }

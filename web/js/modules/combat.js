@@ -3071,6 +3071,7 @@ export const combatModule = {
         returnRoute = null,
         returnLabel = null,
         encounterKey = "",
+        customCreature = null,
       } = {}
     ) {
       if (!creatureSlug || state.busy) return;
@@ -3088,6 +3089,9 @@ export const combatModule = {
           creature_slug: creatureSlug,
           wild: Boolean(wildFlag),
         };
+        if (customCreature && typeof customCreature === "object") {
+          payload.custom_creature = customCreature;
+        }
         if (activeSheet && activeSheet.id) {
           payload.char_id = activeSheet.id;
         }
@@ -5622,6 +5626,7 @@ export const combatModule = {
           returnLabel:
             pending.returnLabel || (pending.fromExpedition ? "Return to Wasteland" : null),
           encounterKey: resolvedPendingEncounterKey,
+          customCreature: pending.customCreature || null,
         }
       );
     }

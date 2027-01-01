@@ -1456,6 +1456,7 @@ export const expeditionModule = {
         ctx.audio?.playSfx("hazard_alarm");
         ctx.launchCombat({
           creatureSlug: slug,
+          customCreature: ev.custom_creature || null,
           individuals: ev.encounter_roll?.individuals || null,
           fromExpedition: true,
           expeditionSector: exp?.sector_name || null,
@@ -1804,6 +1805,7 @@ export const expeditionModule = {
       ctx.audio?.playSfx("hazard_alarm");
       ctx.launchCombat({
         creatureSlug: slug,
+        customCreature: guardian.custom_creature || null,
         individuals: null,
         fromExpedition: true,
         expeditionSector: exp?.sector_name || null,
@@ -3114,6 +3116,17 @@ export const expeditionModule = {
             ? `/assets/images/creatures/${creatureSlug}.png`
             : null);
 
+      const plantMutations = Array.isArray(ev.plant_mutations)
+        ? ev.plant_mutations
+        : Array.isArray(ev.custom_creature?.plant_mutations)
+          ? ev.custom_creature.plant_mutations
+          : [];
+      const isMutantFloraEvent = Boolean(
+        ev.is_mutant_flora ||
+          ev.custom_creature?.is_mutant_flora ||
+          plantMutations.length > 0
+      );
+
       let creatureBlock = null;
       if (creatureImgSrc || creatureName) {
         const count = ev.encounter_roll?.individuals?.length || ev.encounter_roll?.count || null;
@@ -3138,6 +3151,9 @@ export const expeditionModule = {
               "div",
               { className: "card-meta" },
               count ? el("span", { className: "badge badge-danger" }, `${count} encountered`) : null,
+              isMutantFloraEvent
+                ? el("span", { className: "badge mutant-flora-pill is-header" }, "Mutant Flora · 1978")
+                : null,
               ev.event_type === "robot" && ev.robot?.security_stage
                 ? el("span", { className: "badge badge-barrier" }, `Stage ${ev.robot.security_stage} Unit`)
                 : null,
@@ -3162,6 +3178,43 @@ export const expeditionModule = {
           )
         );
       }
+
+      const mutantFloraBlock =
+        isMutantFloraEvent && plantMutations.length > 0
+          ? el(
+              "div",
+              {
+                className: "mutant-flora-strip",
+                role: "region",
+                "aria-label": "1978 Vegetable Mutations",
+              },
+              el(
+                "span",
+                { className: "eyebrow mutant-flora-header" },
+                "1978 Plant Mutations (data/plant_mutations.json)"
+              ),
+              el(
+                "div",
+                { className: "mutant-flora-pills" },
+                ...plantMutations.map((pm) => {
+                  const name = String(pm?.name || "Plant Mutation").trim();
+                  const hint = String(pm?.hint || pm?.description || "").trim();
+                  const isDefect = Boolean(pm?.is_defect);
+                  return el(
+                    "span",
+                    {
+                      className: `mutant-flora-pill${isDefect ? " is-defect" : ""}`,
+                      title: hint || name,
+                    },
+                    isDefect ? `Defect: ${name}` : name,
+                    pm?.hint
+                      ? el("span", { className: "mutant-flora-hint" }, ` · ${pm.hint}`)
+                      : null
+                  );
+                })
+              )
+            )
+          : null;
 
       const dialogueBlock = ev.dialogue
         ? el(
@@ -3365,6 +3418,7 @@ export const expeditionModule = {
           )
         ),
         creatureBlock,
+        mutantFloraBlock,
         dialogueBlock,
         flavorText ? el("p", { className: "expedition-event-flavor" }, flavorText) : null,
         campfireBlock,

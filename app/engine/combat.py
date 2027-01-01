@@ -71,6 +71,7 @@ from app.engine.matrices import (
     resolve_poison,
     resolve_radiation,
 )
+from app.engine.solo_campaign import get_active_campaign_modifiers
 from app.engine.vehicles import build_combat_vehicle_context
 from app.engine.workshop import (
     evaluate_robot_clearance,
@@ -1592,6 +1593,13 @@ def start_combat(
 
     count = encounter["count"]
     enemy_energy_screen_hp = _parse_creature_energy_screen_hp(creature)
+    ng_mods = get_active_campaign_modifiers(character) if character is not None else None
+    ng_hp_mult = float(ng_mods["enemy_hp_mult"]) if ng_mods is not None else 1.0
+    ng_xp_mult = float(ng_mods["xp_mult"]) if ng_mods is not None else 1.0
+    if ng_hp_mult > 1.0:
+        for ind in encounter["individuals"]:
+            ind["hp"] = max(1, round(int(ind["hp"]) * ng_hp_mult))
+        encounter["total_hp"] = sum(int(ind["hp"]) for ind in encounter["individuals"])
     monsters: list[dict[str, Any]] = [
         {
             "index": ind["index"],
@@ -1739,6 +1747,20 @@ def start_combat(
             "text": init_note,
         },
     ]
+
+    if ng_hp_mult > 1.0:
+        ng_note = (
+            f"Fractured-Timeline NG+ scaling active (×{ng_hp_mult:.2f} enemy HP, ×{ng_xp_mult:.2f} XP)."
+        )
+        log.append(ng_note)
+        log_entries.append(
+            {
+                "tone": "warn",
+                "flavor": ng_note,
+                "mechanics": ng_note,
+                "text": ng_note,
+            }
+        )
 
     if robot_clearance is not None and robot_clearance.get("applicable"):
         rc_status = str(robot_clearance.get("status") or "hostile")

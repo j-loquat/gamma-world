@@ -2968,46 +2968,55 @@ export async function mountHaven(container, ctx) {
         max: maxHp,
         variant: "chassis",
       }),
-      el(
-        "div",
-        { className: "card-meta", style: "margin: 12px 0;" },
-        el(
-          "button",
-          {
-            type: "button",
-            className: "btn btn-primary btn-sm",
-            disabled: state.busy || remoteMedLocked || Boolean(lockMsg) || (!fallen && curHp >= maxHp),
-            title:
-              (remoteMedLocked ? remoteMedHint : lockMsg) ||
-              (!fallen && curHp >= maxHp
-                ? "Explorer is already at full HP"
-                : inExp
-                  ? "Rest inside Haven stockade (2d6 HP + stabilize)"
-                  : "Full Haven clinic recovery & stabilization (Free)"),
-            onClick: () =>
-              runHavenAction(
-                { action: "rest_heal" },
-                { sfx: "heal_chime", toastVariant: "ok", showDialogue: true, npcHint: docVex }
-              ),
-          },
-          inExp ? "Rest by Haven Hearth (2d6 · Free)" : "Rest by Haven Hearth (Full Heal · Free)"
-        ),
-        el(
-          "button",
-          {
-            type: "button",
-            className: "btn btn-secondary btn-sm",
-            disabled: state.busy || !hasMediKitInPack(c.inventory),
-            title:
-              mediKitsOwned > 0
-                ? "Use 1 Medi-Kit from pack (3d6 HP)"
-                : "Buy a Medi-Kit in Quartermaster & Market (35d)",
-            onClick: () =>
-              runMedicalEndpoint("/api/combat/heal", { mode: "medi_kit" }, "heal_chime"),
-          },
-          `Use Medi-Kit (3d6 · ×${mediKitsOwned})`
-        )
-      ),
+      (() => {
+        const restCost = Math.max(0, Number(med.rest_cost_domars ?? 0) || 0);
+        const restFeeLabel = restCost > 0 ? `${restCost}D · Harsh Wastes` : "Free";
+        const restDisabled =
+          state.busy || remoteMedLocked || Boolean(lockMsg) || (!fallen && curHp >= maxHp);
+        const restTitle =
+          (remoteMedLocked ? remoteMedHint : lockMsg) ||
+          (!fallen && curHp >= maxHp
+            ? "Explorer is already at full HP"
+            : inExp
+              ? `Rest inside Haven stockade (2d6 HP + stabilize · ${restFeeLabel})`
+              : `Full Haven clinic recovery & stabilization (${restFeeLabel})`);
+        return el(
+          "div",
+          { className: "card-meta", style: "margin: 12px 0;" },
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary btn-sm",
+              disabled: restDisabled,
+              title: restTitle,
+              onClick: () =>
+                runHavenAction(
+                  { action: "rest_heal" },
+                  { sfx: "heal_chime", toastVariant: "ok", showDialogue: true, npcHint: docVex }
+                ),
+            },
+            inExp
+              ? `Rest by Haven Hearth (2d6 · ${restFeeLabel})`
+              : `Rest by Haven Hearth (Full Heal · ${restFeeLabel})`
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-secondary btn-sm",
+              disabled: state.busy || !hasMediKitInPack(c.inventory),
+              title:
+                mediKitsOwned > 0
+                  ? "Use 1 Medi-Kit from pack (3d6 HP)"
+                  : "Buy a Medi-Kit in Quartermaster & Market (35d)",
+              onClick: () =>
+                runMedicalEndpoint("/api/combat/heal", { mode: "medi_kit" }, "heal_chime"),
+            },
+            `Use Medi-Kit (3d6 · ×${mediKitsOwned})`
+          )
+        );
+      })(),
       el(
         "div",
         { style: "margin-top: 12px;" },
@@ -3464,27 +3473,44 @@ export async function mountHaven(container, ctx) {
     const recoveredSectorNames = new Set(
       spineFragments.map((f) => normalizeName(f?.sector_name)).filter(Boolean)
     );
+    const isEndlessCampaign = Boolean(spineStatus?.is_endless);
+    const finaleSectorId = spineStatus?.finale_sector_id
+      ? normalizeName(spineStatus.finale_sector_id)
+      : "";
     const omegaFinaleActive = Boolean(
-      spineStatus?.omega_clearance && !spineStatus?.finale_completed
+      !isEndlessCampaign &&
+        spineStatus?.omega_clearance &&
+        !spineStatus?.finale_completed &&
+        finaleSectorId
     );
     const spineAct = Number(spineStatus?.act || 0);
 
-    function isStarportOmegaSector(sec) {
-      if (!sec) return false;
-      return (
-        Boolean(sec.is_finale_sector) ||
-        normalizeName(sec.id) === "starport-omega-deadzone" ||
-        normalizeName(sec.name).includes("starport omega")
-      );
+    function formatFinaleBadgeShort(rawVaultTitle) {
+      const txt = String(rawVaultTitle || "").trim();
+      if (!txt) return "APOCALYPSE CORE";
+      const tail = txt.includes(":") ? txt.split(":").slice(1).join(":").trim() : txt;
+      return (tail.replace(/^the\s+/i, "").trim() || "FINALE VAULT").toUpperCase();
+    }
+
+    function isFinaleSector(sec) {
+      if (!sec || isEndlessCampaign || !finaleSectorId) return false;
+      return normalizeName(sec.id) === finaleSectorId;
     }
 
     function getSectorSpineBadge(sec) {
       if (!sec || !spineStatus) return null;
-      if (omegaFinaleActive && isStarportOmegaSector(sec)) {
+      if (isEndlessCampaign) {
+        return el(
+          "span",
+          { className: "badge badge-barrier" },
+          `Tier ${Number(spineStatus.endless_tier || 1)} Frontier`
+        );
+      }
+      if (omegaFinaleActive && isFinaleSector(sec)) {
         return el(
           "span",
           { className: "badge badge-gold sector-finale-badge" },
-          "★ ACT IV FINALE · APOCALYPSE CORE"
+          `★ ACT IV FINALE · ${formatFinaleBadgeShort(spineStatus.finale_vault_title)}`
         );
       }
       if (spineStatus.finale_completed) {
@@ -3844,7 +3870,7 @@ export async function mountHaven(container, ctx) {
       const isSelected = selectedSector && sec.id === selectedSector.id;
       const completionBadge = getSectorCompletionBadge(c.completed_sectors, sec);
       const spineBadge = getSectorSpineBadge(sec);
-      const isFinaleHighlight = omegaFinaleActive && isStarportOmegaSector(sec);
+      const isFinaleHighlight = omegaFinaleActive && isFinaleSector(sec);
       const radText = Array.isArray(sec.rad_range)
         ? `Rad ${sec.rad_range[0]}–${sec.rad_range[1]}`
         : "";
@@ -4074,6 +4100,7 @@ export async function mountHaven(container, ctx) {
     const campaignStrip = renderCampaignControlCard({
       character: state.char,
       campaignSummary: state.haven?.campaign || null,
+      campaignPresets: state.haven?.campaign_presets || null,
       ctx,
       compact: true,
       onChanged: handleCampaignChanged,
@@ -4196,11 +4223,12 @@ export async function mountHaven(container, ctx) {
     if (!isCampaignActive()) {
       const launchCard = renderCampaignControlCard({
         character: state.char,
+        campaignPresets: state.haven?.campaign_presets || null,
         ctx,
         compact: false,
         heading: "Begin Your 2471 Solo Campaign",
         description:
-          "Starting a solo campaign opens Haven Outpost's five districts, tracks Cryptic Alliance standings and regional clocks, records your frontier journal, and unlocks Wasteland Deployment.",
+          "Choose a vintage 1978 campaign cartridge, pick an unlocked Fractured-Timeline NG+ tier, and open Haven Outpost's five districts, Cryptic Alliance clocks, and Wasteland Deployment.",
         extraActions: [
           el(
             "button",

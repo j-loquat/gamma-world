@@ -423,18 +423,33 @@ export const worldModule = {
           statusPill = renderStatusPill("Uncharted Frontier", "muted");
         }
 
-        const spineFragments = Array.isArray(codex?.spine_status?.signal_fragments)
-          ? codex.spine_status.signal_fragments
+        const spineStatus = codex?.spine_status || null;
+        const spineFragments = Array.isArray(spineStatus?.signal_fragments)
+          ? spineStatus.signal_fragments
           : [];
-        const isFinaleSector = Boolean(inCampaign && sector.is_finale_sector);
+        const isEndless = Boolean(spineStatus?.is_endless);
+        const finaleSectorId = spineStatus?.finale_sector_id
+          ? String(spineStatus.finale_sector_id).trim().toLowerCase()
+          : "";
+        const sectorIdNorm = String(sector.id || "").trim().toLowerCase();
+        const isFinaleSector = Boolean(
+          inCampaign &&
+            spineStatus &&
+            !isEndless &&
+            spineStatus.omega_clearance &&
+            !spineStatus.finale_completed &&
+            (finaleSectorId
+              ? sectorIdNorm === finaleSectorId
+              : Boolean(sector.is_finale_sector))
+        );
         const signalRecovered = Boolean(
           inCampaign &&
+            !isEndless &&
             (sector.signal_fragment_recovered ||
               spineFragments.some(
                 (f) =>
                   f &&
-                  String(f.sector_id || "").trim().toLowerCase() ===
-                    String(sector.id || "").trim().toLowerCase()
+                  String(f.sector_id || "").trim().toLowerCase() === sectorIdNorm
               ))
         );
 

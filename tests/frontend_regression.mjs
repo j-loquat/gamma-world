@@ -5730,9 +5730,12 @@ await runWorkflow(
     assert.ok(submitHackBtn && !submitHackBtn.disabled, "[data-crt-hack-submit] must be enabled");
     submitHackBtn.click();
     await waitFor(
-      () => capturedHackActionStatus === 200 && !document.getElementById("test-modal-dialog"),
+      () =>
+        capturedHackActionStatus === 200 &&
+        !document.getElementById("test-modal-dialog") &&
+        /CRT Terminal Override/i.test(cExp.textContent),
       4000,
-      "Vault tech_override action completion and modal close"
+      "Vault tech_override action completion, modal close, and delve log render"
     );
     await flushAsync();
     activeFetchInterceptor = null;
@@ -6225,4 +6228,191 @@ await runWorkflow(
   }
 );
 
-console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/24)`);
+// ============================================================================
+// WORKFLOW 25: Vintage 1978 Campaign Cartridges, NG+ Locking & Custom Seed Launch
+// ============================================================================
+await runWorkflow(
+  "25. Vintage 1978 Campaign Cartridges, Victor-Title NG+ Locking & Custom Seed Launch",
+  async () => {
+    const novice = await createSavedExplorer({
+      name: "Novice Cartridge Scout",
+      domars: 250,
+      max_hp: 40,
+      current_hp: 28,
+      startCampaign: false,
+    });
+    assert.equal(novice.solo_campaign, null, "Novice must start campaign-free");
+
+    // 1. Mount Haven for 0-Victor-Title explorer
+    const cHaven1 = makeFreshContainer();
+    const ctxHaven1 = createHarnessContext({
+      activeCharacter: novice,
+      mode: "play",
+      subroute: "cantina",
+    });
+    await havenModule.mount(cHaven1, ctxHaven1);
+    await waitFor(
+      () => cHaven1.querySelector("#campaign-cartridge-rack"),
+      4000,
+      "#campaign-cartridge-rack render on inactive Haven"
+    );
+    await flushAsync(2);
+
+    // 2. Verify all 4 boxed cartridges render
+    const presetIds = [
+      "apocalypse-signal-2471",
+      "mech-lands-rebellion",
+      "green-tide-bramble",
+      "endless-frontier",
+    ];
+    for (const pid of presetIds) {
+      assert.ok(
+        cHaven1.querySelector(`[data-preset-id="${pid}"]`),
+        `Cartridge card must render for ${pid}`
+      );
+    }
+    assert.equal(
+      cHaven1.querySelector("#end-campaign-btn"),
+      null,
+      "Inactive Haven must NOT render #end-campaign-btn"
+    );
+    assert.equal(
+      findButton(cHaven1, /Reset Campaign/i),
+      null,
+      "Inactive Haven must NEVER render Reset Campaign"
+    );
+
+    // 3. Verify standard NG+ unlocked while veteran and deathlands are disabled/locked
+    const stdBtn1 = cHaven1.querySelector('[data-ng-plus-tier="standard"]');
+    const vetBtn1 = cHaven1.querySelector('[data-ng-plus-tier="veteran"]');
+    const dlBtn1 = cHaven1.querySelector('[data-ng-plus-tier="deathlands"]');
+    assert.ok(stdBtn1 && !stdBtn1.disabled, "standard NG+ tier must be unlocked");
+    assert.ok(vetBtn1 && vetBtn1.disabled, "veteran NG+ tier must be locked for 0 Victor Titles");
+    assert.ok(dlBtn1 && dlBtn1.disabled, "deathlands NG+ tier must be locked for 0 Victor Titles");
+    assert.match(vetBtn1.textContent, /Locked.*1 Victor Title/i);
+    assert.match(dlBtn1.textContent, /Locked.*2 Victor Titles/i);
+
+    // 4. Select green-tide-bramble -> Mutant Bloom auto-checks & locks, enter seed, toggle Harsh Wastes, launch
+    const greenCard = cHaven1.querySelector('[data-preset-id="green-tide-bramble"]');
+    greenCard.click();
+    await flushAsync(1);
+    const bloomChk = cHaven1.querySelector("#campaign-mod-mutant-bloom");
+    assert.ok(bloomChk && bloomChk.checked === true, "Mutant Bloom must auto-check for green-tide-bramble");
+    assert.ok(bloomChk.disabled === true, "Mutant Bloom must lock ON for green-tide-bramble");
+
+    const seedInput = cHaven1.querySelector("#campaign-seed-code-input");
+    assert.ok(seedInput, "Custom seed code input must render");
+    seedInput.value = "GW-2471-BLOOM";
+    seedInput.dispatchEvent(new Event("input"));
+
+    const harshChk = cHaven1.querySelector("#campaign-mod-harsh-wastes");
+    assert.ok(harshChk, "Harsh Wastes checkbox must render");
+    harshChk.checked = true;
+    harshChk.dispatchEvent(new Event("change"));
+
+    const startBtn1 = cHaven1.querySelector("#start-campaign-btn");
+    assert.ok(startBtn1 && /Start Campaign/i.test(startBtn1.textContent), "Start Campaign CTA must render");
+    startBtn1.click();
+
+    await waitFor(
+      () => cHaven1.querySelector("#end-campaign-btn"),
+      4000,
+      "Active #end-campaign-btn after launching Green Tide"
+    );
+    await flushAsync(2);
+
+    // 5. Verify active strip pills, Green Tide clocks, and Med-Bay 10D Harsh Wastes rest fee
+    assert.equal(cHaven1.querySelector("#start-campaign-btn"), null, "Active Haven must NOT render #start-campaign-btn");
+    assert.match(cHaven1.textContent, /GW-03/, "Active strip must show GW-03 cartridge code");
+    assert.match(cHaven1.textContent, /Seed:\s*GW-2471-BLOOM/i, "Active strip must show custom seed pill");
+    assert.match(cHaven1.textContent, /Harsh Wastes/i, "Active strip must show Harsh Wastes pill");
+    assert.match(cHaven1.textContent, /Mutant Bloom/i, "Active strip must show Mutant Bloom pill");
+
+    const greenStatus = await apiJson(`/api/campaign/${encodeURIComponent(novice.id)}`);
+    assert.equal(greenStatus.campaign?.preset_id, "green-tide-bramble");
+    assert.equal(greenStatus.campaign?.seed_code, "GW-2471-BLOOM");
+    assert.equal(greenStatus.campaign?.rules_modifiers?.harsh_wastes, true);
+    assert.equal(greenStatus.campaign?.rules_modifiers?.mutant_bloom, true);
+    assert.equal(greenStatus.faction_clocks.length, 6, "Green Tide must spawn 6 faction clocks");
+    assert.ok(
+      greenStatus.faction_clocks.some((clk) => clk.label === "Zoopremisist Wild Bloom"),
+      "Green Tide must include Zoopremisist Wild Bloom clock"
+    );
+
+    const baysBtn = findButton(cHaven1, /Med-Bay/i);
+    assert.ok(baysBtn, "Med-Bay tab button must exist after campaign start");
+    baysBtn.click();
+    await waitFor(
+      () => /10D.*Harsh Wastes/i.test(cHaven1.textContent),
+      4000,
+      "Med-Bay rest button displaying 10D Harsh Wastes fee"
+    );
+    havenModule.unmount();
+
+    // 6. Second explorer with 1 Victor Title unlocks veteran (but keeps deathlands locked) -> launch Mech-Lands + Veteran
+    const vetBase = await createSavedExplorer({
+      name: "Veteran Timeline Scout",
+      domars: 300,
+      max_hp: 45,
+      current_hp: 45,
+      startCampaign: false,
+    });
+    const vetHero = await apiJson(`/api/characters/${encodeURIComponent(vetBase.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        explorer_titles: ["Warden of the 2322 Seal"],
+      }),
+    });
+
+    const cHaven2 = makeFreshContainer();
+    const ctxHaven2 = createHarnessContext({
+      activeCharacter: vetHero,
+      mode: "play",
+      subroute: "cantina",
+    });
+    await havenModule.mount(cHaven2, ctxHaven2);
+    await waitFor(
+      () => cHaven2.querySelector("#victor-titles-counter"),
+      4000,
+      "Victor titles counter for Veteran explorer"
+    );
+    await flushAsync(2);
+
+    assert.match(
+      cHaven2.querySelector("#victor-titles-counter").textContent,
+      /Victor Titles Earned:\s*1/i
+    );
+    const vetBtn2 = cHaven2.querySelector('[data-ng-plus-tier="veteran"]');
+    const dlBtn2 = cHaven2.querySelector('[data-ng-plus-tier="deathlands"]');
+    assert.ok(vetBtn2 && !vetBtn2.disabled, "veteran NG+ tier must unlock with 1 Victor Title");
+    assert.ok(dlBtn2 && dlBtn2.disabled, "deathlands NG+ tier must stay locked with 1 Victor Title");
+
+    cHaven2.querySelector('[data-preset-id="mech-lands-rebellion"]').click();
+    await flushAsync(1);
+    cHaven2.querySelector('[data-ng-plus-tier="veteran"]').click();
+    await flushAsync(1);
+    cHaven2.querySelector("#start-campaign-btn").click();
+
+    await waitFor(
+      () => cHaven2.querySelector("#end-campaign-btn"),
+      4000,
+      "Active #end-campaign-btn after launching Mech-Lands Veteran"
+    );
+    await flushAsync(2);
+
+    assert.match(cHaven2.textContent, /GW-02/, "Active strip must show GW-02 cartridge code");
+    assert.match(cHaven2.textContent, /NG\+1 Veteran/i, "Active strip must show NG+1 Veteran badge");
+
+    const mechStatus = await apiJson(`/api/campaign/${encodeURIComponent(vetHero.id)}`);
+    assert.equal(mechStatus.campaign?.preset_id, "mech-lands-rebellion");
+    assert.equal(mechStatus.campaign?.ng_plus_tier, "veteran");
+    assert.equal(mechStatus.faction_clocks.length, 6, "Mech-Lands must spawn 6 faction clocks");
+    assert.ok(
+      mechStatus.faction_clocks.some((clk) => clk.label === "Created Chassis Uprising"),
+      "Mech-Lands must include Created Chassis Uprising clock"
+    );
+    havenModule.unmount();
+  }
+);
+
+console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/25)`);

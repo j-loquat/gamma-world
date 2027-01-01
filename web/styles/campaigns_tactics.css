@@ -5193,3 +5193,504 @@ body[data-weather="phosphor_fog"]::after {
   }
 }
 
+/* ============================================================================
+   Milestone 5: Vintage 1978 Campaign Cartridges, NG+ Tiers & Mutant Flora UI
+   ============================================================================ */
+
+.campaign-control-card.is-cartridge-rack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+}
+
+.cartridge-rack-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.cartridge-rack-section,
+.ng-plus-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cartridge-section-head,
+.ng-plus-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ng-plus-hint {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+}
+
+.cartridge-rack-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  min-width: 0;
+}
+
+.cartridge-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  padding: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  cursor: pointer;
+  color: var(--ink, #e8eadf);
+  background: linear-gradient(165deg, rgba(22, 31, 24, 0.96), rgba(10, 14, 11, 0.98));
+  border: 1px solid rgba(215, 180, 120, 0.28);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.14s ease;
+  min-width: 0;
+}
+
+.cartridge-card:hover {
+  border-color: rgba(215, 180, 120, 0.68);
+  transform: translateY(-1px);
+}
+
+.cartridge-card:focus-visible {
+  outline: 2px solid var(--gold, #d7b478);
+  outline-offset: 2px;
+}
+
+.cartridge-card.is-selected {
+  border-color: var(--gold, #d7b478);
+  box-shadow: 0 0 0 2px rgba(215, 180, 120, 0.42), 0 10px 26px rgba(0, 0, 0, 0.48);
+  background: linear-gradient(165deg, rgba(35, 42, 26, 0.98), rgba(12, 16, 12, 0.99));
+}
+
+.cartridge-cover-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 8;
+  background: #0b100c;
+  overflow: hidden;
+}
+
+.cartridge-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cartridge-cover-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(8, 12, 9, 0.56) 0%,
+    rgba(8, 12, 9, 0.08) 42%,
+    rgba(10, 14, 11, 0.88) 100%
+  );
+  pointer-events: none;
+}
+
+.cartridge-code-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 3px 9px;
+  border-radius: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #11150f;
+  background: linear-gradient(135deg, #e7ca91, #c69a4e);
+  border: 1px solid rgba(255, 240, 200, 0.65);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.cartridge-mode-pill {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+}
+
+.cartridge-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px 14px;
+  min-width: 0;
+}
+
+.cartridge-module-label {
+  font-size: 0.66rem;
+  margin: 0;
+}
+
+.cartridge-title {
+  font-size: 1.02rem;
+  line-height: 1.24;
+  color: #f4e6c6;
+}
+
+.cartridge-tagline {
+  margin: 0;
+  font-size: 0.81rem;
+  line-height: 1.42;
+}
+
+.cartridge-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.cartridge-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #d8c8a2;
+  background: rgba(215, 180, 120, 0.12);
+  border: 1px solid rgba(215, 180, 120, 0.3);
+}
+
+/* Fractured-Timeline NG+ Tier Selector */
+.ng-plus-tier-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.ng-plus-tier-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  padding: 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  color: var(--ink, #e8eadf);
+  background: rgba(16, 23, 18, 0.92);
+  border: 1px solid rgba(154, 179, 148, 0.28);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+  min-width: 0;
+}
+
+.ng-plus-tier-card:hover:not(:disabled) {
+  border-color: rgba(215, 180, 120, 0.64);
+}
+
+.ng-plus-tier-card.is-selected {
+  border-color: var(--gold, #d7b478);
+  box-shadow: 0 0 0 1px rgba(215, 180, 120, 0.45);
+  background: linear-gradient(150deg, rgba(36, 40, 24, 0.96), rgba(14, 18, 14, 0.96));
+}
+
+.ng-plus-tier-card.is-locked,
+.ng-plus-tier-card:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+  border-style: dashed;
+  border-color: rgba(160, 168, 155, 0.34);
+  background: rgba(12, 15, 13, 0.78);
+}
+
+.ng-plus-tier-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ng-plus-tier-title {
+  font-size: 0.9rem;
+  color: #f3e4c3;
+}
+
+.ng-plus-tier-sub {
+  font-size: 0.74rem;
+}
+
+.ng-plus-lock-badge {
+  color: #e4c6a4;
+  border-color: rgba(215, 160, 120, 0.38);
+  background: rgba(64, 42, 26, 0.45);
+}
+
+.ng-plus-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+/* Custom Seed & Optional Modifiers Strip */
+.campaign-modifiers-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 10px;
+  background: rgba(12, 17, 13, 0.86);
+  border: 1px solid rgba(215, 180, 120, 0.24);
+  min-width: 0;
+}
+
+.campaign-seed-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.campaign-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.campaign-seed-input,
+.campaign-control-card.is-cartridge-rack .campaign-title-input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 8px 11px;
+  border-radius: 7px;
+  border: 1px solid rgba(215, 180, 120, 0.32);
+  background: rgba(9, 13, 10, 0.92);
+  color: var(--ink, #e8eadf);
+  font-size: 0.86rem;
+}
+
+.campaign-seed-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.04em;
+}
+
+.campaign-mod-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.campaign-mod-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  background: rgba(18, 25, 20, 0.88);
+  border: 1px solid rgba(154, 179, 148, 0.24);
+  min-width: 0;
+}
+
+.campaign-mod-card:hover {
+  border-color: rgba(215, 180, 120, 0.5);
+}
+
+.campaign-mod-checkbox {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: #d7b478;
+  flex-shrink: 0;
+}
+
+.campaign-mod-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.campaign-mod-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+}
+
+.campaign-mod-desc {
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+.cartridge-launch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid rgba(215, 180, 120, 0.22);
+}
+
+.cartridge-launch-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cartridge-launch-summary {
+  font-size: 0.82rem;
+  word-break: break-word;
+}
+
+.cartridge-launch-btn {
+  min-width: 164px;
+}
+
+.campaign-cartridge-badge {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 700;
+  color: #f3d79e;
+  border-color: rgba(215, 180, 120, 0.56);
+  background: rgba(84, 62, 24, 0.42);
+}
+
+.campaign-seed-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  color: #cfe3dc;
+  border-color: rgba(125, 194, 182, 0.44);
+  background: rgba(20, 48, 46, 0.45);
+}
+
+/* Endless Frontier Spine Panel */
+.endless-frontier-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(114, 194, 178, 0.36);
+  background: linear-gradient(145deg, rgba(16, 30, 28, 0.82), rgba(11, 16, 14, 0.92));
+}
+
+.endless-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.endless-stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: rgba(9, 14, 12, 0.72);
+  border: 1px solid rgba(114, 194, 178, 0.24);
+}
+
+.endless-stat-value {
+  font-size: 1rem;
+  color: #f0dfba;
+}
+
+.endless-tier-note {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+/* Mutant Flora 1978 Plant Mutation Pills */
+.mutant-flora-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(92, 186, 122, 0.44);
+  background: linear-gradient(135deg, rgba(16, 40, 24, 0.82), rgba(10, 20, 14, 0.9));
+}
+
+.mutant-flora-header {
+  margin: 0;
+  font-size: 0.68rem;
+  color: #9de5b2;
+}
+
+.mutant-flora-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mutant-flora-pill {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #c8f5d3;
+  background: rgba(34, 92, 52, 0.54);
+  border: 1px solid rgba(104, 204, 134, 0.52);
+  max-width: 100%;
+  word-break: break-word;
+}
+
+.mutant-flora-pill.is-header {
+  font-size: 0.69rem;
+  padding: 2px 8px;
+}
+
+.mutant-flora-pill.is-defect {
+  color: #f7c7be;
+  background: rgba(94, 34, 32, 0.52);
+  border-color: rgba(217, 117, 108, 0.56);
+}
+
+.mutant-flora-hint {
+  font-weight: 400;
+  opacity: 0.88;
+}
+
+@media (max-width: 640px) {
+  .cartridge-rack-grid,
+  .ng-plus-tier-grid,
+  .campaign-seed-grid,
+  .campaign-mod-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .endless-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cartridge-launch-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .cartridge-launch-btn {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
