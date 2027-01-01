@@ -17,6 +17,7 @@ from app.engine.characters import CharacterSheet, CharacterType
 from app.engine.data_store import GameData
 from app.engine.dice import roll_dice
 from app.engine.experience import award_experience
+from app.engine.nemeses import get_campaign_nemeses_view
 from app.engine.solo_campaign import (
     ALLIANCE_EMBLEM_GLYPHS as ALLIANCE_EMBLEM_GLYPHS,
     ALLIANCE_EMBLEM_URLS as ALLIANCE_EMBLEM_URLS,
@@ -2685,8 +2686,23 @@ def build_frontier_bulletin(
 
     clocks = get_faction_clocks_view(character)
     completed_clocks = [c for c in clocks if c["status"] == "completed"]
+    red_siren_clocks = [
+        c for c in completed_clocks if c.get("alignment") in ("hostile", "ambitious")
+    ]
     active_clocks = [c for c in clocks if c["status"] == "active"]
-    if completed_clocks:
+    if red_siren_clocks:
+        siren_c = red_siren_clocks[0]
+        items.insert(
+            0,
+            {
+                "tag": "RED SIREN",
+                "headline": f"Imminent Siege: {siren_c['label']} (6/6)",
+                "detail": (
+                    f"{siren_c['effect_summary']} Launch a Haven Defense Siege from Broken Spindle!"
+                ),
+            },
+        )
+    elif completed_clocks:
         top_c = completed_clocks[0]
         items.append(
             {
@@ -2702,6 +2718,24 @@ def build_frontier_bulletin(
                 "tag": "RELAY THREAT",
                 "headline": f"{top_c['label']} ({top_c['segments']}/{top_c['max_segments']})",
                 "detail": str(top_c["effect_summary"]),
+            }
+        )
+
+    nemeses = get_campaign_nemeses_view(character)
+    hot_nemeses = [
+        n
+        for n in nemeses
+        if n.get("status") in ("scarred", "vendetta") or int(n.get("grudge_level") or 0) >= 1
+    ]
+    if hot_nemeses:
+        top_n = max(hot_nemeses, key=lambda n: (int(n.get("grudge_level") or 0), int(n.get("bounty_domars") or 0)))
+        items.append(
+            {
+                "tag": "NEMESIS VENDETTA" if int(top_n.get("grudge_level") or 0) >= 2 else "BOUNTY WATCH",
+                "headline": f"{top_n['display_name']} ({top_n['bounty_domars']}D)",
+                "detail": (
+                    f"{top_n['grudge_label']} · Sighted in {top_n['current_sector_name']}. {top_n['taunt_line']}"
+                ),
             }
         )
 
@@ -3520,12 +3554,23 @@ def build_world_codex_payload(
         and spine_status.get("omega_clearance")
         and not spine_status.get("finale_completed")
     )
+    nemeses_view = get_campaign_nemeses_view(character) if campaign_active else []
+    active_nemesis_by_sector: dict[str, dict[str, Any]] = {}
+    for nem in nemeses_view:
+        if nem.get("status") != "defeated":
+            active_nemesis_by_sector.setdefault(str(nem.get("current_sector_id") or ""), nem)
+
     enriched_sectors: list[dict[str, Any]] = []
     for sec in SECTOR_ATLAS:
         sec_copy = copy.deepcopy(sec)
         sec_copy["memory"] = copy.deepcopy(sector_memory_map.get(sec["id"])) if campaign_active else None
         sec_copy["signal_fragment_recovered"] = bool(sec["id"] in recovered_sector_ids)
         sec_copy["is_finale_sector"] = bool(finale_active and sec["id"] == "starport-omega-deadzone")
+        sec_copy["nemesis"] = (
+            copy.deepcopy(active_nemesis_by_sector[sec["id"]])
+            if sec["id"] in active_nemesis_by_sector
+            else None
+        )
         enriched_sectors.append(sec_copy)
 
     return {
@@ -3536,6 +3581,7 @@ def build_world_codex_payload(
         "spine_status": spine_status,
         "haven_prosperity": haven_prosperity,
         "faction_clocks": faction_clocks,
+        "nemeses": nemeses_view,
         "frontier_memory": frontier_memory,
         "world_events": list(frontier_memory["world_events"]),
         "eras": list(WORLD_ERAS),

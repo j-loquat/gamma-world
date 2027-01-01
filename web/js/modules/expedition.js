@@ -3128,7 +3128,72 @@ export const expeditionModule = {
       );
 
       let creatureBlock = null;
-      if (creatureImgSrc || creatureName) {
+      const nemesisSnap = ev.is_nemesis ? ev.nemesis_snapshot || null : null;
+      if (ev.is_nemesis && nemesisSnap) {
+        const nemScars = Array.isArray(nemesisSnap.scars) ? nemesisSnap.scars : [];
+        const grudgeLabel = nemesisSnap.grudge_label || "Rival";
+        const grudgeLevel = Number(nemesisSnap.grudge_level || 0);
+        const bounty = Number(nemesisSnap.bounty_domars || ev.custom_creature?.bounty_domars || 0);
+        creatureBlock = el(
+          "div",
+          { className: "nemesis-clash-header", "data-nemesis-id": nemesisSnap.nemesis_id || "" },
+          el(
+            "div",
+            { className: "nemesis-clash-media" },
+            el(
+              "div",
+              { className: "nemesis-portrait-wrap" },
+              creatureImgSrc
+                ? el("img", {
+                    className: "nemesis-portrait",
+                    src: creatureImgSrc,
+                    alt: nemesisSnap.display_name || creatureName || "Wasteland Nemesis",
+                    onError: (e) => {
+                      e.currentTarget.hidden = true;
+                    },
+                  })
+                : null,
+              buildAllianceMedallion(
+                {
+                  name: nemesisSnap.alliance_id || nemesisSnap.crew_name,
+                  emblem_url: nemesisSnap.emblem_url || ev.custom_creature?.emblem_url,
+                },
+                { className: "nemesis-alliance-emblem" }
+              )
+            ),
+            el(
+              "div",
+              { className: "nemesis-clash-copy" },
+              el("span", { className: "eyebrow", style: "margin: 0; color: #f2a29b;" }, "Wasteland Nemesis Clash"),
+              el("strong", { className: "nemesis-name" }, nemesisSnap.display_name || creatureName || "Rival Crew"),
+              el(
+                "div",
+                { className: "nemesis-badges-row" },
+                el(
+                  "span",
+                  {
+                    className: `badge ${grudgeLevel >= 3 ? "badge-danger" : grudgeLevel >= 1 ? "badge-warn" : "badge-gold"}`,
+                  },
+                  `${grudgeLabel} (${grudgeLevel}/3)`
+                ),
+                el("span", { className: "badge badge-gold" }, `💰 ${bounty} Domars`)
+              ),
+              nemScars.length > 0
+                ? el(
+                    "div",
+                    { className: "nemesis-scars-row" },
+                    ...nemScars.map((scar) =>
+                      el("span", { className: "nemesis-scar-pill" }, `Scar: ${scar}`)
+                    )
+                  )
+                : null
+            )
+          ),
+          nemesisSnap.taunt_line
+            ? el("blockquote", { className: "nemesis-taunt" }, `“${nemesisSnap.taunt_line}”`)
+            : null
+        );
+      } else if (creatureImgSrc || creatureName) {
         const count = ev.encounter_roll?.individuals?.length || ev.encounter_roll?.count || null;
         creatureBlock = el(
           "div",
@@ -4133,6 +4198,14 @@ function renderSectorMemoryStrip(expedition) {
                 )
               : null,
             renderStatusPill(difficulty, difficultyTone(difficulty)),
+            expedition.active_sector_nemesis &&
+              String(expedition.active_sector_nemesis.status || "").toLowerCase() !== "defeated" &&
+              !expedition.nemesis_clashed_this_run
+              ? renderStatusPill(
+                  `☠ Rival Crew Hunting Here: ${expedition.active_sector_nemesis.display_name || expedition.active_sector_nemesis.leader_name}`,
+                  "danger"
+                )
+              : null,
             renderStatusPill(`Day ${expedition.day ?? 1} · ${watchTxt}`, "gold"),
             weatherBadge
               ? el(

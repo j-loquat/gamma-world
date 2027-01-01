@@ -22,6 +22,10 @@ import {
   renderFactionClocksPanel,
   startExplorerCampaign,
 } from "/web/js/modules/campaign_ui.js?v=20";
+import {
+  buildNemesisSectorPill,
+  renderNemesesWantedBoard,
+} from "/web/js/modules/haven_siege_ui.js?v=20";
 
 const SELECTED_SECTOR_STORAGE_KEY = "gw_selected_sector_v1";
 
@@ -140,6 +144,7 @@ function resolveInitialTab(subroute) {
   if (sub === "chronicle" || sub === "eras" || sub === "history") return "chronicle";
   if (sub === "alliances" || sub === "factions") return "alliances";
   if (sub === "slates" || sub === "lore" || sub === "codex") return "slates";
+  if (sub === "nemeses" || sub === "bounties" || sub === "rivals") return "nemeses";
   return "sectors";
 }
 
@@ -458,6 +463,11 @@ export const worldModule = {
           memoryPills.push(
             el("span", { className: "badge badge-gold sector-finale-badge" }, "★ ACT IV FINALE")
           );
+        }
+        const sectorNemesisPill =
+          inCampaign && sector.nemesis ? buildNemesisSectorPill(sector.nemesis) : null;
+        if (sectorNemesisPill) {
+          memoryPills.push(sectorNemesisPill);
         }
         if (signalRecovered) {
           memoryPills.push(
@@ -1179,6 +1189,42 @@ export const worldModule = {
       );
     }
 
+    function renderNemesesTab(codex, char) {
+      const inCampaign = Boolean(
+        char && (codex?.has_active_campaign ?? hasActiveSoloCampaign(char))
+      );
+      const nemesesList = Array.isArray(codex?.nemeses) ? codex.nemeses : [];
+      if (!inCampaign || nemesesList.length === 0) {
+        return el(
+          "section",
+          { className: "panel" },
+          el("p", { className: "eyebrow" }, "Broken Spindle Bounty Ledger"),
+          el("h3", { style: "margin-top: 0;" }, "Rival Scavenger Crews & Wasteland Nemeses"),
+          el(
+            "p",
+            { className: "muted" },
+            "Start a solo campaign at Haven Outpost to track the three recurring named rival scavenger crews patrolling the frontier, their battle scars, grudges, and live bounties."
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "btn btn-primary btn-sm",
+              onClick: () => ctx.navigate?.("#haven"),
+            },
+            "Go to Haven Outpost"
+          )
+        );
+      }
+      const board = renderNemesesWantedBoard({
+        nemeses: nemesesList,
+        character: char,
+        ctx,
+        compact: false,
+      });
+      return el("div", { className: "world-tab-stack" }, board);
+    }
+
     function render() {
       if (!state.mounted) return;
       clearEl(container);
@@ -1273,11 +1319,21 @@ export const worldModule = {
 
       container.append(renderExplorerSpotlight(state.character, state.codex));
 
+      const nemesesList = Array.isArray(state.codex?.nemeses) ? state.codex.nemeses : [];
+      const claimedNemCount = nemesesList.filter(
+        (n) => String(n?.status || "").toLowerCase() === "defeated"
+      ).length;
+      const nemesesTabLabel =
+        inCampaign && nemesesList.length > 0
+          ? `Rival Crews & Bounties (${claimedNemCount}/${nemesesList.length})`
+          : "Rival Crews & Bounties";
+
       const tabs = [
         { id: "sectors", label: `Frontier Sectors (${sectors.length || 8})` },
         { id: "chronicle", label: "Chronicle of 2471 AD" },
         { id: "alliances", label: "13 Cryptic Alliances & Standing" },
         { id: "slates", label: `Ancient Data-Slates (${unlockedCount}/${totalLore})` },
+        { id: "nemeses", label: nemesesTabLabel },
       ];
 
       container.append(
@@ -1310,6 +1366,8 @@ export const worldModule = {
         container.append(renderChronicleTab(state.codex));
       } else if (state.activeTab === "alliances") {
         container.append(renderAlliancesTab(state.codex, state.character));
+      } else if (state.activeTab === "nemeses") {
+        container.append(renderNemesesTab(state.codex, state.character));
       } else {
         container.append(renderSlatesTab(state.codex));
       }

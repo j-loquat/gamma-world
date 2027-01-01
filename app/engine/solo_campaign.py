@@ -44,6 +44,7 @@ from app.engine.inventory_state import (
     generate_item_uid,
     is_explorer_at_haven,
 )
+from app.engine.nemeses import build_initial_nemeses, ensure_campaign_nemeses
 
 CAMPAIGN_SCHEMA_VERSION = 1
 HAVEN_MAX_FACILITY_RANK = 3
@@ -656,6 +657,9 @@ def build_initial_solo_campaign(
             "world_events": [],
         },
         "spine": _build_initial_spine(clean_preset),
+        "nemeses": build_initial_nemeses(seed_int, preset_id=clean_preset),
+        "active_siege": None,
+        "sieges_won": 0,
     }
 
 
@@ -820,6 +824,14 @@ def get_active_campaign(character: CharacterSheet | None) -> dict[str, Any] | No
         "finale_completed": bool(spine.get("finale_completed", False)),
         "epilogue": epilogue_copy,
     }
+
+    ensure_campaign_nemeses(raw)
+    raw_siege = raw.get("active_siege")
+    raw["active_siege"] = copy.deepcopy(raw_siege) if isinstance(raw_siege, dict) else None
+    try:
+        raw["sieges_won"] = max(0, int(raw.get("sieges_won") or 0))
+    except (TypeError, ValueError):
+        raw["sieges_won"] = 0
 
     return raw
 
@@ -1628,7 +1640,7 @@ def _apply_clock_completion_to_sectors(
         elif entry.get("threat_level") != "hot":
             entry["threat_level"] = "contested"
         sectors_map[sid] = entry
-    return _append_world_event(
+    clock_ev = _append_world_event(
         campaign,
         tag="FACTION CLOCK",
         headline=f"{spec['label']} Completed (6/6)!",
@@ -1636,6 +1648,19 @@ def _apply_clock_completion_to_sectors(
         clock_id=cid,
         sector_id=str(spec["target_sectors"][0]) if spec.get("target_sectors") else None,
     )
+    if str(spec.get("alignment") or "").strip().lower() in ("hostile", "ambitious"):
+        _append_world_event(
+            campaign,
+            tag="RED SIREN",
+            headline=f"RED SIREN: {alliance_name} Threatens Haven Outpost!",
+            detail=(
+                f"{spec['label']} reached 6/6. Return to Broken Spindle to launch a Haven Defense Siege "
+                "before the perimeter is overwhelmed!"
+            ),
+            clock_id=cid,
+            sector_id=str(spec["target_sectors"][0]) if spec.get("target_sectors") else None,
+        )
+    return clock_ev
 
 
 def perform_faction_clock_action(

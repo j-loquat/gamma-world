@@ -53,6 +53,11 @@ import {
   renderDeployGateVehicleStrip,
   renderHavenMotorPoolPanel,
 } from "/web/js/modules/motor_pool_ui.js?v=20";
+import {
+  buildNemesisSectorPill,
+  renderNemesesWantedBoard,
+  renderRedSirenAndSiegeConsole,
+} from "/web/js/modules/haven_siege_ui.js?v=20";
 
 const VALID_TABS = new Set(["cantina", "market", "bench", "bays", "gate"]);
 const SELECTED_SECTOR_STORAGE_KEY = "gw_selected_sector_v1";
@@ -405,6 +410,7 @@ export async function mountHaven(container, ctx) {
     confirmReleaseCompanion: false,
     upgradesOpen: false,
     clocksOpen: false,
+    nemesesOpen: false,
     spineOpen: null,
     dialogueCard: null, // { speaker, portrait_url, glyph, quote, summary, unlocked_lore }
     busy: false,
@@ -1909,6 +1915,47 @@ export async function mountHaven(container, ctx) {
           state.clocksOpen = Boolean(clocksDrawer.open);
         });
         sections.push(clocksDrawer);
+      }
+    }
+
+    const nemesesList = Array.isArray(h.nemeses) ? h.nemeses : [];
+    if (isCampaignActive() && nemesesList.length > 0) {
+      const nemBoard = renderNemesesWantedBoard({
+        nemeses: nemesesList,
+        character: state.char,
+        ctx,
+        compact: true,
+      });
+      if (nemBoard) {
+        const claimedCount = nemesesList.filter(
+          (n) => String(n?.status || "").toLowerCase() === "defeated"
+        ).length;
+        const nemDrawer = el(
+          "details",
+          {
+            className: "panel char-log-drawer haven-nemeses-drawer",
+            id: "haven-nemeses-drawer",
+            open: Boolean(state.nemesesOpen),
+          },
+          el(
+            "summary",
+            { className: "haven-clocks-summary" },
+            el(
+              "span",
+              { className: "haven-upgrades-summary-main" },
+              el("strong", { className: "haven-upgrades-title" }, "Rival Scavenger Crews & Bounties"),
+              renderStatusPill(
+                `${claimedCount}/${nemesesList.length} Claimed`,
+                claimedCount === nemesesList.length ? "ok" : "danger"
+              )
+            )
+          ),
+          nemBoard
+        );
+        nemDrawer.addEventListener("toggle", () => {
+          state.nemesesOpen = Boolean(nemDrawer.open);
+        });
+        sections.push(nemDrawer);
       }
     }
 
@@ -3866,10 +3913,18 @@ export async function mountHaven(container, ctx) {
     }
 
     // Illustrated 8-Sector Frontier Atlas Grid
+    const havenNemeses = Array.isArray(h.nemeses) ? h.nemeses : [];
     const sectorCards = sectors.map((sec) => {
       const isSelected = selectedSector && sec.id === selectedSector.id;
       const completionBadge = getSectorCompletionBadge(c.completed_sectors, sec);
       const spineBadge = getSectorSpineBadge(sec);
+      const secIdLower = String(sec.id || "").trim().toLowerCase();
+      const sectorNemesis = havenNemeses.find(
+        (n) =>
+          String(n?.status || "").toLowerCase() !== "defeated" &&
+          String(n?.current_sector_id || "").trim().toLowerCase() === secIdLower
+      );
+      const nemesisBadge = sectorNemesis ? buildNemesisSectorPill(sectorNemesis) : null;
       const isFinaleHighlight = omegaFinaleActive && isFinaleSector(sec);
       const radText = Array.isArray(sec.rad_range)
         ? `Rad ${sec.rad_range[0]}–${sec.rad_range[1]}`
@@ -3931,7 +3986,9 @@ export async function mountHaven(container, ctx) {
             el("strong", { style: "font-size: 1rem; color: #f6e7c4;" }, sec.name),
             isSelected ? el("span", { className: "badge badge-gold" }, "Selected") : null
           ),
-          spineBadge ? el("div", { className: "card-meta" }, spineBadge) : null,
+          spineBadge || nemesisBadge
+            ? el("div", { className: "card-meta" }, spineBadge, nemesisBadge)
+            : null,
           el("p", { className: "muted", style: "margin: 0; font-size: 0.83rem; line-height: 1.45;" }, sec.tagline || ""),
           sec.vibe
             ? el("p", { className: "muted", style: "margin: 0; font-size: 0.78rem; font-style: italic; opacity: 0.9;" }, sec.vibe)
@@ -4175,6 +4232,27 @@ export async function mountHaven(container, ctx) {
       },
     });
 
+    const siegeConsole = renderRedSirenAndSiegeConsole({
+      character: state.char,
+      haven: state.haven,
+      ctx,
+      onBeforeSync: (res) => {
+        if (res?.character) state.char = res.character;
+        if (res?.haven) state.haven = res.haven;
+      },
+      onUpdated: async (res) => {
+        if (!res) {
+          await loadHaven(state.loadedCharId || state.charId);
+          return;
+        }
+        if (res.character) state.char = res.character;
+        if (res.haven) state.haven = res.haven;
+        const savedY = window.scrollY;
+        renderStage();
+        window.scrollTo({ top: savedY, behavior: "instant" });
+      },
+    });
+
     const nodes = [
       renderTopBanner(),
       upgradesDrawer,
@@ -4182,6 +4260,7 @@ export async function mountHaven(container, ctx) {
       renderReadinessBar(),
       campaignStrip,
       goalTrackerNode,
+      siegeConsole,
       spinePanel,
       renderDistrictTabs(),
     ].filter(Boolean);

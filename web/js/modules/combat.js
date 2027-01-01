@@ -58,6 +58,7 @@ import {
   rollCombatAftermathBonus,
   submitCombatAftermath,
   syncExpeditionCombatReturn,
+  syncHavenSiegeCombatReturn,
 } from "/web/js/modules/combat_aftermath_ui.js?v=20";
 import {
   buildCombatEncounterKey,
@@ -193,6 +194,8 @@ export const combatModule = {
       returnRoute: null,
       returnLabel: null,
       expeditionReturnSynced: false,
+      isHavenSiege: false,
+      siegeReturnSynced: false,
       flashExplorer: false,
       flashMonsterIndices: new Set(),
       sceneBannerSignature: "",
@@ -3153,6 +3156,8 @@ export const combatModule = {
         state.returnRoute = returnRoute || (state.fromExpedition ? "#wasteland" : null);
         state.returnLabel = returnLabel || (state.fromExpedition ? "Return to Wasteland" : null);
         state.expeditionReturnSynced = false;
+        state.isHavenSiege = Boolean(launchExpCtx?.is_haven_siege);
+        state.siegeReturnSynced = false;
         state.setupDrawerOpen = false;
         syncCombatAtmosphere();
         state.meleeRound = res.melee_round || 1;
@@ -5157,6 +5162,7 @@ export const combatModule = {
 
       const closingMode = isPlayMode() ? "play" : "referee";
       const wasFromExpedition = Boolean(state.fromExpedition);
+      const wasHavenSiege = Boolean(state.isHavenSiege);
       const creatureName = state.creature?.name || "wasteland foe";
       const xpAwardedVal = Number(state.aftermath?.xp_awarded || 0);
       const targetId = state.initialCharId || null;
@@ -5165,11 +5171,13 @@ export const combatModule = {
       );
       const resolvedNavTarget =
         targetRoute ||
-        (defeatEndedExpedition && isPlayMode()
+        ((defeatEndedExpedition || (wasHavenSiege && (state.outcome === "defeat" || state.explorerDefeated))) && isPlayMode()
           ? "#haven/bays"
-          : wasFromExpedition && (returnToExpedition || victoryReturn || endExpeditionOnDiscard)
-            ? "#wasteland"
-            : null);
+          : wasHavenSiege
+            ? "#haven"
+            : wasFromExpedition && (returnToExpedition || victoryReturn || endExpeditionOnDiscard)
+              ? "#wasteland"
+              : null);
 
       try {
         if (canPersistTarget && !state.aftermath && !state.aftermathClaimed) {
@@ -5268,6 +5276,23 @@ export const combatModule = {
           }
         }
 
+        if (wasHavenSiege && canPersistTarget && !state.siegeReturnSynced) {
+          const siegeOutcome =
+            state.outcome === "victory" || state.outcome === "retreated" || victoryReturn
+              ? "victory"
+              : defeatEndedExpedition || state.outcome === "defeat" || state.explorerDefeated
+                ? "defeat"
+                : "fled";
+          const siegeSynced = await syncHavenSiegeCombatReturn({
+            apiJson,
+            charId: targetId,
+            outcome: siegeOutcome,
+          });
+          if (siegeSynced) {
+            state.siegeReturnSynced = true;
+          }
+        }
+
         if (canPersistTarget) {
           if (ctx.refreshRoster) {
             await ctx.refreshRoster();
@@ -5294,6 +5319,8 @@ export const combatModule = {
         state.returnRoute = null;
         state.returnLabel = null;
         state.expeditionReturnSynced = false;
+        state.isHavenSiege = false;
+        state.siegeReturnSynced = false;
         state.setupDrawerOpen = false;
         state.initialExplorerHp = null;
         state.initialWeaponSnapshot = null;
@@ -5413,6 +5440,8 @@ export const combatModule = {
           state.returnRoute = null;
           state.returnLabel = null;
           state.expeditionReturnSynced = false;
+          state.isHavenSiege = false;
+          state.siegeReturnSynced = false;
           state.creature = null;
           state.profile = null;
           state.encounter = null;

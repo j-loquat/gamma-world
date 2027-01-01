@@ -741,6 +741,25 @@ export async function syncExpeditionCombatReturn({
 }
 
 /**
+ * Notify the Haven Siege endpoint of a finished Vanguard duel outcome, ignoring 409 duplicates.
+ */
+export async function syncHavenSiegeCombatReturn({ apiJson, charId, outcome }) {
+  if (!charId || !outcome) return false;
+  try {
+    await apiJson(`/api/siege/${encodeURIComponent(charId)}/combat-return`, {
+      method: "POST",
+      body: JSON.stringify({ outcome }),
+    });
+    return true;
+  } catch (syncErr) {
+    if (syncErr?.status === 409) {
+      return true;
+    }
+    return false;
+  }
+}
+
+/**
  * Claim post-combat XP, salvage, companion bond updates, and expedition victory sync.
  */
 export async function submitCombatAftermath({
@@ -819,6 +838,16 @@ export async function submitCombatAftermath({
       });
       if (synced) {
         state.expeditionReturnSynced = true;
+      }
+    }
+    if (state.isHavenSiege && state.explorer?.id && !state.siegeReturnSynced) {
+      const siegeSynced = await syncHavenSiegeCombatReturn({
+        apiJson,
+        charId: state.explorer.id,
+        outcome: "victory",
+      });
+      if (siegeSynced) {
+        state.siegeReturnSynced = true;
       }
     }
     if (res.character) {

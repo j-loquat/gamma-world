@@ -36,6 +36,7 @@ from app.engine.expedition_flavor import (
     narrate_vault_objective,
 )
 from app.engine.experience import award_experience, get_experience_status
+from app.engine.haven_siege import get_haven_siege_status
 from app.engine.inventory_state import MAX_CURRENCY_VALUE
 from app.engine.logistics import (
     award_companion_bond_xp,
@@ -43,6 +44,13 @@ from app.engine.logistics import (
     compute_companion_bond_info,
     consume_trail_ration,
     count_trail_rations,
+)
+from app.engine.nemeses import (
+    advance_nemeses_after_expedition,
+    build_nemesis_combat_creature,
+    get_campaign_nemeses_view,
+    get_nemesis_in_sector,
+    resolve_nemesis_clash_outcome,
 )
 from app.engine.solo_campaign import (
     advance_faction_clocks_after_expedition,
@@ -1273,6 +1281,12 @@ def start_expedition(
             active_clock_threats.append(str(clock["label"]))
     expedition["active_clock_threats"] = active_clock_threats
 
+    sector_nemesis = get_nemesis_in_sector(working_base, sector_id)
+    expedition["active_sector_nemesis"] = (
+        copy.deepcopy(sector_nemesis) if isinstance(sector_nemesis, dict) else None
+    )
+    expedition["nemesis_clashed_this_run"] = False
+
     explorer_name = working_base.name or "Explorer"
     flavor_line = narrate_expedition_start(
         explorer_name,
@@ -1307,6 +1321,15 @@ def start_expedition(
         if active_clock_threats
         else ""
     )
+    nemesis_note = ""
+    if isinstance(sector_nemesis, dict):
+        nemesis_note = (
+            f" · Rival Crew Sighted: {sector_nemesis['display_name']} "
+            f"({sector_nemesis['grudge_label']}, {sector_nemesis['bounty_domars']}D bounty)"
+        )
+        flavor_line = (
+            f"{flavor_line} Scouts warn {sector_nemesis['display_name']} are prowling this sector."
+        )
     vehicle_note = ""
     if active_vehicle is not None:
         v_recon = (
@@ -1322,7 +1345,7 @@ def start_expedition(
         flavor_line = f"{flavor_line} Rolling out aboard the {active_vehicle['name']}."
     mechanics_line = (
         f"Expedition launched in {expedition['sector_name']} (Seed {map_seed}) · "
-        f"{len(expedition['hexes'])} sector hexes · {scout_note}{intel_note}{threat_note}{vehicle_note}"
+        f"{len(expedition['hexes'])} sector hexes · {scout_note}{intel_note}{threat_note}{nemesis_note}{vehicle_note}"
     )
 
     origin_hex = _find_hex(expedition, 0, 0)
@@ -1923,8 +1946,70 @@ def travel_to_hex(
     else:
         camp_mods = get_active_campaign_modifiers(working_char)
         exp_sector_id = str(expedition.get("sector_id") or "").strip().lower()
-        event_roll = generator.random()
-        if event_roll < 0.42:
+        active_nemesis = expedition.get("active_sector_nemesis")
+        spawned_nemesis = False
+        if (
+            isinstance(active_nemesis, dict)
+            and active_nemesis.get("status") != "defeated"
+            and not expedition.get("nemesis_clashed_this_run")
+            and generator.random() < 0.35
+        ):
+            fresh_nem = get_nemesis_in_sector(working_char, exp_sector_id) or active_nemesis
+            if fresh_nem.get("status") != "defeated":
+                spawned_nemesis = True
+                nem_creature = build_nemesis_combat_creature(fresh_nem, working_char)
+                nem_hp = int(nem_creature["stats"]["hit_points"])
+                travel_prose = narrate_hex_travel(
+                    explorer_name,
+                    terrain,
+                    watch_label,
+                    robot_name=robot_name,
+                    rng=generator,
+                )
+                event = {
+                    "id": _event_id(generator),
+                    "event_type": "encounter",
+                    "is_nemesis": True,
+                    "nemesis_id": fresh_nem["nemesis_id"],
+                    "nemesis_snapshot": copy.deepcopy(fresh_nem),
+                    "title": f"Nemesis Ambush: {fresh_nem['display_name']}",
+                    "terrain": terrain,
+                    "terrain_label": terrain_lbl,
+                    "hex_coord": hex_coord,
+                    "day": day,
+                    "watch": watch,
+                    "watch_label": watch_label,
+                    "flavor_line": (
+                        f"{travel_prose} \"{fresh_nem['taunt_line']}\" "
+                        f"{fresh_nem['display_name']} step out across the trail!"
+                    ),
+                    "mechanics_line": (
+                        f"Named Wasteland Nemesis ({fresh_nem['grudge_label']}, "
+                        f"Bounty {fresh_nem['bounty_domars']} Domars) · "
+                        f"HP {nem_hp}, AC {nem_creature['combat_profile']['armor_class']}."
+                    ),
+                    "resolved": False,
+                    "creature_slug": nem_creature["slug"],
+                    "creature_name": nem_creature["name"],
+                    "creature_image": nem_creature["image_url"],
+                    "custom_creature": nem_creature,
+                    "encounter_roll": {
+                        "count": 1,
+                        "total_hp": nem_hp,
+                        "individuals": [{"index": 1, "hp": nem_hp, "rolls": []}],
+                    },
+                    "target_name": fresh_nem["display_name"],
+                    "choices": [
+                        {"id": "fight_arena", "label": "Fight Nemesis in Combat Arena", "style": "danger"},
+                        {"id": "parley", "label": "Parley / Swap Intel (CH Roll)", "style": "secondary"},
+                        {"id": "evade", "label": "Evade Ambush (DX Roll)", "style": "secondary"},
+                    ],
+                }
+        if not spawned_nemesis:
+            event_roll = generator.random()
+        else:
+            event_roll = 1.0
+        if not spawned_nemesis and event_roll < 0.42:
             spawned_mutant_flora = False
             enc: dict[str, Any] | None = None
             if (
@@ -3863,7 +3948,44 @@ def resolve_expedition_choice(
                 cleaned_choice == "parley_alliance"
                 or str(pending.get("event_type") or "").strip().lower() == "alliance"
             )
-            if is_alliance_parley:
+            is_nemesis_event = bool(pending.get("is_nemesis") and pending.get("nemesis_id"))
+            if is_nemesis_event:
+                nem_res, working_char = resolve_nemesis_clash_outcome(
+                    working_char,
+                    str(pending["nemesis_id"]),
+                    outcome="parley",
+                    rng=generator,
+                )
+                expedition["nemesis_clashed_this_run"] = True
+                intel_note = ""
+                if nem_res.get("revealed_poi"):
+                    rev_hex = _reveal_random_poi_hex(expedition, generator, prefer_vault=False)
+                    if rev_hex is not None:
+                        intel_note = (
+                            f" Revealed POI: {rev_hex.get('landmark_name') or rev_hex.get('poi_label') or 'Sector Landmark'}!"
+                        )
+                resolved_event = {
+                    "id": _event_id(generator),
+                    "event_type": "encounter",
+                    "is_nemesis": True,
+                    "nemesis_id": pending["nemesis_id"],
+                    "nemesis_result": nem_res,
+                    "title": f"Nemesis Truce: {target_name}",
+                    "terrain": terrain,
+                    "terrain_label": terrain_lbl,
+                    "hex_coord": hex_coord,
+                    "day": day,
+                    "watch": watch,
+                    "watch_label": watch_label,
+                    "flavor_line": f"{flavor_line} {nem_res['summary']}",
+                    "mechanics_line": (
+                        f"CH Reaction 2d6={reaction['raw_roll']} ({reaction['total_modifier']:+d}) -> "
+                        f"{reaction['reaction']}. {nem_res['summary']}{intel_note} (+{xp_awarded} XP)."
+                    ),
+                    "resolved": True,
+                    "choices": [],
+                }
+            elif is_alliance_parley:
                 alliance_info = (
                     pending.get("alliance") if isinstance(pending.get("alliance"), dict) else {}
                 )
@@ -3999,6 +4121,17 @@ def resolve_expedition_choice(
             )
             xp_awarded = int(xp_res["xp_awarded"])
             outcome = "evade_success"
+            nem_evade_note = ""
+            nem_evade_res: dict[str, Any] | None = None
+            if pending.get("is_nemesis") and pending.get("nemesis_id"):
+                nem_evade_res, working_char = resolve_nemesis_clash_outcome(
+                    working_char,
+                    str(pending["nemesis_id"]),
+                    outcome="fled",
+                    rng=generator,
+                )
+                expedition["nemesis_clashed_this_run"] = True
+                nem_evade_note = f" {nem_evade_res['summary']}"
             resolved_event = {
                 "id": _event_id(generator),
                 "event_type": str(pending.get("event_type") or "encounter"),
@@ -4011,8 +4144,10 @@ def resolve_expedition_choice(
                 "watch_label": watch_label,
                 "flavor_line": flavor_line,
                 "mechanics_line": (
-                    f"DX Evasion 2d6={raw_roll} ({dx_mod:+d}{weather_evade_note}) = {total} >= 7. Escaped cleanly (+{xp_awarded} XP)."
+                    f"DX Evasion 2d6={raw_roll} ({dx_mod:+d}{weather_evade_note}) = {total} >= 7. "
+                    f"Escaped cleanly (+{xp_awarded} XP).{nem_evade_note}"
                 ),
+                **({"is_nemesis": True, "nemesis_id": pending["nemesis_id"], "nemesis_result": nem_evade_res} if nem_evade_res else {}),
                 "resolved": True,
                 "choices": [],
             }
@@ -4989,12 +5124,18 @@ def _finalize_expedition(
                 for cc in clock_changes:
                     if isinstance(cc.get("world_event"), dict):
                         new_world_events.append(cc["world_event"])
+                nemesis_movements, working_char = advance_nemeses_after_expedition(
+                    working_char,
+                    last_sector_id=sector_id,
+                    rng=generator,
+                )
                 frontier_update = {
                     "sector_memory": mem_res.get("sector_memory"),
                     "boon_unlocked_now": bool(mem_res.get("boon_unlocked_now")),
                     "clock_changes": clock_changes,
                     "new_world_events": new_world_events,
                     "boon_rewards": boon_rewards,
+                    "nemesis_movements": nemesis_movements,
                 }
             spine_sync, working_char = sync_campaign_spine_progress(working_char)
             s_stat = get_campaign_spine_status(working_char)
@@ -5200,13 +5341,25 @@ def record_expedition_combat_return(
     explorer_name = character.name or "Explorer"
     foe = (creature_name or "").strip() or "wasteland foe"
 
+    is_nemesis_pending = bool(pending.get("is_nemesis") and pending.get("nemesis_id"))
+    nemesis_id_pending = str(pending.get("nemesis_id") or "").strip().lower()
+
     if normalized == "defeat":
+        defeat_char = character
+        nemesis_defeat_res: dict[str, Any] | None = None
+        if is_nemesis_pending and nemesis_id_pending:
+            nemesis_defeat_res, defeat_char = resolve_nemesis_clash_outcome(
+                defeat_char,
+                nemesis_id_pending,
+                outcome="defeat",
+                rng=generator,
+            )
         flavor_line = (
             f"{explorer_name} fell in combat against {foe} in {sector_name} and was dragged back "
             "to Haven Outpost for emergency stabilization."
         )
         fin_res, updated_character = _finalize_expedition(
-            character,
+            defeat_char,
             forced_outcome="fallen_evac",
             custom_title=f"Fallen in Combat: {foe}",
             custom_flavor=flavor_line,
@@ -5225,6 +5378,7 @@ def record_expedition_combat_return(
                 "flavor_line": fin_res["flavor_line"],
                 "summary": fin_res["summary"],
                 "experience_status": fin_res["experience_status"],
+                **({"nemesis_result": nemesis_defeat_res} if nemesis_defeat_res is not None else {}),
             },
             updated_character,
         )
@@ -5249,7 +5403,24 @@ def record_expedition_combat_return(
             rng=generator,
         )
 
-    if normalized == "victory":
+    working_return_char = character
+    nemesis_result: dict[str, Any] | None = None
+    if is_nemesis_pending and nemesis_id_pending:
+        nemesis_result, working_return_char = resolve_nemesis_clash_outcome(
+            working_return_char,
+            nemesis_id_pending,
+            outcome=normalized,
+            rng=generator,
+        )
+        expedition["nemesis_clashed_this_run"] = True
+
+    if nemesis_result is not None:
+        title = str(nemesis_result["headline"])
+        summary = str(nemesis_result["summary"])
+        flavor_line = (
+            f"{explorer_name} clashes fiercely with {foe} over {terrain_lbl}. {summary}"
+        )
+    elif normalized == "victory":
         xp_part = f" (+{int(xp_awarded)} XP)" if int(xp_awarded or 0) > 0 else ""
         title = f"Combat Victory: {foe}"
         flavor_line = (
@@ -5262,7 +5433,7 @@ def record_expedition_combat_return(
         flavor_line = narrate_parley_or_evade(explorer_name, "evade", foe, True, rng=generator)
         summary = (
             f"Disengaged from {foe} and retreated back onto the {sector_name} chart "
-            f"(HP {character.current_hp}/{character.max_hp} saved)."
+            f"(HP {working_return_char.current_hp}/{working_return_char.max_hp} saved)."
         )
 
     resolved_event = {
@@ -5281,15 +5452,16 @@ def record_expedition_combat_return(
         "mechanics_line": summary,
         "resolved": True,
         "choices": [],
+        **({"is_nemesis": True, "nemesis_id": nemesis_id_pending, "nemesis_result": nemesis_result} if nemesis_result is not None else {}),
     }
     combat_meta_rng = random.Random(hash((int(expedition.get("seed") or 1978), day, watch, "combat-ret")))
-    banter = generate_companion_banter(character, "combat", terrain=terrain, rng=combat_meta_rng)
+    banter = generate_companion_banter(working_return_char, "combat", terrain=terrain, rng=combat_meta_rng)
     if banter:
         resolved_event["companion_banter"] = banter
     expedition["pending_event"] = resolved_event
 
     updated_journal = append_journal_entry(
-        character,
+        working_return_char,
         day=day,
         watch=watch,
         hex_coord=hex_coord,
@@ -5300,7 +5472,7 @@ def record_expedition_combat_return(
         mechanics=summary,
     )
     updated_character = refresh_explorer_titles(
-        character.model_copy(
+        working_return_char.model_copy(
             deep=True,
             update={
                 "expedition_state": expedition,
@@ -5317,6 +5489,7 @@ def record_expedition_combat_return(
             "flavor_line": flavor_line,
             "summary": summary,
             "experience_status": get_experience_status(updated_character),
+            **({"nemesis_result": nemesis_result} if nemesis_result is not None else {}),
         },
         updated_character,
     )
@@ -5552,6 +5725,8 @@ def get_haven_outpost_state(
         "facility_catalog": get_haven_facility_catalog(character),
         "faction_clocks": get_faction_clocks_view(character),
         "frontier_memory": get_frontier_memory_view(character),
+        "siege_status": get_haven_siege_status(character),
+        "nemeses": get_campaign_nemeses_view(character),
         "at_haven": at_haven,
         "in_active_expedition": in_active_expedition,
         "can_enter_haven": at_haven,

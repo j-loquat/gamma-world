@@ -6415,4 +6415,285 @@ await runWorkflow(
   }
 );
 
-console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/25)`);
+// ============================================================================
+// WORKFLOW 26: The Red Siren Playable Haven Sieges & Wasteland Nemeses
+// ============================================================================
+await runWorkflow(
+  "26. The Red Siren Playable Haven Sieges & Wasteland Nemeses",
+  async () => {
+    const hero = await createSavedExplorer({
+      name: "Bastion Warden",
+      intelligence: 15,
+      dexterity: 15,
+      charisma: 14,
+      max_hp: 64,
+      current_hp: 64,
+      domars: 2500,
+      startCampaign: true,
+      campaignTitle: "Red Siren Siege Campaign",
+    });
+
+    // 1. Upgrade Watchtower, Robot Bay, and Archive Hearth each to Rank 2
+    for (const facilityId of ["watchtower", "robot_bay", "archive_hearth"]) {
+      await apiJson(`/api/campaign/${encodeURIComponent(hero.id)}/haven-upgrade`, {
+        method: "POST",
+        body: JSON.stringify({ facility_id: facilityId }),
+      });
+      await apiJson(`/api/campaign/${encodeURIComponent(hero.id)}/haven-upgrade`, {
+        method: "POST",
+        body: JSON.stringify({ facility_id: facilityId }),
+      });
+    }
+
+    // Push hostile Faction Clock (iron-society-blockade) to 6/6 to arm the Red Siren
+    const upgraded = await apiJson(`/api/characters/${encodeURIComponent(hero.id)}`);
+    assert.equal(upgraded.solo_campaign.haven_upgrades.watchtower, 2);
+    assert.equal(upgraded.solo_campaign.haven_upgrades.robot_bay, 2);
+    assert.equal(upgraded.solo_campaign.haven_upgrades.archive_hearth, 2);
+
+    const nextCampaign = structuredClone(upgraded.solo_campaign);
+    nextCampaign.factions.clocks["iron-society-blockade"] = {
+      ...(nextCampaign.factions.clocks["iron-society-blockade"] || {}),
+      segments: 6,
+      max_segments: 6,
+      status: "completed",
+    };
+    const redSirenChar = await apiJson(`/api/characters/${encodeURIComponent(hero.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ solo_campaign: nextCampaign }),
+    });
+
+    // 2. Mount Haven -> verify #haven-red-siren-banner with pulsing Red Siren & Start Siege CTA
+    const cHaven = makeFreshContainer();
+    const ctxHaven = createHarnessContext({
+      activeCharacter: redSirenChar,
+      mode: "play",
+      subroute: "cantina",
+    });
+    await havenModule.mount(cHaven, ctxHaven);
+    await waitFor(
+      () => cHaven.querySelector("#haven-red-siren-banner"),
+      4000,
+      "#haven-red-siren-banner render when hostile clock hits 6/6"
+    );
+    await flushAsync(2);
+
+    const sirenBanner = cHaven.querySelector("#haven-red-siren-banner");
+    assert.ok(
+      sirenBanner.querySelector(".red-siren-beacon"),
+      "Red Siren banner must render pulsing .red-siren-beacon badge"
+    );
+    const startSiegeBtn = sirenBanner.querySelector(
+      'button[data-start-siege-clock="iron-society-blockade"]'
+    );
+    assert.ok(startSiegeBtn, "Start Siege button must render for iron-society-blockade");
+    assert.match(startSiegeBtn.textContent, /Sound Battle Stations.*Defend Haven/i);
+
+    // 3. Start Siege -> P1 Watchtower Auto-Pass -> P2 Robot Turret -> P3 Archive Jam -> P4 Vanguard choices
+    startSiegeBtn.click();
+    await waitFor(
+      () => cHaven.querySelector('#haven-siege-console button[data-siege-choice="watchtower_volley"]'),
+      4000,
+      "Phase 1 watchtower_volley choice in #haven-siege-console"
+    );
+    const p1Btn = cHaven.querySelector(
+      '#haven-siege-console button[data-siege-choice="watchtower_volley"]'
+    );
+    assert.match(p1Btn.textContent, /Auto-Pass/i, "Watchtower R2 must display Auto-Pass");
+    p1Btn.click();
+
+    await waitFor(
+      () => cHaven.querySelector('#haven-siege-console button[data-siege-choice="robot_turret"]'),
+      4000,
+      "Phase 2 robot_turret choice"
+    );
+    const p2Btn = cHaven.querySelector(
+      '#haven-siege-console button[data-siege-choice="robot_turret"]'
+    );
+    assert.match(p2Btn.textContent, /Auto-Pass/i, "Robot Bay R2 must display Auto-Pass");
+    p2Btn.click();
+
+    await waitFor(
+      () => cHaven.querySelector('#haven-siege-console button[data-siege-choice="archive_jam"]'),
+      4000,
+      "Phase 3 archive_jam choice"
+    );
+    const p3Btn = cHaven.querySelector(
+      '#haven-siege-console button[data-siege-choice="archive_jam"]'
+    );
+    assert.match(p3Btn.textContent, /Auto-Pass/i, "Archive Hearth R2 must display Auto-Pass");
+    p3Btn.click();
+
+    await waitFor(
+      () => cHaven.querySelector('#haven-siege-console button[data-siege-choice="duel_vanguard"]'),
+      4000,
+      "Phase 4 duel_vanguard choice"
+    );
+    assert.ok(
+      cHaven.querySelector('#haven-siege-console button[data-siege-choice="combined_barrage"]'),
+      "Phase 4 must offer combined_barrage when Haven defenses/gate integrity hold"
+    );
+
+    // 4. Click duel_vanguard -> verify Combat Arena handoff carries customCreature & is_haven_siege === true
+    cHaven.querySelector('#haven-siege-console button[data-siege-choice="duel_vanguard"]').click();
+    await waitFor(
+      () => ctxHaven._navigations.includes("#combat"),
+      4000,
+      "Navigation to #combat after selecting duel_vanguard"
+    );
+    const handoff = ctxHaven.consumePendingCombat();
+    assert.ok(handoff, "duel_vanguard must enqueue pending Combat Arena handoff");
+    assert.ok(handoff.customCreature, "Siege Vanguard handoff must include customCreature");
+    assert.equal(
+      handoff.expeditionContext?.is_haven_siege,
+      true,
+      "Siege Vanguard handoff expeditionContext.is_haven_siege must be true"
+    );
+    assert.equal(handoff.returnRoute, "#haven", "Siege Vanguard returnRoute must be #haven");
+    havenModule.unmount();
+
+    // 5. Mount combatModule with handoff -> verify combat starts against Siege Vanguard & snapshot persists flag
+    const awaitingChar = await apiJson(`/api/characters/${encodeURIComponent(hero.id)}`);
+    assert.equal(
+      awaitingChar.solo_campaign.active_siege?.status,
+      "awaiting_vanguard_combat",
+      "Backend siege state must be awaiting_vanguard_combat"
+    );
+
+    const cCombat = makeFreshContainer();
+    const ctxCombat = createHarnessContext({
+      activeCharacter: awaitingChar,
+      mode: "play",
+      pendingCombat: handoff,
+    });
+    await combatModule.mount(cCombat, ctxCombat);
+    await waitFor(
+      () => {
+        const raw = localStorage.getItem("gw_active_combat_play_v2");
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed[hero.id]?.isHavenSiege === true;
+      },
+      4000,
+      "Combat snapshot persisting isHavenSiege === true"
+    );
+    assert.ok(
+      cCombat.textContent.includes(handoff.customCreature.name),
+      "Combat Arena must render the Siege Vanguard creature name"
+    );
+    combatModule.unmount();
+
+    // Resolve Vanguard victory via siege combat-return endpoint and verify Haven aftermath
+    const winRes = await apiJson(`/api/siege/${encodeURIComponent(hero.id)}/combat-return`, {
+      method: "POST",
+      body: JSON.stringify({ outcome: "victory", seed: 7 }),
+    });
+    localStorage.removeItem("gw_active_combat_play_v2");
+    assert.equal(winRes.outcome, "victory");
+
+    const afterWinChar = winRes.character;
+    assert.equal(
+      afterWinChar.solo_campaign.factions.clocks["iron-society-blockade"].segments,
+      2,
+      "Siege victory must reset iron-society-blockade to 2/6"
+    );
+    assert.equal(
+      afterWinChar.campaign_stats.sieges_won,
+      1,
+      "Siege victory must increment campaign_stats.sieges_won to 1"
+    );
+    assert.ok(
+      afterWinChar.explorer_titles.includes("Defender of Broken Spindle"),
+      "Siege victory must award Defender of Broken Spindle title"
+    );
+
+    const cHavenAfter = makeFreshContainer();
+    await havenModule.mount(
+      cHavenAfter,
+      createHarnessContext({
+        activeCharacter: afterWinChar,
+        mode: "play",
+        subroute: "cantina",
+      })
+    );
+    await waitFor(
+      () => cHavenAfter.querySelector("#haven-nemeses-drawer"),
+      4000,
+      "Haven Cantina #haven-nemeses-drawer after siege victory"
+    );
+    assert.equal(
+      cHavenAfter.querySelector("#haven-red-siren-banner"),
+      null,
+      "Red Siren banner must clear after siege victory resets clock to 2/6"
+    );
+    assert.equal(
+      cHavenAfter.querySelector("#haven-siege-console"),
+      null,
+      "Active siege console must clear after siege victory"
+    );
+    havenModule.unmount();
+
+    // 6. Mount World Atlas #world/nemeses -> verify all 3 Rival Scavenger Crews render cleanly
+    const cWorldNem = makeFreshContainer();
+    await worldModule.mount(
+      cWorldNem,
+      createHarnessContext({
+        activeCharacter: afterWinChar,
+        mode: "play",
+        subroute: "nemeses",
+      })
+    );
+    await waitFor(
+      () => cWorldNem.querySelector("#wasteland-nemeses-board"),
+      4000,
+      "World Atlas #wasteland-nemeses-board on #world/nemeses"
+    );
+    await flushAsync(2);
+
+    const board = cWorldNem.querySelector("#wasteland-nemeses-board");
+    const cards = board.querySelectorAll(".nemesis-card");
+    assert.equal(cards.length, 3, "Nemeses board must render all 3 recurring rival crews");
+    for (const leader of ["Vexra Iron-Tongue", "Brother Kaelen", "Unit Null-9"]) {
+      assert.ok(
+        board.textContent.includes(leader),
+        `Nemeses board must include ${leader}`
+      );
+    }
+    assert.equal(
+      board.querySelectorAll(".nemesis-portrait").length,
+      3,
+      "Each nemesis card must render its verified portrait"
+    );
+    assert.equal(
+      board.querySelectorAll(".nemesis-alliance-emblem").length,
+      3,
+      "Each nemesis card must render its alliance medallion"
+    );
+    assert.match(board.textContent, /Patrols:/i, "Nemeses cards must display tracked sectors");
+    assert.match(board.textContent, /Domars/i, "Nemeses cards must display bounty Domars");
+    worldModule.unmount();
+
+    // Verify #world/sectors displays .sector-nemesis-badge pills
+    const cWorldSectors = makeFreshContainer();
+    await worldModule.mount(
+      cWorldSectors,
+      createHarnessContext({
+        activeCharacter: afterWinChar,
+        mode: "play",
+        subroute: "sectors",
+      })
+    );
+    await waitFor(
+      () => cWorldSectors.querySelectorAll(".sector-nemesis-badge").length >= 1,
+      4000,
+      "World Atlas #world/sectors rendering .sector-nemesis-badge"
+    );
+    assert.equal(
+      cWorldSectors.querySelectorAll(".sector-nemesis-badge").length,
+      3,
+      "All 3 active nemeses must display .sector-nemesis-badge on their patrolled sectors"
+    );
+    worldModule.unmount();
+  }
+);
+
+console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/26)`);

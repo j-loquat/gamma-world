@@ -544,23 +544,33 @@ def _resolve_custom_flora_or_creature(
     payload: StartCombatRequest,
     character: CharacterSheet | None,
 ) -> dict[str, Any]:
-    """Resolve an official/workshop/robot creature or a validated Mutant Flora specimen."""
+    """Resolve an official/workshop/robot creature, Mutant Flora, Nemesis, or Siege Vanguard."""
     slug_norm = payload.creature_slug.strip().lower()
     candidate = payload.custom_creature
-    if (
-        candidate is None
-        and character is not None
-        and isinstance(character.expedition_state, dict)
-    ):
-        pending = character.expedition_state.get("pending_event")
-        if (
-            isinstance(pending, dict)
-            and str(pending.get("creature_slug") or "").strip().lower() == slug_norm
-            and isinstance(pending.get("custom_creature"), dict)
-        ):
-            candidate = pending["custom_creature"]
+    if candidate is None and character is not None:
+        if isinstance(character.expedition_state, dict):
+            pending = character.expedition_state.get("pending_event")
+            if (
+                isinstance(pending, dict)
+                and str(pending.get("creature_slug") or "").strip().lower() == slug_norm
+                and isinstance(pending.get("custom_creature"), dict)
+            ):
+                candidate = pending["custom_creature"]
+        if candidate is None and isinstance(character.solo_campaign, dict):
+            active_siege = character.solo_campaign.get("active_siege")
+            vanguard = active_siege.get("vanguard_creature") if isinstance(active_siege, dict) else None
+            if (
+                isinstance(vanguard, dict)
+                and str(vanguard.get("slug") or "").strip().lower() == slug_norm
+            ):
+                candidate = vanguard
     if isinstance(candidate, dict) and (
-        slug_norm.startswith("mutant-flora-") or bool(candidate.get("is_mutant_flora"))
+        slug_norm.startswith("mutant-flora-")
+        or slug_norm.startswith("nemesis-")
+        or slug_norm.startswith("siege-vanguard-")
+        or bool(candidate.get("is_mutant_flora"))
+        or bool(candidate.get("is_nemesis"))
+        or bool(candidate.get("is_siege_vanguard"))
     ):
         safe_name = str(candidate.get("name") or "").strip()[:120]
         raw_stats = candidate.get("stats")

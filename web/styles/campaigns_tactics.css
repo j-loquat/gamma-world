@@ -5694,3 +5694,670 @@ body[data-weather="phosphor_fog"]::after {
   }
 }
 
+/* ============================================================================
+ * Milestone 6: Red Siren Haven Defense Sieges & Recurring Wasteland Nemeses
+ * ========================================================================== */
+
+@keyframes redSirenPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(217, 74, 62, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 14px 3px rgba(217, 74, 62, 0.72);
+  }
+}
+
+.red-siren-beacon {
+  animation: redSirenPulse 1.8s ease-in-out infinite;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.red-siren-banner,
+.haven-sortie-banner,
+.haven-siege-console {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 15px 16px;
+  border-radius: 12px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.red-siren-banner {
+  border: 1px solid rgba(217, 88, 76, 0.78);
+  border-left: 4px solid #d9584c;
+  background: linear-gradient(155deg, rgba(64, 18, 18, 0.92), rgba(20, 14, 14, 0.96));
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.42), 0 0 18px rgba(217, 88, 76, 0.16);
+}
+
+.haven-sortie-banner {
+  border: 1px solid rgba(230, 169, 92, 0.58);
+  border-left: 4px solid #e6a95c;
+  background: linear-gradient(155deg, rgba(46, 33, 14, 0.88), rgba(18, 22, 18, 0.96));
+}
+
+.haven-siege-console {
+  border: 1px solid rgba(215, 180, 120, 0.62);
+  border-left: 4px solid var(--gold);
+  background: linear-gradient(160deg, rgba(22, 30, 24, 0.97), rgba(14, 18, 15, 0.98));
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.46);
+}
+
+.haven-siege-console.is-red-siren {
+  border-color: rgba(217, 88, 76, 0.72);
+  border-left-color: #d9584c;
+  background: linear-gradient(160deg, rgba(44, 18, 18, 0.95), rgba(14, 20, 16, 0.98));
+}
+
+.red-siren-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.red-siren-copy {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.48;
+  color: #f3dfd9;
+}
+
+.siege-clock-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.siege-clock-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 11px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(217, 88, 76, 0.42);
+  background: rgba(12, 15, 13, 0.72);
+  min-width: 0;
+}
+
+.siege-clock-row.is-sortie {
+  border-color: rgba(230, 169, 92, 0.38);
+}
+
+.siege-faction-emblem {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid rgba(215, 180, 120, 0.56);
+  background: rgba(12, 18, 14, 0.92);
+  flex-shrink: 0;
+}
+
+.siege-faction-emblem.is-sm {
+  width: 34px;
+  height: 34px;
+}
+
+.siege-clock-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.siege-clock-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.siege-clock-label {
+  color: #f6e7c4;
+  font-size: 0.96rem;
+  overflow-wrap: anywhere;
+}
+
+.siege-clock-sub {
+  font-size: 0.8rem;
+}
+
+.siege-clock-effect {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  color: #e9d0c8;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}
+
+.siege-start-btn {
+  flex-shrink: 0;
+  white-space: normal;
+  text-align: center;
+}
+
+.siege-defenses-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.siege-defenses-label {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.siege-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+
+.siege-title-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.siege-title-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.siege-eyebrow-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.siege-alliance-name {
+  font-size: 0.8rem;
+}
+
+.siege-title {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.2;
+  color: #f6e7c4;
+  overflow-wrap: anywhere;
+}
+
+.siege-phase-track {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.siege-phase-step {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  border: 1px solid rgba(180, 187, 170, 0.28);
+  color: var(--muted);
+  background: rgba(12, 18, 14, 0.7);
+}
+
+.siege-phase-step.is-done {
+  color: #b7f0ca;
+  border-color: rgba(120, 196, 148, 0.56);
+  background: rgba(24, 64, 40, 0.45);
+}
+
+.siege-phase-step.is-current {
+  color: #f6e7c4;
+  border-color: var(--gold);
+  background: rgba(92, 66, 22, 0.58);
+}
+
+.siege-gate-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.siege-gate-meter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.siege-gate-label {
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.siege-gate-value {
+  font-size: 0.9rem;
+}
+
+.siege-gate-value.is-ok {
+  color: #8ee5ab;
+}
+
+.siege-gate-value.is-warn {
+  color: #f2be6b;
+}
+
+.siege-gate-value.is-danger {
+  color: #f08980;
+}
+
+.siege-gate-track {
+  width: 100%;
+  height: 11px;
+  border-radius: 999px;
+  background: rgba(9, 13, 11, 0.92);
+  border: 1px solid rgba(180, 187, 170, 0.25);
+  overflow: hidden;
+}
+
+.siege-gate-fill {
+  height: 100%;
+  border-radius: inherit;
+  transition: width 0.25s ease;
+}
+
+.siege-gate-fill.is-ok {
+  background: linear-gradient(90deg, #3c9d62, #78c494);
+}
+
+.siege-gate-fill.is-warn {
+  background: linear-gradient(90deg, #b87828, #e6a95c);
+}
+
+.siege-gate-fill.is-danger {
+  background: linear-gradient(90deg, #992a22, #e05c50);
+}
+
+.siege-phase-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid rgba(215, 180, 120, 0.28);
+  background: rgba(11, 16, 13, 0.82);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.siege-phase-banner {
+  position: relative;
+  height: 260px;
+  max-height: 260px;
+  width: 100%;
+  overflow: hidden;
+  background: #0a100c;
+  flex: 0 0 auto;
+}
+
+.siege-phase-banner img.siege-phase-img {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  object-fit: cover;
+  object-position: center 42%;
+  display: block;
+}
+
+.siege-phase-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  min-width: 0;
+}
+
+.siege-phase-title {
+  margin: 0;
+  font-size: 1.05rem;
+  color: #f6e7c4;
+}
+
+.siege-phase-prompt {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.siege-actions-wrap,
+.siege-vanguard-await {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.siege-vanguard-note {
+  margin: 0;
+  font-size: 0.88rem;
+  color: #f2c9c4;
+}
+
+.siege-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 9px;
+  min-width: 0;
+}
+
+.siege-choice-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 5px;
+  padding: 10px 12px;
+  height: auto;
+  white-space: normal;
+  min-width: 0;
+}
+
+.siege-choice-label {
+  font-size: 0.9rem;
+  line-height: 1.28;
+  overflow-wrap: anywhere;
+}
+
+.siege-choice-hint {
+  font-size: 0.78rem;
+  font-weight: 400;
+  opacity: 0.88;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.siege-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(53, 68, 53, 0.7);
+}
+
+.siege-battle-log {
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(11, 16, 13, 0.76);
+  overflow: hidden;
+}
+
+.siege-log-summary {
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #f3dfb5;
+}
+
+.siege-log-list {
+  margin: 0;
+  padding: 0 12px 10px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.siege-log-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.82rem;
+  line-height: 1.38;
+}
+
+.siege-log-entry.is-success strong {
+  color: #8ee5ab;
+}
+
+.siege-log-entry.is-fail strong,
+.siege-log-entry.is-alert strong {
+  color: #f0958d;
+}
+
+/* Wasteland Nemeses Wanted Board & Clash Header */
+
+.haven-nemeses-drawer {
+  margin-top: 12px;
+  border-left-color: #d9584c;
+}
+
+.haven-nemeses-drawer .nemeses-board {
+  padding: 12px;
+  border: 0;
+  background: transparent;
+}
+
+.nemeses-board {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.nemeses-board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nemeses-board-title {
+  margin: 2px 0 0;
+  font-size: 1.12rem;
+  color: #f6e7c4;
+}
+
+.nemeses-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.nemesis-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(217, 88, 76, 0.48);
+  border-top: 3px solid #d9584c;
+  background: linear-gradient(160deg, rgba(34, 22, 20, 0.94), rgba(14, 20, 16, 0.96));
+  min-width: 0;
+}
+
+.nemesis-card.is-defeated {
+  border-color: rgba(120, 196, 148, 0.4);
+  border-top-color: var(--ok);
+  opacity: 0.85;
+}
+
+.nemesis-card-head,
+.nemesis-clash-media {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  min-width: 0;
+}
+
+.nemesis-portrait-wrap {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  flex-shrink: 0;
+}
+
+.nemesis-portrait {
+  width: 68px;
+  height: 68px;
+  border-radius: 9px;
+  object-fit: cover;
+  border: 1px solid rgba(215, 180, 120, 0.48);
+  background: #0b110d;
+  display: block;
+}
+
+.nemesis-alliance-emblem {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--gold);
+  background: #0e1410;
+}
+
+.nemesis-id-block,
+.nemesis-clash-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nemesis-name {
+  font-size: 0.96rem;
+  line-height: 1.25;
+  color: #f6e7c4;
+  overflow-wrap: anywhere;
+}
+
+.nemesis-epithet {
+  font-size: 0.78rem;
+  font-style: italic;
+}
+
+.nemesis-badges-row,
+.nemesis-location-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.nemesis-scars-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.nemesis-scar-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #f7c7be;
+  background: rgba(94, 34, 32, 0.54);
+  border: 1px solid rgba(217, 117, 108, 0.56);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.nemesis-taunt {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 2px solid rgba(217, 88, 76, 0.65);
+  background: rgba(10, 14, 12, 0.6);
+  border-radius: 0 6px 6px 0;
+  font-size: 0.82rem;
+  font-style: italic;
+  line-height: 1.42;
+  color: #ecd8d0;
+  overflow-wrap: anywhere;
+}
+
+.nemesis-hunt-btn {
+  margin-top: auto;
+  width: 100%;
+  white-space: normal;
+}
+
+.nemesis-clash-header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(217, 88, 76, 0.65);
+  background: linear-gradient(150deg, rgba(56, 20, 20, 0.85), rgba(16, 20, 16, 0.92));
+  margin-bottom: 10px;
+  min-width: 0;
+}
+
+.sector-nemesis-badge {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+@media (max-width: 640px) {
+  .red-siren-banner,
+  .haven-sortie-banner,
+  .haven-siege-console {
+    padding: 12px;
+  }
+
+  .siege-choice-grid,
+  .nemeses-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .siege-clock-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .siege-start-btn {
+    width: 100%;
+  }
+
+  .siege-footer-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .siege-title-group {
+    align-items: flex-start;
+  }
+
+  .siege-phase-banner {
+    height: 185px;
+    max-height: 185px;
+  }
+}
+

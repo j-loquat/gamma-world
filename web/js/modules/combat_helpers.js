@@ -1029,6 +1029,8 @@ export function buildResetCombatFields() {
     tactical: normalizeTacticalState(null, null),
     vehicleContext: null,
     vehicleShieldHp: 0,
+    isHavenSiege: false,
+    siegeReturnSynced: false,
     pendingFloatChips: [],
   };
 }
@@ -1121,6 +1123,8 @@ export function buildCombatSnapshot(state, targetMode, computedEncounterKey) {
     tactical: deepClone(state.tactical),
     vehicleContext: state.vehicleContext ? deepClone(state.vehicleContext) : null,
     vehicleShieldHp: Math.max(0, Number(state.vehicleShieldHp || 0)),
+    isHavenSiege: Boolean(state.isHavenSiege),
+    siegeReturnSynced: Boolean(state.siegeReturnSynced),
     log: Array.isArray(state.log) ? state.log : [],
   };
 }
@@ -1257,6 +1261,8 @@ export function extractRestoredCombatFields(snap, targetMode) {
       0,
       Number(snap.vehicleShieldHp ?? snap.vehicleContext?.shield_hp ?? 0)
     ),
+    isHavenSiege: Boolean(snap.isHavenSiege || expeditionContext?.is_haven_siege),
+    siegeReturnSynced: Boolean(snap.siegeReturnSynced),
     log: Array.isArray(snap.log) ? [...snap.log] : [],
   };
 }
