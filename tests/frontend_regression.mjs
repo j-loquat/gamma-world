@@ -6975,4 +6975,386 @@ await runWorkflow(
   }
 );
 
-console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/27)`);
+// ============================================================================
+// WORKFLOW 28: Playable Sentient Plant, Field Gear & Rogue Robot Hijacking
+// ============================================================================
+await runWorkflow(
+  "28. Playable Sentient Plant, Field Gear & Rogue Robot Hijacking",
+  async () => {
+    // 1. Mount charactersModule on #explorer/create and build a Sentient Plant via Method 2
+    const plantCatalog = await apiJson("/api/characters/plant-mutations");
+    assert.equal(plantCatalog.all_plant_mutations.length, 42, "Plant mutation catalog must contain 42 entries");
+    assert.equal(plantCatalog.plant_mutations.length, 38, "Must have 38 beneficial plant mutations");
+    assert.equal(plantCatalog.plant_defects.length, 4, "Must have 4 plant defects");
+
+    const cCreate = makeFreshContainer();
+    const ctxCreate = createHarnessContext({
+      activeCharacter: null,
+      mode: "play",
+      subroute: "create",
+    });
+    await charactersModule.mount(cCreate, ctxCreate);
+    await waitFor(() => cCreate.querySelector("#gen-type"), 4000, "#gen-type in character creator");
+
+    const typeSelect = cCreate.querySelector("#gen-type");
+    assert.ok(
+      typeSelect.querySelectorAll("option").some((opt) => opt.value === "Sentient Plant"),
+      "Character creator #gen-type must include Sentient Plant"
+    );
+    typeSelect.value = "Sentient Plant";
+    typeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+
+    const speciesInput = cCreate.querySelector("#gen-species");
+    const speciesLabel = cCreate.querySelector('label[for="gen-species"]');
+    assert.ok(speciesInput, "#gen-species must render");
+    assert.match(speciesLabel.textContent, /Base Plant Species/i, "Species label must switch to Base Plant Species");
+    assert.equal(speciesInput.parentNode.hidden, false, "#gen-species field must be visible for Sentient Plant");
+
+    speciesInput.value = "Sun-Lotus Vine";
+    speciesInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+    const nameInput = cCreate.querySelector("#gen-name");
+    nameInput.value = "Solaris";
+    nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+    const mutSelect = cCreate.querySelector("#gen-mut-method");
+    mutSelect.value = "method_2";
+    mutSelect.dispatchEvent(new Event("change", { bubbles: true }));
+
+    const rollBtn = findButton(cCreate, /Roll 1978 Explorer|Re-Roll Explorer/i);
+    assert.ok(rollBtn, "Roll 1978 Explorer button must render");
+    rollBtn.click();
+
+    await waitFor(
+      () => cCreate.querySelectorAll("select.char-slot-select").length > 0,
+      4000,
+      "Method 2 mutation slot dropdowns for Sentient Plant"
+    );
+    await flushAsync();
+    assert.match(
+      cCreate.textContent,
+      /Botanical \/ Vegetable Mutations/i,
+      "Method 2 slots must label Botanical / Vegetable Mutations"
+    );
+
+    const slotSelects = cCreate.querySelectorAll("select.char-slot-select");
+    const plantBeneficialSelect = slotSelects.find((sel) =>
+      sel.querySelectorAll("option").some((opt) => opt.value === "Carnivorous Jaws")
+    );
+    assert.ok(plantBeneficialSelect, "Beneficial plant dropdown must include Carnivorous Jaws");
+    const optValues = plantBeneficialSelect
+      .querySelectorAll("option")
+      .map((opt) => opt.value)
+      .filter(Boolean);
+    assert.ok(optValues.includes("Adaptation"), "Beneficial plant dropdown must include Adaptation");
+    assert.equal(optValues.length, 38, "Beneficial plant dropdown must list all 38 selectable mutations");
+
+    const preferredPlant = ["Carnivorous Jaws", "Adaptation"];
+    let prefIdx = 0;
+    const pickedBySelect = new Set();
+    for (const sel of slotSelects) {
+      const options = sel.querySelectorAll("option").filter((o) => o.value && !o.disabled);
+      let chosen = null;
+      while (prefIdx < preferredPlant.length) {
+        const candidate = preferredPlant[prefIdx];
+        if (options.some((o) => o.value === candidate) && !pickedBySelect.has(candidate)) {
+          chosen = candidate;
+          prefIdx += 1;
+          break;
+        }
+        prefIdx += 1;
+      }
+      if (!chosen) {
+        const fallback = options.find((o) => !pickedBySelect.has(o.value)) || options[0];
+        chosen = fallback ? fallback.value : "";
+      }
+      pickedBySelect.add(chosen);
+      sel.value = chosen;
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    const finalizeBtn = findButton(cCreate, /Finalize Mutations/i);
+    assert.ok(finalizeBtn, "Finalize Mutations button must render");
+    finalizeBtn.click();
+
+    await waitFor(
+      () => findButton(cCreate, /Save & Arrive at Haven Outpost/i),
+      4000,
+      "Finalized Sentient Plant preview"
+    );
+    await flushAsync();
+    assert.ok(
+      cCreate.querySelector(".plant-type-badge"),
+      "Finalized Sentient Plant preview must display emerald .plant-type-badge"
+    );
+    assert.match(
+      cCreate.textContent,
+      /Plant Species: Sun-Lotus Vine/i,
+      "Summary must label Plant Species: Sun-Lotus Vine"
+    );
+    assert.match(
+      cCreate.textContent,
+      /Botanical \/ Vegetable Mutations/i,
+      "Summary must label Botanical / Vegetable Mutations"
+    );
+
+    // 2. Verify Offline 1978 Bio & Portrait Prompt work seamlessly
+    const offlineBioBtn = findButton(cCreate, /Generate 1978 Wasteland Origin & Bio/i);
+    assert.ok(offlineBioBtn, "Offline 1978 Bio button must render");
+    offlineBioBtn.click();
+    await waitFor(() => {
+      const ta = cCreate.querySelector("textarea");
+      return ta && /Sun-Lotus Vine/i.test(ta.value);
+    }, 4000, "Offline 1978 Bio populating Sentient Plant backstory");
+
+    const copyPortraitBtn = findButton(cCreate, /Copy Portrait Prompt/i);
+    assert.ok(copyPortraitBtn, "Copy Portrait Prompt button must render");
+    copyPortraitBtn.click();
+    await flushAsync();
+
+    const saveBtn = findButton(cCreate, /Save & Arrive at Haven Outpost/i);
+    saveBtn.click();
+    await waitFor(
+      () => ctxCreate._navigations.includes("#haven"),
+      4000,
+      "Saving Sentient Plant and navigating to #haven"
+    );
+    charactersModule.unmount();
+
+    const roster = await apiJson("/api/characters");
+    const savedSummary = roster.find((r) => r.name === "Solaris");
+    assert.ok(savedSummary, "Saved Solaris explorer must appear in roster");
+    const savedPlant = await apiJson(`/api/characters/${encodeURIComponent(savedSummary.id)}`);
+    assert.equal(savedPlant.character_type, "Sentient Plant");
+    assert.equal(savedPlant.base_animal_species, "Sun-Lotus Vine");
+
+    const portraitPromptRes = await apiJson("/api/characters/prompt", {
+      method: "POST",
+      body: JSON.stringify({ character: savedPlant, kind: "portrait" }),
+    });
+    assert.match(portraitPromptRes.prompt, /Sun-Lotus Vine/i);
+    assert.match(portraitPromptRes.prompt, /Botanical \/ Vegetable Mutations/i);
+
+    // Verify Saved Sheet view renders Sentient Plant badge & labels
+    const cSheet = makeFreshContainer();
+    const ctxSheet = createHarnessContext({
+      activeCharacter: savedPlant,
+      mode: "play",
+      subroute: "sheet",
+    });
+    await charactersModule.mount(cSheet, ctxSheet);
+    await waitFor(() => cSheet.querySelector(".plant-type-badge"), 4000, ".plant-type-badge on saved sheet");
+    assert.match(cSheet.textContent, /Plant Species: Sun-Lotus Vine/i);
+    charactersModule.unmount();
+
+    // 3. Create a geared Sentient Plant copy with Weather Manipulation, IN 18, Stage 4, UV/IR Goggles & Control Baton
+    const woundedHp = 24;
+    const gearedPlant = await apiJson("/api/characters", {
+      method: "POST",
+      body: JSON.stringify({
+        character: {
+          name: "Solaris Field",
+          character_type: "Sentient Plant",
+          base_animal_species: "Sun-Lotus Vine",
+          stage_id: 4,
+          attributes: {
+            mental_strength: 12,
+            intelligence: 18,
+            dexterity: 14,
+            charisma: 12,
+            constitution: 14,
+            physical_strength: 14,
+          },
+          modifiers: {
+            in_artifact_mod: -3,
+          },
+          max_hp: 40,
+          current_hp: woundedHp,
+          armor_class: 8,
+          xp: 0,
+          domars: 120,
+          physical_mutations: [
+            {
+              name: "Carnivorous Jaws",
+              category: "plant",
+              is_defect: false,
+              description: "Bite attack.",
+            },
+            {
+              name: "Adaptation",
+              category: "plant",
+              is_defect: false,
+              description: "Adaptive barrier.",
+            },
+          ],
+          mental_mutations: [
+            {
+              name: "Weather Manipulation",
+              category: "mental",
+              is_defect: false,
+              description: "Shifts active expedition weather to Clear Fallout Sky.",
+            },
+          ],
+          inventory: [
+            {
+              name: "Ultra-Violet & Infra-Red Goggles",
+              quantity: 1,
+              catalog_id: "uv-ir-goggles",
+              notes: "Reveals radius 2 hexes.",
+            },
+            {
+              name: "Control Baton",
+              quantity: 1,
+              catalog_id: "control-baton",
+              notes: "Stage V command authority.",
+            },
+          ],
+        },
+      }),
+    });
+
+    const expStart = await apiJson("/api/expedition/start", {
+      method: "POST",
+      body: JSON.stringify({
+        char_id: gearedPlant.id,
+        sector_name: "Sector 7: The Shattered Spire",
+        seed: 808,
+      }),
+    });
+    const expState = expStart.expedition;
+    expState.watch = 2;
+    expState.watch_label = "Morning";
+    expState.weather = {
+      id: "acid_drizzle",
+      label: "Acid Drizzle",
+      glyph: "☔",
+      modifiers: { camp_heal_mod: -1, shelter_advised: true },
+    };
+    const readyForField = await apiJson(`/api/characters/${encodeURIComponent(gearedPlant.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ expedition_state: expState }),
+    });
+
+    const atmosphereCalls = [];
+    const cExp = makeFreshContainer();
+    const ctxExp = createHarnessContext({
+      activeCharacter: readyForField,
+      mode: "play",
+    });
+    ctxExp.setAtmosphericContext = (payload) => atmosphereCalls.push(payload);
+    await expeditionModule.mount(cExp, ctxExp);
+    await waitFor(
+      () => cExp.querySelector("#field-gear-console"),
+      4000,
+      "#field-gear-console on Sentient Plant expedition"
+    );
+    await flushAsync();
+    assert.equal(
+      cExp.querySelector("#field-gear-console").open,
+      true,
+      "#field-gear-console should default open with ready abilities on expedition"
+    );
+
+    // Clear weather via Weather Manipulation
+    const weatherBtn = cExp.querySelector('[data-field-ability="weather-manipulation"]');
+    assert.ok(weatherBtn && !weatherBtn.disabled, "Weather Manipulation button must be enabled");
+    weatherBtn.click();
+    await waitFor(
+      () => cExp.querySelector(".expedition-cockpit.weather-clear_sky"),
+      4000,
+      "Expedition weather clearing to clear_sky"
+    );
+    assert.ok(
+      atmosphereCalls.some((c) => c && c.weather === "clear_sky"),
+      "Weather Manipulation must call setAtmosphericContext({ weather: 'clear_sky' })"
+    );
+
+    // Reveal radius-2 hexes via UV/IR Goggles
+    const gogglesBtn = cExp.querySelector('[data-field-ability="uv-ir-goggles"]');
+    assert.ok(gogglesBtn && !gogglesBtn.disabled, "UV/IR Goggles button must be enabled");
+    gogglesBtn.click();
+    await waitFor(() => {
+      const btn = cExp.querySelector('[data-field-ability="uv-ir-goggles"]');
+      return btn && btn.disabled && btn.textContent === "Unavailable";
+    }, 4000, "UV/IR Goggles entering cooldown after activation");
+    await flushAsync();
+
+    // Heal via Photosynthesis (daytime watch 2, clear sky)
+    const photoBtn = cExp.querySelector('[data-field-ability="photosynthesis"]');
+    assert.ok(photoBtn && !photoBtn.disabled, "Photosynthesis button must be enabled at daylight watch 2");
+    photoBtn.click();
+    await waitFor(() => {
+      const btn = cExp.querySelector('[data-field-ability="photosynthesis"]');
+      return btn && btn.disabled && btn.textContent === "Unavailable";
+    }, 4000, "Photosynthesis completing for the day");
+    await flushAsync();
+    expeditionModule.unmount();
+
+    const afterField = await apiJson(`/api/characters/${encodeURIComponent(gearedPlant.id)}`);
+    assert.equal(afterField.expedition_state.weather.id, "clear_sky");
+    assert.ok(
+      afterField.current_hp > woundedHp,
+      `Photosynthesis must heal HP (was ${woundedHp}, now ${afterField.current_hp})`
+    );
+    assert.ok(
+      afterField.expedition_state.hexes.some(
+        (h) =>
+          Math.abs(h.q) <= 2 &&
+          Math.abs(h.r) <= 2 &&
+          Math.abs(h.q + h.r) <= 2 &&
+          h.scouted === true
+      ),
+      "UV/IR Goggles must mark radius-2 hexes as scouted"
+    );
+
+    // 4. Launch Combat Arena against a robotic unit (General Household Robotoid, Stage 1) and hijack + bind
+    const cCombat = makeFreshContainer();
+    const ctxCombat = createHarnessContext({
+      activeCharacter: afterField,
+      mode: "play",
+      pendingCombat: {
+        creatureSlug: "general-household-robotoid",
+        combatMode: "play",
+        fromExpedition: false,
+      },
+    });
+    await combatModule.mount(cCombat, ctxCombat);
+    await waitFor(
+      () => cCombat.querySelector("#combat-hijack-robot-btn"),
+      4000,
+      "#combat-hijack-robot-btn inside Combat Arena against robot"
+    );
+    await flushAsync();
+
+    const recruitCheck = cCombat.querySelector("#combat-hijack-recruit");
+    assert.ok(recruitCheck, "#combat-hijack-recruit must render when explorer has no companion");
+    recruitCheck.checked = true;
+    recruitCheck.dispatchEvent(new Event("change", { bubbles: true }));
+
+    const hijackBtn = cCombat.querySelector("#combat-hijack-robot-btn");
+    assert.ok(!hijackBtn.disabled, "#combat-hijack-robot-btn must be enabled");
+    hijackBtn.click();
+
+    await waitFor(
+      () => /victory|neutralized|defeated/i.test(cCombat.textContent),
+      5000,
+      "Combat Victory after hijacking sole robotic opponent"
+    );
+    await flushAsync(2);
+    combatModule.unmount();
+
+    const afterHijack = await apiJson(`/api/characters/${encodeURIComponent(gearedPlant.id)}`);
+    assert.equal(
+      afterHijack.companions.length,
+      1,
+      "Binding hijacked robot must attach 1 Companion Robot"
+    );
+    assert.match(
+      afterHijack.companions[0].name,
+      /General Household Robotoid/i,
+      "Bound companion must reflect hijacked robot name"
+    );
+  }
+);
+
+console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/28)`);

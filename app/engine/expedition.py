@@ -14,7 +14,12 @@ from typing import Any
 
 from app.engine.artifacts import roll_random_artifact, roll_salvage
 from app.engine.campaign_presets import build_mutant_flora_encounter
-from app.engine.characters import CharacterSheet, InventoryItem, default_campaign_stats
+from app.engine.characters import (
+    CharacterSheet,
+    CharacterType,
+    InventoryItem,
+    default_campaign_stats,
+)
 from app.engine.creatures import roll_creature_encounter
 from app.engine.data_store import GameData
 from app.engine.dice import roll_dice
@@ -36,6 +41,12 @@ from app.engine.expedition_flavor import (
     narrate_vault_objective,
 )
 from app.engine.experience import award_experience, get_experience_status
+from app.engine.field_gear import (
+    attempt_robot_hijack,
+    get_available_field_abilities,
+    recruit_hijacked_robot_as_companion,
+    resolve_robot_operational_mode,
+)
 from app.engine.haven_siege import get_haven_siege_status
 from app.engine.inventory_state import MAX_CURRENCY_VALUE
 from app.engine.logistics import (
@@ -217,6 +228,8 @@ _VALID_CHOICE_IDS: frozenset[str] = frozenset(
         "parley",
         "evade",
         "stage_override",
+        "hijack_robot",
+        "bind_hijacked_robot",
         "parley_alliance",
         "accept_aid",
         "trade_domars",
@@ -1409,6 +1422,7 @@ def start_expedition(
             "expedition": expedition,
             "event": event,
             "flavor_line": flavor_line,
+            "field_abilities": get_available_field_abilities(updated_character, expedition),
         },
         updated_character,
     )
@@ -2324,6 +2338,9 @@ def travel_to_hex(
                 elif enc_type == "robot" and isinstance(enc.get("robot"), dict):
                     archetype = enc["robot"].get("archetype") or {}
                     robot_stage = _infer_robot_archetype_stage(archetype)
+                    op_mode = resolve_robot_operational_mode(
+                        {"source_data": archetype, **enc["robot"]}, rng=generator
+                    )
                     clearance = evaluate_robot_clearance(working_char, robot_stage)
                     robot_title = str(enc.get("name") or "Robotic Unit")
                     robot_slug = str(archetype.get("id") or "").strip()
@@ -2364,9 +2381,15 @@ def travel_to_hex(
                     )
                     flavor_line = (
                         f"{travel_prose} Ahead, {robot_title} pivots its sensor dome and challenges "
-                        f"{explorer_name} under Stage {robot_stage} protocol!"
+                        f"{explorer_name} under Stage {robot_stage} protocol ({op_mode.upper()} mode)!"
                     )
-                    robot_choices: list[dict[str, str]] = []
+                    robot_choices: list[dict[str, str]] = [
+                        {
+                            "id": "hijack_robot",
+                            "label": "⚡ Hijack / Override Robot",
+                            "style": "primary",
+                        }
+                    ]
                     if clearance.get("can_stand_down") or clearance.get("status") == "authorized":
                         robot_choices.append(
                             {
@@ -2411,6 +2434,8 @@ def travel_to_hex(
                         "mechanics_line": str(clearance["summary"]),
                         "resolved": False,
                         "robot": enc["robot"],
+                        "operational_mode": op_mode,
+                        "security_stage": robot_stage,
                         "clearance": clearance,
                         "target_name": robot_title,
                         **combat_robot_meta,
@@ -2759,6 +2784,7 @@ def travel_to_hex(
             "expedition": expedition,
             "event": event,
             "manifested_mutations": manifested_mutations,
+            "field_abilities": get_available_field_abilities(updated_character, expedition),
         },
         updated_character,
     )
@@ -3316,6 +3342,7 @@ def scavenge_current_hex(
             "expedition": expedition,
             "event": event,
             "manifested_mutations": manifested_mutations,
+            "field_abilities": get_available_field_abilities(updated_character, expedition),
         },
         updated_character,
     )
@@ -3445,6 +3472,15 @@ def camp_and_rest(
                 effective_heal_roll = max(1, (heal_roll + camp_weather_mod) // 2)
             if harsh_wastes_active:
                 effective_heal_roll = max(1, effective_heal_roll - 2)
+        plant_sun_bonus = 0
+        camp_weather_id = str((expedition.get("weather") or {}).get("id") or "clear_sky").lower()
+        if (
+            not safe_haven
+            and working_char.character_type == CharacterType.SENTIENT_PLANT
+            and camp_weather_id not in ("fallout_storm", "ion_static")
+        ):
+            plant_sun_bonus = 2
+            effective_heal_roll += plant_sun_bonus
         rations_remaining = count_trail_rations(working_char)
         old_hp = working_char.current_hp
         new_hp = (
@@ -3547,9 +3583,14 @@ def camp_and_rest(
                 if (not safe_haven and harsh_wastes_active)
                 else ""
             )
+            plant_camp_note = (
+                " · Sentient Plant sunlit recovery (+2 HP)"
+                if plant_sun_bonus > 0
+                else ""
+            )
             mechanics_line = (
                 f"Rested until Day {day} Dawn ({heal_source}: rolled {heal_roll}{weather_camp_note}"
-                f"{harsh_camp_note}{ration_note}, restored {healed_hp} HP -> {new_hp}/{working_char.max_hp} HP)."
+                f"{harsh_camp_note}{plant_camp_note}{ration_note}, restored {healed_hp} HP -> {new_hp}/{working_char.max_hp} HP)."
             )
             camp_campaign = get_active_campaign(working_char) if safe_haven else None
             camp_haven_tier = int(
@@ -3658,6 +3699,7 @@ def camp_and_rest(
             "rations_remaining": rations_remaining,
             "manifested_mutations": manifested_mutations,
             "ambushed": ambushed,
+            "field_abilities": get_available_field_abilities(updated_character, expedition),
         },
         updated_character,
     )
@@ -4160,14 +4202,35 @@ def resolve_expedition_choice(
             "choices": [],
         }
     elif cleaned_choice in ("parley", "parley_alliance"):
+        is_alliance_ctx = (
+            cleaned_choice == "parley_alliance"
+            or str(pending.get("event_type") or "").strip().lower() == "alliance"
+        )
+        offer_mod = 0
+        boost_notes: list[str] = []
+        if expedition.pop("mimicry_veil_active", False):
+            offer_mod += 3
+            boost_notes.append("+3 Mimicry Veil")
+        diplo_boost = int(expedition.pop("diplomacy_boost", 0) or 0)
+        if diplo_boost > 0:
+            offer_mod += diplo_boost
+            boost_notes.append(f"+{diplo_boost} Diplomacy Dose")
+        if is_alliance_ctx:
+            parley_next = int(expedition.pop("parley_bonus_next", 0) or 0)
+            if parley_next > 0:
+                offer_mod += parley_next
+                boost_notes.append(f"+{parley_next} Comm Relay")
         reaction = roll_reaction(
             data,
             charisma=_clamp_attr(working_char.attributes.charisma),
             pc_type=working_char.character_type.value,
             npc_type="Humanoid",
+            offer_modifier=offer_mod,
             rng=generator,
         )
         succeeded = int(reaction.get("clamped_roll", 7)) >= 7
+        if boost_notes:
+            reaction["field_boost_notes"] = boost_notes
         flavor_line = narrate_parley_or_evade(
             explorer_name,
             "parley",
@@ -4337,14 +4400,22 @@ def resolve_expedition_choice(
                 "choices": fail_choices,
             }
     elif cleaned_choice == "evade":
-        dx_mod = int(working_char.modifiers.dx_to_hit_mod)
-        evade_weather = int(weather_mods.get("evade_mod", 0))
-        raw_roll = roll_dice(2, 6, rng=generator)
-        total = raw_roll + dx_mod + evade_weather
-        succeeded = total >= 7
-        weather_evade_note = (
-            f" {evade_weather:+d} {weather_label}" if evade_weather != 0 and weather_label else ""
-        )
+        if expedition.pop("mimicry_veil_active", False):
+            dx_mod = int(working_char.modifiers.dx_to_hit_mod)
+            evade_weather = int(weather_mods.get("evade_mod", 0))
+            raw_roll = 12
+            total = raw_roll + dx_mod + evade_weather
+            succeeded = True
+            weather_evade_note = " · Mimicry Veil auto-evade"
+        else:
+            dx_mod = int(working_char.modifiers.dx_to_hit_mod)
+            evade_weather = int(weather_mods.get("evade_mod", 0))
+            raw_roll = roll_dice(2, 6, rng=generator)
+            total = raw_roll + dx_mod + evade_weather
+            succeeded = total >= 7
+            weather_evade_note = (
+                f" {evade_weather:+d} {weather_label}" if evade_weather != 0 and weather_label else ""
+            )
         flavor_line = narrate_parley_or_evade(
             explorer_name,
             "evade",
@@ -4440,6 +4511,124 @@ def resolve_expedition_choice(
                     "resolved": True,
                     "choices": [],
                 }
+    elif cleaned_choice == "hijack_robot":
+        robot_meta = pending.get("robot") if isinstance(pending.get("robot"), dict) else {}
+        archetype = robot_meta.get("archetype") if isinstance(robot_meta.get("archetype"), dict) else {}
+        robot_name_clean = str(
+            pending.get("target_name")
+            or pending.get("creature_name")
+            or archetype.get("name")
+            or pending.get("title")
+            or "Robotic Unit"
+        ).strip()
+        robot_creature = {
+            "name": robot_name_clean,
+            "slug": pending.get("creature_slug") or archetype.get("id") or "hijacked-robot",
+            "security_stage": pending.get("security_stage") or _infer_robot_archetype_stage(archetype),
+            "source_data": archetype,
+        }
+        op_mode = str(pending.get("operational_mode") or "programmed")
+        hijack_res, working_char = attempt_robot_hijack(
+            working_char,
+            robot_creature,
+            operational_mode=op_mode,
+            security_stage=int(robot_creature["security_stage"]),
+            rng=generator,
+        )
+        if hijack_res["success"]:
+            xp_res, working_char = award_experience(
+                working_char, 150, reason=f"Hijacked {robot_name_clean}"
+            )
+            xp_awarded = int(xp_res["xp_awarded"])
+            updated_inv, _ = _stack_inventory_item(
+                working_char.inventory,
+                "Chemical Energy Cell",
+                notes="Salvaged power cell extracted from hijacked robotic unit.",
+                quantity=1,
+            )
+            working_char = working_char.model_copy(update={"inventory": updated_inv})
+            outcome = "hijack_success"
+            post_choices: list[dict[str, str]] = []
+            if hijack_res["can_recruit_companion"]:
+                post_choices.append(
+                    {
+                        "id": "bind_hijacked_robot",
+                        "label": "Bind Hijacked Robot as Companion",
+                        "style": "primary",
+                    }
+                )
+            post_choices.append(
+                {"id": "dismiss", "label": "Salvage & Continue", "style": "secondary"}
+            )
+            resolved_event = {
+                "id": _event_id(generator),
+                "event_type": "robot_hijacked",
+                "title": f"Robot Hijacked: {robot_name_clean}",
+                "terrain": terrain,
+                "terrain_label": terrain_lbl,
+                "hex_coord": hex_coord,
+                "day": day,
+                "watch": watch,
+                "watch_label": watch_label,
+                "flavor_line": hijack_res["flavor_line"],
+                "mechanics_line": (
+                    f"{hijack_res['mechanics_line']} Awarded +{xp_awarded} XP & +1 Chemical Energy Cell."
+                ),
+                "hijack_result": hijack_res,
+                "hijacked_robot_creature": robot_creature,
+                "resolved": not bool(hijack_res["can_recruit_companion"]),
+                "choices": post_choices if hijack_res["can_recruit_companion"] else [],
+            }
+        else:
+            outcome = "hijack_failed"
+            fail_robot_choices = []
+            if pending.get("creature_slug"):
+                fail_robot_choices.append(
+                    {"id": "fight_arena", "label": "Fight Robot in Combat Arena", "style": "danger"}
+                )
+            fail_robot_choices.append(
+                {"id": "evade", "label": "Evade Sensors (DX Roll)", "style": "secondary"}
+            )
+            resolved_event = {
+                **pending,
+                "id": _event_id(generator),
+                "title": f"Hijack Rejected: {robot_name_clean}",
+                "terrain": terrain,
+                "terrain_label": terrain_lbl,
+                "hex_coord": hex_coord,
+                "day": day,
+                "watch": watch,
+                "watch_label": watch_label,
+                "flavor_line": hijack_res["flavor_line"],
+                "mechanics_line": hijack_res["mechanics_line"],
+                "hijack_result": hijack_res,
+                "resolved": False,
+                "choices": fail_robot_choices,
+            }
+    elif cleaned_choice == "bind_hijacked_robot":
+        hijacked_creature = pending.get("hijacked_robot_creature")
+        if not isinstance(hijacked_creature, dict):
+            raise ValueError("No hijacked robotic unit is waiting to be bound.")
+        bound, working_char = recruit_hijacked_robot_as_companion(
+            working_char, hijacked_creature
+        )
+        outcome = "hijacked_robot_bound"
+        resolved_event = {
+            "id": _event_id(generator),
+            "event_type": "robot_hijacked",
+            "title": f"Companion Bound: {bound['name']}",
+            "terrain": terrain,
+            "terrain_label": terrain_lbl,
+            "hex_coord": hex_coord,
+            "day": day,
+            "watch": watch,
+            "watch_label": watch_label,
+            "flavor_line": f"Override transponders lock cleanly — {bound['name']} now marches beside {explorer_name}!",
+            "mechanics_line": f"Recruited {bound['name']} ({bound['max_hp']} HP, AC {bound['armor_class']}) as Companion Robot.",
+            "companion": bound,
+            "resolved": True,
+            "choices": [],
+        }
     elif cleaned_choice == "stage_override":
         clearance = (
             pending.get("clearance")
@@ -5048,6 +5237,7 @@ def resolve_expedition_choice(
             "domars_delta": domars_delta,
             "signal_fragment_recovered": signal_fragment_recovered,
             "experience_status": get_experience_status(updated_character),
+            "field_abilities": get_available_field_abilities(updated_character, expedition),
             **(
                 {"rescue_completed_beacon_id": rescue_completed_beacon_id}
                 if rescue_completed_beacon_id
@@ -6045,6 +6235,7 @@ def get_haven_outpost_state(
         "logistics": build_logistics_status(character),
         "motor_pool": get_motor_pool_view(character),
         "campaign_presets": get_campaign_presets_catalog(character),
+        "field_abilities": get_available_field_abilities(character),
     }
 
 

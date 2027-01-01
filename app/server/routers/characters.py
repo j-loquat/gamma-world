@@ -21,9 +21,11 @@ from app.engine.characters import (
     FinalizeCharacterRequest,
     GenerateCharacterRequest,
     GenerateCharacterResponse,
+    MutationCategory,
     finalize_character,
     generate_character,
     generate_offline_backstory,
+    get_selectable_mutations,
 )
 from app.engine.data_store import GameData
 from app.engine.equipment import apply_haven_starter_kit
@@ -207,6 +209,55 @@ async def api_ai_backstory(
     if not ok:
         return JSONResponse(status_code=503, content=result)
     return JSONResponse(status_code=200, content=result)
+
+
+@router.get("/plant-mutations")
+async def api_list_plant_mutations(request: Request) -> dict[str, Any]:
+    """Return all 42 selectable 1978 vegetable/plant mutations (beneficial and defects)."""
+    data = _get_game_data(request)
+    beneficial = get_selectable_mutations(
+        data.plant_mutations, MutationCategory.PLANT, defects_only=False
+    )
+    defects = get_selectable_mutations(
+        data.plant_mutations, MutationCategory.PLANT, defects_only=True
+    )
+    return {
+        "plant_mutations": [m.model_dump(mode="json") for m in beneficial],
+        "plant_defects": [m.model_dump(mode="json") for m in defects],
+        "all_plant_mutations": [m.model_dump(mode="json") for m in (*beneficial, *defects)],
+    }
+
+
+@router.get("/mutations")
+async def api_list_all_mutations(request: Request) -> dict[str, Any]:
+    """Return selectable physical, mental, and plant mutation catalogs for Method 2 pickers."""
+    data = _get_game_data(request)
+    phys = get_selectable_mutations(
+        data.physical_mutations, MutationCategory.PHYSICAL, defects_only=False
+    )
+    phys_def = get_selectable_mutations(
+        data.physical_mutations, MutationCategory.PHYSICAL, defects_only=True
+    )
+    ment = get_selectable_mutations(
+        data.mental_mutations, MutationCategory.MENTAL, defects_only=False
+    )
+    ment_def = get_selectable_mutations(
+        data.mental_mutations, MutationCategory.MENTAL, defects_only=True
+    )
+    plant = get_selectable_mutations(
+        data.plant_mutations, MutationCategory.PLANT, defects_only=False
+    )
+    plant_def = get_selectable_mutations(
+        data.plant_mutations, MutationCategory.PLANT, defects_only=True
+    )
+    return {
+        "physical_mutations": [m.model_dump(mode="json") for m in phys],
+        "physical_defects": [m.model_dump(mode="json") for m in phys_def],
+        "mental_mutations": [m.model_dump(mode="json") for m in ment],
+        "mental_defects": [m.model_dump(mode="json") for m in ment_def],
+        "plant_mutations": [m.model_dump(mode="json") for m in plant],
+        "plant_defects": [m.model_dump(mode="json") for m in plant_def],
+    }
 
 
 @router.get("", response_model=list[CharacterSummary])

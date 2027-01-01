@@ -12,7 +12,7 @@ import copy
 import re
 from typing import Any
 
-from app.engine.characters import CharacterSheet, MutationEntry
+from app.engine.characters import CharacterSheet, MutationCategory, MutationEntry
 
 _PAREN_STRIP_RE = re.compile(r"\([^)]*\)")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
@@ -56,10 +56,13 @@ def _phys_rule(
     reflects_energy: bool = False,
     evasion_penalty_to_enemies: int = 0,
     initiative_bonus: int = 0,
+    poison_intensity: int | None = None,
+    barrier_hp: int = 0,
+    heal_dice: str | None = None,
     badge_label: str | None = None,
     badge_tone: str | None = None,
 ) -> dict[str, Any]:
-    combat_usable = kind in ("active_attack", "active_buff")
+    combat_usable = kind in ("active_attack", "active_buff", "active_heal")
     return {
         "name": name,
         "kind": kind,
@@ -70,6 +73,9 @@ def _phys_rule(
         "flavor_kind": flavor_kind,
         "radiation_intensity": radiation_intensity,
         "radiation_random": radiation_random,
+        "poison_intensity": poison_intensity,
+        "barrier_hp": barrier_hp,
+        "heal_dice": heal_dice,
         "stuns_target_turns": stuns_target_turns,
         "tear_gas_turns": tear_gas_turns,
         "uses_per_encounter": uses_per_encounter,
@@ -1696,6 +1702,333 @@ COMMON_GEAR_COMBAT_RULES: dict[str, dict[str, Any]] = {
 }
 
 
+# ---------------------------------------------------------------------------
+# 1b. 1978 Vegetable / Plant Mutation Combat Rules (data/plant_mutations.json)
+# ---------------------------------------------------------------------------
+
+PLANT_MUTATION_COMBAT_RULES: dict[str, dict[str, Any]] = {
+    "adaptation": _phys_rule(
+        "Adaptation",
+        "active_buff",
+        "Hardens tissues to raise a 15 HP adaptive barrier (1/encounter).",
+        attack_type="special",
+        flavor_kind="density",
+        barrier_hp=15,
+        uses_per_encounter=1,
+        badge_label="Adaptation (15 HP Barrier)",
+        badge_tone="barrier",
+    ),
+    "aromatic powers": _phys_rule(
+        "Aromatic Powers",
+        "active_attack",
+        "Emits intoxicating scent (Intensity 8 allure/stun, 1 round stun).",
+        attack_type="ranged",
+        flavor_kind="gas",
+        poison_intensity=8,
+        stuns_target_turns=1,
+        uses_per_encounter=None,
+    ),
+    "attraction odor": _phys_rule(
+        "Attraction Odor",
+        "defect",
+        "Gives off a sweet scent attracting wasteland herbivores and grazers.",
+        badge_label="Attraction Odor (Draws Herbivores)",
+        badge_tone="danger",
+    ),
+    "bacterial symbiosis": _phys_rule(
+        "Bacterial Symbiosis",
+        "active_attack",
+        "Toxic melee strike carrying epidermal bacteria (1d8 + Intensity 8 poison).",
+        damage_dice="1d8",
+        attack_type="melee",
+        flavor_kind="acid",
+        poison_intensity=8,
+        uses_per_encounter=None,
+    ),
+    "barbed leaves": _phys_rule(
+        "Barbed Leaves",
+        "active_attack",
+        "Lashes out with hooked 2.5 cm barbs (1d6+1 slashing damage).",
+        damage_dice="1d6+1",
+        attack_type="melee",
+        flavor_kind="generic",
+        uses_per_encounter=None,
+    ),
+    "berries": _phys_rule(
+        "Berries",
+        "active_heal",
+        "Consumes ripe medicinal berries to restore 1d6+2 HP (1/encounter).",
+        attack_type="special",
+        flavor_kind="generic",
+        heal_dice="1d6+2",
+        uses_per_encounter=1,
+        badge_label="Berries (Heal 1d6+2)",
+        badge_tone="ok",
+    ),
+    "boring tendrils": _phys_rule(
+        "Boring Tendrils",
+        "active_attack",
+        "Acid-abrasive tendrils bore into armor and flesh (1d8 damage).",
+        damage_dice="1d8",
+        attack_type="melee",
+        flavor_kind="acid",
+        uses_per_encounter=None,
+    ),
+    "carnivorous jaws": _phys_rule(
+        "Carnivorous Jaws",
+        "active_attack",
+        "Snaps serrated flytrap jaws in melee for 2d6 physical bite damage.",
+        damage_dice="2d6",
+        attack_type="melee",
+        flavor_kind="bite",
+        uses_per_encounter=None,
+    ),
+    "contact poison sap": _phys_rule(
+        "Contact Poison Sap",
+        "active_attack",
+        "Whips toxic sap across a target (1d4 + Intensity 10 contact poison).",
+        damage_dice="1d4",
+        attack_type="melee",
+        flavor_kind="acid",
+        poison_intensity=10,
+        uses_per_encounter=None,
+    ),
+    "daylight stasis": _phys_rule(
+        "Daylight Stasis",
+        "defect",
+        "Sluggish in bright midday glare; prefers shaded ruins or dusk marches.",
+        badge_label="Daylight Stasis",
+        badge_tone="danger",
+    ),
+    "dissolving juices": _phys_rule(
+        "Dissolving Juices",
+        "active_attack",
+        "Sprays caustic digestive sap at short range for 2d6 acid damage.",
+        damage_dice="2d6",
+        attack_type="ranged",
+        flavor_kind="acid",
+        uses_per_encounter=None,
+    ),
+    "electrical generation": _phys_rule(
+        "Electrical Generation",
+        "active_attack",
+        "Discharges a vine-borne 3d6 electrical shock in melee.",
+        damage_dice="3d6",
+        attack_type="melee",
+        flavor_kind="electrical",
+        uses_per_encounter=None,
+    ),
+    "explosive and/or radiated fruit or seeds": _phys_rule(
+        "Explosive and/or Radiated Fruit or Seeds",
+        "active_attack",
+        "Hurls volatile seed pods (3d6 ranged AoE burst, 2-round cooldown).",
+        damage_dice="3d6",
+        attack_type="area",
+        flavor_kind="heat",
+        hits_all_enemies=True,
+        cooldown_turns=2,
+        uses_per_encounter=None,
+    ),
+    "heat generation": _phys_rule(
+        "Heat Generation",
+        "active_attack",
+        "Casts searing 4d6 heat beams from floral organs (15m, every 3 turns).",
+        damage_dice="4d6",
+        attack_type="ranged",
+        flavor_kind="heat",
+        cooldown_turns=3,
+        uses_per_encounter=None,
+    ),
+    "low fertility": _phys_rule(
+        "Low Fertility",
+        "defect",
+        "Rare genetic stock; struggles to sprout offspring across the wasteland.",
+        badge_label="Low Fertility",
+        badge_tone="danger",
+    ),
+    "mobility": _phys_rule(
+        "Mobility",
+        "active_attack",
+        "Sweeps roots and vines to lash and entangle a foe (1d6 + 1 round stun).",
+        damage_dice="1d6",
+        attack_type="melee",
+        flavor_kind="tentacle",
+        stuns_target_turns=1,
+        uses_per_encounter=None,
+    ),
+    "parasitic attachment": _phys_rule(
+        "Parasitic Attachment",
+        "active_attack",
+        "Drives neural tendrils into a foe (1d6 + 1 round stagger).",
+        damage_dice="1d6",
+        attack_type="melee",
+        flavor_kind="tentacle",
+        stuns_target_turns=1,
+        uses_per_encounter=None,
+    ),
+    "physical reflection": _phys_rule(
+        "Physical Reflection",
+        "passive",
+        "Reflective bark bounces intense energy attacks (lasers, heat, radiation) away.",
+        reflects_energy=True,
+        badge_label="Physical Reflection (Reflects Energy)",
+        badge_tone="barrier",
+    ),
+    "poison throwing thorns": _phys_rule(
+        "Poison Throwing Thorns",
+        "active_attack",
+        "Launches envenomed dart thorns (1d6 damage + Intensity 10 poison).",
+        damage_dice="1d6",
+        attack_type="ranged",
+        flavor_kind="quills",
+        poison_intensity=10,
+        uses_per_encounter=None,
+    ),
+    "poison vines": _phys_rule(
+        "Poison Vines",
+        "active_attack",
+        "Barbed vine lash dealing 1d6 damage + Intensity 10 poison.",
+        damage_dice="1d6",
+        attack_type="melee",
+        flavor_kind="tentacle",
+        poison_intensity=10,
+        uses_per_encounter=None,
+    ),
+    "radiated plant fiber": _phys_rule(
+        "Radiated Plant Fiber",
+        "active_attack",
+        "Pulses radioactive fiber energy (3d4-intensity radiation blast, every 4 turns).",
+        attack_type="ranged",
+        flavor_kind="radiation",
+        radiation_intensity=9,
+        radiation_random=True,
+        cooldown_turns=4,
+        uses_per_encounter=None,
+    ),
+    "razor-edged leaves": _phys_rule(
+        "Razor-edged Leaves",
+        "active_attack",
+        "Slashes foes with honed razor fronds for 2d4+1 damage.",
+        damage_dice="2d4+1",
+        attack_type="melee",
+        flavor_kind="generic",
+        uses_per_encounter=None,
+    ),
+    "regeneration": _phys_rule(
+        "Regeneration",
+        "active_heal",
+        "Channel rapid botanical growth to heal 2d6 HP (1/encounter).",
+        attack_type="special",
+        flavor_kind="generic",
+        heal_dice="2d6",
+        uses_per_encounter=1,
+        badge_label="Regeneration (Heal 2d6)",
+        badge_tone="ok",
+    ),
+    "saw-edged leaves": _phys_rule(
+        "Saw-edged Leaves",
+        "active_attack",
+        "Rakes enemies with toothed branches for 1d6+1 slashing damage.",
+        damage_dice="1d6+1",
+        attack_type="melee",
+        flavor_kind="generic",
+        uses_per_encounter=None,
+    ),
+    "sonic attack ability": _phys_rule(
+        "Sonic Attack Ability",
+        "active_attack",
+        "Emits a 10m-radius 3d6 sonic shriek hitting all foes (every 4 turns).",
+        damage_dice="3d6",
+        attack_type="area",
+        flavor_kind="sonic",
+        hits_all_enemies=True,
+        cooldown_turns=4,
+        uses_per_encounter=None,
+    ),
+    "spore cloud and/or shooting seeds": _phys_rule(
+        "Spore Cloud and/or Shooting Seeds",
+        "active_attack",
+        "Bursts blinding choking spores across all foes (2 rounds -2 To-Hit / 1 round stun).",
+        attack_type="area",
+        flavor_kind="gas",
+        stuns_target_turns=1,
+        tear_gas_turns=2,
+        hits_all_enemies=True,
+        uses_per_encounter=None,
+    ),
+    "squeeze vines/roots": _phys_rule(
+        "Squeeze Vines/Roots",
+        "active_attack",
+        "Coils heavy crushing vines around target (1d6 + 1 round stun).",
+        damage_dice="1d6",
+        attack_type="melee",
+        flavor_kind="tentacle",
+        stuns_target_turns=1,
+        uses_per_encounter=None,
+    ),
+    "tangle vines": _phys_rule(
+        "Tangle Vines",
+        "active_attack",
+        "Ensnares footing with creeping vines (1d6 + 1 round stun).",
+        damage_dice="1d6",
+        attack_type="melee",
+        flavor_kind="tentacle",
+        stuns_target_turns=1,
+        uses_per_encounter=None,
+    ),
+    "temperature sensitivity": _phys_rule(
+        "Temperature Sensitivity",
+        "defect",
+        "Suffers extra heat, cold, and energy weapon trauma.",
+        badge_label="Temperature Sensitivity",
+        badge_tone="danger",
+    ),
+    "texture change": _phys_rule(
+        "Texture Change",
+        "passive",
+        "Scaled or metallic-plated bark grants natural AC 6.",
+        natural_ac=6,
+        badge_label="Texture Change (Base AC 6)",
+        badge_tone="barrier",
+    ),
+    "thorns/spines": _phys_rule(
+        "Thorns/Spines",
+        "active_attack",
+        "Whips 30 cm spikes in melee for 1d6+1 piercing damage.",
+        damage_dice="1d6+1",
+        attack_type="melee",
+        flavor_kind="quills",
+        uses_per_encounter=None,
+    ),
+    "throwing thorns": _phys_rule(
+        "Throwing Thorns",
+        "active_attack",
+        "Fires dart thorns up to 10m for 1d6 damage (3 volleys/encounter).",
+        damage_dice="1d6",
+        attack_type="ranged",
+        flavor_kind="quills",
+        uses_per_encounter=3,
+    ),
+}
+
+_PLANT_ALIASES: dict[str, str] = {
+    "explosive fruit": "explosive and/or radiated fruit or seeds",
+    "explosive seeds": "explosive and/or radiated fruit or seeds",
+    "poison thorns": "poison throwing thorns",
+    "razor leaves": "razor-edged leaves",
+    "saw leaves": "saw-edged leaves",
+    "thorns": "thorns/spines",
+    "spines": "thorns/spines",
+    "spore cloud": "spore cloud and/or shooting seeds",
+    "shooting seeds": "spore cloud and/or shooting seeds",
+    "vines": "squeeze vines/roots",
+    "squeeze vines": "squeeze vines/roots",
+    "tentacles": "squeeze vines/roots",
+    "edible fruit": "berries",
+    "sonic blast": "sonic attack ability",
+    "radiating eyes": "radiated plant fiber",
+}
+
 _PHYSICAL_ALIASES: dict[str, str] = {
     "gas generation": "gas generation - musk",
     "gas generation musk": "gas generation - musk",
@@ -1703,6 +2036,8 @@ _PHYSICAL_ALIASES: dict[str, str] = {
     "spines": "quills/spines",
     "quills spines": "quills/spines",
     "sonic attack": "sonic attack ability",
+    "radiating eyes": "radiated eyes",
+    "cold generation": "heat generation",
 }
 
 _MENTAL_ALIASES: dict[str, str] = {
@@ -1759,6 +2094,51 @@ for _aid, _arule in ARTIFACT_COMBAT_RULES.items():
 # ---------------------------------------------------------------------------
 # 5. Public Lookup & Modifier Aggregation Helpers
 # ---------------------------------------------------------------------------
+
+
+def get_plant_mutation_rule(name: str) -> dict[str, Any] | None:
+    """Look up combat rules for a 1978 vegetable/plant mutation by name or alias."""
+    raw = str(name or "").strip()
+    if not raw:
+        return None
+    key = _normalize_key(raw)
+    if key in PLANT_MUTATION_COMBAT_RULES:
+        return copy.deepcopy(PLANT_MUTATION_COMBAT_RULES[key])
+
+    simplified = _NON_ALNUM_RE.sub(" ", key).strip()
+    alias_target = _PLANT_ALIASES.get(key) or _PLANT_ALIASES.get(simplified)
+    if alias_target and alias_target in PLANT_MUTATION_COMBAT_RULES:
+        return copy.deepcopy(PLANT_MUTATION_COMBAT_RULES[alias_target])
+
+    for rule_key, rule in PLANT_MUTATION_COMBAT_RULES.items():
+        if _NON_ALNUM_RE.sub(" ", rule_key).strip() == simplified:
+            return copy.deepcopy(rule)
+    return None
+
+
+def get_mutation_combat_rule(
+    name: str,
+    category: MutationCategory | str | None = None,
+) -> dict[str, Any]:
+    """Look up combat rules for a physical or plant mutation, checking both pools safely."""
+    cat_val = (
+        category.value
+        if isinstance(category, MutationCategory)
+        else str(category or "")
+    ).strip().lower()
+    if cat_val == "plant":
+        plant_rule = get_plant_mutation_rule(name)
+        if plant_rule is not None:
+            return plant_rule
+        return get_physical_mutation_rule(name)
+
+    phys_rule = get_physical_mutation_rule(name)
+    if phys_rule.get("kind") != "non_combat" or phys_rule.get("summary") != "No specialized arena combat effect.":
+        return phys_rule
+    plant_fallback = get_plant_mutation_rule(name)
+    if plant_fallback is not None:
+        return plant_fallback
+    return phys_rule
 
 
 def get_physical_mutation_rule(name: str) -> dict[str, Any]:
@@ -1910,7 +2290,12 @@ def compute_character_combat_modifiers(character: CharacterSheet) -> dict[str, A
         m_name = _mutation_name(mut)
         if not m_name:
             continue
-        rule = get_physical_mutation_rule(m_name)
+        m_cat = (
+            mut.category
+            if isinstance(mut, MutationEntry)
+            else (mut.get("category") if isinstance(mut, dict) else None)
+        )
+        rule = get_mutation_combat_rule(m_name, category=m_cat)
         canon = rule["name"]
         if canon in seen_phys:
             continue

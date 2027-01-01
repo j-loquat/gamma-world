@@ -524,6 +524,20 @@ export function renderTacticalArenaStage({
   const foeAc = target?.ac ?? combatState?.profile?.armor_class ?? 10;
 
   const enemyBadges = [];
+  if (combatState?.isRobot || combatState?.hijackEligible) {
+    const modeLabel = String(combatState.operationalMode || "programmed").replace(
+      /\b\w/g,
+      (ch) => ch.toUpperCase()
+    );
+    const stageVal = combatState.securityStage ?? creature?.security_stage ?? 2;
+    enemyBadges.push(
+      el(
+        "span",
+        { className: "arena-status-chip robot-mode-pill" },
+        `🤖 Mode: ${modeLabel} · Stage ${stageVal} I.D.`
+      )
+    );
+  }
   if (tactical.enemy_blind_turns > 0) {
     enemyBadges.push(
       el(

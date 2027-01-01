@@ -202,6 +202,12 @@ export const combatModule = {
       tactical: normalizeTacticalState(null, null),
       vehicleContext: null,
       vehicleShieldHp: 0,
+      isRobot: false,
+      hijackEligible: false,
+      operationalMode: null,
+      securityStage: null,
+      hijackCooldown: 0,
+      hijackRecruitChecked: false,
       pendingFloatChips: [],
       log: [], // { roundLabel, tone, flavor, mechanics, text, exchangeId }
     };
@@ -2314,7 +2320,10 @@ export const combatModule = {
       if (physicalPowers.length > 0) {
         const chosenPhys = ensureSelectedPhysicalPower();
         const physUsed = chosenPhys ? isPowerUsed(chosenPhys.name) : false;
-        const physIsBuff = chosenPhys && String(chosenPhys.kind || "") === "active_buff";
+        const physKind = chosenPhys ? String(chosenPhys.kind || "") : "";
+        const physIsBuff = physKind === "active_buff";
+        const physIsHeal = physKind === "active_heal";
+        const physIsSelf = physIsBuff || physIsHeal;
         const physSelect = el(
           "select",
           {
@@ -2347,9 +2356,11 @@ export const combatModule = {
             ? "Incapacitated"
             : physUsed
               ? "Used"
-              : physIsBuff
-                ? "Activate Buff"
-                : "Use Power";
+              : physIsHeal
+                ? "Heal Self"
+                : physIsBuff
+                  ? "Activate Buff"
+                  : "Use Power";
 
         secondaryRowItems.push(
           el(
@@ -2361,7 +2372,7 @@ export const combatModule = {
               "button",
               {
                 type: "button",
-                className: physIsBuff ? "btn btn-secondary combat-barrier-btn" : "btn btn-secondary",
+                className: physIsSelf ? "btn btn-secondary combat-barrier-btn" : "btn btn-secondary",
                 disabled:
                   state.busy ||
                   combatEnded ||
@@ -2370,7 +2381,7 @@ export const combatModule = {
                   explorerIncapacitated ||
                   !chosenPhys ||
                   physUsed ||
-                  (!physIsBuff && !target),
+                  (!physIsSelf && !target),
                 title: chosenPhys?.summary || "Use active physical mutation power.",
                 onClick: handlePhysicalPower,
               },
@@ -2540,10 +2551,99 @@ export const combatModule = {
           })
         : null;
 
+      let hijackBarEl = null;
+      if (state.hijackEligible && !combatEnded) {
+        const modeRaw = String(state.operationalMode || "programmed");
+        const modeLabel = modeRaw.replace(/\b\w/g, (ch) => ch.toUpperCase());
+        const stageLabel = state.securityStage ?? state.creature?.security_stage ?? 2;
+        const cooldown = Math.max(0, Number(state.hijackCooldown || 0));
+        const canBindCompanion = !isCompanionActive();
+
+        const recruitCheckbox = canBindCompanion
+          ? el("input", {
+              type: "checkbox",
+              id: "combat-hijack-recruit",
+              checked: Boolean(state.hijackRecruitChecked),
+              disabled: state.busy || cooldown > 0,
+              onChange: () => {
+                state.hijackRecruitChecked = Boolean(recruitCheckbox.checked);
+              },
+            })
+          : null;
+        if (recruitCheckbox) {
+          recruitCheckbox.checked = Boolean(state.hijackRecruitChecked);
+        }
+
+        const hijackBtnLabel =
+          cooldown > 0
+            ? `⚡ Override Recharging (${cooldown} rd)`
+            : "⚡ Hijack / Override Robot";
+
+        hijackBarEl = el(
+          "div",
+          { id: "combat-hijack-bar", className: "combat-hijack-bar" },
+          el(
+            "div",
+            { className: "combat-hijack-meta" },
+            el(
+              "span",
+              { className: "badge robot-mode-pill" },
+              `🤖 Mode: ${modeLabel} · Stage ${stageLabel}`
+            ),
+            cooldown > 0
+              ? el(
+                  "span",
+                  { className: "badge badge-warn" },
+                  `Cooldown: ${cooldown} rd`
+                )
+              : null
+          ),
+          el(
+            "div",
+            { className: "combat-hijack-controls" },
+            recruitCheckbox
+              ? el(
+                  "label",
+                  { className: "combat-hijack-recruit-label", for: "combat-hijack-recruit" },
+                  recruitCheckbox,
+                  "Bind as Companion"
+                )
+              : null,
+            el(
+              "button",
+              {
+                type: "button",
+                id: "combat-hijack-robot-btn",
+                className: "btn btn-secondary btn-sm combat-hijack-btn",
+                disabled:
+                  state.busy ||
+                  explorerFallen ||
+                  explorerParalyzed ||
+                  explorerIncapacitated ||
+                  !target ||
+                  !state.explorer?.id ||
+                  cooldown > 0,
+                title:
+                  cooldown > 0
+                    ? `Anti-tamper lockout active (${cooldown} round(s) remaining).`
+                    : !state.explorer?.id
+                      ? "Save or select an explorer to attempt robotic hijack."
+                      : "Attempt a 1978 robotic hijack / Stage I.D. override.",
+                onClick: handleHijackRobot,
+              },
+              hijackBtnLabel
+            )
+          )
+        );
+      }
+
       if (tacticalStrip) {
         actionBarEl.append(tacticalStrip);
       }
       actionBarEl.append(primaryRow);
+      if (hijackBarEl) {
+        actionBarEl.append(hijackBarEl);
+      }
       if (secondaryRowItems.length > 0) {
         actionBarEl.append(
           el("div", { className: "combat-action-row combat-action-row-secondary" }, ...secondaryRowItems)
@@ -2905,6 +3005,9 @@ export const combatModule = {
           state.acBuffBonus = 0;
         }
       }
+      if (state.hijackCooldown > 0) {
+        state.hijackCooldown = Math.max(0, Number(state.hijackCooldown) - 1);
+      }
 
       let newlyParalyzedTurns = 0;
       if (res.character_paralyzed) {
@@ -3170,6 +3273,24 @@ export const combatModule = {
         state.initiative = res.initiative;
         state.robotClearance =
           res.robot_clearance && res.robot_clearance.applicable ? res.robot_clearance : null;
+        state.isRobot = Boolean(
+          res.is_robot ||
+            res.hijack_eligible ||
+            res.creature?.workshop_kind === "robot" ||
+            res.creature?.security_stage !== undefined && res.creature?.security_stage !== null
+        );
+        state.hijackEligible = Boolean(res.hijack_eligible ?? state.isRobot);
+        state.operationalMode = res.operational_mode || res.creature?.operational_mode || (state.isRobot ? "programmed" : null);
+        state.securityStage =
+          res.security_stage !== undefined && res.security_stage !== null
+            ? Number(res.security_stage)
+            : res.creature?.security_stage !== undefined && res.creature?.security_stage !== null
+              ? Number(res.creature.security_stage)
+              : state.isRobot
+                ? 2
+                : null;
+        state.hijackCooldown = 0;
+        state.hijackRecruitChecked = false;
         state.combatModifiers = res.combat_modifiers || res.character?.combat_modifiers || null;
         state.monsters = (res.monsters || []).map((m) => ({
           ...m,
@@ -3942,10 +4063,11 @@ export const combatModule = {
       const target = ensureTargetSelected();
       const chosenPhys = ensureSelectedPhysicalPower();
       const powerName = chosenPhys ? chosenPhys.name : "";
-      const isBuff = chosenPhys && String(chosenPhys.kind || "") === "active_buff";
+      const physKind = chosenPhys ? String(chosenPhys.kind || "") : "";
+      const isSelfPhys = physKind === "active_buff" || physKind === "active_heal";
       if (
         !powerName ||
-        (!isBuff && !target) ||
+        (!isSelfPhys && !target) ||
         state.busy ||
         state.outcome ||
         isExplorerFallen() ||
@@ -4000,6 +4122,32 @@ export const combatModule = {
 
         const physImpact = applyAffectedMonsters(res.affected_monsters, target, res);
 
+        const healedHp = Math.max(0, Number(res.healed_hp || 0));
+        if (
+          res.new_character_hp !== undefined &&
+          res.new_character_hp !== null &&
+          Number.isFinite(Number(res.new_character_hp))
+        ) {
+          state.explorer.current_hp = Math.min(
+            Number(state.explorer.max_hp || 9999),
+            Math.max(0, Number(res.new_character_hp))
+          );
+          syncExplorerHudQuietly();
+        }
+        if (healedHp > 0) {
+          queueFloatChip("player", `+${healedHp} HP`, "ok");
+        }
+
+        const barrierGain = Math.max(0, Number(res.barrier_hp_gained || 0));
+        if (barrierGain > 0) {
+          state.forceFieldHp = Math.max(0, Number(state.forceFieldHp || 0)) + barrierGain;
+          state.forceFieldMaxHp = Math.max(
+            Number(state.forceFieldMaxHp || 0),
+            state.forceFieldHp
+          );
+          queueFloatChip("player", `🛡 +${barrierGain} Adaptive Barrier`, "barrier");
+        }
+
         if (Number(res.evasion_turns_gained || 0) > 0) {
           state.evasionTurns = Math.max(state.evasionTurns, Number(res.evasion_turns_gained));
           state.evasionPenalty = Math.max(state.evasionPenalty, Number(res.evasion_penalty || 2));
@@ -4017,8 +4165,12 @@ export const combatModule = {
         resetCryoPyroStreak();
 
         let physTone = res.hit ? "hit" : "miss";
-        if (
+        if (res.kind === "active_heal" || healedHp > 0) {
+          physTone = "heal";
+          ctx.audio?.playSfx("heal_chime");
+        } else if (
           res.kind === "active_buff" ||
+          barrierGain > 0 ||
           Number(res.evasion_turns_gained || 0) > 0 ||
           Number(res.ac_buff_bonus || 0) > 0
         ) {
@@ -4069,6 +4221,148 @@ export const combatModule = {
         }
       } catch (err) {
         state.error = err.message || "Physical mutation power failed.";
+      } finally {
+        state.busy = false;
+        renderAll();
+      }
+    }
+
+    async function handleHijackRobot() {
+      const target = ensureTargetSelected();
+      if (
+        !state.hijackEligible ||
+        !target ||
+        !state.explorer?.id ||
+        state.busy ||
+        state.outcome ||
+        isExplorerFallen() ||
+        state.explorerParalyzed ||
+        isExplorerIncapacitated() ||
+        Number(state.hijackCooldown || 0) > 0
+      ) {
+        return;
+      }
+
+      const roundTag = `R${state.meleeRound}`;
+      state.busy = true;
+      state.error = "";
+      renderActionBar();
+
+      try {
+        const exchangeId = ++state.exchangeSeq;
+        const payload = {
+          char_id: state.explorer.id,
+          target_index: target.index,
+          creature_slug: state.creature?.slug || state.selectedCreatureSlug || null,
+          operational_mode: state.operationalMode || "programmed",
+          security_stage:
+            state.securityStage !== null && state.securityStage !== undefined
+              ? Number(state.securityStage)
+              : 2,
+          monsters: deepClone(state.monsters),
+          custom_creature: state.creature || null,
+          recruit_if_vacant: Boolean(state.hijackRecruitChecked),
+        };
+
+        const res = await apiJson("/api/combat/hijack-robot", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+
+        if (Array.isArray(res.monsters)) {
+          state.monsters = res.monsters.map((m) => ({
+            ...m,
+            stunned_turns: Number(m.stunned_turns || 0),
+            tear_gas_turns: Number(m.tear_gas_turns || 0),
+            energy_screen_hp: Number(m.energy_screen_hp || 0),
+            energy_screen_max_hp: Number(m.energy_screen_max_hp || 0),
+          }));
+        }
+        state.hijackCooldown = Math.max(0, Number(res.hijack_cooldown ?? 0));
+
+        if (res.character) {
+          if (
+            res.character.current_hp !== undefined &&
+            res.character.current_hp !== null
+          ) {
+            state.explorer.current_hp = Math.max(0, Number(res.character.current_hp));
+          }
+          if (Array.isArray(res.character.companions)) {
+            state.explorer.companions = deepClone(res.character.companions);
+          }
+          if (res.recruited_companion) {
+            state.companionRobot = deepClone(res.recruited_companion);
+            state.hijackRecruitChecked = false;
+          }
+          if (typeof ctx.setActiveCharacter === "function") {
+            await ctx.setActiveCharacter(res.character);
+          }
+          syncExplorerHudQuietly(res.character);
+        } else if (res.recruited_companion) {
+          state.companionRobot = deepClone(res.recruited_companion);
+          state.hijackRecruitChecked = false;
+        }
+
+        const entries = Array.isArray(res.log_entries) ? res.log_entries : [];
+        if (entries.length > 0) {
+          for (const entry of entries) {
+            pushLogEntry({
+              roundLabel: roundTag,
+              tone: entry.tone || (res.success ? "hit" : "hazard"),
+              flavor: entry.flavor || "",
+              mechanics: entry.mechanics || entry.text || "",
+              text: entry.text || entry.mechanics || "",
+              exchangeId,
+            });
+          }
+        } else {
+          pushLogEntry({
+            roundLabel: roundTag,
+            tone: res.success ? "hit" : "hazard",
+            flavor: res.flavor_line || "",
+            mechanics: res.mechanics_line || "",
+            text: res.mechanics_line || "Robot hijack attempt resolved.",
+            exchangeId,
+          });
+        }
+
+        if (res.success) {
+          ctx.audio?.playSfx("artifact_ping");
+          queueFloatChip("enemy", "⚡ HIJACKED!", "ok");
+          showToast(res.mechanics_line || "Robotic unit hijacked!", "ok", 3400);
+        } else {
+          ctx.audio?.playSfx("hazard_alarm");
+          const dmg = Math.max(0, Number(res.feedback_damage || 0));
+          if (dmg > 0) {
+            queueFloatChip("player", `⚡ -${dmg} Shock`, "danger");
+          }
+          showToast(res.mechanics_line || "Robot override failed!", "danger", 3400);
+        }
+
+        if (Number(state.explorer.current_hp) <= 0) {
+          state.explorerDefeated = true;
+          state.outcome = "defeat";
+          syncExplorerHudQuietly();
+        } else if (getLivingMonsters().length === 0) {
+          state.outcome = "victory";
+          ctx.audio?.playSfx("victory");
+          pushLogEntry({
+            roundLabel: roundTag,
+            tone: "victory",
+            flavor: `All ${state.creature?.name || "hostile units"} neutralized or hijacked!`,
+            mechanics: "Victory · Claim 1E XP, save HP, and roll salvage above",
+            text: `All ${state.creature?.name || "hostile units"} neutralized! Claim XP and roll salvage above.`,
+            exchangeId,
+          });
+          await maybeAutoClaimVictoryAftermath();
+        } else {
+          ensureTargetSelected();
+        }
+
+        persistCombatState();
+      } catch (err) {
+        state.error = err?.message || "Robot hijack attempt failed.";
+        showToast(state.error, "danger", 3400);
       } finally {
         state.busy = false;
         renderAll();

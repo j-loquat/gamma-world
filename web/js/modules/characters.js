@@ -41,7 +41,12 @@ import {
   renderCompanionBondPanel,
 } from "/web/js/modules/logistics_ui.js?v=20";
 
-const CHARACTER_TYPES = ["Pure Strain Human", "Humanoid", "Mutated Animal"];
+const CHARACTER_TYPES = [
+  "Pure Strain Human",
+  "Humanoid",
+  "Mutated Animal",
+  "Sentient Plant",
+];
 const TIME_FIELD_MANIPULATION = "Time Field Manipulation";
 const HEIGHTENED_INTELLIGENCE = "Heightened Intelligence";
 const REPAIRABLE_CONDITIONS = new Set(["Obviously Broken", "Poor", "Fair", "Good"]);
@@ -667,6 +672,8 @@ export const charactersModule = {
       selectableMental: [],
       selectablePhysicalDefects: [],
       selectableMentalDefects: [],
+      selectablePlant: [],
+      selectablePlantDefects: [],
       slotSelections: {},
       logistics: null,
       logisticsCharId: null,
@@ -920,7 +927,7 @@ export const charactersModule = {
         {
           icon: "⚔",
           title: "Roll & Equip Your Explorer",
-          desc: "Generate a Pure Strain Human, Humanoid, or Mutated Animal with 1978 tables and Haven's free Frontier Starter Kit.",
+          desc: "Generate a Pure Strain Human, Humanoid, Mutated Animal, or Sentient Plant with 1978 tables and Haven's free Frontier Starter Kit.",
         },
         {
           icon: "⬡",
@@ -1420,16 +1427,27 @@ export const charactersModule = {
       const speciesInput = el("input", {
         type: "text",
         id: "gen-species",
-        placeholder: "e.g. Wolf, Raccoon, Bear, Hawk",
+        placeholder:
+          selectedType === "Sentient Plant"
+            ? "e.g., Sun-Lotus Vine, Iron-Bark Oak, Briar-Fern, Thorn-Cactus"
+            : "e.g. Wolf, Raccoon, Bear, Hawk",
         value: state.genSpecies,
         onInput: () => {
           state.genSpecies = speciesInput.value;
         },
       });
+      const speciesLabel = el(
+        "label",
+        { for: "gen-species" },
+        selectedType === "Sentient Plant" ? "Base Plant Species" : "Base Animal Species"
+      );
       const speciesField = el(
         "div",
-        { className: "char-field", hidden: selectedType !== "Mutated Animal" },
-        el("label", { for: "gen-species" }, "Base Animal Species"),
+        {
+          className: "char-field",
+          hidden: selectedType !== "Mutated Animal" && selectedType !== "Sentient Plant",
+        },
+        speciesLabel,
         speciesInput
       );
 
@@ -1492,8 +1510,13 @@ export const charactersModule = {
         state.genCharType = typeSelect.value;
         state.genMutMethod = mutSelect.value;
         const isAnimal = typeSelect.value === "Mutated Animal";
+        const isPlant = typeSelect.value === "Sentient Plant";
         const isPSH = typeSelect.value === "Pure Strain Human";
-        speciesField.hidden = !isAnimal;
+        speciesField.hidden = !(isAnimal || isPlant);
+        speciesLabel.textContent = isPlant ? "Base Plant Species" : "Base Animal Species";
+        speciesInput.placeholder = isPlant
+          ? "e.g., Sun-Lotus Vine, Iron-Bark Oak, Briar-Fern, Thorn-Cactus"
+          : "e.g. Wolf, Raccoon, Bear, Hawk";
         mutSelect.disabled = isPSH;
         chooseDefectsField.hidden = isPSH || mutSelect.value !== "method_2";
       }
@@ -1529,7 +1552,8 @@ export const charactersModule = {
                 name: state.genName.trim(),
                 character_type: state.genCharType,
                 base_animal_species:
-                  state.genCharType === "Mutated Animal"
+                  state.genCharType === "Mutated Animal" ||
+                  state.genCharType === "Sentient Plant"
                     ? state.genSpecies.trim() || null
                     : null,
                 attribute_method: state.genAttrMethod,
@@ -1549,6 +1573,8 @@ export const charactersModule = {
               state.selectableMental = res.selectable_mental || [];
               state.selectablePhysicalDefects = res.selectable_physical_defects || [];
               state.selectableMentalDefects = res.selectable_mental_defects || [];
+              state.selectablePlant = res.selectable_plant || [];
+              state.selectablePlantDefects = res.selectable_plant_defects || [];
               state.slotSelections = {};
               renderBody();
             } catch (err) {
@@ -1604,6 +1630,11 @@ export const charactersModule = {
           physical: new Set(
             inter.mutation_slots
               .filter((s) => s.category === "physical" && s.assigned_mutation)
+              .map((s) => s.assigned_mutation.name)
+          ),
+          plant: new Set(
+            inter.mutation_slots
+              .filter((s) => s.category === "plant" && s.assigned_mutation)
               .map((s) => s.assigned_mutation.name)
           ),
           mental: new Set(
@@ -1691,9 +1722,33 @@ export const charactersModule = {
           }
         }
 
+        if (
+          inter.character_type === "Sentient Plant" ||
+          inter.mutation_slots.some((s) => s.category === "plant")
+        ) {
+          slotList.append(
+            el(
+              "div",
+              { className: "plant-type-header" },
+              el("h4", { className: "plant-section-title" }, "Botanical / Vegetable Mutations"),
+              el(
+                "span",
+                { className: "badge plant-type-badge" },
+                "🌱 Natural Bark AC 8 · Daylight Photosynthesis"
+              )
+            )
+          );
+        }
+
         for (const slot of inter.mutation_slots) {
           const slotCard = el("div", { className: "char-slot-card" });
-          const headerText = `${slot.category === "physical" ? "Physical" : "Mental"} Slot ${slot.slot_index}`;
+          const isPlantSlot =
+            slot.category === "plant" ||
+            (inter.character_type === "Sentient Plant" && slot.category === "physical");
+          const catKey = assignedByCat[slot.category] ? slot.category : isPlantSlot ? "plant" : "physical";
+          const headerText = isPlantSlot
+            ? `Botanical / Vegetable Mutation Slot ${slot.slot_index}`
+            : `${slot.category === "physical" ? "Physical" : "Mental"} Slot ${slot.slot_index}`;
 
           if (!slot.is_choice_required && slot.assigned_mutation) {
             slotCard.append(
@@ -1708,8 +1763,16 @@ export const charactersModule = {
               el("p", { className: "muted char-mutation-desc" }, slot.assigned_mutation.description || "")
             );
           } else {
-            const pool =
-              slot.category === "physical"
+            const plantPool = slot.is_defect_slot
+              ? state.selectablePlantDefects
+              : state.selectablePlant;
+            const pool = isPlantSlot
+              ? plantPool.length > 0
+                ? plantPool
+                : slot.is_defect_slot
+                  ? state.selectablePhysicalDefects
+                  : state.selectablePhysical
+              : slot.category === "physical"
                 ? slot.is_defect_slot
                   ? state.selectablePhysicalDefects
                   : state.selectablePhysical
@@ -1728,7 +1791,7 @@ export const charactersModule = {
               style: "margin: 6px 0 0; font-size: 0.82rem;",
             });
             const optionMeta = pool.map((m) => {
-              const alreadyAssigned = assignedByCat[slot.category].has(m.name);
+              const alreadyAssigned = assignedByCat[catKey].has(m.name);
               const opt = el(
                 "option",
                 {
@@ -2148,6 +2211,7 @@ export const charactersModule = {
           )
         );
 
+        const isGenPlant = ch.character_type === "Sentient Plant";
         const completeNodes = [
           el(
             "div",
@@ -2159,8 +2223,15 @@ export const charactersModule = {
               el(
                 "p",
                 { className: "muted" },
-                `${ch.character_type}${ch.base_animal_species ? ` (${ch.base_animal_species})` : ""} · HP ${ch.max_hp} · AC ${ch.armor_class} · ${ch.domars} Domars`
-              )
+                `${ch.character_type}${ch.base_animal_species ? ` · ${isGenPlant ? "Plant Species" : "Species"}: ${ch.base_animal_species}` : ""} · HP ${ch.max_hp} · AC ${ch.armor_class} · ${ch.domars} Domars`
+              ),
+              isGenPlant
+                ? el(
+                    "span",
+                    { className: "badge plant-type-badge" },
+                    "🌱 Natural Bark AC 8 · Daylight Photosynthesis"
+                  )
+                : null
             ),
             el("div", { className: "char-save-inline" }, saveNameInput, saveBtn)
           ),
@@ -2169,7 +2240,10 @@ export const charactersModule = {
           el(
             "div",
             { className: "char-mutations-grid" },
-            renderMutationsList("Physical Mutations", ch.physical_mutations),
+            renderMutationsList(
+              isGenPlant ? "Botanical / Vegetable Mutations" : "Physical Mutations",
+              ch.physical_mutations
+            ),
             renderMutationsList("Mental Mutations", ch.mental_mutations)
           ),
           genStudioSection,
@@ -2398,8 +2472,15 @@ export const charactersModule = {
             el(
               "div",
               { className: "muted", style: "font-size: 0.82rem; margin-top: 2px;" },
-              `${sheet.character_type}${sheet.base_animal_species ? ` · ${sheet.base_animal_species}` : ""}`
-            )
+              `${sheet.character_type}${sheet.base_animal_species ? ` · ${sheet.character_type === "Sentient Plant" ? "Plant Species" : "Species"}: ${sheet.base_animal_species}` : ""}`
+            ),
+            sheet.character_type === "Sentient Plant"
+              ? el(
+                  "span",
+                  { className: "badge plant-type-badge", style: "margin-top: 5px;" },
+                  "🌱 Natural Bark AC 8 · Daylight Photosynthesis"
+                )
+              : null
           ),
           el(
             "div",
@@ -3835,7 +3916,12 @@ export const charactersModule = {
           el(
             "div",
             { className: "char-mutations-grid" },
-            renderMutationsList("Physical Mutations & Defects", draft.physical_mutations),
+            renderMutationsList(
+              draft.character_type === "Sentient Plant"
+                ? "Botanical / Vegetable Mutations"
+                : "Physical Mutations & Defects",
+              draft.physical_mutations
+            ),
             renderMutationsList("Mental Mutations & Defects", draft.mental_mutations)
           )
         );

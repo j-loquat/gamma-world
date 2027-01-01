@@ -41,6 +41,7 @@ from app.engine.expedition_flavor import (
     narrate_radiation_event,
 )
 from app.engine.experience import get_experience_status
+from app.engine.field_gear import activate_field_ability, get_available_field_abilities
 from app.engine.shared_haven import (
     SharedHavenStore,
     build_shared_haven_view,
@@ -83,6 +84,12 @@ class ExpeditionTravelRequest(BaseModel):
 
 class ExpeditionActionRequest(BaseModel):
     char_id: str = Field(..., min_length=1, max_length=96)
+    seed: int | None = None
+
+
+class UseFieldGearRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=96)
+    ability_id: str = Field(..., min_length=1, max_length=80)
     seed: int | None = None
 
 
@@ -361,6 +368,7 @@ async def api_get_expedition(request: Request, char_id: str) -> dict[str, Any]:
         "active_hazards": sheet.active_hazards,
         "campaign_journal": sheet.campaign_journal,
         "experience_status": get_experience_status(sheet),
+        "field_abilities": get_available_field_abilities(sheet, expedition),
         "character": sheet.model_dump(mode="json"),
     }
 
@@ -557,6 +565,34 @@ async def api_camp_and_rest(
     saved = store.save_character(updated)
     return {
         **result,
+        "experience_status": get_experience_status(saved),
+        "character": saved.model_dump(mode="json"),
+    }
+
+
+@router.post("/use-field-gear")
+async def api_use_field_gear(
+    request: Request,
+    payload: UseFieldGearRequest,
+) -> dict[str, Any]:
+    """Activate an owned non-combat Field Artifact, Utility Mutation, or Sentient Plant innate power."""
+    data = _get_game_data(request)
+    store = _get_store(request)
+    sheet = _load_character_or_404(store, payload.char_id)
+    try:
+        result, updated = activate_field_ability(
+            data,
+            sheet,
+            payload.ability_id,
+            rng=_make_rng(payload.seed),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    saved = store.save_character(updated)
+    return {
+        **result,
+        "haven": get_haven_outpost_state(data, saved),
         "experience_status": get_experience_status(saved),
         "character": saved.model_dump(mode="json"),
     }

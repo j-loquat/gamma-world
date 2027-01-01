@@ -11,8 +11,10 @@ from typing import Any
 from app.engine.artifacts import parse_condition_from_notes
 from app.engine.characters import (
     CharacterSheet,
+    CharacterType,
     EquippedArmor,
     EquippedWeapon,
+    MutationCategory,
     has_total_carapace,
 )
 from app.engine.combat_aftermath import (
@@ -29,7 +31,7 @@ from app.engine.combat_catalog import (
     get_common_gear_combat_rule,
     get_equipped_armor_energy_absorption,
     get_mental_mutation_rule,
-    get_physical_mutation_rule,
+    get_mutation_combat_rule,
 )
 from app.engine.combat_companion import (
     _apply_energy_screen as _apply_energy_screen,
@@ -62,6 +64,7 @@ from app.engine.creatures import get_creature, roll_creature_encounter
 from app.engine.data_store import GameData
 from app.engine.dice import parse_and_roll, roll_dice, roll_individual
 from app.engine.equipment import get_outfitter_catalog
+from app.engine.field_gear import resolve_robot_operational_mode
 from app.engine.inventory_state import parse_shots_from_notes
 from app.engine.logistics import is_ammo_clip_item, is_energy_cell_item
 from app.engine.matrices import (
@@ -1556,6 +1559,9 @@ def start_combat(
         creature.get("workshop_kind") == "robot"
         or creature.get("security_stage") is not None
     )
+    operational_mode = (
+        resolve_robot_operational_mode(creature, rng=generator) if is_robot else None
+    )
     robot_clearance = (
         evaluate_robot_clearance(character, creature.get("security_stage"))
         if is_robot
@@ -1847,6 +1853,9 @@ def start_combat(
         "is_custom": bool(creature.get("is_custom", False)),
         "workshop_kind": creature.get("workshop_kind"),
         "security_stage": creature.get("security_stage"),
+        "is_robot": is_robot,
+        "hijack_eligible": is_robot,
+        "operational_mode": operational_mode,
         "robot_clearance": robot_clearance,
         "companion_robot": companion_robot,
         "vehicle_context": resolved_vehicle_context,
@@ -2592,12 +2601,27 @@ def resolve_player_physical_power(
     target_energy_screen_hp: int = 0,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
-    """Resolve an active 1978 Gamma World physical mutation power (attack or buff)."""
+    """Resolve an active 1978 Gamma World physical or vegetable/plant mutation power."""
     generator = rng if rng is not None else random.Random()
-    rule = get_physical_mutation_rule(mutation_name)
+    matched_cat: MutationCategory | None = (
+        MutationCategory.PLANT
+        if character.character_type == CharacterType.SENTIENT_PLANT
+        else None
+    )
+    needle = mutation_name.strip().lower()
+    for mut in character.physical_mutations:
+        if mut.name.strip().lower() == needle:
+            matched_cat = mut.category
+            break
+    rule = (
+        get_mutation_combat_rule(mutation_name, category=matched_cat)
+        if matched_cat is not None
+        else get_mutation_combat_rule(mutation_name)
+    )
     canonical_name = str(rule["name"])
     kind = str(rule["kind"])
     uses_limit = rule.get("uses_per_encounter")
+    cooldown_turns = int(rule.get("cooldown_turns") or 0)
     attacker_name = character.name or "Character"
     safe_ac = _clamp(target_ac, 1, 10)
     safe_cn = _clamp(target_cn, 3, 18)
@@ -2621,6 +2645,11 @@ def resolve_player_physical_power(
             "evasion_penalty": 0,
             "ac_buff_bonus": 0,
             "ac_buff_turns": 0,
+            "barrier_hp_gained": 0,
+            "healed_hp": 0,
+            "new_character_hp": None,
+            "poison_applied": None,
+            "cooldown_turns": cooldown_turns,
             "affected_monsters": [],
             "uses_per_encounter": uses_limit,
             "power_marked_used": False,
@@ -2641,7 +2670,7 @@ def resolve_player_physical_power(
         return payload
 
     # Reject non_combat, passive, or defect physical mutations
-    if kind not in ("active_attack", "active_buff"):
+    if kind not in ("active_attack", "active_buff", "active_heal"):
         reason = f"{canonical_name} is a {kind.replace('_', ' ')} mutation and cannot be activated as a combat power."
         return _base_response(
             blocked_reason=reason,
@@ -2674,7 +2703,31 @@ def resolve_player_physical_power(
             mechanics_line=reason,
         )
 
-    # Active Buff powers (Chameleon Powers, Density Control)
+    # Active Heal powers (Sentient Plant Berries / Regeneration)
+    if kind == "active_heal" and rule.get("heal_dice"):
+        h_roll = parse_and_roll(str(rule["heal_dice"]), rng=generator)
+        healed = max(1, h_roll.total)
+        new_char_hp = min(int(character.max_hp), int(character.current_hp) + healed)
+        actual_healed = max(0, new_char_hp - int(character.current_hp))
+        mechanics_line = (
+            f"{canonical_name} healed +{actual_healed} HP ({rule['heal_dice']}={healed}; "
+            f"{new_char_hp}/{character.max_hp} HP)."
+        )
+        log_line = f"{attacker_name} invokes {canonical_name} -> {mechanics_line}"
+        flavor_line = f"Vibrant sap surges through {attacker_name}'s living tissues as {canonical_name} seals battle wounds!"
+        return _base_response(
+            hit=True,
+            healed_hp=actual_healed,
+            new_character_hp=new_char_hp,
+            power_marked_used=uses_limit is not None,
+            rolls=list(h_roll.rolls),
+            log=log_line,
+            summary=mechanics_line,
+            flavor_line=flavor_line,
+            mechanics_line=mechanics_line,
+        )
+
+    # Active Buff powers (Chameleon Powers, Density Control, Adaptation barrier)
     if kind == "active_buff":
         evasion_pen = max(0, int(rule.get("evasion_penalty_to_enemies", 0)))
         evasion_turns = 3 if evasion_pen > 0 else 0
@@ -2682,9 +2735,12 @@ def resolve_player_physical_power(
         if raw_ac_bonus == 0 and "density" in canonical_name.lower():
             raw_ac_bonus = 2
         ac_buff_turns = 3 if raw_ac_bonus > 0 else 0
+        barrier_hp_gained = max(0, int(rule.get("barrier_hp") or 0))
         marked_used = uses_limit is not None
 
         buff_parts: list[str] = []
+        if barrier_hp_gained > 0:
+            buff_parts.append(f"+{barrier_hp_gained} HP adaptive barrier")
         if evasion_pen > 0:
             buff_parts.append(f"-{evasion_pen} to enemy attacks for {evasion_turns} turns")
         if raw_ac_bonus > 0:
@@ -2708,6 +2764,7 @@ def resolve_player_physical_power(
             evasion_penalty=evasion_pen,
             ac_buff_bonus=raw_ac_bonus,
             ac_buff_turns=ac_buff_turns,
+            barrier_hp_gained=barrier_hp_gained,
             power_marked_used=marked_used,
             log=log_line,
             summary=mechanics_line,
@@ -2777,6 +2834,7 @@ def resolve_player_physical_power(
     stun_turns = 0
     tg_turns = 0
     affected_monsters: list[dict[str, Any]] = []
+    poison_applied: dict[str, Any] | None = None
     extra_notes: list[str] = []
 
     if hit:
@@ -2859,6 +2917,17 @@ def resolve_player_physical_power(
                 safe_screen_hp,
                 instant_kill=rad_lethal,
             )
+            if rule.get("poison_intensity") is not None:
+                p_int = int(rule["poison_intensity"])
+                p_res = resolve_poison(
+                    data,
+                    intensity=p_int,
+                    constitution=safe_cn,
+                    rng=generator,
+                )
+                poison_applied = {"intensity": p_int, "result": p_res}
+                p_label = str(p_res.get("label") or p_res.get("outcome") or "applied")
+                extra_notes.append(f"Poison Int {p_int}: {p_label}")
             if screen_absorbed > 0:
                 extra_notes.append(
                     f"Energy Screen absorbed {screen_absorbed} ({target_new_energy_screen_hp} screen HP left)"
@@ -2909,6 +2978,7 @@ def resolve_player_physical_power(
         target_defeated=target_defeated,
         target_stunned_turns=stun_turns,
         target_tear_gas_turns=tg_turns,
+        poison_applied=poison_applied,
         affected_monsters=affected_monsters,
         power_marked_used=uses_limit is not None,
         rolls=rolls,

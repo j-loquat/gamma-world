@@ -44,6 +44,9 @@ _CHARACTER_TYPE_ALIASES: dict[str, str] = {
     "mutated animal": "Mutated Animal",
     "mutated_animal": "Mutated Animal",
     "animal": "Mutated Animal",
+    "sentient plant": "Mutated Animal",
+    "sentient_plant": "Mutated Animal",
+    "plant": "Mutated Animal",
 }
 
 

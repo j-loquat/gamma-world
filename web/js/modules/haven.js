@@ -62,6 +62,7 @@ import {
   renderRescueBeaconsBanner,
   renderSharedHavenLockerPanel,
 } from "/web/js/modules/shared_haven_ui.js?v=20";
+import { renderFieldGearConsole } from "/web/js/modules/field_gear_ui.js?v=20";
 
 const VALID_TABS = new Set(["cantina", "market", "bench", "bays", "gate"]);
 const SELECTED_SECTOR_STORAGE_KEY = "gw_selected_sector_v1";
@@ -2292,12 +2293,27 @@ export async function mountHaven(container, ctx) {
       mountTradingPostContent();
     }
 
+    const fieldGearPanel =
+      Array.isArray(h.field_abilities) && h.field_abilities.length > 0
+        ? renderFieldGearConsole({
+            character: c,
+            expedition: null,
+            fieldAbilities: h.field_abilities,
+            ctx,
+            compact: true,
+            onUpdated: async (res) => {
+              await refreshHaven({ updatedChar: res?.character || null });
+            },
+          })
+        : null;
+
     return el(
       "div",
       { className: "haven-stage" },
       topGrid,
       sharedLockerPanel,
       logisticsReloadPanel,
+      fieldGearPanel,
       armoryPanel,
       tradingPostDetails
     );

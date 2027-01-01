@@ -54,6 +54,10 @@ from app.engine.equipment import (
 )
 from app.engine.expedition import ExpeditionConflictError, record_expedition_combat_return
 from app.engine.experience import get_experience_status
+from app.engine.field_gear import (
+    attempt_robot_hijack,
+    recruit_hijacked_robot_as_companion,
+)
 from app.engine.inventory_state import InventoryConflictError
 from app.engine.logistics import award_companion_bond_xp
 from app.engine.workshop import build_combat_creature_from_robot
@@ -358,6 +362,19 @@ class CompanionTurnRequest(BaseModel):
     explorer_hp: int = Field(default=10, ge=-999, le=9999)
     explorer_max_hp: int = Field(default=10, ge=1, le=9999)
     medical_patch_used: bool = False
+    seed: int | None = None
+
+
+class HijackRobotRequest(BaseModel):
+    char_id: str = Field(..., min_length=1, max_length=120)
+    target_index: int = Field(default=0, ge=0, le=500)
+    creature_slug: str | None = Field(default=None, max_length=120)
+    operational_mode: str | None = Field(default=None, max_length=32)
+    security_stage: int | None = Field(default=None, ge=1, le=5)
+    monsters: list[dict[str, Any]] = Field(default_factory=list)
+    custom_creature: dict[str, Any] | None = None
+    recruit_if_vacant: bool = False
+    arc_friendly_fire: bool = True
     seed: int | None = None
 
 
@@ -1022,6 +1039,161 @@ async def api_companion_turn(
         target_energy_screen_hp=payload.target_energy_screen_hp,
         rng=_make_rng(payload.seed),
     )
+
+
+@router.post("/hijack-robot")
+async def api_hijack_robot(
+    request: Request,
+    payload: HijackRobotRequest,
+) -> dict[str, Any]:
+    """Attempt to hijack or override a hostile robotic unit inside the Combat Arena."""
+    store = _get_store(request)
+    sheet = _load_character_or_404(store, payload.char_id)
+    rng = _make_rng(payload.seed)
+
+    robot_creature: dict[str, Any]
+    if isinstance(payload.custom_creature, dict):
+        robot_creature = copy.deepcopy(payload.custom_creature)
+    elif payload.creature_slug:
+        robot_creature = copy.deepcopy(_resolve_creature_or_404(request, payload.creature_slug))
+    else:
+        robot_creature = {
+            "name": "Robotic Unit",
+            "slug": "hijacked-robot",
+            "security_stage": payload.security_stage or 2,
+        }
+
+    op_mode = str(
+        payload.operational_mode or robot_creature.get("operational_mode") or "programmed"
+    )
+    sec_stage = (
+        payload.security_stage
+        if payload.security_stage is not None
+        else (
+            int(robot_creature["security_stage"])
+            if robot_creature.get("security_stage") is not None
+            else 2
+        )
+    )
+
+    hijack_res, updated_char = attempt_robot_hijack(
+        sheet,
+        robot_creature,
+        operational_mode=op_mode,
+        security_stage=sec_stage,
+        rng=rng,
+    )
+    updated_monsters = copy.deepcopy(payload.monsters)
+    friendly_fire: dict[str, Any] | None = None
+    recruited_companion: dict[str, Any] | None = None
+    log_entries: list[dict[str, Any]] = []
+
+    if hijack_res["success"]:
+        if updated_monsters:
+            target_idx = next(
+                (
+                    i
+                    for i, m in enumerate(updated_monsters)
+                    if int(m.get("index", i + 1)) == payload.target_index
+                ),
+                payload.target_index if payload.target_index < len(updated_monsters) else 0,
+            )
+            if 0 <= target_idx < len(updated_monsters):
+                updated_monsters[target_idx]["current_hp"] = 0
+                updated_monsters[target_idx]["alive"] = False
+                updated_monsters[target_idx]["hijacked"] = True
+
+            if payload.arc_friendly_fire:
+                other_idx = next(
+                    (
+                        i
+                        for i, m in enumerate(updated_monsters)
+                        if i != target_idx
+                        and m.get("alive", True)
+                        and int(m.get("current_hp", m.get("hp", 0)) or 0) > 0
+                    ),
+                    None,
+                )
+                if other_idx is not None:
+                    arc_dmg = sum(rng.randint(1, 6) for _ in range(2))
+                    other_hp = int(
+                        updated_monsters[other_idx].get(
+                            "current_hp", updated_monsters[other_idx].get("hp", 0)
+                        )
+                    )
+                    new_other_hp = max(0, other_hp - arc_dmg)
+                    updated_monsters[other_idx]["current_hp"] = new_other_hp
+                    updated_monsters[other_idx]["alive"] = new_other_hp > 0
+                    other_label = str(
+                        updated_monsters[other_idx].get("label") or f"Foe #{other_idx + 1}"
+                    )
+                    friendly_fire = {
+                        "target_label": other_label,
+                        "damage": arc_dmg,
+                        "new_hp": new_other_hp,
+                        "defeated": new_other_hp <= 0,
+                    }
+
+        if payload.recruit_if_vacant and hijack_res["can_recruit_companion"]:
+            try:
+                recruited_companion, updated_char = recruit_hijacked_robot_as_companion(
+                    updated_char, robot_creature
+                )
+            except ValueError:
+                recruited_companion = None
+
+        saved = store.save_character(updated_char)
+        log_entries.append(
+            {
+                "tone": "ok",
+                "flavor": hijack_res["flavor_line"],
+                "mechanics": hijack_res["mechanics_line"],
+                "text": hijack_res["mechanics_line"],
+            }
+        )
+        if friendly_fire is not None:
+            ff_text = (
+                f"Hijacked unit arcs {friendly_fire['damage']} friendly-fire damage into "
+                f"{friendly_fire['target_label']} (HP -> {friendly_fire['new_hp']})!"
+            )
+            log_entries.append(
+                {"tone": "ok", "flavor": ff_text, "mechanics": ff_text, "text": ff_text}
+            )
+        if recruited_companion is not None:
+            rec_text = f"Bound {recruited_companion['name']} as Companion Robot!"
+            log_entries.append(
+                {"tone": "ok", "flavor": rec_text, "mechanics": rec_text, "text": rec_text}
+            )
+        return {
+            **hijack_res,
+            "monsters": updated_monsters,
+            "friendly_fire": friendly_fire,
+            "recruited_companion": recruited_companion,
+            "hijack_cooldown": 0,
+            "log": [e["text"] for e in log_entries],
+            "log_entries": log_entries,
+            "character": saved.model_dump(mode="json"),
+        }
+
+    saved = store.save_character(updated_char)
+    log_entries.append(
+        {
+            "tone": "danger",
+            "flavor": hijack_res["flavor_line"],
+            "mechanics": hijack_res["mechanics_line"],
+            "text": hijack_res["mechanics_line"],
+        }
+    )
+    return {
+        **hijack_res,
+        "monsters": updated_monsters,
+        "friendly_fire": None,
+        "recruited_companion": None,
+        "hijack_cooldown": 2,
+        "log": [e["text"] for e in log_entries],
+        "log_entries": log_entries,
+        "character": saved.model_dump(mode="json"),
+    }
 
 
 @router.post("/sync-companion")

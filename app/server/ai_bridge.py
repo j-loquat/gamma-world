@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from dotenv import load_dotenv
 
-from app.engine.characters import CharacterSheet
+from app.engine.characters import CharacterSheet, CharacterType
 
 GEMINI_TEXT_MODEL = "gemini-2.5-flash"
 
@@ -38,13 +38,18 @@ def _truncate_on_boundary(text: str, max_len: int) -> str:
 
 def _format_mutations(character: CharacterSheet) -> str:
     lines: list[str] = []
+    body_header = (
+        "Botanical / Vegetable Mutations:"
+        if character.character_type == CharacterType.SENTIENT_PLANT
+        else "Physical Mutations:"
+    )
     if character.physical_mutations:
-        lines.append("Physical Mutations:")
+        lines.append(body_header)
         for mut in character.physical_mutations:
             tag = " [Defect]" if mut.is_defect else ""
             lines.append(f"- {mut.name}{tag}: {mut.description}")
     else:
-        lines.append("Physical Mutations: None")
+        lines.append(f"{body_header} None")
 
     if character.mental_mutations:
         lines.append("Mental Mutations:")
@@ -62,8 +67,13 @@ def build_backstory_prompt(
 ) -> str:
     """Build a rich, ready-to-paste 1978 Gamma World 1E backstory prompt."""
     name = character.name.strip() or "Unnamed Wanderer"
+    species_label = (
+        "Base Plant Species"
+        if character.character_type == CharacterType.SENTIENT_PLANT
+        else "Base Animal Species"
+    )
     species_line = (
-        f"Base Animal Species: {character.base_animal_species}\n"
+        f"{species_label}: {character.base_animal_species}\n"
         if character.base_animal_species
         else ""
     )
@@ -106,18 +116,28 @@ def build_backstory_prompt(
 def build_portrait_prompt(character: CharacterSheet) -> str:
     """Build a ready-to-paste portrait art prompt matching the bestiary / evil-robot.png style."""
     name = character.name.strip() or "Gamma World Wanderer"
-    species_part = (
-        f" mutated from a {character.base_animal_species}"
-        if character.base_animal_species
-        else ""
-    )
+    is_plant = character.character_type == CharacterType.SENTIENT_PLANT
+    if is_plant:
+        species_part = (
+            f" rooted in the form of an awakened {character.base_animal_species}"
+            if character.base_animal_species
+            else ""
+        )
+    else:
+        species_part = (
+            f" mutated from a {character.base_animal_species}"
+            if character.base_animal_species
+            else ""
+        )
     physical_names = [
         f"{m.name}{' (defect)' if m.is_defect else ''}" for m in character.physical_mutations
     ]
     mental_names = [
         f"{m.name}{' (defect)' if m.is_defect else ''}" for m in character.mental_mutations
     ]
-    phys_text = ", ".join(physical_names) if physical_names else "no visible physical mutations"
+    phys_text = ", ".join(physical_names) if physical_names else (
+        "no unusual botanical mutations" if is_plant else "no visible physical mutations"
+    )
     ment_text = ", ".join(mental_names) if mental_names else "no mental mutations"
 
     backstory_snippet = _truncate_on_boundary(character.backstory, 900)
@@ -128,12 +148,27 @@ def build_portrait_prompt(character: CharacterSheet) -> str:
         else ""
     )
 
+    if is_plant:
+        body_direction = (
+            "Botanical Subject Direction:\n"
+            "- Depict a mobile sentient flora adventurer with gnarled bark or woven vine anatomy, "
+            "tendril limbs clutching scavenged 2471 gear, and living leaves, thorns, or "
+            "bioluminescent blossoms visibly expressing every rolled vegetable mutation.\n"
+            "- Frame the specimen against misty overgrown ruins in hand-inked 1978 TSR gouache "
+            "illustration style.\n\n"
+        )
+        mut_label = "Botanical / Vegetable Mutations to depict clearly"
+    else:
+        body_direction = ""
+        mut_label = "Physical Mutations to depict clearly"
+
     return (
         f"Generate a single square 1:1 character portrait illustration of {name}, a "
         f"{character.character_type.value}{species_part} adventurer in 1978 Gamma World.\n\n"
         f"Art Direction:\n{PORTRAIT_STYLE_GUIDE}\n\n"
+        f"{body_direction}"
         "Visual Details:\n"
-        f"- Physical Mutations to depict clearly: {phys_text}\n"
+        f"- {mut_label}: {phys_text}\n"
         f"- Mental Mutations (subtle visual cues if appropriate): {ment_text}\n"
         f"- Key Stats: PS {character.attributes.physical_strength}, "
         f"DX {character.attributes.dexterity}, CN {character.attributes.constitution}, "

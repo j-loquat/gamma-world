@@ -45,6 +45,7 @@ class CharacterType(str, Enum):
     PSH = "Pure Strain Human"
     HUMANOID = "Humanoid"
     MUTATED_ANIMAL = "Mutated Animal"
+    SENTIENT_PLANT = "Sentient Plant"
 
 
 class AttributeRollMethod(str, Enum):
@@ -60,6 +61,7 @@ class MutationSelectionMethod(str, Enum):
 class MutationCategory(str, Enum):
     PHYSICAL = "physical"
     MENTAL = "mental"
+    PLANT = "plant"
 
 
 class Attributes(BaseModel):
@@ -264,6 +266,8 @@ class GenerateCharacterResponse(BaseModel):
     selectable_mental: list[MutationEntry] = Field(default_factory=list)
     selectable_physical_defects: list[MutationEntry] = Field(default_factory=list)
     selectable_mental_defects: list[MutationEntry] = Field(default_factory=list)
+    selectable_plant: list[MutationEntry] = Field(default_factory=list)
+    selectable_plant_defects: list[MutationEntry] = Field(default_factory=list)
 
 
 class FinalizeCharacterRequest(BaseModel):
@@ -295,8 +299,15 @@ def compute_carapace_ac(
 
 def compute_initial_ac(
     physical_mutations: list[MutationEntry] | list[dict[str, Any]],
+    character_type: CharacterType | str | None = None,
 ) -> int:
-    """Compute initial unarmored AC considering Carapace and Heightened Dexterity (1E AC 4)."""
+    """Compute initial unarmored AC considering Carapace, Heightened Dexterity, and Sentient Plant bark AC 8."""
+    type_value = (
+        character_type.value
+        if isinstance(character_type, CharacterType)
+        else str(character_type or "")
+    ).strip().lower()
+    base_ac = 8 if type_value in ("sentient plant", "sentient_plant", "plant") else 10
     natural_ac = compute_carapace_ac(physical_mutations)
     for mutation in physical_mutations:
         name = (
@@ -306,7 +317,9 @@ def compute_initial_ac(
         ).strip().lower()
         if name == "heightened dexterity":
             natural_ac = 4 if natural_ac is None else min(natural_ac, 4)
-    return natural_ac if natural_ac is not None else 10
+        elif name == "texture change":
+            natural_ac = 6 if natural_ac is None else min(natural_ac, 6)
+    return min(base_ac, natural_ac) if natural_ac is not None else base_ac
 
 
 def is_time_field_manipulation_eligible(
@@ -482,14 +495,19 @@ def get_mutation_by_roll(
     mutations_pool: tuple[dict[str, Any], ...] | list[dict[str, Any]],
     character_type: CharacterType,
 ) -> dict[str, Any] | None:
-    """Look up a mutation entry from a d100 roll using Human vs Animal percentage weights."""
+    """Look up a mutation entry from a d100 roll using Human, Animal, or Plant percentage weights."""
     key = (
         "humanPercentage"
         if character_type in (CharacterType.PSH, CharacterType.HUMANOID)
         else "animalPercentage"
     )
     for item in mutations_pool:
-        low, high = parse_percentage_range(str(item.get(key, "")))
+        range_text = str(item.get("percentage", "")) if (
+            character_type == CharacterType.SENTIENT_PLANT and "percentage" in item
+        ) else str(item.get(key, ""))
+        if not range_text and "percentage" in item:
+            range_text = str(item.get("percentage", ""))
+        low, high = parse_percentage_range(range_text)
         if low <= roll <= high:
             return item
     return None
@@ -616,13 +634,16 @@ def _process_method1_slot(
 
     is_special = raw.get("number") is None
     if is_special:
+        is_plant_extra = category == MutationCategory.PLANT and 98 <= roll <= 99
         is_good_reroll = (
             (category == MutationCategory.PHYSICAL and 91 <= roll <= 94)
             or (category == MutationCategory.MENTAL and 96 <= roll <= 99)
+            or is_plant_extra
         )
         is_pick_any = (
             (category == MutationCategory.PHYSICAL and 95 <= roll <= 100)
             or (category == MutationCategory.MENTAL and roll == 100)
+            or (category == MutationCategory.PLANT and roll == 100)
         )
 
         if is_pick_any:
@@ -640,23 +661,26 @@ def _process_method1_slot(
                 picked = _select_random_mutation(
                     pool,
                     category,
-                    allow_defect=False,
+                    allow_defect=is_plant_extra,
                     exclude_names=acquired_names,
                     rng=rng,
                     intelligence=intelligence,
                 )
                 if picked is not None and picked.name not in acquired_names:
                     acquired_names.add(picked.name)
-                    log_list.append(label + f"Roll Good -> {picked.name}.")
+                    prefix = "Roll Extra Mutation" if is_plant_extra else "Roll Good"
+                    defect_note = " (Defect)" if picked.is_defect else ""
+                    log_list.append(label + f"{prefix} -> {picked.name}{defect_note}.")
                     return MutationSlot(
                         slot_id=slot_id,
                         category=category,
                         slot_index=slot_index,
                         is_choice_required=False,
+                        is_defect_slot=picked.is_defect,
                         roll=roll,
                         assigned_mutation=picked,
                     )
-            log_list.append(label + "Roll Good failed to find unique -> Player Choice.")
+            log_list.append(label + "Roll reroll failed to find unique -> Player Choice.")
             return MutationSlot(
                 slot_id=slot_id,
                 category=category,
@@ -706,11 +730,21 @@ def _determine_method1_slots(
     acquired_ment: set[str] = set()
     assigned_names: list[str] = []
 
+    body_category = (
+        MutationCategory.PLANT
+        if character_type == CharacterType.SENTIENT_PLANT
+        else MutationCategory.PHYSICAL
+    )
+    body_pool = (
+        game_data.plant_mutations
+        if character_type == CharacterType.SENTIENT_PLANT
+        else game_data.physical_mutations
+    )
     for i in range(num_physical):
         slot = _process_method1_slot(
             i + 1,
-            MutationCategory.PHYSICAL,
-            game_data.physical_mutations,
+            body_category,
+            body_pool,
             character_type,
             acquired_phys,
             log_list,
@@ -746,25 +780,30 @@ def _determine_method2_slots(
     game_data: GameData,
     log_list: list[str],
     rng: random.Random,
+    *,
+    character_type: CharacterType = CharacterType.HUMANOID,
 ) -> tuple[list[MutationSlot], list[str]]:
     log_list.append("Mutation Method 2: Player Choice + Referee Defect Formula.")
+    body_label = "Vegetable" if character_type == CharacterType.SENTIENT_PLANT else "Physical"
     num_phys_defects = 0
     num_ment_defects = 0
 
     if num_physical >= 3 and num_mental >= 3:
         num_phys_defects = 1
         num_ment_defects = 1
-        log_list.append("Referee Defect Formula: 1 Physical Defect and 1 Mental Defect (both >= 3).")
+        log_list.append(
+            f"Referee Defect Formula: 1 {body_label} Defect and 1 Mental Defect (both >= 3)."
+        )
     elif num_physical >= 3:
         num_phys_defects = 1
-        log_list.append("Referee Defect Formula: 1 Physical Defect (physical >= 3).")
+        log_list.append(f"Referee Defect Formula: 1 {body_label} Defect ({body_label.lower()} >= 3).")
     elif num_mental >= 3:
         num_ment_defects = 1
         log_list.append("Referee Defect Formula: 1 Mental Defect (mental >= 3).")
     elif num_physical == 2 and num_mental == 2:
         if rng.choice([True, False]):
             num_phys_defects = 1
-            log_list.append("Referee Defect Formula: 1 Physical Defect (2/2 tie-break).")
+            log_list.append(f"Referee Defect Formula: 1 {body_label} Defect (2/2 tie-break).")
         else:
             num_ment_defects = 1
             log_list.append("Referee Defect Formula: 1 Mental Defect (2/2 tie-break).")
@@ -849,11 +888,21 @@ def _determine_method2_slots(
                     )
                 )
 
+    body_category = (
+        MutationCategory.PLANT
+        if character_type == CharacterType.SENTIENT_PLANT
+        else MutationCategory.PHYSICAL
+    )
+    body_pool = (
+        game_data.plant_mutations
+        if character_type == CharacterType.SENTIENT_PLANT
+        else game_data.physical_mutations
+    )
     build_category_slots(
         num_physical,
         num_phys_defects,
-        MutationCategory.PHYSICAL,
-        game_data.physical_mutations,
+        body_category,
+        body_pool,
     )
     build_category_slots(
         num_mental,
@@ -874,15 +923,21 @@ def generate_character(
     char_type = request.character_type
     base_species = (
         request.base_animal_species.strip()
-        if char_type == CharacterType.MUTATED_ANIMAL and request.base_animal_species
+        if char_type in (CharacterType.MUTATED_ANIMAL, CharacterType.SENTIENT_PLANT)
+        and request.base_animal_species
         else None
     )
 
     log_list: list[str] = [f"Starting character generation for {char_type.value}."]
     if base_species:
-        log_list.append(
-            f"Base animal species: {base_species} (referee adjudicates speech and manipulation)."
-        )
+        if char_type == CharacterType.SENTIENT_PLANT:
+            log_list.append(
+                f"Base plant species: {base_species} (mobile sentient flora adventurer)."
+            )
+        else:
+            log_list.append(
+                f"Base animal species: {base_species} (referee adjudicates speech and manipulation)."
+            )
 
     attrs = roll_attributes(request.attribute_method, rng=generator)
     log_list.append(
@@ -933,7 +988,12 @@ def generate_character(
 
     num_physical = roll_dice(1, 4, rng=generator)
     num_mental = roll_dice(1, 4, rng=generator)
-    log_list.append(f"Rolled mutation counts: {num_physical} Physical, {num_mental} Mental.")
+    if char_type == CharacterType.SENTIENT_PLANT:
+        log_list.append(
+            f"Rolled mutation counts: {num_physical} Vegetable/Plant, {num_mental} Mental."
+        )
+    else:
+        log_list.append(f"Rolled mutation counts: {num_physical} Physical, {num_mental} Mental.")
 
     if request.mutation_method == MutationSelectionMethod.RANDOM_ROLL:
         slots, assigned_names = _determine_method1_slots(
@@ -947,7 +1007,13 @@ def generate_character(
         )
     else:
         slots, assigned_names = _determine_method2_slots(
-            num_physical, num_mental, request.choose_defects, game_data, log_list, generator
+            num_physical,
+            num_mental,
+            request.choose_defects,
+            game_data,
+            log_list,
+            generator,
+            character_type=char_type,
         )
 
     needs_choice = any(slot.is_choice_required for slot in slots)
@@ -955,7 +1021,8 @@ def generate_character(
         phys = [
             slot.assigned_mutation
             for slot in slots
-            if slot.category == MutationCategory.PHYSICAL and slot.assigned_mutation is not None
+            if slot.category in (MutationCategory.PHYSICAL, MutationCategory.PLANT)
+            and slot.assigned_mutation is not None
         ]
         ment = [
             slot.assigned_mutation
@@ -963,11 +1030,14 @@ def generate_character(
             if slot.category == MutationCategory.MENTAL and slot.assigned_mutation is not None
         ]
         log_list.append("All mutation slots resolved automatically.")
-        initial_ac = compute_initial_ac(phys)
+        initial_ac = compute_initial_ac(phys, character_type=char_type)
         if initial_ac < 10:
-            log_list.append(
-                f"Natural defense mutation sets initial Armor Class to AC {initial_ac}."
-            )
+            if char_type == CharacterType.SENTIENT_PLANT and initial_ac == 8:
+                log_list.append("Sentient Plant tough bark/stalk sets initial Armor Class to AC 8.")
+            else:
+                log_list.append(
+                    f"Natural defense mutation sets initial Armor Class to AC {initial_ac}."
+                )
         sheet = CharacterSheet(
             name=request.name.strip(),
             character_type=char_type,
@@ -1005,19 +1075,33 @@ def generate_character(
             for m in selectable_mental
             if m.name.strip().lower() != TIME_FIELD_MANIPULATION.lower()
         ]
+    selectable_plant = get_selectable_mutations(
+        game_data.plant_mutations, MutationCategory.PLANT, defects_only=False
+    )
+    selectable_plant_defects = get_selectable_mutations(
+        game_data.plant_mutations, MutationCategory.PLANT, defects_only=True
+    )
+    if char_type == CharacterType.SENTIENT_PLANT:
+        selectable_phys = selectable_plant
+        selectable_phys_defects = selectable_plant_defects
+    else:
+        selectable_phys = get_selectable_mutations(
+            game_data.physical_mutations, MutationCategory.PHYSICAL, defects_only=False
+        )
+        selectable_phys_defects = get_selectable_mutations(
+            game_data.physical_mutations, MutationCategory.PHYSICAL, defects_only=True
+        )
     return GenerateCharacterResponse(
         status="pending_choices",
         intermediate=intermediate,
-        selectable_physical=get_selectable_mutations(
-            game_data.physical_mutations, MutationCategory.PHYSICAL, defects_only=False
-        ),
+        selectable_physical=selectable_phys,
         selectable_mental=selectable_mental,
-        selectable_physical_defects=get_selectable_mutations(
-            game_data.physical_mutations, MutationCategory.PHYSICAL, defects_only=True
-        ),
+        selectable_physical_defects=selectable_phys_defects,
         selectable_mental_defects=get_selectable_mutations(
             game_data.mental_mutations, MutationCategory.MENTAL, defects_only=True
         ),
+        selectable_plant=selectable_plant,
+        selectable_plant_defects=selectable_plant_defects,
     )
 
 
@@ -1036,6 +1120,11 @@ def finalize_character(
         for m in game_data.physical_mutations
         if m.get("number") is not None
     }
+    plant_lookup = {
+        str(m["name"]): normalize_raw_mutation(m, MutationCategory.PLANT)
+        for m in game_data.plant_mutations
+        if m.get("number") is not None
+    }
     ment_lookup = {
         str(m["name"]): normalize_raw_mutation(m, MutationCategory.MENTAL)
         for m in game_data.mental_mutations
@@ -1047,6 +1136,7 @@ def finalize_character(
     category_picks: dict[MutationCategory, list[str]] = {
         MutationCategory.PHYSICAL: [],
         MutationCategory.MENTAL: [],
+        MutationCategory.PLANT: [],
     }
     for slot_id, chosen_name in selections.items():
         slot = slots_by_id.get(slot_id)
@@ -1065,13 +1155,14 @@ def finalize_character(
     seen_by_cat: dict[MutationCategory, set[str]] = {
         MutationCategory.PHYSICAL: set(),
         MutationCategory.MENTAL: set(),
+        MutationCategory.PLANT: set(),
     }
 
     # Record pre-assigned mutations first
     for slot in state.mutation_slots:
         if slot.assigned_mutation is not None:
             seen_by_cat[slot.category].add(slot.assigned_mutation.name)
-            if slot.category == MutationCategory.PHYSICAL:
+            if slot.category in (MutationCategory.PHYSICAL, MutationCategory.PLANT):
                 final_physical.append(slot.assigned_mutation)
             else:
                 final_mental.append(slot.assigned_mutation)
@@ -1092,7 +1183,12 @@ def finalize_character(
                 f"Selection '{chosen_name}' for slot '{slot.slot_id}' duplicates an existing {slot.category.value} mutation."
             )
 
-        lookup = phys_lookup if slot.category == MutationCategory.PHYSICAL else ment_lookup
+        if slot.category == MutationCategory.PLANT:
+            lookup = plant_lookup
+        elif slot.category == MutationCategory.PHYSICAL:
+            lookup = phys_lookup
+        else:
+            lookup = ment_lookup
         entry = lookup.get(chosen_name)
         if entry is None:
             raise ValueError(
@@ -1109,7 +1205,7 @@ def finalize_character(
             )
 
         seen_by_cat[slot.category].add(entry.name)
-        if slot.category == MutationCategory.PHYSICAL:
+        if slot.category in (MutationCategory.PHYSICAL, MutationCategory.PLANT):
             final_physical.append(entry)
         else:
             final_mental.append(entry)
@@ -1136,11 +1232,14 @@ def finalize_character(
     modifiers = compute_derived_modifiers(
         state.attributes, state.character_type, game_data.attributes
     )
-    initial_ac = compute_initial_ac(final_physical)
+    initial_ac = compute_initial_ac(final_physical, character_type=state.character_type)
     if initial_ac < 10:
-        log_list.append(
-            f"Natural defense mutation sets initial Armor Class to AC {initial_ac}."
-        )
+        if state.character_type == CharacterType.SENTIENT_PLANT and initial_ac == 8:
+            log_list.append("Sentient Plant tough bark/stalk sets initial Armor Class to AC 8.")
+        else:
+            log_list.append(
+                f"Natural defense mutation sets initial Armor Class to AC {initial_ac}."
+            )
     return CharacterSheet(
         name=state.name,
         character_type=state.character_type,
@@ -1216,7 +1315,34 @@ _OFFLINE_ORIGINS_BY_TYPE: dict[str, tuple[tuple[str, str], ...]] = {
             "mentored by wandering mixed trios who taught that bright minds in fur, feather, or scale belong to 2471 as much as any human",
         ),
     ),
+    CharacterType.SENTIENT_PLANT.value: (
+        (
+            "Greenhouse Dome Awakened",
+            "uprooted from a cracked orbital arboretum where solar grow-lamps still hum beside rusted irrigation valves and awakened roots",
+        ),
+        (
+            "Iron-Bark Grove Warden",
+            "nurtured inside an emerald mutant thicket that remembers the fire-lit skies of the Black Years through ancient sap rings",
+        ),
+        (
+            "Mech-Land Hedgerow Escape",
+            "sprouted past a humming perimeter fence where automated harvester bots pruned too carelessly and accidentally forged a roaming thinker",
+        ),
+        (
+            "Sun-Lotus Caravan Envoy",
+            "adopted by frontier traders who prized its keen daylight vigilance, fragrant calm, and unshakable patience along dusty trails",
+        ),
+    ),
 }
+
+_OFFLINE_PLANT_QUIRKS: tuple[str, ...] = (
+    "Tilts upper fronds toward the brightest sky break whenever puzzling over an Ancient dial.",
+    "Dips trailing roots politely into rainwater puddles before trusting a campsite.",
+    "Weaves salvaged copper wire and alloy rivets into its outer bark like frontier charms.",
+    "Rustles dry leaves rapidly like cricket song whenever sensing nearby machinery.",
+    "Tucks glowing seed pods behind its collar to mark safe trails back toward Haven Outpost.",
+    "Pauses mid-stride at dawn to drink pure dew before checking strapped gear and weapons.",
+)
 
 _OFFLINE_QUIRKS: tuple[str, ...] = (
     "Taps every piece of unfamiliar Ancient metal twice with a knuckle before trusting it.",
@@ -1270,6 +1396,8 @@ def _resolve_char_type_label(character_type: CharacterType | str) -> str:
     cleaned = str(character_type or "").strip().lower()
     if "pure" in cleaned or cleaned == "psh":
         return CharacterType.PSH.value
+    if "plant" in cleaned:
+        return CharacterType.SENTIENT_PLANT.value
     if "animal" in cleaned:
         return CharacterType.MUTATED_ANIMAL.value
     return CharacterType.HUMANOID.value
@@ -1316,7 +1444,12 @@ def generate_offline_backstory(
 
     origin_pool = _OFFLINE_ORIGINS_BY_TYPE.get(type_label, _OFFLINE_ORIGINS_BY_TYPE[CharacterType.HUMANOID.value])
     origin_title, origin_clause = gen.choice(origin_pool)
-    quirk = gen.choice(_OFFLINE_QUIRKS)
+    quirk_pool = (
+        _OFFLINE_PLANT_QUIRKS
+        if type_label == CharacterType.SENTIENT_PLANT.value
+        else _OFFLINE_QUIRKS
+    )
+    quirk = gen.choice(quirk_pool)
 
     phys_good = _extract_mutation_names(physical_mutations, defects_only=False)
     ment_good = _extract_mutation_names(mental_mutations, defects_only=False)
@@ -1342,6 +1475,9 @@ def generate_offline_backstory(
 
     if type_label == CharacterType.MUTATED_ANIMAL.value and species:
         identity_desc = f"a sharp-eyed mutated {species}"
+    elif type_label == CharacterType.SENTIENT_PLANT.value:
+        plant_form = species or "Iron-Bark Briar"
+        identity_desc = f"a mobile, awakened {plant_form} whose gnarled bark and living tendrils carry scavenged steel across the wasteland"
     elif type_label == CharacterType.PSH.value:
         identity_desc = "a Pure Strain Human whose unmutated biometric signature still makes old-world security doors blink green"
     else:

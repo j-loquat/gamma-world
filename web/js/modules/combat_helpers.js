@@ -1031,6 +1031,12 @@ export function buildResetCombatFields() {
     vehicleShieldHp: 0,
     isHavenSiege: false,
     siegeReturnSynced: false,
+    isRobot: false,
+    hijackEligible: false,
+    operationalMode: null,
+    securityStage: null,
+    hijackCooldown: 0,
+    hijackRecruitChecked: false,
     pendingFloatChips: [],
   };
 }
@@ -1125,6 +1131,15 @@ export function buildCombatSnapshot(state, targetMode, computedEncounterKey) {
     vehicleShieldHp: Math.max(0, Number(state.vehicleShieldHp || 0)),
     isHavenSiege: Boolean(state.isHavenSiege),
     siegeReturnSynced: Boolean(state.siegeReturnSynced),
+    isRobot: Boolean(state.isRobot),
+    hijackEligible: Boolean(state.hijackEligible),
+    operationalMode: state.operationalMode || null,
+    securityStage:
+      state.securityStage !== undefined && state.securityStage !== null
+        ? Number(state.securityStage)
+        : null,
+    hijackCooldown: Math.max(0, Number(state.hijackCooldown || 0)),
+    hijackRecruitChecked: Boolean(state.hijackRecruitChecked),
     log: Array.isArray(state.log) ? state.log : [],
   };
 }
@@ -1263,6 +1278,15 @@ export function extractRestoredCombatFields(snap, targetMode) {
     ),
     isHavenSiege: Boolean(snap.isHavenSiege || expeditionContext?.is_haven_siege),
     siegeReturnSynced: Boolean(snap.siegeReturnSynced),
+    isRobot: Boolean(snap.isRobot),
+    hijackEligible: Boolean(snap.hijackEligible),
+    operationalMode: snap.operationalMode || null,
+    securityStage:
+      snap.securityStage !== undefined && snap.securityStage !== null
+        ? Number(snap.securityStage)
+        : null,
+    hijackCooldown: Math.max(0, Number(snap.hijackCooldown || 0)),
+    hijackRecruitChecked: Boolean(snap.hijackRecruitChecked),
     log: Array.isArray(snap.log) ? [...snap.log] : [],
   };
 }

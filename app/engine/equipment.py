@@ -555,9 +555,10 @@ def get_outfitter_catalog(data: GameData) -> dict[str, Any]:
 
 def _compute_natural_mutation_ac(
     physical_mutations: list[MutationEntry] | list[dict[str, Any]],
+    character_type: Any = None,
 ) -> int:
-    """Return best (lowest) natural unarmored AC granted by physical mutations (1..10)."""
-    natural_ac = compute_initial_ac(physical_mutations)
+    """Return best (lowest) natural unarmored AC granted by physical mutations or Sentient Plant bark (1..10)."""
+    natural_ac = compute_initial_ac(physical_mutations, character_type=character_type)
     for mutation in physical_mutations:
         name = (
             mutation.name
@@ -568,7 +569,7 @@ def _compute_natural_mutation_ac(
             natural_ac = min(natural_ac, 4)
         elif "total carapace" in name:
             natural_ac = min(natural_ac, 4)
-        elif "partial carapace" in name or "thick hide" in name or "natural armor" in name or "carapace" in name:
+        elif "partial carapace" in name or "thick hide" in name or "natural armor" in name or "carapace" in name or "texture change" in name:
             natural_ac = min(natural_ac, 6)
     return max(1, min(10, natural_ac))
 
@@ -577,10 +578,13 @@ def compute_armor_class(
     equipped_armor: EquippedArmor | None,
     equipped_shield: bool,
     physical_mutations: list[MutationEntry] | list[dict[str, Any]],
+    character_type: Any = None,
 ) -> int:
-    """Compute Gamma World 1E Armor Class with natural mutation AC (Carapace, Heightened DX) and shield."""
+    """Compute Gamma World 1E Armor Class with natural mutation/bark AC and shield."""
     base_ac = equipped_armor.base_ac if equipped_armor is not None else 10
-    natural_ac = _compute_natural_mutation_ac(physical_mutations)
+    natural_ac = _compute_natural_mutation_ac(
+        physical_mutations, character_type=character_type
+    )
 
     effective_ac = min(base_ac, natural_ac)
     if equipped_shield:
@@ -783,7 +787,9 @@ def equip_item_on_character(
             "equip_shield, unequip_shield, toggle_shield."
         )
 
-    new_ac = compute_armor_class(armor, shield_equipped, sheet.physical_mutations)
+    new_ac = compute_armor_class(
+        armor, shield_equipped, sheet.physical_mutations, character_type=sheet.character_type
+    )
     new_revision = (
         sheet.inventory_revision + 1
         if inventory != sheet.inventory
@@ -1120,7 +1126,9 @@ def equip_inventory_item_on_character(
         shield_equipped = True
         message = "Equipped Shield (-1 AC) from pack."
 
-    new_ac = compute_armor_class(armor, shield_equipped, sheet.physical_mutations)
+    new_ac = compute_armor_class(
+        armor, shield_equipped, sheet.physical_mutations, character_type=sheet.character_type
+    )
     updated = sheet.model_copy(
         deep=True,
         update={

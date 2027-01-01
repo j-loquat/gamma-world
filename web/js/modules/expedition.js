@@ -39,6 +39,7 @@ import {
   renderLogisticsReloadPanel,
 } from "/web/js/modules/logistics_ui.js?v=20";
 import { renderExpeditionConvoyBar } from "/web/js/modules/motor_pool_ui.js?v=20";
+import { renderFieldGearConsole } from "/web/js/modules/field_gear_ui.js?v=20";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const MAP_WIDTH = 560;
@@ -674,6 +675,7 @@ export const expeditionModule = {
       character: ctx.getActiveCharacter ? ctx.getActiveCharacter() : null,
       expedition: null,
       haven: null,
+      fieldAbilities: [],
       campfireOverlay: null,
       activeEvent: null,
       experienceStatus: null,
@@ -845,6 +847,9 @@ export const expeditionModule = {
         if (res.character) state.character = res.character;
         state.expedition = res.has_expedition ? res.expedition : null;
         state.haven = res.haven || state.haven;
+        if (Array.isArray(res.field_abilities)) {
+          state.fieldAbilities = res.field_abilities;
+        }
         state.activeEvent = state.expedition?.pending_event || state.activeEvent;
         state.experienceStatus = res.experience_status || state.experienceStatus;
         syncAtmosphereAndHud(state.character);
@@ -862,6 +867,7 @@ export const expeditionModule = {
         state.character = null;
         state.expedition = null;
         state.haven = null;
+        state.fieldAbilities = [];
         state.activeEvent = null;
         state.experienceStatus = null;
         state.confirmingEndExpedition = false;
@@ -894,6 +900,7 @@ export const expeditionModule = {
         }
         state.expedition = res.has_expedition ? res.expedition : null;
         state.haven = res.haven || null;
+        state.fieldAbilities = Array.isArray(res.field_abilities) ? res.field_abilities : [];
         state.activeEvent = state.expedition?.pending_event || null;
         state.experienceStatus = res.experience_status || null;
         state.confirmingEndExpedition = false;
@@ -949,6 +956,9 @@ export const expeditionModule = {
           return res;
         }
         onSuccess(res);
+        if (Array.isArray(res?.field_abilities)) {
+          state.fieldAbilities = res.field_abilities;
+        }
         await syncCharacterFromResponse(res, actionCharId);
       } catch (err) {
         const activeAfter = ctx.getActiveCharacter ? ctx.getActiveCharacter()?.id || null : null;
@@ -3248,8 +3258,13 @@ export const expeditionModule = {
               isMutantFloraEvent
                 ? el("span", { className: "badge mutant-flora-pill is-header" }, "Mutant Flora · 1978")
                 : null,
-              ev.event_type === "robot" && ev.robot?.security_stage
-                ? el("span", { className: "badge badge-barrier" }, `Stage ${ev.robot.security_stage} Unit`)
+              (ev.operational_mode ||
+                (ev.event_type === "robot" && (ev.security_stage || ev.robot?.security_stage)))
+                ? el(
+                    "span",
+                    { className: "badge robot-mode-pill" },
+                    `🤖 Mode: ${String(ev.operational_mode || "programmed").replace(/\b\w/g, (ch) => ch.toUpperCase())} · Stage ${ev.security_stage || ev.robot?.security_stage || 1} I.D.`
+                  )
                 : null,
               ev.gm_balance?.total_hp
                 ? el(
@@ -4567,6 +4582,29 @@ function renderSectorMemoryStrip(expedition) {
             primaryStageNode,
             renderCampfireOverlay(),
             renderFieldActionBar(char, expedition),
+            renderFieldGearConsole({
+              character: char,
+              expedition,
+              fieldAbilities: state.fieldAbilities,
+              ctx,
+              onUpdated: async (res) => {
+                if (res?.expedition) {
+                  state.expedition = res.expedition;
+                  state.activeEvent = res.expedition.pending_event || state.activeEvent;
+                }
+                if (res?.haven) {
+                  state.haven = res.haven;
+                }
+                if (Array.isArray(res?.field_abilities)) {
+                  state.fieldAbilities = res.field_abilities;
+                }
+                if (res?.character) {
+                  state.character = res.character;
+                }
+                syncAtmosphereAndHud(state.character);
+                render();
+              },
+            }),
             renderFieldDrawer(char, expedition)
           )
         )
