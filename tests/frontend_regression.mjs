@@ -6696,4 +6696,283 @@ await runWorkflow(
   }
 );
 
-console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/26)`);
+// ============================================================================
+// WORKFLOW 27: Broken Spindle Shared Haven Locker & Fallen Explorer Rescue Runs
+// ============================================================================
+await runWorkflow(
+  "27. Broken Spindle Shared Haven Locker & Fallen Explorer Rescue Runs",
+  async () => {
+    // 1. Create two independent campaign explorers at Broken Spindle
+    const kael = await createSavedExplorer({
+      name: "Kael Sender",
+      max_hp: 40,
+      current_hp: 40,
+      domars: 200,
+      inventory: [
+        {
+          name: "Hover Car",
+          quantity: 1,
+          notes: "Pre-Collapse hover car · Condition: Good",
+          item_condition: "Good",
+        },
+      ],
+      startCampaign: true,
+      campaignTitle: "Kael Solo Campaign",
+    });
+
+    const rusk = await createSavedExplorer({
+      name: "Rusk Rescuer",
+      max_hp: 42,
+      current_hp: 42,
+      domars: 50,
+      inventory: [
+        {
+          name: "Medi-Kit",
+          quantity: 1,
+          notes: "Heals 3d6 HP.",
+        },
+      ],
+      startCampaign: true,
+      campaignTitle: "Rusk Solo Campaign",
+    });
+
+    // 2. Explorer A deposits Hover Car and 50 Domars into Shared Colony Locker
+    const cMarketA = makeFreshContainer();
+    const ctxMarketA = createHarnessContext({
+      activeCharacter: kael,
+      mode: "play",
+      subroute: "market",
+    });
+    await havenModule.mount(cMarketA, ctxMarketA);
+    await waitFor(
+      () => cMarketA.querySelector("#shared-haven-locker-panel"),
+      4000,
+      "#shared-haven-locker-panel on #haven/market for Kael Sender"
+    );
+    await flushAsync(2);
+
+    const depositItemBtn = cMarketA.querySelector(
+      '#shared-haven-locker-panel button[data-locker-deposit]'
+    );
+    assert.ok(depositItemBtn, "Deposit button must render for Kael's Hover Car");
+    depositItemBtn.click();
+    await waitFor(
+      () =>
+        cMarketA
+          .querySelector("#shared-haven-locker-panel .shared-locker-grid")
+          ?.textContent.includes("Hover Car"),
+      4000,
+      "Hover Car appearing in Shared Colony Locker grid after deposit"
+    );
+
+    const domarsInputA = cMarketA.querySelector("#shared-locker-domars-input");
+    assert.ok(domarsInputA, "#shared-locker-domars-input must render");
+    domarsInputA.value = "50";
+    cMarketA.querySelector("#shared-locker-domars-deposit").click();
+    await waitFor(
+      () =>
+        /💰\s*50 Domars\b/.test(
+          cMarketA.querySelector("#shared-haven-locker-panel .shared-haven-badges")
+            ?.textContent || ""
+        ),
+      4000,
+      "Colony Treasury showing 50 Domars after Kael deposits 50D"
+    );
+    havenModule.unmount();
+
+    // 3. Explorer B sees Hover Car & 50 Domars and withdraws both
+    const cMarketB = makeFreshContainer();
+    const ctxMarketB = createHarnessContext({
+      activeCharacter: rusk,
+      mode: "play",
+      subroute: "market",
+    });
+    await havenModule.mount(cMarketB, ctxMarketB);
+    await waitFor(
+      () => cMarketB.querySelector("#shared-haven-locker-panel .shared-locker-grid"),
+      4000,
+      "Shared Colony Locker grid for Rusk Rescuer"
+    );
+    await flushAsync(2);
+    assert.ok(
+      cMarketB.querySelector("#shared-haven-locker-panel").textContent.includes("Hover Car"),
+      "Rusk must see Kael's deposited Hover Car"
+    );
+    assert.match(
+      cMarketB.querySelector("#shared-haven-locker-panel .shared-haven-badges").textContent,
+      /50 Domars/,
+      "Rusk must see 50 Domars in Colony Treasury"
+    );
+
+    const withdrawBtn = cMarketB.querySelector(
+      '#shared-haven-locker-panel button[data-locker-withdraw]'
+    );
+    assert.ok(withdrawBtn, "Withdraw button must render for stored Hover Car");
+    withdrawBtn.click();
+    await waitFor(
+      () =>
+        !cMarketB.querySelector(
+          '#shared-haven-locker-panel button[data-locker-withdraw]'
+        ),
+      4000,
+      "Hover Car removed from Shared Colony Locker after withdraw"
+    );
+
+    const domarsInputB = cMarketB.querySelector("#shared-locker-domars-input");
+    domarsInputB.value = "50";
+    cMarketB.querySelector("#shared-locker-domars-withdraw").click();
+    await waitFor(
+      () =>
+        /💰\s*0 Domars\b/.test(
+          cMarketB.querySelector("#shared-haven-locker-panel .shared-haven-badges")
+            ?.textContent || ""
+        ),
+      4000,
+      "Colony Treasury reset to 0 Domars after Rusk withdraws 50D"
+    );
+    havenModule.unmount();
+
+    const ruskAfterWithdraw = await apiJson(`/api/characters/${encodeURIComponent(rusk.id)}`);
+    assert.equal(ruskAfterWithdraw.domars, 100, "Rusk must now hold 100 Domars");
+    assert.ok(
+      ruskAfterWithdraw.inventory.some((it) => it.name === "Hover Car"),
+      "Rusk must now own Hover Car"
+    );
+
+    // 4. Put Explorer A into an active expedition at hex (1, 0) with 0 HP (fallen) & drop SOS Beacon
+    const startA = await apiJson("/api/expedition/start", {
+      method: "POST",
+      body: JSON.stringify({
+        char_id: kael.id,
+        sector_name: "Sector 7: The Shattered Spire",
+        seed: 1978,
+      }),
+    });
+    const expAt10 = structuredClone(startA.expedition);
+    expAt10.current_q = 1;
+    expAt10.current_r = 0;
+    expAt10.pending_event = null;
+    expAt10.steps_taken = 1;
+    for (const hx of expAt10.hexes || []) {
+      if (Number(hx.q) === 1 && Number(hx.r) === 0) {
+        hx.visited = true;
+        hx.scouted = true;
+      }
+    }
+    const fallenKael = await apiJson(`/api/characters/${encodeURIComponent(kael.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        current_hp: 0,
+        expedition_state: expAt10,
+      }),
+    });
+
+    const cExpA = makeFreshContainer();
+    const ctxExpA = createHarnessContext({
+      activeCharacter: fallenKael,
+      mode: "play",
+    });
+    await expeditionModule.mount(cExpA, ctxExpA);
+    await waitFor(
+      () => cExpA.querySelector("#expedition-drop-beacon-btn"),
+      4000,
+      "#expedition-drop-beacon-btn for fallen Explorer A"
+    );
+    cExpA.querySelector("#expedition-drop-beacon-btn").click();
+    await waitFor(
+      () => cExpA.querySelector("#expedition-sos-panel.is-active"),
+      4000,
+      "SOS Distress Beacon active panel after clicking drop beacon"
+    );
+    assert.match(
+      cExpA.querySelector("#expedition-sos-panel").textContent,
+      /SOS Distress Beacon Active at \(1, 0\)/,
+      "Active SOS panel must show coordinates (1, 0)"
+    );
+    expeditionModule.unmount();
+
+    // 5. Explorer B views Haven -> sees SOS Beacon banner -> launches Rescue Expedition
+    const cHavenB = makeFreshContainer();
+    const ctxHavenB = createHarnessContext({
+      activeCharacter: ruskAfterWithdraw,
+      mode: "play",
+      subroute: "cantina",
+    });
+    await havenModule.mount(cHavenB, ctxHavenB);
+    await waitFor(
+      () => cHavenB.querySelector("#haven-rescue-beacons-panel"),
+      4000,
+      "#haven-rescue-beacons-panel for Explorer B"
+    );
+    await flushAsync(2);
+    const beaconPanel = cHavenB.querySelector("#haven-rescue-beacons-panel");
+    assert.ok(
+      beaconPanel.textContent.includes("Kael Sender"),
+      "Rescue beacon banner must display Kael Sender"
+    );
+    const launchBtn = beaconPanel.querySelector("button[data-launch-rescue-beacon]");
+    assert.ok(launchBtn, "Launch Rescue Expedition button must render");
+    launchBtn.click();
+    await waitFor(
+      () => ctxHavenB._navigations.includes("#wasteland"),
+      4000,
+      "Navigation to #wasteland after launching rescue expedition"
+    );
+    havenModule.unmount();
+
+    // 6. Mount expeditionModule as Explorer B -> verify banner & hex (1, 0) -> travel -> triage rescue
+    const ruskRescuing = await apiJson(`/api/characters/${encodeURIComponent(rusk.id)}`);
+    const cExpB = makeFreshContainer();
+    const ctxExpB = createHarnessContext({
+      activeCharacter: ruskRescuing,
+      mode: "play",
+    });
+    await expeditionModule.mount(cExpB, ctxExpB);
+    await waitFor(
+      () => cExpB.querySelector("#expedition-rescue-banner"),
+      4000,
+      "#expedition-rescue-banner for active rescue expedition"
+    );
+    await flushAsync(2);
+    assert.match(
+      cExpB.querySelector("#expedition-rescue-banner").textContent,
+      /RESCUE MISSION: Extract Kael Sender at \(1, 0\)/,
+      "Rescue mission banner must identify target survivor and coordinates"
+    );
+
+    const sosHex = cExpB.querySelector('.hex-tile.poi-distress-beacon[data-q="1"][data-r="0"]');
+    assert.ok(sosHex, "Target SOS hex (1, 0) must carry .poi-distress-beacon class");
+    sosHex.click();
+
+    await waitFor(
+      () => cExpB.querySelector('button[data-choice-id="rescue_triage"]'),
+      4000,
+      "rescue_triage choice button after arriving at SOS hex (1, 0)"
+    );
+    cExpB.querySelector('button[data-choice-id="rescue_triage"]').click();
+    await waitFor(
+      () => cExpB.textContent.includes("Survivor Extracted: Kael Sender"),
+      4000,
+      "Survivor Extracted confirmation after Medi-Kit auto-pass rescue_triage"
+    );
+    expeditionModule.unmount();
+
+    const kaelRescued = await apiJson(`/api/characters/${encodeURIComponent(kael.id)}`);
+    const ruskAfterRescue = await apiJson(`/api/characters/${encodeURIComponent(rusk.id)}`);
+    assert.equal(
+      kaelRescued.expedition_state,
+      null,
+      "Rescued Explorer A must be restored to Haven (expedition_state === null)"
+    );
+    assert.ok(
+      kaelRescued.current_hp >= Math.floor(kaelRescued.max_hp * 0.5),
+      `Rescued Explorer A HP must be >= 50% max (got ${kaelRescued.current_hp}/${kaelRescued.max_hp})`
+    );
+    assert.ok(
+      ruskAfterRescue.explorer_titles.includes("Savior of Broken Spindle"),
+      "Rescuer Explorer B must earn permanent 'Savior of Broken Spindle' title"
+    );
+  }
+);
+
+console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/27)`);

@@ -83,6 +83,7 @@ const POI_META = {
   rad_hotspot: { glyph: "☢", label: "Rad Hotspot", scene: "/assets/images/scenes/terrain-radioactive_zones.webp" },
   medical_bunker: { glyph: "✚", label: "Medical Bunker", scene: "/assets/images/scenes/poi-medical-bunker.webp" },
   vault_objective: { glyph: "♛", label: "Vault Objective", scene: "/assets/images/scenes/poi-vault.webp" },
+  distress_beacon: { glyph: "🆘", label: "SOS Distress Beacon", tone: "danger", scene: "/assets/images/scenes/scene-homecoming-evac.webp" },
 };
 
 const FRONTIER_QUICK_SECTORS = [
@@ -102,7 +103,20 @@ const SECTOR_DIFFICULTY_BY_NAME = {
   "starport omega deadzone": "Deadzone",
 };
 
-const BLOCKING_ENCOUNTER_TYPES = new Set(["encounter", "ambush", "robot", "alliance"]);
+const BLOCKING_ENCOUNTER_TYPES = new Set([
+  "encounter",
+  "ambush",
+  "robot",
+  "alliance",
+  "rescue_beacon",
+]);
+
+function isExplorerInStasis(sheet) {
+  const hazards = Array.isArray(sheet?.active_hazards) ? sheet.active_hazards : [];
+  return hazards.some(
+    (h) => h && String(h.kind || "").trim().toLowerCase() === "stasis"
+  );
+}
 
 let cachedOutfitterLookup = null;
 
@@ -1570,6 +1584,20 @@ export const expeditionModule = {
               5200
             );
           }
+          if (res.rescue_outcome) {
+            const ro = res.rescue_outcome;
+            const rescuedTitle = ro.title_awarded || "Savior of Broken Spindle";
+            ctx.audio?.playSfx("victory");
+            showToast(
+              `Rescued ${ro.fallen_char_name}! +${ro.xp_awarded} XP, +${ro.domars_awarded}D`,
+              "gold",
+              5200
+            );
+            bits.push(`Rescued ${ro.fallen_char_name}! Title: ${rescuedTitle}`);
+            if (typeof ctx.refreshRoster === "function") {
+              ctx.refreshRoster().catch(() => {});
+            }
+          }
           if (res.experience_status?.pending_milestones?.length > 0) {
             bits.push("1978 XP Milestone unlocked — roll your 1d10 bonus!");
           }
@@ -2476,6 +2504,7 @@ export const expeditionModule = {
         if (hex.visited) classes.push("is-visited");
         if (hex.cleared || hex.scavenged) classes.push("is-cleared");
         if (hex.rumored) classes.push("is-rumored");
+        if (hex.poi === "distress_beacon") classes.push("poi-distress-beacon");
         if (isReachable) classes.push("is-reachable");
         if (isSprintReachable) classes.push("is-sprint-reachable");
         if (isCurrent) classes.push("is-current");
@@ -3411,6 +3440,7 @@ export const expeditionModule = {
           {
             type: "button",
             className: btnClass,
+            dataset: { choiceId: String(choice.id || "") },
             disabled,
             title: buttonTitle,
             onClick: (e) => handleEventChoice(choice, ev, e.currentTarget),
@@ -4150,6 +4180,142 @@ function renderSectorMemoryStrip(expedition) {
   );
 }
 
+    function renderExpeditionSosPanel(char, expedition) {
+      if (!char || !char.id || !expedition) return null;
+      if (!isExplorerFallen(char) && !isExplorerInStasis(char)) return null;
+
+      const curQ = Number(expedition.current_q ?? 0);
+      const curR = Number(expedition.current_r ?? 0);
+      const activeBeaconId = expedition.distress_beacon_id || null;
+
+      if (activeBeaconId) {
+        return el(
+          "div",
+          {
+            id: "expedition-sos-panel",
+            className: "expedition-sos-panel is-active",
+            role: "status",
+          },
+          el(
+            "div",
+            { className: "expedition-sos-copy" },
+            el(
+              "strong",
+              {},
+              `📡 SOS Distress Beacon Active at (${curQ}, ${curR}) — Switch to another Explorer at Haven to launch a Rescue Expedition!`
+            ),
+            el(
+              "span",
+              { className: "muted" },
+              "Your pack, equipped relics, Domars, companion robot, and vehicles remain locked safely until extracted."
+            )
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              id: "expedition-cancel-beacon-btn",
+              className: "btn btn-secondary btn-sm",
+              disabled: state.loading,
+              onClick: async () => {
+                await runExpeditionRequest(
+                  `/api/shared-haven/${encodeURIComponent(char.id)}/cancel-beacon`,
+                  {},
+                  "Cancelling SOS Distress Beacon…",
+                  (res) => {
+                    state.expedition =
+                      res.character?.expedition_state || state.expedition;
+                    showToast("SOS Distress Beacon cancelled.", "ok", 3000);
+                  }
+                );
+              },
+            },
+            "Cancel SOS Beacon"
+          )
+        );
+      }
+
+      return el(
+        "div",
+        {
+          id: "expedition-sos-panel",
+          className: "expedition-sos-panel",
+          role: "region",
+          "aria-label": "Emergency SOS Distress Beacon",
+        },
+        el(
+          "div",
+          { className: "expedition-sos-copy" },
+          el(
+            "strong",
+            {},
+            `Emergency Colony Extraction Available at (${curQ}, ${curR})`
+          ),
+          el(
+            "span",
+            { className: "muted" },
+            "Broadcast a distress transponder so another Explorer from Broken Spindle can haul you home with 100% of your gear intact."
+          )
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            id: "expedition-drop-beacon-btn",
+            className: "btn btn-danger btn-sm",
+            disabled: state.loading,
+            onClick: async () => {
+              await runExpeditionRequest(
+                `/api/shared-haven/${encodeURIComponent(char.id)}/drop-beacon`,
+                {},
+                "Broadcasting SOS Distress Beacon…",
+                (res) => {
+                  state.expedition =
+                    res.character?.expedition_state || state.expedition;
+                  ctx.audio?.playSfx("hazard_alarm");
+                  showToast(
+                    res.summary ||
+                      `SOS Distress Beacon active at (${curQ}, ${curR})!`,
+                    "gold",
+                    4400
+                  );
+                }
+              );
+            },
+          },
+          "📡 Drop SOS Distress Beacon (Save Gear for Roster Rescue)"
+        )
+      );
+    }
+
+    function renderRescueMissionBanner(expedition) {
+      const rm = expedition?.rescue_mission;
+      if (!rm || rm.completed) return null;
+      return el(
+        "div",
+        {
+          id: "expedition-rescue-banner",
+          className: "expedition-rescue-banner",
+          role: "status",
+        },
+        el(
+          "div",
+          { className: "expedition-rescue-copy" },
+          el(
+            "strong",
+            {},
+            `🚑 RESCUE MISSION: Extract ${rm.fallen_char_name || "Survivor"} at (${rm.target_q ?? 0}, ${rm.target_r ?? 0})`
+          ),
+          el(
+            "span",
+            { className: "expedition-rescue-threat" },
+            `Guarding Threat: ${rm.threat_creature_name || "Wasteland Predator"}`
+          )
+        ),
+        el("span", { className: "badge badge-gold" }, "+300 XP · +120D Bounty")
+      );
+    }
+
     function renderCockpitHeader(expedition) {
       const watchTxt = formatWatchLabel(expedition.watch, expedition.watch_label);
       const difficulty = resolveDifficulty(expedition);
@@ -4235,6 +4401,7 @@ function renderSectorMemoryStrip(expedition) {
             )
           )
         ),
+        renderRescueMissionBanner(expedition),
         renderSectorMemoryStrip(expedition),
         weather?.atmosphere
           ? el(
@@ -4394,6 +4561,7 @@ function renderSectorMemoryStrip(expedition) {
             "div",
             { className: "expedition-side-col" },
             renderFallenCallout(char, expedition),
+            renderExpeditionSosPanel(char, expedition),
             renderXpMilestoneCallout(char),
             renderSurvivalStrip(char),
             primaryStageNode,

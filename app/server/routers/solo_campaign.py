@@ -12,6 +12,11 @@ from app.engine.character_store import CharacterStore, validate_char_id
 from app.engine.characters import CharacterSheet
 from app.engine.data_store import GameData
 from app.engine.expedition import get_haven_outpost_state
+from app.engine.shared_haven import (
+    SharedHavenStore,
+    build_shared_haven_view,
+    cancel_distress_beacon,
+)
 from app.engine.solo_campaign import (
     DEFAULT_CAMPAIGN_PRESET_ID,
     CampaignConflictError,
@@ -72,6 +77,18 @@ def _get_game_data(request: Request) -> GameData:
 
 def _get_store(request: Request) -> CharacterStore:
     return request.app.state.character_store
+
+
+def _get_shared_haven_store(request: Request) -> SharedHavenStore | None:
+    return getattr(request.app.state, "shared_haven_store", None)
+
+
+def _haven_with_shared(request: Request, data: GameData, sheet: CharacterSheet) -> dict[str, Any]:
+    haven = get_haven_outpost_state(data, sheet)
+    shared_store = _get_shared_haven_store(request)
+    if shared_store is not None:
+        haven["shared_haven"] = build_shared_haven_view(shared_store.load(), sheet)
+    return haven
 
 
 def _load_character_or_404(store: CharacterStore, char_id: str) -> CharacterSheet:
@@ -165,7 +182,7 @@ async def api_start_campaign(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     saved = store.save_character(updated)
-    haven = get_haven_outpost_state(data, saved)
+    haven = _haven_with_shared(request, data, saved)
     return {
         **result,
         "haven": haven,
@@ -198,6 +215,11 @@ async def api_end_campaign(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     saved = store.save_character(updated)
+    shared_store = _get_shared_haven_store(request)
+    if shared_store is not None and saved.id:
+        cancelled, next_shared = cancel_distress_beacon(shared_store.load(), saved.id)
+        if cancelled:
+            shared_store.save(next_shared)
     return {
         **result,
         "character": saved.model_dump(mode="json"),
@@ -227,7 +249,7 @@ async def api_upgrade_haven_facility(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     saved = store.save_character(updated)
-    haven = get_haven_outpost_state(data, saved)
+    haven = _haven_with_shared(request, data, saved)
     return {
         **result,
         "haven": haven,
@@ -259,7 +281,7 @@ async def api_faction_clock_action(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     saved = store.save_character(updated)
-    haven = get_haven_outpost_state(data, saved)
+    haven = _haven_with_shared(request, data, saved)
     return {
         **result,
         "haven": haven,
@@ -294,7 +316,7 @@ async def api_campaign_spine_action(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     saved = store.save_character(updated)
-    haven = get_haven_outpost_state(data, saved)
+    haven = _haven_with_shared(request, data, saved)
     return {
         **result,
         "haven": haven,

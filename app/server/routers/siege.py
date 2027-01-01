@@ -19,6 +19,7 @@ from app.engine.haven_siege import (
     resolve_haven_siege_combat_return,
     start_haven_siege,
 )
+from app.engine.shared_haven import SharedHavenStore, build_shared_haven_view
 from app.engine.solo_campaign import CampaignConflictError
 
 router = APIRouter(prefix="/api/siege", tags=["siege"])
@@ -47,6 +48,14 @@ def _get_store(request: Request) -> CharacterStore:
     return request.app.state.character_store
 
 
+def _haven_with_shared(request: Request, data: GameData, sheet: CharacterSheet) -> dict[str, Any]:
+    haven = get_haven_outpost_state(data, sheet)
+    shared_store: SharedHavenStore | None = getattr(request.app.state, "shared_haven_store", None)
+    if shared_store is not None:
+        haven["shared_haven"] = build_shared_haven_view(shared_store.load(), sheet)
+    return haven
+
+
 def _make_rng(seed: int | None) -> random.Random:
     return random.Random(seed) if seed is not None else random.Random()
 
@@ -71,7 +80,7 @@ async def api_get_siege_status(request: Request, char_id: str) -> dict[str, Any]
     return {
         "char_id": sheet.id or char_id,
         "siege_status": get_haven_siege_status(sheet),
-        "haven": get_haven_outpost_state(data, sheet),
+        "haven": _haven_with_shared(request, data, sheet),
         "character": sheet.model_dump(mode="json"),
     }
 
@@ -99,7 +108,7 @@ async def api_start_siege(
     saved = store.save_character(updated)
     return {
         **result,
-        "haven": get_haven_outpost_state(data, saved),
+        "haven": _haven_with_shared(request, data, saved),
         "character": saved.model_dump(mode="json"),
     }
 
@@ -131,7 +140,7 @@ async def api_siege_action(
     saved = store.save_character(updated)
     return {
         **result,
-        "haven": get_haven_outpost_state(data, saved),
+        "haven": _haven_with_shared(request, data, saved),
         "character": saved.model_dump(mode="json"),
     }
 
@@ -163,7 +172,7 @@ async def api_siege_combat_return(
     saved = store.save_character(updated)
     return {
         **result,
-        "haven": get_haven_outpost_state(data, saved),
+        "haven": _haven_with_shared(request, data, saved),
         "character": saved.model_dump(mode="json"),
     }
 
@@ -185,6 +194,6 @@ async def api_abandon_siege(request: Request, char_id: str) -> dict[str, Any]:
     saved = store.save_character(updated)
     return {
         **result,
-        "haven": get_haven_outpost_state(data, saved),
+        "haven": _haven_with_shared(request, data, saved),
         "character": saved.model_dump(mode="json"),
     }

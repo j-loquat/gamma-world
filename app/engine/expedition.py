@@ -113,6 +113,7 @@ from app.engine.world_lore import (
     HAVEN_NPCS,
     HAVEN_SUPPLIES,
     HOMECOMING_EVAC_SCENE_IMAGE,
+    HOMECOMING_VICTORY_SCENE_IMAGE,
     SECTOR_NAMES_ALL,
     VIGNETTE_BY_ID,
     adjust_faction_reputation,
@@ -224,6 +225,7 @@ _VALID_CHOICE_IDS: frozenset[str] = frozenset(
         "scavenge_bunker",
         "breach_vault",
         "enter_vault_delve",
+        "rescue_triage",
         "use_antidote",
         "use_cur_in",
         "dismiss",
@@ -258,7 +260,9 @@ _VIGNETTE_CHOICE_IDS: frozenset[str] = frozenset({"vig_primary", "vig_secondary"
 
 HAVEN_RUMOR_COST_DOMARS = 15
 
-_BLOCKING_ENCOUNTER_TYPES: frozenset[str] = frozenset({"encounter", "ambush", "robot", "alliance"})
+_BLOCKING_ENCOUNTER_TYPES: frozenset[str] = frozenset(
+    {"encounter", "ambush", "robot", "alliance", "rescue_beacon"}
+)
 
 MAX_JOURNAL_ENTRIES = 120
 
@@ -1410,6 +1414,91 @@ def start_expedition(
     )
 
 
+def start_rescue_expedition(
+    data: GameData,
+    rescuer: CharacterSheet,
+    beacon: dict[str, Any],
+    *,
+    rng: random.Random | None = None,
+) -> tuple[dict[str, Any], CharacterSheet]:
+    """Launch an emergency rescue expedition targeting a fallen explorer's exact sector & hex."""
+    sector_name = str(beacon["sector_name"])
+    map_seed = int(beacon["seed"])
+    start_res, updated_char = start_expedition(
+        data,
+        rescuer,
+        sector_name=sector_name,
+        seed=map_seed,
+        rng=rng,
+    )
+    expedition = copy.deepcopy(start_res["expedition"])
+    target_q = int(beacon.get("target_q", 1))
+    target_r = int(beacon.get("target_r", 0))
+    target_hex = _find_hex(expedition, target_q, target_r)
+    if target_hex is None:
+        target_q, target_r = 1, 0
+        target_hex = _find_hex(expedition, target_q, target_r)
+
+    fallen_name = str(beacon.get("fallen_char_name") or "Fallen Explorer")
+    if target_hex is not None:
+        target_hex["poi"] = "distress_beacon"
+        target_hex["poi_label"] = f"SOS: {fallen_name}"
+        target_hex["scouted"] = True
+        target_hex["rumored"] = True
+        target_hex["cleared"] = False
+
+    rescue_mission: dict[str, Any] = {
+        "beacon_id": str(beacon["beacon_id"]),
+        "fallen_char_id": str(beacon["fallen_char_id"]),
+        "fallen_char_name": fallen_name,
+        "fallen_portrait_url": beacon.get("fallen_portrait_url"),
+        "target_q": target_q,
+        "target_r": target_r,
+        "threat_creature_slug": str(beacon.get("threat_creature_slug") or "badder"),
+        "threat_creature_name": str(beacon.get("threat_creature_name") or "Wasteland Predator"),
+        "completed": False,
+    }
+    expedition["rescue_mission"] = rescue_mission
+
+    hex_coord = format_hex_coord(target_q, target_r)
+    event = copy.deepcopy(start_res["event"])
+    event["title"] = f"Emergency Rescue Operation: {fallen_name}"
+    event["flavor_line"] = (
+        f"Broken Spindle's flare siren echoes as {updated_char.name or 'Explorer'} deploys into "
+        f"{sector_name} on a mercy run for {fallen_name}. Their SOS transponder pulses steady at {hex_coord}."
+    )
+    event["mechanics_line"] = (
+        f"Emergency Rescue Operation (Seed {map_seed}) · Target SOS hex {hex_coord} revealed on map · "
+        f"Threat: {rescue_mission['threat_creature_name']}. Reach {hex_coord} to extract {fallen_name}!"
+    )
+    event["scene_image"] = HOMECOMING_EVAC_SCENE_IMAGE
+    event["is_rescue_mission"] = True
+    expedition["pending_event"] = copy.deepcopy(event)
+
+    journal = copy.deepcopy(updated_char.campaign_journal or [])
+    if journal:
+        journal[0]["title"] = event["title"]
+        journal[0]["flavor"] = event["flavor_line"]
+        journal[0]["mechanics"] = event["mechanics_line"]
+
+    updated_char = updated_char.model_copy(
+        deep=True,
+        update={
+            "expedition_state": expedition,
+            "campaign_journal": journal,
+        },
+    )
+    return (
+        {
+            "expedition": expedition,
+            "event": event,
+            "flavor_line": event["flavor_line"],
+            "rescue_mission": copy.deepcopy(rescue_mission),
+        },
+        updated_char,
+    )
+
+
 def travel_to_hex(
     data: GameData,
     character: CharacterSheet,
@@ -1638,8 +1727,68 @@ def travel_to_hex(
     explorer_sig_mut = _primary_signature_mutation(working_char)
 
     event: dict[str, Any]
+    rm = expedition.get("rescue_mission")
+    is_rescue_target = (
+        isinstance(rm, dict)
+        and not bool(rm.get("completed"))
+        and target_q == int(rm.get("target_q", 999))
+        and target_r == int(rm.get("target_r", 999))
+    )
 
-    if poi == "vault_objective" and not target_hex.get("cleared"):
+    if is_rescue_target:
+        assert isinstance(rm, dict)
+        threat_slug = str(rm.get("threat_creature_slug") or "badder")
+        threat_name = str(rm.get("threat_creature_name") or "Wasteland Predator")
+        fallen_name = str(rm.get("fallen_char_name") or "Fallen Explorer")
+        flavor_line = (
+            f"An amber distress flare gutters above {terrain_lbl} as {explorer_name} spots "
+            f"{fallen_name}'s battered survival pod. {threat_name} circles the perimeter!"
+        )
+        event = {
+            "id": _event_id(generator),
+            "event_type": "rescue_beacon",
+            "title": f"SOS Distress Beacon: {fallen_name}",
+            "terrain": terrain,
+            "terrain_label": terrain_lbl,
+            "scene_image": HOMECOMING_EVAC_SCENE_IMAGE,
+            "hex_coord": hex_coord,
+            "day": day,
+            "watch": watch,
+            "watch_label": watch_label,
+            "creature_slug": threat_slug,
+            "creature_name": threat_name,
+            "target_name": threat_name,
+            "is_rescue_encounter": True,
+            "beacon_id": str(rm["beacon_id"]),
+            "fallen_char_id": str(rm["fallen_char_id"]),
+            "fallen_char_name": fallen_name,
+            "fallen_portrait_url": rm.get("fallen_portrait_url"),
+            "flavor_line": flavor_line,
+            "mechanics_line": (
+                f"Emergency Rescue Operation for {fallen_name} ({hex_coord})! "
+                "Drive off the threat in the Combat Arena, attempt Emergency Field Extraction "
+                "(Medi-Kit or Medical/Recon Bot auto-pass, else 2d6 + max(DX, IN) >= 8), or regroup."
+            ),
+            "resolved": False,
+            "choices": [
+                {
+                    "id": "fight_arena",
+                    "label": "⚔ Drive Off Threat & Extract Survivor (Combat Arena)",
+                    "style": "danger",
+                },
+                {
+                    "id": "rescue_triage",
+                    "label": "✚ Emergency Field Extraction (Medi-Kit / Medical Bot Auto-Pass or DX/IN Check)",
+                    "style": "primary",
+                },
+                {
+                    "id": "evade",
+                    "label": "Hold Back & Regroup",
+                    "style": "secondary",
+                },
+            ],
+        }
+    elif poi == "vault_objective" and not target_hex.get("cleared"):
         preview = preview_vault_installation(
             sector_id=str(expedition.get("sector_id") or ""),
             sector_name=str(expedition.get("sector_name") or ""),
@@ -2545,6 +2694,7 @@ def travel_to_hex(
         character=working_char,
         expedition=expedition,
         meta_rng=meta_rng,
+        include_signature_choice=(str(event.get("event_type") or "") != "rescue_beacon"),
     )
     sync_sector_contract_progress(expedition)
     working_char = refresh_explorer_titles(working_char)
@@ -3588,10 +3738,99 @@ def resolve_expedition_choice(
     xp_awarded = 0
     domars_delta = 0
     signal_fragment_recovered: dict[str, Any] | None = None
+    rescue_completed_beacon_id: str | None = None
     outcome = cleaned_choice
     resolved_event: dict[str, Any]
 
-    if cleaned_choice == "enter_vault_delve":
+    if cleaned_choice == "rescue_triage":
+        rm = expedition.get("rescue_mission")
+        if not isinstance(rm, dict) or not bool(pending.get("is_rescue_encounter")):
+            raise ValueError("No active SOS rescue beacon encounter to triage.")
+        fallen_name = str(rm.get("fallen_char_name") or pending.get("fallen_char_name") or "Survivor")
+        has_medikit = any(
+            entry.quantity > 0 and "medi-kit" in entry.name.strip().lower()
+            for entry in working_char.inventory
+        )
+        comp = get_active_companion_robot(working_char)
+        has_med_robot = bool(
+            comp is not None and str(comp.get("tier") or "").strip().lower() == "medical_recon"
+        )
+        if has_medikit or has_med_robot:
+            succeeded = True
+            check_note = (
+                "Auto-Pass (Medi-Kit triage)"
+                if has_medikit
+                else f"Auto-Pass ({robot_name or 'Medical/Recon Companion Bot'})"
+            )
+        else:
+            dx_mod = int(working_char.modifiers.dx_to_hit_mod)
+            in_mod = int(working_char.modifiers.in_artifact_mod)
+            best_mod = max(dx_mod, in_mod)
+            raw_roll = roll_dice(2, 6, rng=generator)
+            total = raw_roll + best_mod
+            succeeded = total >= 8
+            check_note = (
+                f"Field Extraction 2d6={raw_roll} ({best_mod:+d}) = {total} "
+                f"{'>=' if succeeded else '<'} 8"
+            )
+
+        if succeeded:
+            rm["completed"] = True
+            current_hex["cleared"] = True
+            rescue_completed_beacon_id = str(rm["beacon_id"])
+            outcome = "rescue_triage_success"
+            resolved_event = {
+                "id": _event_id(generator),
+                "event_type": "rescue_beacon",
+                "title": f"Survivor Extracted: {fallen_name}",
+                "terrain": terrain,
+                "terrain_label": terrain_lbl,
+                "scene_image": HOMECOMING_VICTORY_SCENE_IMAGE,
+                "hex_coord": hex_coord,
+                "day": day,
+                "watch": watch,
+                "watch_label": watch_label,
+                "is_rescue_encounter": True,
+                "beacon_id": rescue_completed_beacon_id,
+                "fallen_char_id": str(rm["fallen_char_id"]),
+                "fallen_char_name": fallen_name,
+                "flavor_line": (
+                    f"{explorer_name} pops smoke, stabilizes {fallen_name}'s vitals, and locks "
+                    "the emergency extraction harness before the wasteland threat can close in!"
+                ),
+                "mechanics_line": (
+                    f"{check_note} -> EXTRACTION SUCCESS! {fallen_name} evacuated safely to Broken Spindle."
+                ),
+                "resolved": True,
+                "choices": [],
+            }
+        else:
+            chip = roll_dice(1, 6, rng=generator)
+            new_hp = max(0, int(working_char.current_hp) - chip)
+            working_char = working_char.model_copy(update={"current_hp": new_hp})
+            outcome = "rescue_triage_failed"
+            resolved_event = {
+                **pending,
+                "id": _event_id(generator),
+                "title": f"Extraction Interrupted: {fallen_name}",
+                "terrain": terrain,
+                "terrain_label": terrain_lbl,
+                "hex_coord": hex_coord,
+                "day": day,
+                "watch": watch,
+                "watch_label": watch_label,
+                "flavor_line": (
+                    f"{target_name} lunges through the dust as {explorer_name} scrambles to strap "
+                    f"{fallen_name} in, clipping armor plates before falling back to cover."
+                ),
+                "mechanics_line": (
+                    f"{check_note} -> FAILED! Took {chip} HP skirmish damage "
+                    f"(HP {new_hp}/{working_char.max_hp}). Fight the threat or retry extraction!"
+                ),
+                "resolved": False,
+                "choices": list(pending.get("choices") or []),
+            }
+    elif cleaned_choice == "enter_vault_delve":
         delve_res, updated_delve_char = start_vault_delve(data, working_char, rng=generator)
         return (
             {
@@ -3604,7 +3843,7 @@ def resolve_expedition_choice(
             updated_delve_char,
         )
 
-    if cleaned_choice == "breach_vault":
+    elif cleaned_choice == "breach_vault":
         if current_hex.get("cleared") or expedition.get("objective_completed"):
             raise ValueError("This Ancient Vault has already been breached.")
         vault_xp_mult = float(get_active_campaign_modifiers(working_char)["vault_xp_mult"])
@@ -4809,6 +5048,11 @@ def resolve_expedition_choice(
             "domars_delta": domars_delta,
             "signal_fragment_recovered": signal_fragment_recovered,
             "experience_status": get_experience_status(updated_character),
+            **(
+                {"rescue_completed_beacon_id": rescue_completed_beacon_id}
+                if rescue_completed_beacon_id
+                else {}
+            ),
         },
         updated_character,
     )
@@ -5224,6 +5468,7 @@ def _finalize_expedition(
         working_char.model_copy(deep=True, update=update_fields)
     )
     haven_snapshot = get_haven_outpost_state(data, updated_character, rng=generator)
+    cancelled_beacon_id = str(expedition.get("distress_beacon_id") or "").strip() or None
     return (
         {
             "ended": True,
@@ -5237,6 +5482,7 @@ def _finalize_expedition(
             "flavor_line": flavor_line,
             "summary": summary,
             "experience_status": get_experience_status(updated_character),
+            **({"cancelled_beacon_id": cancelled_beacon_id} if cancelled_beacon_id else {}),
         },
         updated_character,
     )
@@ -5379,6 +5625,11 @@ def record_expedition_combat_return(
                 "summary": fin_res["summary"],
                 "experience_status": fin_res["experience_status"],
                 **({"nemesis_result": nemesis_defeat_res} if nemesis_defeat_res is not None else {}),
+                **(
+                    {"cancelled_beacon_id": fin_res["cancelled_beacon_id"]}
+                    if fin_res.get("cancelled_beacon_id")
+                    else {}
+                ),
             },
             updated_character,
         )
@@ -5404,6 +5655,21 @@ def record_expedition_combat_return(
         )
 
     working_return_char = character
+    rescue_completed_beacon_id: str | None = None
+    rm_active = expedition.get("rescue_mission")
+    is_rescue_pending = bool(
+        pending.get("is_rescue_encounter")
+        and (
+            pending.get("beacon_id")
+            or (isinstance(rm_active, dict) and not rm_active.get("completed"))
+        )
+    )
+    rescue_beacon_id_pending = str(
+        pending.get("beacon_id")
+        or (rm_active.get("beacon_id") if isinstance(rm_active, dict) else "")
+        or ""
+    ).strip()
+
     nemesis_result: dict[str, Any] | None = None
     if is_nemesis_pending and nemesis_id_pending:
         nemesis_result, working_return_char = resolve_nemesis_clash_outcome(
@@ -5414,7 +5680,27 @@ def record_expedition_combat_return(
         )
         expedition["nemesis_clashed_this_run"] = True
 
-    if nemesis_result is not None:
+    if normalized == "victory" and is_rescue_pending and rescue_beacon_id_pending:
+        if isinstance(rm_active, dict):
+            rm_active["completed"] = True
+        if cur_hex is not None:
+            cur_hex["cleared"] = True
+        rescue_completed_beacon_id = rescue_beacon_id_pending
+        fallen_name = str(
+            pending.get("fallen_char_name")
+            or (rm_active.get("fallen_char_name") if isinstance(rm_active, dict) else "Survivor")
+        )
+        xp_part = f" (+{int(xp_awarded)} XP)" if int(xp_awarded or 0) > 0 else ""
+        title = f"Rescue Victory: {fallen_name} Extracted!"
+        flavor_line = (
+            f"With {foe} driven off from {terrain_lbl}, {explorer_name} pops the survival pod "
+            f"and clears {fallen_name} for immediate Broken Spindle extraction!"
+        )
+        summary = (
+            f"Defeated {foe} guarding the SOS beacon{xp_part}. "
+            f"{fallen_name} evacuated safely to Haven Outpost!"
+        )
+    elif nemesis_result is not None:
         title = str(nemesis_result["headline"])
         summary = str(nemesis_result["summary"])
         flavor_line = (
@@ -5442,7 +5728,11 @@ def record_expedition_combat_return(
         "title": title,
         "terrain": terrain,
         "terrain_label": terrain_lbl,
-        "scene_image": resolve_scene_image(terrain, poi=(cur_hex or {}).get("poi")),
+        "scene_image": (
+            HOMECOMING_VICTORY_SCENE_IMAGE
+            if rescue_completed_beacon_id
+            else resolve_scene_image(terrain, poi=(cur_hex or {}).get("poi"))
+        ),
         "landmark_name": (cur_hex or {}).get("landmark_name") or terrain_lbl,
         "hex_coord": hex_coord,
         "day": day,
@@ -5490,6 +5780,11 @@ def record_expedition_combat_return(
             "summary": summary,
             "experience_status": get_experience_status(updated_character),
             **({"nemesis_result": nemesis_result} if nemesis_result is not None else {}),
+            **(
+                {"rescue_completed_beacon_id": rescue_completed_beacon_id}
+                if rescue_completed_beacon_id
+                else {}
+            ),
         },
         updated_character,
     )

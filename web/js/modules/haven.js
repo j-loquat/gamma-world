@@ -58,6 +58,10 @@ import {
   renderNemesesWantedBoard,
   renderRedSirenAndSiegeConsole,
 } from "/web/js/modules/haven_siege_ui.js?v=20";
+import {
+  renderRescueBeaconsBanner,
+  renderSharedHavenLockerPanel,
+} from "/web/js/modules/shared_haven_ui.js?v=20";
 
 const VALID_TABS = new Set(["cantina", "market", "bench", "bays", "gate"]);
 const SELECTED_SECTOR_STORAGE_KEY = "gw_selected_sector_v1";
@@ -607,7 +611,7 @@ export async function mountHaven(container, ctx) {
 
       state.loadedCharId = targetCharId;
       if (nextChar) state.char = nextChar;
-      if (nextHaven) state.haven = nextHaven;
+      if (nextHaven) state.haven = mergeHavenPreservingShared(nextHaven);
 
       if (ctx.refreshActiveExplorerHud && state.char) {
         ctx.refreshActiveExplorerHud(state.char);
@@ -652,6 +656,37 @@ export async function mountHaven(container, ctx) {
     renderStage();
   }
 
+  function mergeHavenPreservingShared(nextHaven) {
+    if (!nextHaven || typeof nextHaven !== "object") return state.haven;
+    if (nextHaven.shared_haven !== undefined) return nextHaven;
+    if (state.haven?.shared_haven !== undefined) {
+      return { ...nextHaven, shared_haven: state.haven.shared_haven };
+    }
+    return nextHaven;
+  }
+
+  async function handleSharedHavenUpdated(res) {
+    if (!res) {
+      await loadHaven(state.loadedCharId || state.charId);
+      return;
+    }
+    const savedY = window.scrollY;
+    if (res.character) {
+      state.char = res.character;
+    }
+    if (res.shared_haven) {
+      state.haven = { ...(state.haven || {}), shared_haven: res.shared_haven };
+    }
+    if (ctx.refreshActiveExplorerHud && state.char) {
+      ctx.refreshActiveExplorerHud(state.char);
+    }
+    if (ctx.refreshRoster) {
+      ctx.refreshRoster().catch(() => {});
+    }
+    renderStage();
+    window.scrollTo({ top: savedY, behavior: "instant" });
+  }
+
   function servicesLockedReason() {
     if (state.haven?.in_active_expedition && !state.haven?.at_haven) {
       return "Return to Haven hex (0, 0) on the sector chart to use Outpost services.";
@@ -684,7 +719,7 @@ export async function mountHaven(container, ctx) {
         state.char = res.character;
       }
       if (res.haven) {
-        state.haven = res.haven;
+        state.haven = mergeHavenPreservingShared(res.haven);
       }
 
       if (showDialogue || res.unlocked_lore || res.revealed_hex || res.curiosity_effect) {
@@ -2183,6 +2218,14 @@ export async function mountHaven(container, ctx) {
 
     const topGrid = el("div", { className: "haven-market-grid" }, rustjawPanel, suppliesPanel);
 
+    // 2.25. Broken Spindle Shared Colony Locker (Persistent Cross-Explorer Cache)
+    const sharedLockerPanel = renderSharedHavenLockerPanel({
+      character: c,
+      sharedHaven: h.shared_haven || null,
+      ctx,
+      onUpdated: handleSharedHavenUpdated,
+    });
+
     // 2.5. Character-Scoped Logistics & Solar Reload Bench
     const logisticsReloadPanel = h.logistics
       ? renderLogisticsReloadPanel({
@@ -2253,6 +2296,7 @@ export async function mountHaven(container, ctx) {
       "div",
       { className: "haven-stage" },
       topGrid,
+      sharedLockerPanel,
       logisticsReloadPanel,
       armoryPanel,
       tradingPostDetails
@@ -3598,6 +3642,17 @@ export async function mountHaven(container, ctx) {
       })
     );
 
+    const gateRescueBanner = renderRescueBeaconsBanner({
+      character: c,
+      sharedHaven: h.shared_haven || null,
+      ctx,
+      compact: true,
+      onUpdated: handleSharedHavenUpdated,
+    });
+    if (gateRescueBanner) {
+      nodes.push(gateRescueBanner);
+    }
+
     // Active expedition lock notice OR pre-launch readiness warning
     if (inExp) {
       nodes.push(
@@ -4143,8 +4198,15 @@ export async function mountHaven(container, ctx) {
       },
     });
 
+    const rescueBanner = renderRescueBeaconsBanner({
+      character: state.char,
+      sharedHaven: state.haven?.shared_haven || null,
+      ctx,
+      onUpdated: handleSharedHavenUpdated,
+    });
+
     if (!inCampaign) {
-      const inactiveNodes = [renderTopBanner(), goalTrackerNode].filter(Boolean);
+      const inactiveNodes = [renderTopBanner(), goalTrackerNode, rescueBanner].filter(Boolean);
       if (state.errorBanner) {
         inactiveNodes.push(
           el("div", { className: "char-banner char-banner-error", role: "alert" }, state.errorBanner)
@@ -4238,7 +4300,7 @@ export async function mountHaven(container, ctx) {
       ctx,
       onBeforeSync: (res) => {
         if (res?.character) state.char = res.character;
-        if (res?.haven) state.haven = res.haven;
+        if (res?.haven) state.haven = mergeHavenPreservingShared(res.haven);
       },
       onUpdated: async (res) => {
         if (!res) {
@@ -4246,7 +4308,7 @@ export async function mountHaven(container, ctx) {
           return;
         }
         if (res.character) state.char = res.character;
-        if (res.haven) state.haven = res.haven;
+        if (res.haven) state.haven = mergeHavenPreservingShared(res.haven);
         const savedY = window.scrollY;
         renderStage();
         window.scrollTo({ top: savedY, behavior: "instant" });
@@ -4261,6 +4323,7 @@ export async function mountHaven(container, ctx) {
       campaignStrip,
       goalTrackerNode,
       siegeConsole,
+      rescueBanner,
       spinePanel,
       renderDistrictTabs(),
     ].filter(Boolean);
@@ -4324,8 +4387,14 @@ export async function mountHaven(container, ctx) {
         ],
         onChanged: handleCampaignChanged,
       });
+      const launchSharedLocker = renderSharedHavenLockerPanel({
+        character: state.char,
+        sharedHaven: state.haven?.shared_haven || null,
+        ctx,
+        onUpdated: handleSharedHavenUpdated,
+      });
       districtSlot.append(
-        el("div", { className: "campaign-launch-panel" }, launchCard)
+        el("div", { className: "campaign-launch-panel" }, launchCard, launchSharedLocker)
       );
       return;
     }

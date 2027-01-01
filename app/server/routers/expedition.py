@@ -41,6 +41,12 @@ from app.engine.expedition_flavor import (
     narrate_radiation_event,
 )
 from app.engine.experience import get_experience_status
+from app.engine.shared_haven import (
+    SharedHavenStore,
+    build_shared_haven_view,
+    cancel_distress_beacon,
+    complete_rescue_extraction,
+)
 from app.engine.solo_campaign import CampaignConflictError
 from app.engine.survival import (
     apply_advanced_medical_device,
@@ -210,6 +216,69 @@ def _get_store(request: Request) -> CharacterStore:
     return request.app.state.character_store
 
 
+def _get_shared_haven_store(request: Request) -> SharedHavenStore | None:
+    return getattr(request.app.state, "shared_haven_store", None)
+
+
+def _settle_rescue_if_completed(
+    request: Request,
+    store: CharacterStore,
+    result: dict[str, Any],
+    rescuer: CharacterSheet,
+) -> tuple[dict[str, Any], CharacterSheet]:
+    beacon_id = str(result.get("rescue_completed_beacon_id") or "").strip()
+    shared_store = _get_shared_haven_store(request)
+    if not beacon_id or shared_store is None:
+        return result, rescuer
+
+    state = shared_store.load()
+    beacon = next(
+        (b for b in state["distress_beacons"] if str(b.get("beacon_id") or "") == beacon_id),
+        None,
+    )
+    if beacon is None or beacon.get("status") not in ("active", "rescue_in_progress"):
+        return result, rescuer
+
+    fallen_char_id = str(beacon.get("fallen_char_id") or "").strip()
+    if not fallen_char_id:
+        return result, rescuer
+    fallen_char = store.get_character(fallen_char_id)
+    if fallen_char is None:
+        return result, rescuer
+
+    rescue_outcome, updated_state, updated_rescuer, updated_fallen = complete_rescue_extraction(
+        state,
+        rescuer,
+        fallen_char,
+        beacon_id,
+    )
+    saved_state = shared_store.save(updated_state)
+    store.save_character(updated_fallen)
+    saved_rescuer = store.save_character(updated_rescuer)
+    merged = {
+        **result,
+        "rescue_outcome": rescue_outcome,
+        "shared_haven": build_shared_haven_view(saved_state, saved_rescuer),
+        "experience_status": get_experience_status(saved_rescuer),
+    }
+    return merged, saved_rescuer
+
+
+def _cancel_beacon_if_needed(
+    request: Request,
+    result: dict[str, Any],
+    char_id: str,
+) -> dict[str, Any]:
+    cancelled_beacon_id = str(result.get("cancelled_beacon_id") or "").strip()
+    shared_store = _get_shared_haven_store(request)
+    if not cancelled_beacon_id or shared_store is None:
+        return result
+    did_cancel, updated_state = cancel_distress_beacon(shared_store.load(), char_id)
+    if did_cancel:
+        shared_store.save(updated_state)
+    return {**result, "beacon_cancelled": did_cancel}
+
+
 def _get_crt_signing_key(request: Request) -> bytes:
     key = getattr(request.app.state, "crt_signing_key", None)
     if not isinstance(key, bytes) or len(key) < 16:
@@ -302,7 +371,11 @@ async def api_get_haven_outpost(request: Request, char_id: str) -> dict[str, Any
     data = _get_game_data(request)
     store = _get_store(request)
     sheet = _load_character_or_404(store, char_id)
-    return get_haven_outpost_state(data, sheet)
+    haven = get_haven_outpost_state(data, sheet)
+    shared_store = _get_shared_haven_store(request)
+    if shared_store is not None:
+        haven = {**haven, "shared_haven": build_shared_haven_view(shared_store.load(), sheet)}
+    return haven
 
 
 @router.post("/haven-action")
@@ -510,7 +583,10 @@ async def api_resolve_choice(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    saved = store.save_character(updated)
+    if result.get("rescue_completed_beacon_id"):
+        result, saved = _settle_rescue_if_completed(request, store, result, updated)
+    else:
+        saved = store.save_character(updated)
     return {
         **result,
         "character": saved.model_dump(mode="json"),
@@ -705,6 +781,7 @@ async def api_end_expedition(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     saved = store.save_character(updated)
+    result = _cancel_beacon_if_needed(request, result, saved.id or payload.char_id)
     return {
         **result,
         "character": saved.model_dump(mode="json"),
@@ -737,7 +814,11 @@ async def api_expedition_combat_return(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    saved = store.save_character(updated)
+    if result.get("rescue_completed_beacon_id"):
+        result, saved = _settle_rescue_if_completed(request, store, result, updated)
+    else:
+        saved = store.save_character(updated)
+    result = _cancel_beacon_if_needed(request, result, saved.id or payload.char_id)
     return {
         **result,
         "character": saved.model_dump(mode="json"),

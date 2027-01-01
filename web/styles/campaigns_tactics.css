@@ -6361,3 +6361,483 @@ body[data-weather="phosphor_fog"]::after {
   }
 }
 
+/* ---------- Broken Spindle Shared Haven Locker & Rescue Beacons ---------- */
+
+@keyframes sos-pulse-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(217, 88, 76, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 18px 2px rgba(217, 88, 76, 0.85);
+  }
+}
+
+.shared-haven-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid rgba(217, 179, 108, 0.42);
+  border-radius: 12px;
+  background: linear-gradient(155deg, rgba(24, 38, 28, 0.94), rgba(13, 19, 16, 0.96));
+  min-width: 0;
+}
+
+.shared-haven-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.shared-haven-titles h2 {
+  margin: 2px 0 0;
+  font-size: 1.15rem;
+  color: #f6e7c4;
+}
+
+.shared-haven-titles .eyebrow {
+  margin: 0;
+}
+
+.shared-haven-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.shared-haven-notice {
+  margin: 0;
+  font-size: 0.83rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.shared-treasury-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(217, 179, 108, 0.34);
+  background: rgba(11, 16, 13, 0.72);
+  min-width: 0;
+}
+
+.shared-treasury-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.shared-treasury-label {
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: var(--gold, #e6b96d);
+}
+
+.shared-treasury-balance {
+  font-size: 0.8rem;
+}
+
+.shared-treasury-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.shared-treasury-input {
+  width: 96px;
+  max-width: 100%;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(217, 179, 108, 0.45);
+  background: rgba(9, 14, 11, 0.9);
+  color: #f4ead2;
+  font-size: 0.88rem;
+}
+
+.shared-locker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.shared-locker-item {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(154, 184, 148, 0.3);
+  background: rgba(12, 18, 15, 0.85);
+  min-width: 0;
+}
+
+.shared-locker-item-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+
+.shared-locker-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.shared-locker-item-name {
+  font-size: 0.9rem;
+  color: #f4ead2;
+  overflow-wrap: anywhere;
+}
+
+.shared-item-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.shared-locker-item-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.shared-locker-origin {
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
+
+.shared-locker-empty {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.shared-deposit-drawer {
+  border-radius: 10px;
+  border: 1px solid rgba(154, 184, 148, 0.25);
+  background: rgba(10, 15, 12, 0.65);
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.shared-deposit-summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--gold, #e6b96d);
+}
+
+.shared-deposit-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shared-deposit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(154, 184, 148, 0.2);
+  background: rgba(17, 25, 20, 0.76);
+  min-width: 0;
+}
+
+.shared-ledger-block {
+  border-top: 1px solid rgba(217, 179, 108, 0.22);
+  padding-top: 10px;
+}
+
+.shared-ledger-title {
+  margin: 0 0 6px;
+}
+
+.shared-ledger-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.shared-ledger-row {
+  font-size: 0.79rem;
+  color: #d6cbb3;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}
+
+.rescue-beacons-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(217, 88, 76, 0.72);
+  background: linear-gradient(145deg, rgba(64, 21, 21, 0.92), rgba(19, 16, 15, 0.95));
+  min-width: 0;
+}
+
+.rescue-beacons-banner.is-compact {
+  padding: 12px;
+  gap: 10px;
+}
+
+.rescue-beacons-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rescue-sos-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(217, 88, 76, 0.24);
+  border: 1px solid rgba(242, 133, 122, 0.8);
+  flex: 0 0 auto;
+  animation: sos-pulse-glow 2s infinite;
+}
+
+.rescue-beacons-titles .eyebrow {
+  margin: 0;
+  color: #f4aca3;
+}
+
+.rescue-beacons-titles h2 {
+  margin: 2px 0 0;
+  font-size: 1.05rem;
+  color: #fde9e5;
+}
+
+.rescue-my-beacon-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(242, 133, 122, 0.55);
+  background: rgba(16, 12, 12, 0.72);
+  font-size: 0.84rem;
+  color: #f9dbd6;
+}
+
+.rescue-my-beacon-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rescue-beacons-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rescue-beacon-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(217, 179, 108, 0.42);
+  background: rgba(14, 18, 16, 0.86);
+  min-width: 0;
+}
+
+.rescue-beacon-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.rescue-beacon-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1px solid rgba(242, 133, 122, 0.65);
+  background: rgba(58, 22, 22, 0.9);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.rescue-beacon-portrait {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.rescue-beacon-initials {
+  font-weight: 700;
+  font-size: 0.92rem;
+  color: #fde9e5;
+}
+
+.rescue-beacon-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.rescue-beacon-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.rescue-beacon-name {
+  color: #f6e7c4;
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.rescue-beacon-meta,
+.rescue-beacon-threat {
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.rescue-beacon-threat {
+  color: #f5b9b0;
+}
+
+.rescue-launch-btn {
+  white-space: normal;
+}
+
+.expedition-rescue-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(242, 133, 122, 0.72);
+  background: linear-gradient(135deg, rgba(78, 24, 24, 0.9), rgba(24, 18, 16, 0.92));
+  color: #fde9e5;
+  min-width: 0;
+}
+
+.expedition-rescue-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.expedition-rescue-threat {
+  font-size: 0.81rem;
+  color: #f5c7bf;
+}
+
+.expedition-sos-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(242, 133, 122, 0.65);
+  background: linear-gradient(145deg, rgba(58, 21, 21, 0.88), rgba(18, 16, 15, 0.94));
+  color: #fce2dd;
+  min-width: 0;
+}
+
+.expedition-sos-panel.is-active {
+  border-color: rgba(230, 185, 109, 0.72);
+  background: linear-gradient(145deg, rgba(56, 38, 16, 0.88), rgba(18, 16, 14, 0.94));
+  color: #f8e6bf;
+}
+
+.expedition-sos-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 200px;
+  font-size: 0.84rem;
+  overflow-wrap: anywhere;
+}
+
+.hex-tile.poi-distress-beacon .hex-poly {
+  stroke: #ff7c70;
+  stroke-width: 2.6;
+  filter: drop-shadow(0 0 6px rgba(255, 92, 78, 0.78));
+}
+
+.hex-poi-glyph.poi-distress_beacon {
+  fill: #ff9f95;
+  font-size: 18px;
+}
+
+@media (max-width: 640px) {
+  .shared-haven-panel,
+  .rescue-beacons-banner {
+    padding: 12px;
+  }
+
+  .shared-locker-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shared-treasury-bar,
+  .shared-treasury-controls,
+  .shared-deposit-row,
+  .rescue-beacon-card,
+  .rescue-my-beacon-box,
+  .expedition-rescue-banner,
+  .expedition-sos-panel {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .shared-treasury-input,
+  .rescue-launch-btn {
+    width: 100%;
+  }
+}
+

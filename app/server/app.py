@@ -21,6 +21,7 @@ from app.engine.character_store import CharacterStore
 from app.engine.creatures import get_creature, list_creatures, roll_creature_encounter
 from app.engine.data_store import GameData, load_game_data
 from app.engine.dice import parse_and_roll
+from app.engine.shared_haven import SharedHavenStore
 from app.engine.workshop_store import WorkshopStore
 from app.server.config import Settings, load_settings
 from app.server.routers.artifacts import router as artifacts_router
@@ -29,6 +30,7 @@ from app.server.routers.combat import router as combat_router
 from app.server.routers.expedition import router as expedition_router
 from app.server.routers.logistics import router as logistics_router
 from app.server.routers.referee import router as referee_router
+from app.server.routers.shared_haven import router as shared_haven_router
 from app.server.routers.siege import router as siege_router
 from app.server.routers.solo_campaign import router as solo_campaign_router
 from app.server.routers.vehicles import router as vehicles_router
@@ -149,6 +151,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             resolved_settings.repo_root / "campaigns",
         )
         app.state.campaign_store = CampaignStore(campaigns_dir)
+        app.state.shared_haven_store = SharedHavenStore(
+            resolved_settings.characters_dir / "_colony" / "shared_haven.json"
+        )
         app.state.crt_signing_key = secrets.token_bytes(32)
         yield
 
@@ -194,6 +199,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(expedition_router)
     app.include_router(logistics_router)
     app.include_router(solo_campaign_router)
+    app.include_router(shared_haven_router)
     app.include_router(siege_router)
     app.include_router(vehicles_router)
     app.include_router(world_router)
