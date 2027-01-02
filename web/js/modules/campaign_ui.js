@@ -10,6 +10,7 @@
 
 import { clearPlayCombatSnapshotForChar } from "/web/js/combat_storage.js?v=20";
 import { renderCampaignCartridgeRack } from "/web/js/modules/cartridge_rack_ui.js?v=20";
+import { openChronicleZineModal } from "/web/js/modules/dossier_print_ui.js?v=20";
 import {
   buildAllianceMedallion,
   buildNpcAvatar,
@@ -1502,6 +1503,20 @@ export function renderCampaignSpinePanel({
         "p",
         { className: "spine-epilogue-note muted" },
         "Keep exploring the 2471 wasteland in free roam, or click End Campaign anytime while keeping your permanent Victor Title on your explorer."
+      ),
+      el(
+        "div",
+        { className: "spine-zine-footer" },
+        el(
+          "button",
+          {
+            type: "button",
+            id: "spine-chronicle-zine-btn",
+            className: "btn btn-primary btn-sm",
+            onClick: () => openChronicleZineModal({ character, ctx }),
+          },
+          "📖 Illustrated Chronicle Zine (Print / PDF)"
+        )
       )
     );
   }
@@ -1666,7 +1681,23 @@ export function renderCampaignSpinePanel({
       objectiveBox,
       decryptBar,
       convergenceSection,
-      npcQuestSection
+      npcQuestSection,
+      !epilogueCard
+        ? el(
+            "div",
+            { className: "spine-zine-footer" },
+            el(
+              "button",
+              {
+                type: "button",
+                id: "spine-chronicle-zine-btn",
+                className: "btn btn-secondary btn-sm",
+                onClick: () => openChronicleZineModal({ character, ctx }),
+              },
+              "📖 Illustrated Chronicle Zine (Print / PDF)"
+            )
+          )
+        : null
     )
   );
 

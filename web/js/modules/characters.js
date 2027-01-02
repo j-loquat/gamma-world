@@ -40,6 +40,12 @@ import {
   fetchLogisticsStatus,
   renderCompanionBondPanel,
 } from "/web/js/modules/logistics_ui.js?v=20";
+import {
+  downloadExplorerBundle,
+  openCharacterDossierPrintModal,
+  openChronicleZineModal,
+  openImportExplorerBundleModal,
+} from "/web/js/modules/dossier_print_ui.js?v=20";
 
 const CHARACTER_TYPES = [
   "Pure Strain Human",
@@ -1009,6 +1015,29 @@ export const charactersModule = {
         );
       }
 
+      actionButtons.push(
+        el(
+          "button",
+          {
+            type: "button",
+            id: "roster-import-bundle-btn",
+            className: "btn btn-secondary",
+            onClick: () =>
+              openImportExplorerBundleModal({
+                ctx,
+                onImported: async (importedChar) => {
+                  await loadRoster().catch(() => {});
+                  if (importedChar) {
+                    setLoadedSheet(importedChar);
+                    switchView("sheet");
+                  }
+                },
+              }),
+          },
+          "📥 Import Explorer Bundle"
+        )
+      );
+
       const heroSection = el(
         "section",
         { className: "welcome-hero" },
@@ -1074,6 +1103,26 @@ export const charactersModule = {
                 onClick: () => ctx.navigate("#explorer/create"),
               },
               "+ Roll New Explorer"
+            ),
+            el(
+              "button",
+              {
+                type: "button",
+                id: "roster-import-bundle-btn",
+                className: "btn btn-secondary",
+                onClick: () =>
+                  openImportExplorerBundleModal({
+                    ctx,
+                    onImported: async (importedChar) => {
+                      await loadRoster().catch(() => {});
+                      if (importedChar) {
+                        setLoadedSheet(importedChar);
+                      }
+                      renderView();
+                    },
+                  }),
+              },
+              "📥 Import Explorer Bundle"
             ),
             activeId
               ? el(
@@ -2514,6 +2563,51 @@ export const charactersModule = {
                 onClick: () => ctx.navigate("#explorer/create"),
               },
               "+ New Explorer"
+            ),
+            el(
+              "button",
+              {
+                type: "button",
+                id: "sheet-print-dossier-btn",
+                className: "btn btn-secondary btn-sm",
+                onClick: () =>
+                  openCharacterDossierPrintModal({
+                    character: state.selectedSheet || sheet,
+                    ctx,
+                  }),
+              },
+              "🖨 Print 1978 Dossier"
+            ),
+            el(
+              "button",
+              {
+                type: "button",
+                id: "sheet-chronicle-zine-btn",
+                className: "btn btn-secondary btn-sm",
+                onClick: () =>
+                  openChronicleZineModal({
+                    character: state.selectedSheet || sheet,
+                    ctx,
+                  }),
+              },
+              "📖 Chronicle Zine"
+            ),
+            el(
+              "button",
+              {
+                type: "button",
+                id: "sheet-export-bundle-btn",
+                className: "btn btn-secondary btn-sm",
+                onClick: async () => {
+                  try {
+                    const targetSheet = state.selectedSheet || sheet;
+                    await downloadExplorerBundle(targetSheet.id, targetSheet.name, ctx);
+                  } catch (err) {
+                    showToast(err?.message || "Could not export explorer bundle.", "danger", 3400);
+                  }
+                },
+              },
+              "📦 Export Bundle"
             ),
             el(
               "button",

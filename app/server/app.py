@@ -25,6 +25,7 @@ from app.engine.shared_haven import SharedHavenStore
 from app.engine.workshop_store import WorkshopStore
 from app.server.config import Settings, load_settings
 from app.server.routers.artifacts import router as artifacts_router
+from app.server.routers.bundles import router as bundles_router
 from app.server.routers.characters import router as characters_router
 from app.server.routers.combat import router as combat_router
 from app.server.routers.expedition import router as expedition_router
@@ -192,6 +193,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     app.include_router(characters_router)
+    app.include_router(bundles_router)
     app.include_router(artifacts_router)
     app.include_router(workshop_router)
     app.include_router(referee_router)

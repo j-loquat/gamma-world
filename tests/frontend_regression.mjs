@@ -7357,4 +7357,309 @@ await runWorkflow(
   }
 );
 
-console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/28)`);
+// ============================================================================
+// WORKFLOW 29: Vintage 1978 Character Dossier Print, Chronicle Zine & Bundles
+// ============================================================================
+await runWorkflow(
+  "29. Vintage 1978 Character Dossier Print, Chronicle Zine & Portable Bundles",
+  async () => {
+    // 1. Create a Sentient Plant explorer with journal milestone and active campaign
+    const plantPayload = {
+      character: {
+        name: "Verdant Ash",
+        character_type: "Sentient Plant",
+        base_animal_species: "Sun-Lotus Vine",
+        origin: "Bramble Verge Glasshouse",
+        attributes: {
+          mental_strength: 13,
+          intelligence: 15,
+          dexterity: 12,
+          charisma: 11,
+          constitution: 14,
+          physical_strength: 13,
+        },
+        modifiers: {
+          in_artifact_mod: 1,
+          dx_to_hit_mod: 0,
+          ps_damage_mod: 0,
+          ch_reaction_mod: 0,
+          ch_max_followers: 4,
+          ch_morale_mod: 0,
+          psh_robot_recognition: false,
+        },
+        max_hp: 28,
+        current_hp: 28,
+        armor_class: 8,
+        xp: 1200,
+        domars: 180,
+        gold: 5,
+        physical_mutations: [
+          {
+            number: 1,
+            name: "Carnivorous Jaws",
+            category: "plant",
+            is_defect: false,
+            description: "Bites for 2d6 damage in melee.",
+          },
+        ],
+        mental_mutations: [
+          {
+            number: 2,
+            name: "Empathy",
+            category: "mental",
+            is_defect: false,
+            description: "Senses emotional intent of nearby minds.",
+          },
+        ],
+        inventory: [
+          {
+            name: "Trail Rations",
+            quantity: 3,
+            notes: "",
+          },
+        ],
+        campaign_journal: [
+          {
+            day: 2,
+            watch: 2,
+            event_type: "vault_objective",
+            title: "Breached Relay Vault",
+            flavor: "Pried open the mossy iris hatch beneath the spire.",
+          },
+        ],
+        backstory: "Awakened beneath cracked glass domes in 2471 AD.",
+        notes: "Carries extra spore dust.",
+      },
+    };
+    const savedPlant = await apiJson("/api/characters", {
+      method: "POST",
+      body: JSON.stringify(plantPayload),
+    });
+    const started = await apiJson(`/api/campaign/${encodeURIComponent(savedPlant.id)}/start`, {
+      method: "POST",
+      body: JSON.stringify({ title: "Chronicle Print Test Run" }),
+    });
+    const activePlant = started.character;
+
+    // 2. Mount charactersModule on #explorer/sheet and test 1978 Dossier Print Preview + isolation
+    const cSheet = makeFreshContainer();
+    const ctxSheet = createHarnessContext({
+      activeCharacter: activePlant,
+      mode: "play",
+      subroute: "sheet",
+    });
+    await charactersModule.mount(cSheet, ctxSheet);
+    await waitFor(
+      () => cSheet.querySelector("#sheet-print-dossier-btn"),
+      4000,
+      "#sheet-print-dossier-btn on Explorer Sheet"
+    );
+    await flushAsync();
+
+    cSheet.querySelector("#sheet-print-dossier-btn").click();
+    await waitFor(
+      () => document.getElementById("dossier-preview-root"),
+      4000,
+      "#dossier-preview-root modal preview"
+    );
+    const dossierRoot = document.getElementById("dossier-preview-root");
+    assert.ok(dossierRoot.querySelector(".print-dossier-sheet"), ".print-dossier-sheet must render");
+    assert.ok(dossierRoot.querySelector(".dossier-two-col"), ".dossier-two-col must render");
+    assert.ok(dossierRoot.querySelector(".dossier-attr-table"), ".dossier-attr-table must render");
+    const dossierHpBoxes = dossierRoot.querySelectorAll(".dossier-hp-box");
+    assert.equal(dossierHpBoxes.length, 28, "Dossier HP grid must render 28 checkable boxes for 28 Max HP");
+    assert.ok(
+      dossierHpBoxes.some((b) => b.textContent.includes("☐")),
+      "Dossier HP checkboxes must render ☐ marks"
+    );
+    assert.match(
+      dossierRoot.textContent,
+      /Botanical \/ Vegetable Mutations/i,
+      "Sentient Plant dossier must label Botanical / Vegetable Mutations"
+    );
+    assert.match(
+      dossierRoot.textContent,
+      /Carnivorous Jaws/i,
+      "Dossier must list rolled plant mutation"
+    );
+
+    const printCallsBefore = window.__printCalls;
+    let dossierPrintVerified = false;
+    window.__onPrint = () => {
+      dossierPrintVerified = true;
+      const printRoot = document.getElementById("gw-print-packet-root");
+      assert.ok(printRoot, "#gw-print-packet-root must be mounted during dossier print()");
+      assert.equal(printRoot.parentNode, document.body, "Print root must attach directly to document.body");
+      assert.equal(
+        document.body.classList.contains("is-printing-packet"),
+        true,
+        "body.is-printing-packet must be active during dossier print()"
+      );
+      assert.ok(
+        printRoot.querySelector(".print-dossier-sheet"),
+        "Print root must contain .print-dossier-sheet"
+      );
+    };
+    dossierRoot.querySelector("#print-dossier-now-btn").click();
+    await waitFor(() => dossierPrintVerified, 4000, "Dossier window.print() execution");
+    assert.equal(window.__printCalls, printCallsBefore + 1, "Dossier print must call window.print()");
+    window.dispatchEvent(new Event("afterprint"));
+    window.__onPrint = null;
+    assert.equal(
+      document.getElementById("gw-print-packet-root"),
+      null,
+      "#gw-print-packet-root must be cleaned up after dossier afterprint"
+    );
+    assert.equal(
+      document.body.classList.contains("is-printing-packet"),
+      false,
+      "body.is-printing-packet must be removed after dossier afterprint"
+    );
+
+    // 3. Open Illustrated Chronicle Zine from Explorer Sheet and confirm offline controls
+    cSheet.querySelector("#sheet-chronicle-zine-btn").click();
+    await waitFor(
+      () => document.querySelector("#chronicle-zine-root .print-zine-booklet"),
+      5000,
+      "Illustrated Chronicle Zine rendered inside #chronicle-zine-root"
+    );
+    await flushAsync();
+    const zineRoot = document.getElementById("chronicle-zine-root");
+    assert.ok(zineRoot.querySelector(".zine-cover-plate"), "Zine must render Cover Plate");
+    assert.ok(zineRoot.querySelector(".zine-recap-section"), "Zine must render Pulp Chronicle Recap");
+    assert.ok(zineRoot.querySelector("#copy-zine-prompt-btn"), "Zine must render #copy-zine-prompt-btn");
+    assert.ok(zineRoot.querySelector("#download-zine-md-btn"), "Zine must render #download-zine-md-btn");
+    const zineApi = await apiJson(`/api/bundles/chronicle/${encodeURIComponent(activePlant.id)}`);
+    if (zineApi.byok_configured === false) {
+      assert.equal(
+        zineRoot.querySelector("#ai-zine-recap-btn"),
+        null,
+        "#ai-zine-recap-btn MUST stay hidden offline when byok_configured === false"
+      );
+    }
+    ctxSheet.closeDialog();
+    charactersModule.unmount();
+
+    // 4. Export explorer bundle and import clone via #explorer/roster modal
+    const exportedBundle = await apiJson(`/api/bundles/explorer/${encodeURIComponent(activePlant.id)}`);
+    assert.equal(exportedBundle.format, "gamma-world-1e-explorer-bundle");
+
+    const cRoster = makeFreshContainer();
+    const ctxRoster = createHarnessContext({
+      activeCharacter: activePlant,
+      mode: "play",
+      subroute: "roster",
+    });
+    await charactersModule.mount(cRoster, ctxRoster);
+    await waitFor(
+      () => cRoster.querySelector("#roster-import-bundle-btn"),
+      4000,
+      "#roster-import-bundle-btn on Camp Roster"
+    );
+    cRoster.querySelector("#roster-import-bundle-btn").click();
+    await waitFor(
+      () => document.getElementById("import-explorer-bundle-form"),
+      4000,
+      "#import-explorer-bundle-form modal"
+    );
+
+    const jsonBox = document.getElementById("import-bundle-json");
+    const nameBox = document.getElementById("import-bundle-name");
+    jsonBox.value = JSON.stringify(exportedBundle);
+    nameBox.value = "Imported Clone";
+    document.getElementById("import-bundle-submit-btn").click();
+
+    await waitFor(
+      () => !document.getElementById("import-explorer-bundle-form"),
+      4000,
+      "Import Explorer modal closing after submit"
+    );
+    await flushAsync();
+    charactersModule.unmount();
+
+    const rosterAfter = await apiJson("/api/characters");
+    const cloneSummary = rosterAfter.find((c) => c.name === "Imported Clone");
+    assert.ok(cloneSummary, "Imported Clone must appear in /api/characters after import");
+    assert.notEqual(cloneSummary.id, activePlant.id, "Imported clone must receive a new unique ID");
+    const cloneSheet = await apiJson(`/api/characters/${encodeURIComponent(cloneSummary.id)}`);
+    assert.equal(cloneSheet.character_type, "Sentient Plant");
+    assert.equal(cloneSheet.max_hp, activePlant.max_hp);
+    assert.equal(cloneSheet.attributes.intelligence, activePlant.attributes.intelligence);
+    assert.equal(cloneSheet.physical_mutations[0].name, "Carnivorous Jaws");
+
+    // 5. Mount havenModule on #haven/market and verify Colony Locker export/import in merge mode
+    const cHaven = makeFreshContainer();
+    const ctxHaven = createHarnessContext({
+      activeCharacter: activePlant,
+      mode: "play",
+      subroute: "market",
+    });
+    await havenModule.mount(cHaven, ctxHaven);
+    await waitFor(
+      () => cHaven.querySelector("#shared-haven-locker-panel"),
+      4000,
+      "#shared-haven-locker-panel in Haven Market"
+    );
+    assert.ok(
+      cHaven.querySelector("#shared-locker-export-btn"),
+      "#shared-locker-export-btn must render in Shared Locker header"
+    );
+    assert.ok(
+      cHaven.querySelector("#shared-locker-import-btn"),
+      "#shared-locker-import-btn must render in Shared Locker header"
+    );
+
+    const beforeLocker = await apiJson("/api/shared-haven");
+    const colonyBundle = {
+      format: "gamma-world-1e-colony-bundle",
+      schema_version: 1,
+      shared_haven: {
+        locker_revision: 1,
+        domars: 250,
+        items: [
+          {
+            name: "Solar Energy Cell",
+            quantity: 2,
+            notes: "Imported colony cache",
+          },
+        ],
+      },
+    };
+
+    cHaven.querySelector("#shared-locker-import-btn").click();
+    await waitFor(
+      () => document.getElementById("import-colony-bundle-form"),
+      4000,
+      "#import-colony-bundle-form modal"
+    );
+    document.getElementById("import-colony-bundle-json").value = JSON.stringify(colonyBundle);
+    document.getElementById("colony-mode-merge").checked = true;
+    document.getElementById("import-colony-bundle-submit-btn").click();
+
+    await waitFor(
+      () => !document.getElementById("import-colony-bundle-form"),
+      4000,
+      "Import Colony Locker modal closing after submit"
+    );
+    await flushAsync();
+
+    const afterLocker = await apiJson("/api/shared-haven");
+    assert.equal(
+      afterLocker.domars,
+      beforeLocker.domars + 250,
+      "Merge colony import must add 250 Domars to Colony Treasury"
+    );
+    assert.ok(
+      afterLocker.items.some((i) => i.name === "Solar Energy Cell" && i.quantity === 2),
+      "Merge colony import must add Solar Energy Cell x2 to Shared Locker"
+    );
+    assert.match(
+      cHaven.querySelector("#shared-haven-locker-panel").textContent,
+      /Solar Energy Cell/i,
+      "Shared Locker panel UI must refresh to display imported Solar Energy Cell"
+    );
+    havenModule.unmount();
+  }
+);
+
+console.log(`ALL_FRONTEND_REGRESSION_WORKFLOWS_PASSED (${results.length}/29)`);

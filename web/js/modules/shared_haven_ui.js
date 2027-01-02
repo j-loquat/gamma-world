@@ -13,6 +13,10 @@ import {
   isExplorerFallen,
   showToast,
 } from "/web/js/ui_shared.js?v=20";
+import {
+  downloadColonyBundle,
+  openImportColonyBundleModal,
+} from "/web/js/modules/dossier_print_ui.js?v=20";
 
 function playSfx(ctx, cue) {
   try {
@@ -429,7 +433,39 @@ export function renderSharedHavenLockerPanel({
         "div",
         { className: "shared-haven-badges" },
         el("span", { className: "badge badge-barrier" }, `${slotCount}/${maxSlots} Slots`),
-        el("span", { className: "badge badge-gold" }, `💰 ${fmtNum(domars)} Domars`)
+        el("span", { className: "badge badge-gold" }, `💰 ${fmtNum(domars)} Domars`),
+        el(
+          "button",
+          {
+            type: "button",
+            id: "shared-locker-export-btn",
+            className: "btn btn-secondary btn-sm",
+            onClick: async () => {
+              try {
+                await downloadColonyBundle(ctx);
+              } catch (err) {
+                showToast(err?.message || "Could not export colony locker.", "danger", 3400);
+              }
+            },
+          },
+          "📦 Export Locker"
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            id: "shared-locker-import-btn",
+            className: "btn btn-secondary btn-sm",
+            onClick: () =>
+              openImportColonyBundleModal({
+                ctx,
+                onImported: async (res) => {
+                  await onUpdated?.(res);
+                },
+              }),
+          },
+          "📥 Import Locker"
+        )
       )
     ),
     el(
