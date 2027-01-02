@@ -139,30 +139,36 @@ def _run_smoke_checks(base_url: str, sync_playwright_fn: Any) -> list[str]:
                 raise AssertionError("#referee/live rendered empty #module-root")
             passed.append("7. Referee Tools mode switches and renders")
 
-            # 8. Narrow mobile 390x844 zero horizontal overflow + #mobile-thumb-dock visible
+            # 8. Desktop minimum 1024x600 zero horizontal overflow & above-the-fold chrome check
             page.click("#mode-toggle-btn")
-            page.set_viewport_size({"width": 390, "height": 844})
+            page.set_viewport_size({"width": 1024, "height": 600})
             page.goto(f"{base_url}/#haven", wait_until="networkidle")
             page.wait_for_timeout(200)
             layout = page.evaluate(
                 """() => {
-                    const dock = document.getElementById("mobile-thumb-dock");
-                    const rect = dock ? dock.getBoundingClientRect() : null;
-                    const style = dock ? getComputedStyle(dock) : null;
+                    const header = document.querySelector(".site-header");
+                    const headerRect = header ? header.getBoundingClientRect() : null;
                     return {
                         scrollWidth: document.documentElement.scrollWidth,
                         innerWidth: window.innerWidth,
-                        dockVisible: Boolean(dock && style && style.display !== "none" && rect && rect.height > 0),
+                        headerHeight: headerRect ? Math.round(headerRect.height) : 0,
+                        hasMobileDock: Boolean(document.getElementById("mobile-thumb-dock")),
                     };
                 }"""
             )
-            if layout["scrollWidth"] > layout["innerWidth"] + 1:
+            if layout["scrollWidth"] > 1024:
                 raise AssertionError(
-                    f"Horizontal overflow at 390x844: scrollWidth={layout['scrollWidth']} > innerWidth={layout['innerWidth']}"
+                    f"Horizontal overflow at 1024x600: scrollWidth={layout['scrollWidth']} > 1024"
                 )
-            if not layout["dockVisible"]:
-                raise AssertionError("#mobile-thumb-dock is not visible at 390x844")
-            passed.append("8. Mobile 390x844 zero overflow and #mobile-thumb-dock visible")
+            if layout["headerHeight"] <= 0 or layout["headerHeight"] > 90:
+                raise AssertionError(
+                    f"Header too tall at 1024x600: height={layout['headerHeight']}px (expected <= 90px)"
+                )
+            if layout["hasMobileDock"]:
+                raise AssertionError("#mobile-thumb-dock must not exist in desktop-only DOM")
+            passed.append(
+                f"8. Desktop 1024x600 zero overflow (header {layout['headerHeight']}px, no mobile dock)"
+            )
 
             if page_errors:
                 raise AssertionError("Uncaught page errors:\n" + "\n".join(page_errors))

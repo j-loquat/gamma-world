@@ -49,7 +49,7 @@ def _isolated_client(tmp_path: Path) -> Iterator[TestClient]:
 
 
 def test_all_layered_css_and_index_assets_serve_200(tmp_path: Path) -> None:
-    """Verify / serves all 4 CSS layers, module script, palette trigger, and mobile dock."""
+    """Verify / serves all 4 CSS layers, module script, palette trigger, and desktop floor."""
     with _isolated_client(tmp_path) as client:
         index_resp = client.get("/")
         assert index_resp.status_code == 200
@@ -57,7 +57,7 @@ def test_all_layered_css_and_index_assets_serve_200(tmp_path: Path) -> None:
         html = index_resp.text
 
         assert 'id="command-palette-btn"' in html
-        assert 'id="mobile-thumb-dock"' in html
+        assert 'id="mobile-thumb-dock"' not in html
 
         css_hrefs = STYLESHEET_HREF_RE.findall(html)
         base_css_paths = [href.split("?", 1)[0] for href in css_hrefs]
@@ -71,6 +71,10 @@ def test_all_layered_css_and_index_assets_serve_200(tmp_path: Path) -> None:
             content_type = resp.headers.get("content-type", "")
             assert "text/css" in content_type, f"Unexpected CSS content-type for {href}: {content_type}"
             assert resp.text.strip(), f"Empty CSS response for {href}"
+            if href.split("?", 1)[0] == "/web/styles/theme.css":
+                assert "min-width: 1000px" in resp.text, (
+                    "theme.css must declare the 1000px inner desktop width floor (for 1024x600 with OS scrollbar)"
+                )
 
         script_srcs = MODULE_SCRIPT_SRC_RE.findall(html)
         assert any(src.split("?", 1)[0] == "/web/js/app.js" for src in script_srcs), (

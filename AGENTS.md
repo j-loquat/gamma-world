@@ -25,6 +25,7 @@ These guidelines cover making safe, consistent changes to this repository. Read 
 - **Safe DOM rendering only.** Never use `innerHTML` with untrusted strings; use the `el()` helper in `web/js/app.js`, and never pass `null` to native `Element.prototype.append()`.
 - **Strict ID validation.** Character IDs and creature slugs are validated against allowlist regexes and resolved strictly inside their base directories.
 - **Zero required API keys.** The app must boot and run 100% offline without `GOOGLE_API_KEY`.
+- **Desktop-Only Browser Standard.** Minimum usable PC viewport is `1024 × 600` (`body { min-width: 1000px; }` to fit cleanly inside `1024px` windows with OS vertical scrollbars, paired with `@media (max-width: 1180px)` compact-desktop and `@media (max-height: 700px)` short-desktop rules in `web/styles/theme.css`). Do not add sub-1024px mobile layouts or phone thumb docks.
 - Never commit `.env` or API keys.
 
 ## Coding Style

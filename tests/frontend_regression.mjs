@@ -5760,16 +5760,17 @@ await runWorkflow(
 );
 
 // ----------------------------------------------------------------------------
-// WORKFLOW 23: 2471 Amber Command Palette, Hotkeys Cheat-Sheet & Mobile Thumb Dock
+// WORKFLOW 23: 2471 Amber Command Palette & Hotkeys Cheat-Sheet (Desktop-Only)
 // ----------------------------------------------------------------------------
 await runWorkflow(
-  "23. 2471 Amber Command Palette, Hotkeys Cheat-Sheet & Mobile Thumb Dock",
+  "23. 2471 Amber Command Palette & Hotkeys Cheat-Sheet",
   async () => {
     const fs = await import("node:fs");
     const indexHtml = fs.readFileSync(path.join(REPO_ROOT, "web", "index.html"), "utf8");
-    assert.ok(
+    assert.equal(
       indexHtml.includes('id="mobile-thumb-dock"'),
-      "web/index.html must include #mobile-thumb-dock"
+      false,
+      "web/index.html must NOT include #mobile-thumb-dock (desktop-only 1024x600 standard)"
     );
     assert.ok(
       indexHtml.includes('id="command-palette-btn"'),

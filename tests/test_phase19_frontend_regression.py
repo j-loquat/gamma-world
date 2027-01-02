@@ -188,14 +188,28 @@ def test_phase19_static_frontend_syntax_and_print_css() -> None:
     for css_file in css_files:
         _assert_balanced_css_braces(css_file)
 
+    assert "mobile-thumb-dock" not in index_html, "web/index.html must not contain mobile-thumb-dock"
+    app_js = (REPO_ROOT / "web" / "js" / "app.js").read_text(encoding="utf-8")
+    assert "mobile-thumb-dock" not in app_js, "web/js/app.js must not contain mobile-thumb-dock"
+
+    theme_css = (REPO_ROOT / "web" / "styles" / "theme.css").read_text(encoding="utf-8")
+    assert "min-width: 1000px" in theme_css, (
+        "web/styles/theme.css must declare the 1000px inner desktop width floor (for 1024x600 with OS scrollbar)"
+    )
+
+    sub_1024_re = re.compile(r"@media\s*[^{]*max-width\s*:\s*(\d+)px")
+    for css_file in css_files:
+        css_text = css_file.read_text(encoding="utf-8")
+        for match in sub_1024_re.finditer(css_text):
+            px = int(match.group(1))
+            assert px >= 1024, (
+                f"Sub-1024px mobile @media query (max-width: {px}px) found in {css_file.name}"
+            )
+
     print_css = (REPO_ROOT / "web" / "styles" / "print.css").read_text(encoding="utf-8")
     assert "@media print" in print_css
     assert "body.is-printing-packet > *:not(#gw-print-packet-root)" in print_css
     assert ".print-page-break" in print_css
-    assert "#mobile-thumb-dock" in print_css
-    hidden_block = re.search(
-        r"#mobile-thumb-dock[^{]*\{[^}]*display\s*:\s*none",
-        print_css,
-        flags=re.DOTALL,
+    assert "mobile-thumb-dock" not in print_css, (
+        "web/styles/print.css must not reference removed mobile-thumb-dock"
     )
-    assert hidden_block is not None, "#mobile-thumb-dock must be hidden inside print.css"
